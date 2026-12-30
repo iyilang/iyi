@@ -27,9 +27,9 @@ module compiler/native/link/pe_imports
 # 10.0.26100.9711): the export directory is RVA 0x128a20 to 0x135f2f, and every name listed here lies outside it
 # (`_CxxThrowException` RVA 0xae7a0, `__CxxFrameHandler3` 0xae640, `fflush` 0x1c0a0, `exit` 0x91700, `malloc`
 # 0xada0, `putchar` 0xc3550, `puts` 0x1b480, `_write` 0x830a0; `check_imports.py --where ucrtbase.dll` prints them
-# all), so each is code in ucrtbase and none is a forwarder to another DLL. advapi32.dll, ws2_32.dll and
-# crypt32.dll are the three a program may add (FLOOR_DLLS_PROGRAM), each reached by the standard library modules
-# floor_base.sh names. The registry functions are listed under advapi32, their documented home, although kernel32
+# all), so each is code in ucrtbase and none is a forwarder to another DLL. advapi32.dll, ws2_32.dll,
+# crypt32.dll and iphlpapi.dll are the four a program may add (FLOOR_DLLS_PROGRAM), each reached by the standard
+# library modules floor_base.sh names. The registry functions are listed under advapi32, their documented home, although kernel32
 # forwards them too.
 #
 # A DLL may export a name as a forwarder: the loader then loads the DLL the forwarder names. The `# MAY FORWARD
@@ -43,7 +43,7 @@ module compiler/native/link/pe_imports
 
 # The DLLs of the floor, in the order an import directory lists the ones a program uses.
 pub def pe_floor_dlls : Array(String)
-  ["kernel32.dll", "ucrtbase.dll", "advapi32.dll", "ws2_32.dll", "crypt32.dll"]
+  ["kernel32.dll", "ucrtbase.dll", "advapi32.dll", "ws2_32.dll", "crypt32.dll", "iphlpapi.dll"]
 end
 
 # The names listed under DLL number `dll` of pe_floor_dlls, in the order its import table lists the ones used.
@@ -198,6 +198,16 @@ pub def pe_floor_names(dll : Int32) : Array(String)
     names << "CertEnumCertificatesInStore"
     names << "CertGetEnhancedKeyUsage"
     names << "CertOpenSystemStoreW"
+  end
+  if dll == 5
+    # DLL iphlpapi.dll
+    names << "Icmp6CreateFile"
+    names << "Icmp6ParseReplies"
+    names << "Icmp6SendEcho2"
+    names << "IcmpCloseHandle"
+    names << "IcmpCreateFile"
+    names << "IcmpParseReplies"
+    names << "IcmpSendEcho2"
   end
   names
 end

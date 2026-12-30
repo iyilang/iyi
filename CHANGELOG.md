@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- **std/icmp: ping a host.** `Icmp.ping("example.com", timeout_ms: 2000)`
+  sends one ICMP echo request over IPv4 or IPv6 and answers a `PingReply`
+  (who answered, how many bytes, how long it took), a `SocketError` (timed
+  out, no route, the name not found, not permitted) or `Cancelled`. The wait
+  parks the task, and only a message that echoes the whole request, random
+  bytes first, counts as its reply. On Linux and macOS it uses a datagram
+  ICMP socket, and on Linux a raw one where that is refused; on Windows
+  iphlpapi's `IcmpSendEcho2`, which needs no administrator and adds
+  `iphlpapi.dll` to the DLLs a program may import. Held by
+  `bench/std_icmp_exercise.sh` and `test/std/icmp_test.iyi`.
+
 ### Changed
 
 - **A local that no path has set yet can be read in the body of a class or a

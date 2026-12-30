@@ -715,7 +715,7 @@ check_windows_library() {
   printf 'Bogus\n' >"$d/p.ir.imports"
   "$tool" "$(native_path "$d/p.ir")" -o "$(native_path "$d/bogus.exe")" --target "$WINDOWS_TARGET" >"$d/log" 2>&1
   rc=$?
-  if [ "$rc" -eq 1 ] && [ ! -e "$d/bogus.exe" ] && grep -q 'the program links the library Bogus, and an x86_64 Windows program imports from kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll only: the dependency floor' "$d/log"; then
+  if [ "$rc" -eq 1 ] && [ ! -e "$d/bogus.exe" ] && grep -q 'the program links the library Bogus, and an x86_64 Windows program imports from kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll, iphlpapi.dll only: the dependency floor' "$d/log"; then
     return 0
   fi
   if [ "$rc" -eq 0 ] && [ -f "$d/bogus.exe" ]; then

@@ -686,7 +686,7 @@ def run(work, tool, driver, clang, triple, seeds, tiers):
     runs = bad = 0
     libraries = {"darwin": ["-framework", "Security"], "linux": ["-lm", "-lpthread", "-ldl", "-rdynamic"]}
     if sys.platform == "win32":
-        link = ["-fuse-ld=lld", "-Wl,/stack:8388608"] + [f"-l{name}" for name in ("kernel32", "ws2_32", "advapi32", "crypt32")]
+        link = ["-fuse-ld=lld", "-Wl,/stack:8388608"] + [f"-l{name}" for name in ("kernel32", "ws2_32", "advapi32", "crypt32", "iphlpapi")]
     else:
         link = libraries.get(sys.platform, [])
     wasm = triple == "wasm32-wasi"

@@ -1,0 +1,364 @@
+# Exercises `std/icmp`.
+#
+# Run via:
+#     ./bin/iyi run bench/std_icmp_exercise.iyi
+#
+# The packet checks run anywhere. The pings go to this machine's own
+# loopback, and where the system refuses this user a ping (Linux outside
+# `ping_group_range` and without CAP_NET_RAW) the program says so and
+# checks the refusal instead. `v6` as an argument requires IPv6 loopback.
+# `silent` is for a host that answers no ping: this machine's loopback as
+# bench/std_icmp_exercise.sh makes it, or the address named after the
+# word. Only the waits that end are checked. `crowd` and `mangled` are for
+# a loopback whose pings that script answers itself, late and all
+# together, and some of them wrongly; an address after the word names the
+# loopback.
+
+module bench/std_icmp_exercise
+
+def assert_true(cond : Bool, msg : String) : Nil
+  raise "ASSERTION FAILED: #{msg}" unless cond
+end
+
+import std/icmp::{Icmp, PingReply}
+import std/slice::{Bytes}
+import std/socket::{SocketError}
+
+# The argument after *mode*, or *otherwise* when it is the last one.
+def named(mode : String, otherwise : String) : String
+  Program.args.each_with_index do |word, index|
+    return Program.args[index + 1] if word == mode && index + 1 < Program.args.size
+  end
+  otherwise
+end
+
+# Waits until the thread pool holds *most* requests or fewer, and answers
+# how many milliseconds that took; it is to take less than *limit*.
+def held(most : Int32, limit : Int64) : Int64
+  started = __iyi_monotonic_ns
+  took = 0_i64
+  while Icmp.__abandoned > most && took < limit
+    sleep(20)
+    took = (__iyi_monotonic_ns - started) // 1000000_i64
+  end
+  assert_true Icmp.__abandoned <= most, "#{Icmp.__abandoned} requests are still held after #{took} ms, #{most} at the most expected"
+  took
+end
+
+struct Boom
+end
+
+impl Error for Boom
+  def message : String
+    "boom"
+  end
+end
+
+if Program.args.includes?("silent")
+  quiet = named("silent", "127.0.0.1")
+  started = __iyi_monotonic_ns
+  late = Icmp.ping(quiet, timeout_ms: 200)
+  took = (__iyi_monotonic_ns - started) // 1000000_i64
+  assert_true late.is_a?(SocketError) && late.timed_out?, "a silent host times out"
+  assert_true late.is_a?(SocketError) && late.message == "cannot ping #{quiet}: timed out", "and says so"
+  assert_true took >= 200_i64 && took < 2000_i64, "after #{took} ms, asked for 200"
+  started = __iyi_monotonic_ns
+  assert_true Icmp.ping(quiet, timeout_ms: 0).is_a?(SocketError), "a timeout of 0 gets no reply"
+  took = (__iyi_monotonic_ns - started) // 1000000_i64
+  assert_true took < 2000_i64, "a timeout of 0 waited #{took} ms"
+
+  # The wait parks: the sibling runs, and its error cancels the ping.
+  ended = ""
+  started = __iyi_monotonic_ns
+  group do |g|
+    g.spawn(unit: :same) do
+      waited = Icmp.ping(quiet, timeout_ms: 5000)
+      ended = "cancelled" if waited.is_a?(Cancelled)
+      0
+    end
+    g.spawn(unit: :same) do
+      sleep(50)
+      Boom.new
+    end
+  end
+  took = (__iyi_monotonic_ns - started) // 1000000_i64
+  assert_true ended == "cancelled" && took < 2000_i64, "a sibling's error cancels the ping, after #{took} ms: #{ended}"
+
+  # Two hundred waits at once, and each ends at its own timeout.
+  unanswered = 0
+  started = __iyi_monotonic_ns
+  group do |g|
+    200.times do
+      g.spawn(unit: :same) do
+        got = Icmp.ping(quiet, timeout_ms: 300)
+        unanswered = unanswered + 1 if got.is_a?(SocketError) && got.timed_out?
+        nil
+      end
+    end
+  end
+  took = (__iyi_monotonic_ns - started) // 1000000_i64
+  assert_true unanswered == 200 && took >= 300_i64 && took < 3000_i64, "#{unanswered} of 200 timed out, after #{took} ms"
+
+  # A short timeout is kept too, ten of them one after another: Windows
+  # counts a request's own time in half seconds, and ends one of 20 ms at
+  # the next of them.
+  started = __iyi_monotonic_ns
+  10.times { assert_true Icmp.ping(quiet, timeout_ms: 20).is_a?(SocketError), "a timeout of 20 ms gets no reply" }
+  took = (__iyi_monotonic_ns - started) // 1000000_i64
+  assert_true took >= 200_i64 && took < 1500_i64, "ten timeouts of 20 ms took #{took} ms"
+
+  # On Windows a request is the system's until the system ends it, which
+  # is after the task's own time, and the 213 above were left to the
+  # thread pool: it lets go of all but the cancelled one within seconds.
+  held(1, 4000_i64)
+
+  # A hundred at once and a sibling's error 90 ms on: ninety with 40 to
+  # 129 ms to wait, so that some are cancelled as their time is up, and
+  # ten with time enough to be cancelled for certain.
+  ended_early = 0
+  timed_out = 0
+  group do |g|
+    100.times do |index|
+      g.spawn(unit: :same) do
+        got = Icmp.ping(quiet, timeout_ms: index < 90 ? 40 + index : 2000)
+        ended_early = ended_early + 1 if got.is_a?(Cancelled)
+        timed_out = timed_out + 1 if got.is_a?(SocketError) && got.timed_out?
+        0
+      end
+    end
+    g.spawn(unit: :same) do
+      sleep(90)
+      Boom.new
+    end
+  end
+  assert_true ended_early + timed_out == 100 && ended_early >= 10, "#{timed_out} of 100 timed out and #{ended_early} were cancelled"
+
+  # The same across cores: four units of their own with 25 waits at once
+  # in each, twenty of 20 to 96 ms and five with time enough, and the
+  # error of a task beside them 60 ms on. A wait is parked on its unit's
+  # thread, and ended from another.
+  stopped = Atomic(Int32).new(0)
+  lapsed = Atomic(Int32).new(0)
+  group do |g|
+    4.times do
+      g.spawn(unit: :new) do
+        group do |own|
+          25.times do |index|
+            own.spawn(unit: :same) do
+              got = Icmp.ping(quiet, timeout_ms: index < 20 ? 20 + index * 4 : 2000)
+              stopped.add(1) if got.is_a?(Cancelled)
+              lapsed.add(1) if got.is_a?(SocketError) && got.timed_out?
+              0
+            end
+          end
+        end
+        0
+      end
+    end
+    g.spawn(unit: :same) do
+      sleep(60)
+      Boom.new
+    end
+  end
+  assert_true stopped.get + lapsed.get == 100 && stopped.get >= 20, "across four units #{lapsed.get} of 100 timed out and #{stopped.get} were cancelled"
+
+  # And the cancelled ones are let go of as well, the first of them when
+  # its 5 s and the system's second more are over.
+  took = held(0, 9000_i64)
+  {% if flag?(:win32) %}
+    puts "the system ended the last request #{took} ms on"
+  {% end %}
+  puts "SILENT CHECKS PASSED"
+  exit 0
+end
+
+if Program.args.includes?("crowd")
+  # Sent together and answered together: each task is to get its own
+  # reply out of the 400, and then out of 10 of the longest.
+  host = named("crowd", "127.0.0.1")
+  [{400, 1400}, {10, 65500}].each do |many, size|
+    answered = 0
+    group do |g|
+      many.times do
+        g.spawn(unit: :same) do
+          got = Icmp.ping(host, timeout_ms: 8000, size: size)
+          answered = answered + 1 if got.is_a?(PingReply) && got.size == size
+          nil
+        end
+      end
+    end
+    assert_true answered == many, "#{answered} of #{many} pings of #{size} bytes got their reply"
+  end
+  puts "CROWD CHECKS PASSED"
+  exit 0
+end
+
+if Program.args.includes?("mangled")
+  # By the request's size the script answers with a byte of the data
+  # changed (100), with the data cut short (101), and with a changed reply
+  # and then the true one (102).
+  host = named("mangled", "127.0.0.1")
+  changed = Icmp.ping(host, timeout_ms: 700, size: 100)
+  cut = Icmp.ping(host, timeout_ms: 700, size: 101)
+  both = Icmp.ping(host, timeout_ms: 3000, size: 102)
+  assert_true changed.is_a?(SocketError), "a reply with a byte changed is not the reply"
+  assert_true cut.is_a?(SocketError), "a reply cut short is not the reply"
+  {% if flag?(:win32) %}
+    # The system ends the request at the first reply it takes for it.
+    assert_true changed.is_a?(SocketError) && changed.message.includes?("does not echo"), "and says so: #{changed.is_a?(SocketError) ? changed.message : ""}"
+    assert_true cut.is_a?(SocketError) && cut.message.includes?("does not echo"), "and says so: #{cut.is_a?(SocketError) ? cut.message : ""}"
+    assert_true both.is_a?(SocketError) && both.message.includes?("does not echo"), "the first reply ends the request"
+  {% else %}
+    assert_true changed.is_a?(SocketError) && changed.timed_out?, "and the wait goes on to its end"
+    assert_true cut.is_a?(SocketError) && cut.timed_out?, "and the wait goes on to its end"
+    assert_true both.is_a?(PingReply) && both.size == 102, "the true reply behind a changed one is waited for"
+  {% end %}
+  puts "MANGLED CHECKS PASSED"
+  exit 0
+end
+
+puts "== packets"
+# RFC 1071's own example, whose sum is ddf2.
+assert_true Icmp.checksum(Bytes.of("\x00\x01\xF2\x03\xF4\xF5\xF6\xF7")) == 0x220D_u16, "the RFC 1071 example"
+assert_true Icmp.checksum(Bytes.new(0)) == 0xFFFF_u16, "the checksum of nothing"
+assert_true Icmp.checksum(Bytes.of("a")) == 0x9EFF_u16, "an odd byte is padded with 0"
+ones = Bytes.new(65508)
+ones.size.times { |index| ones[index] = 0xFF_u8 }
+assert_true Icmp.checksum(ones) == 0_u16, "the longest message does not overflow the sum"
+
+request = Icmp.echo_request(0xABCD_u16, 0x0102_u16, Bytes.of("abc"))
+assert_true request.size == 11, "8 bytes of header and the data"
+assert_true request[0] == 8_u8 && request[1] == 0_u8, "type 8, code 0"
+assert_true request[4] == 0xAB_u8 && request[5] == 0xCD_u8, "the identifier, high byte first"
+assert_true request[6] == 1_u8 && request[7] == 2_u8, "the sequence, high byte first"
+assert_true Icmp.checksum(request) == 0_u16, "the packet carries its checksum"
+six = Icmp.echo_request(1_u16, 1_u16, Bytes.of("abc"), true)
+assert_true six[0] == 128_u8 && six[2] == 0_u8 && six[3] == 0_u8, "an ICMPv6 request leaves the checksum to the system"
+puts "  requests and checksums"
+
+puts "\n== which message is the reply"
+reply = Icmp.echo_request(0xABCD_u16, 0x0102_u16, Bytes.of("abc"))
+reply[0] = 0_u8
+assert_true Icmp.echo_reply?(reply, request) == 3, "a bare reply"
+assert_true Icmp.echo_reply?(request, request).nil?, "the request itself, which a raw loopback socket reads"
+assert_true Icmp.echo_reply?(Bytes.new(0), request).nil?, "nothing"
+assert_true Icmp.echo_reply?(reply, Bytes.new(0)).nil? && Icmp.echo_reply?(reply[0, 7], reply[0, 7]).nil?, "a request shorter than its header"
+[0, 5, 15].each do |options|
+  # Behind an IPv4 header of 20 to 60 bytes.
+  words = options == 0 ? 5 : options
+  framed = Bytes.new(words * 4 + reply.size)
+  framed[0] = (0x40 | words).to_u8
+  reply.size.times { |index| framed[words * 4 + index] = reply[index] }
+  assert_true Icmp.echo_reply?(framed, request) == 3, "behind a header of #{words * 4} bytes"
+  assert_true Icmp.echo_reply?(framed[0, framed.size - 1], request).nil?, "a cut reply"
+end
+# A header that claims more than arrived.
+lying = Bytes.new(20)
+lying[0] = 0x4F_u8
+assert_true Icmp.echo_reply?(lying, request).nil?, "a header longer than the message"
+[4, 5, 6, 7, 8, 10].each do |at|
+  other = Bytes.new(reply.size)
+  reply.size.times { |index| other[index] = reply[index] }
+  other[at] = other[at] ^ 1_u8
+  assert_true Icmp.echo_reply?(other, request).nil?, "byte #{at} differs"
+  assert_true Icmp.echo_reply?(other, request, false).nil? == (at > 5), "byte #{at} differs, the identifier the system's"
+end
+six_reply = Icmp.echo_request(1_u16, 1_u16, Bytes.of("abc"), true)
+six_reply[0] = 129_u8
+assert_true Icmp.echo_reply?(six_reply, six) == 3, "an ICMPv6 reply"
+puts "  replies told from everything else"
+
+puts "\n== loopback"
+
+# expect_reply <host> <size>: the reply, checked, or the refusal to ping.
+def expect_reply(host : String, size : Int32, from : String) : Bool
+  got = Icmp.ping(host, timeout_ms: 5000, size: size)
+  if got.is_a?(SocketError) && (got.code == 1 || got.code == 13)
+    assert_true got.message.includes?("not permitted"), "a refusal says what it takes: #{got.message}"
+    return false
+  end
+  raise "ASSERTION FAILED: #{got.message}" if got.is_a?(SocketError)
+  assert_true got.is_a?(PingReply), "a reply from #{host}"
+  if got.is_a?(PingReply)
+    assert_true got.host == from, "#{host} answered as #{got.host}"
+    assert_true got.size == size, "#{size} bytes came back as #{got.size}"
+    assert_true got.microseconds >= 0_i64 && got.microseconds < 5000000_i64, "a round trip of #{got.microseconds} us"
+  end
+  true
+end
+
+if expect_reply("127.0.0.1", 56, "127.0.0.1")
+  [0, 1, 7, 8, 9, 1400, 65500].each { |size| expect_reply("127.0.0.1", size, "127.0.0.1") }
+  expect_reply("localhost", 56, "127.0.0.1")
+  puts "  IPv4, 0 to 65500 bytes"
+  if Program.args.includes?("v6")
+    [0, 56, 1400].each { |size| expect_reply("::1", size, "::1") }
+    expect_reply("[::1]", 56, "::1")
+    puts "  IPv6"
+  end
+
+  # Fifty at once: each task gets its own reply.
+  answered = 0
+  group do |g|
+    50.times do |index|
+      g.spawn(unit: :same) do
+        answered = answered + 1 if expect_reply("127.0.0.1", index, "127.0.0.1")
+        nil
+      end
+    end
+  end
+  assert_true answered == 50, "#{answered} of 50 answered"
+  puts "  50 at once"
+
+  # Two hundred with no time to wait, or next to none: each gets its
+  # reply or runs out of time, and a request a task left unanswered is
+  # let go of when its reply comes.
+  raced = 0
+  group do |g|
+    200.times do |index|
+      g.spawn(unit: :same) do
+        got = Icmp.ping("127.0.0.1", timeout_ms: index % 3)
+        raced = raced + 1 if got.is_a?(PingReply) || (got.is_a?(SocketError) && got.timed_out?)
+        nil
+      end
+    end
+  end
+  assert_true raced == 200, "#{raced} of 200 got a reply or ran out of time"
+  held(0, 5000_i64)
+  puts "  200 with next to no time"
+
+  # Four units of their own, on as many cores as there are for them, and
+  # 25 pings at once in each: a reply wakes its task on the unit's own
+  # thread, whichever thread took it.
+  across = group do |g|
+    tasks = (0...4).map do |unit|
+      g.spawn(unit: :new) do
+        heard = 0
+        group do |own|
+          25.times do |index|
+            own.spawn(unit: :same) do
+              echo = Icmp.ping("127.0.0.1", timeout_ms: 5000, size: unit * 25 + index)
+              heard = heard + 1 if echo.is_a?(PingReply) && echo.size == unit * 25 + index
+              nil
+            end
+          end
+        end
+        heard
+      end
+    end
+    tasks.sum { |task| task.value.as(Int32) }
+  end
+  assert_true across == 100, "#{across} of 100 answered across four units"
+  puts "  100 across four units"
+else
+  puts "  SKIPPED: this user may not ping here"
+end
+
+puts "\n== a host that does not exist"
+got = Icmp.ping("999.1.1.1")
+assert_true got.is_a?(SocketError) && got.unresolved?, "not an address"
+got = Icmp.ping("::1::2")
+assert_true got.is_a?(SocketError) && got.unresolved?, "not an IPv6 address"
+puts "  a SocketError, unresolved"
+
+puts "\nALL CHECKS PASSED"

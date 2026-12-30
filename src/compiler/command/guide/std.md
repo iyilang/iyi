@@ -63,6 +63,7 @@ prints a prelude type's.
 | `std/http`, `std/router`, `std/fileserver`, `std/cookie`, `std/sse`, `std/websocket` | web servers and clients |
 | `std/socket`, `std/udp`, `std/dns`, `std/secure_dns`, `std/netip`, `std/http_proxy` | sockets and names |
 | `std/smtp`, `std/mail`, `std/mime`, `std/hpack`, `std/capsule` | mail and protocol pieces |
+| `std/icmp` | ping over IPv4 and IPv6 |
 
 ## Cryptography and TLS
 

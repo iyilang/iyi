@@ -55,7 +55,7 @@ FLOOR_LIBS_PROGRAM="libSystem libc.so ld-linux libgcc_s Security CoreFoundation"
 #                     environment, all of them the C runtime and none of
 #                     them a library iyi took on
 # That is the runtime's floor - the collector, the scheduler and threads
-# are kernel32's - and a program may add three, each through the modules
+# are kernel32's - and a program may add four, each through the modules
 # named:
 #   advapi32.dll      `RtlGenRandom`, the OS entropy `std/random` reads
 #                     and the prelude keys `String#hash` with (#212);
@@ -68,8 +68,11 @@ FLOOR_LIBS_PROGRAM="libSystem libc.so ld-linux libgcc_s Security CoreFoundation"
 #   crypt32.dll       the certificate stores, the trusted roots
 #                     `std/system_roots` reads and nothing else
 #                     (SPEC.md III.10)
+#   iphlpapi.dll      `IcmpSendEcho2`, the echo request a user who is not an
+#                     administrator may send, which `std/icmp` asks and
+#                     nothing else (SPEC.md III.10)
 FLOOR_DLLS_RUNTIME="kernel32.dll vcruntime140.dll ucrtbase.dll api-ms-win-crt-"
-FLOOR_DLLS_PROGRAM="$FLOOR_DLLS_RUNTIME advapi32.dll ws2_32.dll crypt32.dll"
+FLOOR_DLLS_PROGRAM="$FLOOR_DLLS_RUNTIME advapi32.dll ws2_32.dll crypt32.dll iphlpapi.dll"
 
 # The reader, found the way src/compiler/iyi/codegen/link.cr finds the
 # linker: on PATH (a developer prompt), else through the installer's own

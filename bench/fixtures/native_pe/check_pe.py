@@ -67,7 +67,7 @@ import struct
 import sys
 
 IMAGE_BASE = 0x140000000
-FLOOR = ["kernel32.dll", "ucrtbase.dll", "advapi32.dll", "ws2_32.dll", "crypt32.dll"]
+FLOOR = ["kernel32.dll", "ucrtbase.dll", "advapi32.dll", "ws2_32.dll", "crypt32.dll", "iphlpapi.dll"]
 ORDER = [".text", ".rdata", ".data", ".pdata", ".idata", ".tls", ".reloc"]
 FLAGS = {".text": 0x60000020, ".rdata": 0x40000040, ".data": 0xC0000040, ".pdata": 0x40000040,
          ".idata": 0x40000040, ".tls": 0xC0000040, ".reloc": 0x42000040}

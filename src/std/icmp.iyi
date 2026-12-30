@@ -1,0 +1,721 @@
+# ICMP echo: ask a host whether it answers, and how long the answer took,
+# as the `ping` command does, over IPv4 and IPv6.
+#
+# ```iyi compile
+# import std/icmp::{Icmp, PingReply}
+# import std/socket::{SocketError}
+#
+# case reply = Icmp.ping("example.com", timeout_ms: 2000)
+# in PingReply
+#   puts "#{reply.host} answered in #{reply.milliseconds} ms"
+# in SocketError
+#   puts reply.message # cannot ping example.com: timed out
+# in Cancelled
+#   puts "cancelled"
+# end
+# ```
+#
+# * `Icmp.ping(host)`: one echo request and its reply, a `PingReply`.
+# * `Icmp.echo_request`, `Icmp.checksum`: the packet itself, for a program
+#   with a socket of its own.
+#
+# *host* is a name, an IPv4 or an IPv6 address. A name is looked up with
+# std/socket's `Resolver`, and one of its addresses is asked.
+#
+# Blocking: `ping` parks the calling task (not the thread), so many hosts
+# can be asked at once from the tasks of one `group`.
+#
+# What counts as the reply: a message that echoes the whole request, and
+# nothing else. The data starts with random bytes, so a late reply to an
+# earlier ping, or one made up by someone who never saw the request, is
+# not taken for the answer; neither is a reply cut short on the way.
+#
+# How it fails: `ping` answers a `SocketError` when no reply came in time
+# (`timed_out?`), when there is no route (`unreachable?`), when the name
+# has no address (`unresolved?`) or when the system does not let this user
+# ping, and `Cancelled` when the task is cancelled. On Windows, where the
+# system ends a request at the first reply it takes for the request's, a
+# reply that does not echo it is a `SocketError` that says so; elsewhere
+# the wait goes on for a true one. It panics only for a negative timeout
+# or a size outside 0 to 65,500.
+#
+# Permissions: macOS and Windows let every user ping. Linux lets the groups
+# in the sysctl `net.ipv4.ping_group_range`, and beyond them root and
+# programs with CAP_NET_RAW.
+#
+# What it does not do: a router's "unreachable" message is read on Windows
+# only; elsewhere such a host times out. No traceroute, no time-to-live
+# setting, no IPv6 zone (`fe80::1%eth0`). A host that does not answer may
+# still be up: firewalls often drop echo requests. Linux, macOS and Windows
+# only. The packets are those of RFC 792 and RFC 4443.
+
+@[Unsafe("echo requests are sent and replies received through the platform's raw calls, from and into buffers it allocates")]
+module std/icmp
+
+# Which socket:
+# POSIX has two that carry an echo. SOCK_DGRAM with the ICMP protocol needs
+# no privilege on darwin, and on Linux a group in `ping_group_range`; there
+# the kernel writes the identifier itself and hands a socket only the
+# replies to it. SOCK_RAW needs CAP_NET_RAW, and is handed every ICMP
+# message the machine receives unless it is told which to keep (`only`).
+# The first is tried, then on Linux the second. An IPv4 reply comes behind
+# its IP header from a raw socket, and from darwin's datagram socket too;
+# `echo_reply?` tells by the first nibble, for a header starts with 4 and
+# an echo reply's type is 0.
+#
+# darwin's datagram socket is a raw one that any user may open: it too is
+# handed the replies to every ping on the machine, and cannot be told
+# which to keep. It is given the queue `ping` gives its own, 65,663 bytes,
+# which is some hundreds of small replies; with more pings than that at
+# one moment, some may lose theirs. None of the darwin arm has been run:
+# it is written from the system's documentation and type-checked.
+#
+# On Windows a raw socket needs an administrator, and `ping.exe` itself
+# asks iphlpapi's `IcmpSendEcho2`, so this does too. The system picks the
+# identifier and the sequence number there, and tells the reply by them.
+
+import std/dns::{DnsError, DnsName}
+import std/random::{Random}
+import std/slice::{Bytes, Slice}
+import std/socket::{IPAddress, IPv6Address, IyiSocket, Resolver, SocketError}
+import std/udp::{UdpSocket}
+
+# A host's answer to an echo request; `Icmp.ping` answers one.
+#
+# ```iyi
+# import std/icmp::{PingReply}
+#
+# reply = PingReply.new("192.0.2.1", 56, 1250_i64)
+# reply.host         # => "192.0.2.1"
+# reply.size         # => 56
+# reply.microseconds # => 1250
+# reply.milliseconds # => 1.25
+# ```
+pub struct PingReply
+  # The address that answered, as text: `192.0.2.1` or `2001:db8::1`.
+  getter host : String
+  # How many bytes of data came back: as many as were sent, since only a
+  # reply that echoes all of them counts.
+  getter size : Int32
+  # The round trip in microseconds. Windows counts whole milliseconds, so
+  # there it is a multiple of 1000, and 0 for less than one.
+  getter microseconds : Int64
+
+  # A reply of *size* bytes from *host* after *microseconds*.
+  def initialize(@host : String, @size : Int32, @microseconds : Int64)
+  end
+
+  # The round trip in milliseconds.
+  def milliseconds : Float64
+    @microseconds.to_f64 / 1000.0
+  end
+end
+
+# ICMP echo requests: `Icmp.ping`.
+pub struct Icmp
+  # Asks *host* for an echo and waits for the reply.
+  #
+  # *timeout_ms* bounds the wait for the reply; looking a name up comes
+  # before it and is bounded by the resolver. *size* is how many bytes of
+  # data the request carries, 0 to 65,500. The first 8 are random and the
+  # reply is known by them, so a request of fewer is known by less, and
+  # one of none by its two numbers alone. Panics for a negative timeout or
+  # another size; every other failure is a `SocketError`.
+  #
+  # ```iyi compile
+  # import std/icmp::{Icmp, PingReply}
+  #
+  # hosts = ["192.0.2.1", "192.0.2.2", "2001:db8::1"]
+  # group do |g|
+  #   hosts.each do |host|
+  #     g.spawn do
+  #       puts "#{host} is up" if Icmp.ping(host, timeout_ms: 500).is_a?(PingReply)
+  #       nil
+  #     end
+  #   end
+  # end
+  # ```
+  def self.ping(host : String, timeout_ms : Int32 = 1000, size : Int32 = 56) : PingReply | SocketError | Cancelled
+    raise "negative timeout: #{timeout_ms}" if timeout_ms < 0
+    raise "#{size} bytes is not a ping's size: 0 to 65500" if size < 0 || size > 65500
+    found = addresses(host)
+    return found if found.is_a?(Cancelled)
+    return SocketError.new("ping #{host}", 0, found) unless found.is_a?(Array(IPAddress))
+    found = IyiSocket.attempt_order(found) unless IyiSocket.localhost?(host)
+    address = found[0]
+    exchange("ping #{host}", address.to_s, address.is_a?(IPv6Address), timeout_ms, size)
+  end
+
+  # Every address *host* stands for. The machine's resolver is asked about
+  # a name alone, as `IyiSocket.connect` asks it: it reads the machine's
+  # files afresh each time, and an address and `localhost` are what they
+  # are whatever those say. A resolver with no server and no file reads
+  # the two, and refuses what is neither in the same words. Measured on
+  # Linux: eight of the fourteen system calls of a ping to an address were
+  # the resolver opening, reading and closing `/etc/resolv.conf` and
+  # `/etc/hosts`.
+  private def self.addresses(host : String) : Array(IPAddress) | DnsError | Cancelled
+    return Resolver.system.resolve(host) if DnsName.valid?(host) && !IyiSocket.localhost?(host)
+    Resolver.new([] of String).resolve(host)
+  end
+
+  # An echo request as it goes on the wire: type 8 (128 for *v6*), code 0,
+  # the checksum, *id*, *sequence* and *data*. The checksum of an IPv6 one
+  # is left 0: it covers the addresses, and the system fills it in.
+  #
+  # ```iyi
+  # import std/icmp::{Icmp}
+  # import std/slice::{Bytes}
+  #
+  # packet = Icmp.echo_request(0x1234_u16, 1_u16, Bytes.of("hi"))
+  # packet.size           # => 10
+  # packet[0]             # => 8
+  # Icmp.checksum(packet) # => 0
+  # ```
+  def self.echo_request(id : UInt16, sequence : UInt16, data : Bytes, v6 : ::Bool = false) : Bytes
+    packet = Bytes.new(8 + data.size)
+    packet[0] = v6 ? 128_u8 : 8_u8
+    packet[1] = 0_u8
+    packet[2] = 0_u8
+    packet[3] = 0_u8
+    packet[4] = (id >> 8).to_u8
+    packet[5] = (id & 0xFF_u16).to_u8
+    packet[6] = (sequence >> 8).to_u8
+    packet[7] = (sequence & 0xFF_u16).to_u8
+    (packet.to_unsafe + 8_u64).copy_from(data.to_unsafe, data.size)
+    unless v6
+      sum = checksum(packet)
+      packet[2] = (sum >> 8).to_u8
+      packet[3] = (sum & 0xFF_u16).to_u8
+    end
+    packet
+  end
+
+  # The Internet checksum of *bytes* (RFC 1071): the complement of the
+  # one's complement sum of its 16-bit words, an odd last byte padded with
+  # 0. It is 0 for a message that carries its own checksum intact.
+  #
+  # ```iyi
+  # import std/icmp::{Icmp}
+  # import std/slice::{Bytes}
+  #
+  # Icmp.checksum(Bytes.of("\x00\x01\xF2\x03\xF4\xF5\xF6\xF7")) # => 8717
+  # ```
+  def self.checksum(bytes : Bytes) : UInt16
+    sum = 0_u32
+    index = 0
+    while index < bytes.size
+      low = index + 1 < bytes.size ? bytes[index + 1].to_u32 : 0_u32
+      sum = sum + ((bytes[index].to_u32 << 8) | low)
+      # Folded as it goes: 65,508 bytes of 0xFF pass 32 bits otherwise.
+      sum = (sum & 0xFFFF_u32) + (sum >> 16)
+      index = index + 2
+    end
+    (0xFFFF_u32 - sum).to_u16
+  end
+
+  # How many bytes of data *message*, as received, echoes, when it is the
+  # reply to *request*; nil when it is anything else, or *request* is not
+  # one: an echo request is 8 bytes at the least. With *own_id* false the
+  # identifier is not compared: the system chose it.
+  #
+  # ```iyi
+  # import std/icmp::{Icmp}
+  # import std/slice::{Bytes}
+  #
+  # request = Icmp.echo_request(7_u16, 1_u16, Bytes.of("hi"))
+  # Icmp.echo_reply?(request, request) # => nil
+  # reply = Icmp.echo_request(7_u16, 1_u16, Bytes.of("hi"))
+  # reply[0] = 0_u8
+  # Icmp.echo_reply?(reply, request) # => 2
+  # ```
+  def self.echo_reply?(message : Bytes, request : Bytes, own_id : ::Bool = true) : Int32?
+    return nil if request.size < 8
+    start = 0
+    # An IPv4 header, its length in 32-bit words in the low nibble.
+    if request[0] == 8_u8 && message.size >= 20 && (message[0] >> 4) == 4_u8
+      start = (message[0] & 0x0F_u8).to_i32 * 4
+    end
+    return nil if message.size - start != request.size
+    return nil unless message[start] == (request[0] == 8_u8 ? 0_u8 : 129_u8) && message[start + 1] == 0_u8
+    index = own_id ? 4 : 6
+    while index < request.size
+      return nil unless message[start + index] == request[index]
+      index = index + 1
+    end
+    request.size - 8
+  end
+
+  # Writes at *wire* what a request is known by, in one draw of the
+  # system's random bytes: *lead* of them, the request's two numbers where
+  # it chooses them itself, and behind them its *size* bytes of data,
+  # random too for the first eight or as many as there are, so that a late
+  # reply to another ping is not taken for this one's, and then a count.
+  private def self.fill(wire : Pointer(UInt8), lead : Int32, size : Int32) : Nil
+    size.times { |index| wire[lead + index] = (index & 0xFF).to_u8 }
+    Random::Secure.fill(wire, lead + (size < 8 ? size : 8))
+  end
+
+  {% if flag?(:darwin) || (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) %}
+    private def self.exchange(operation : String, address : String, v6 : ::Bool, timeout_ms : Int32, size : Int32) : PingReply | SocketError | Cancelled
+      sockaddr, sockaddr_size, family = UdpSocket.make_sockaddr(address, 0)
+      fd = __sys_socket(family, 2)
+      own_id = true
+      {% if flag?(:linux) %}
+        own_id = fd < 0
+        fd = __sys_socket(family, 3) if fd < 0
+      {% end %}
+      if fd < 0
+        code = IyiSocket.__sys_code(fd.to_i64)
+        return SocketError.new(operation, code, nil, refusal(code))
+      end
+      {% if flag?(:darwin) %}
+        # darwin gives an ICMP socket 8,192 bytes each way: a request of
+        # more than 8,184 bytes of data is refused (EMSGSIZE), and a reply
+        # that long has nowhere to wait. `ping` asks for the longest
+        # packet's room and 128 bytes, and so does this. A refusal leaves
+        # the socket as it was, and the send or the wait says what came of
+        # it.
+        UdpSocket.__sys_set_buffer_size(fd, UdpSocket::SOL_SOCKET, UdpSocket::SO_SNDBUF, 65663)
+        UdpSocket.__sys_set_buffer_size(fd, UdpSocket::SOL_SOCKET, UdpSocket::SO_RCVBUF, 65663)
+      {% end %}
+      answer = ask(fd, own_id, operation, sockaddr, sockaddr_size, v6, timeout_ms, size)
+      IyiSocket.__sys_close(fd)
+      answer
+    end
+
+    # What a refused socket's number does not say by itself: EPERM and
+    # EACCES are the system keeping pings from this user.
+    private def self.refusal(code : Int32) : String?
+      return nil unless code == 1 || code == 13
+      {% if flag?(:linux) %}
+        "not permitted: it takes CAP_NET_RAW, or a group in the sysctl net.ipv4.ping_group_range"
+      {% else %}
+        "not permitted"
+      {% end %}
+    end
+
+    private def self.ask(fd : Int32, own_id : ::Bool, operation : String, sockaddr : Pointer(UInt8), sockaddr_size : UdpSocket::SockLen, v6 : ::Bool, timeout_ms : Int32, size : Int32) : PingReply | SocketError | Cancelled
+      # The identifier and the sequence number, and the data behind them.
+      wire = Bytes.new(4 + size)
+      fill(wire.to_unsafe, 4, size)
+      token = (wire[0].to_u32 << 24) | (wire[1].to_u32 << 16) | (wire[2].to_u32 << 8) | wire[3].to_u32
+      request = echo_request((token >> 16).to_u16, (token & 0xFFFF_u32).to_u16, wire[4, size], v6)
+      {% if flag?(:linux) %}
+        # The raw socket, whose identifier is this request's own.
+        only(fd, token, v6) if own_id
+      {% end %}
+      started = __iyi_monotonic_ns
+      deadline = started + timeout_ms.to_i64 * 1000000_i64
+      while true
+        sent = UdpSocket.__sys_sendto(fd, request.to_unsafe, request.size.to_u64, 0, sockaddr, sockaddr_size)
+        break if sent >= 0_i64
+        next if UdpSocket.__is_eintr(sent)
+        return SocketError.new(operation, IyiSocket.__sys_code(sent))
+      end
+
+      # Room for the longest IPv4 header before the reply.
+      room = Bytes.new(request.size + 60)
+      from = Pointer(UInt8).malloc(28_u64)
+      while true
+        length = 28_u32
+        count = UdpSocket.__sys_recvfrom(fd, room.to_unsafe, room.size.to_u64, UdpSocket::MSG_DONTWAIT, from, pointerof(length))
+        now = __iyi_monotonic_ns
+        if count >= 0_i64
+          echoed = echo_reply?(room[0, count.to_i32], request, own_id)
+          if echoed.is_a?(Int32)
+            return PingReply.new(UdpSocket.format_address(from)[0], echoed, (now - started) // 1000_i64)
+          end
+        elsif !UdpSocket.__is_eagain(count) && !UdpSocket.__is_eintr(count)
+          return SocketError.new(operation, IyiSocket.__sys_code(count))
+        end
+        # Asked after every message, not only when none is queued: a
+        # socket that is handed other pings' messages may always have
+        # one more.
+        return SocketError.timed_out(operation) if now >= deadline
+        next if count >= 0_i64
+        # Rounded up, so that the last wait does not end short of the
+        # deadline and spin to it.
+        waited = IyiSocket.await_readable(fd, ((deadline - now + 999999_i64) // 1000000_i64).to_i32)
+        return waited if waited.is_a?(Cancelled)
+      end
+    end
+
+    {% if flag?(:linux) %}
+      # Has the kernel hand the raw socket *fd* only the echo replies that
+      # carry *token*, this request's identifier and sequence number: a
+      # classic BPF program (SO_ATTACH_FILTER), as `ping` attaches one.
+      #
+      # Without it a raw socket is handed every ICMP message the machine
+      # receives, the replies to every other ping among them, and each
+      # waits in a queue of 212,992 bytes for its task to read it and
+      # pass it over. Four hundred pings of 1,400 bytes, answered
+      # together, lost 180 of their replies that way, to queues full of
+      # each other's.
+      #
+      # What passes is still read by `echo_reply?`, so a kernel that
+      # refuses the program only leaves that all the work.
+      private def self.only(fd : Int32, token : UInt32, v6 : ::Bool) : Nil
+        # Seven instructions of 8 bytes - a code, two jumps and an operand
+        # each - and the sock_fprog that names them: their count, and
+        # their address in its second word.
+        program = Pointer(UInt64).malloc(9_u64)
+        # X, where the ICMP message starts: 0 for IPv6, whose header a raw
+        # socket is not handed, and the IPv4 header's length otherwise
+        # (BPF_LDX|BPF_B|BPF_MSH: four times the first byte's low nibble).
+        program[0] = v6 ? 0x01_u64 : 0xb1_u64
+        # The type, at X: an echo reply's, 129 or 0, or three ahead.
+        program[1] = 0x50_u64
+        program[2] = 0x15_u64 | (3_u64 << 24) | ((v6 ? 129_u64 : 0_u64) << 32)
+        # The identifier and the sequence number, the word at X + 4: this
+        # request's, or one ahead.
+        program[3] = 0x40_u64 | (4_u64 << 32)
+        program[4] = 0x15_u64 | (1_u64 << 24) | (token.to_u64 << 32)
+        # Kept whole; dropped.
+        program[5] = 0x06_u64 | (0xFFFFFFFF_u64 << 32)
+        program[6] = 0x06_u64
+        program[7] = 7_u64
+        program[8] = program.address
+        # SOL_SOCKET, SO_ATTACH_FILTER.
+        UdpSocket.__sys5(UdpSocket::SYS_SETSOCKOPT, fd.to_i64, 1_i64, 26_i64, (program + 7_i64).address.to_i64, 16_i64)
+      end
+    {% end %}
+
+    # A new ICMP socket of *family* and *type* (2 datagram, 3 raw): its
+    # descriptor, or a negative error.
+    {% if flag?(:linux) %}
+      private def self.__sys_socket(family : Int32, type : Int32) : Int32
+        UdpSocket.__sys3(UdpSocket::SYS_SOCKET, family.to_i64, type.to_i64, family == UdpSocket::AF_INET6 ? 58_i64 : 1_i64).to_i32
+      end
+    {% else %}
+      @[Effect(:network)]
+      private def self.__sys_socket(family : Int32, type : Int32) : Int32
+        UdpSocket::LibC.socket(family, type, family == UdpSocket::AF_INET6 ? 58 : 1)
+      end
+    {% end %}
+
+    # Platform bookkeeping, which is Windows' alone: always 0 here.
+    def self.__abandoned : Int32
+      0
+    end
+  {% elsif flag?(:win32) %}
+    # iphlpapi is the one door to an echo for a user who is not an
+    # administrator.
+    @[Link("iphlpapi")]
+    lib LibIphlpapi
+      fun IcmpCreateFile : Void*
+      fun Icmp6CreateFile : Void*
+      fun IcmpCloseHandle(handle : Void*) : Int32
+      fun IcmpSendEcho2(handle : Void*, event : Void*, routine : Void*, context : Void*, destination : UInt32,
+                        data : Void*, size : UInt16, options : Void*, reply : Void*, reply_size : UInt32,
+                        timeout : UInt32) : UInt32
+      fun Icmp6SendEcho2(handle : Void*, event : Void*, routine : Void*, context : Void*, source : Void*,
+                         destination : Void*, data : Void*, size : UInt16, options : Void*, reply : Void*,
+                         reply_size : UInt32, timeout : UInt32) : UInt32
+      fun IcmpParseReplies(reply : Void*, reply_size : UInt32) : UInt32
+      fun Icmp6ParseReplies(reply : Void*, reply_size : UInt32) : UInt32
+    end
+
+    lib LibKernel32
+      fun GetLastError : Int32
+      fun GetProcessHeap : Void*
+      fun HeapAlloc(heap : Void*, flags : UInt32, size : UInt64) : Void*
+      fun HeapFree(heap : Void*, flags : UInt32, block : Void*) : Int32
+      fun RegisterWaitForSingleObject(wait : Void**, object : Void*, callback : Void*, context : Void*,
+                                      milliseconds : Int32, flags : Int32) : Int32
+      fun UnregisterWaitEx(wait : Void*, completion_event : Void*) : Int32
+    end
+
+    # A posted request is the system's until its event is set: the system
+    # writes the answer into the request's buffer whenever it ends it, and
+    # has no call that ends one sooner. `CancelIoEx` does not: on Windows 11
+    # and under Wine a request of 5 s, cancelled at once, ran its 5 s. So
+    # nothing of a request is let go before its event is set: not the
+    # buffer, which would be written after it was freed, and not the
+    # handles, whose numbers would be another request's by then, and its
+    # event set in place of this one's.
+    #
+    # The task waits for the event as std/process waits for a child's end:
+    # parked on the completion port, where a thread-pool wait on the event
+    # posts the packet that wakes it (`__ended`). The wait is given the
+    # task's own *timeout_ms*, and the system a second more, so that it is
+    # the wait that keeps the time: see `exchange`.
+    #
+    # A task that leaves while the request is still the system's - its time
+    # is up, or it is cancelled - hands the request to a second wait
+    # (`leave`), whose callback lets go of it when the system has ended it.
+    #
+    # A request is one block: five words, the reply's room and the data
+    # sent. The words are whose the request is, the ICMP handle, the event,
+    # the wait on the event and the port. Whose: a waiting task's, as the
+    # address of that task's OVERLAPPED, which the callback posts; 0 once a
+    # callback has run; 1 when the task has left, and the callback is to
+    # let go of everything; 2 while the second wait is being registered,
+    # and its handle not yet in the block for the callback to end it by.
+
+    # How many requests the thread pool holds.
+    @@abandoned_count = ::Atomic(Int32).new(0)
+
+    # How many requests their tasks left, out of time or cancelled, are
+    # still held: the thread pool lets go of each when the system ends it,
+    # and one it would not take is held for good. Platform bookkeeping, and
+    # 0 everywhere but on Windows: the exercise watches it come back to 0.
+    def self.__abandoned : Int32
+      @@abandoned_count.get
+    end
+
+    @[Effect(:network)]
+    private def self.exchange(operation : String, address : String, v6 : ::Bool, timeout_ms : Int32, size : Int32) : PingReply | SocketError | Cancelled
+      # A cancelled task must not post: a cancel that came before the park
+      # does not end it.
+      return Cancelled.new if IyiScheduler.current.cancelled
+      none = Pointer(Void).new(0_u64)
+      handle = v6 ? LibIphlpapi.Icmp6CreateFile : LibIphlpapi.IcmpCreateFile
+      return SocketError.new(operation, LibKernel32.GetLastError) if handle.address == 0xffffffffffffffff_u64
+      # Manual reset, not set. With no event the call below would wait for
+      # the reply itself, and hold the thread and every task on it.
+      event = LibC.CreateEventW(none, 1, 0, Pointer(UInt16).new(0_u64))
+      if event.address == 0_u64
+        code = LibKernel32.GetLastError
+        LibIphlpapi.IcmpCloseHandle(handle)
+        return SocketError.new(operation, code)
+      end
+      # The five words; then the reply's header (40 bytes, 36 for IPv6),
+      # the data, and the room for an ICMP error and an IO_STATUS_BLOCK the
+      # documentation asks for; then the request's data. Not the
+      # collector's: the system writes it, and a thread of the pool may be
+      # the one to free it.
+      room = size + 128
+      block = LibKernel32.HeapAlloc(LibKernel32.GetProcessHeap, 0_u32, (40 + room + size).to_u64).as(Pointer(UInt64))
+      if block.address == 0_u64
+        LibIphlpapi.IcmpCloseHandle(handle)
+        LibC.CloseHandle(event)
+        # `HeapAlloc` leaves no code of its own.
+        return SocketError.layered(operation, "out of memory")
+      end
+      block[0] = 0_u64
+      block[1] = handle.address
+      block[2] = event.address
+      reply = block.as(Pointer(UInt8)) + 40_i64
+      data = reply + room.to_i64
+      fill(data, 0, size)
+      # An ICMPv6 reply's data is left behind its header with no word of
+      # how much came back. Where it is to lie, every byte starts as what
+      # it must not be, so that `read` takes none the system did not
+      # write for one it did.
+      size.times { |index| reply[36 + index] = data[index] ^ 0xFF_u8 } if v6
+      sockaddr, _, _ = UdpSocket.make_sockaddr(address, 0)
+      # The task's time is kept by the wait (`await`), not by the system,
+      # which counts a request's in half seconds, rounded down, the first
+      # of them already running: on Windows 11 a request given 200 ms was
+      # ended after 18, and those given 999 after 500. Two steps more, a
+      # second, are what it takes for the system never to end a request
+      # the task still waits for.
+      patience = timeout_ms.to_u32 + 1000_u32
+      deadline = __iyi_monotonic_ns + timeout_ms.to_i64 * 1000000_i64
+      sent = 0_u32
+      if v6
+        source, _, _ = UdpSocket.make_sockaddr("::", 0)
+        sent = LibIphlpapi.Icmp6SendEcho2(handle, event, none, none, source.as(Void*), sockaddr.as(Void*), data.as(Void*),
+          size.to_u16, none, reply.as(Void*), room.to_u32, patience)
+      else
+        sent = LibIphlpapi.IcmpSendEcho2(handle, event, none, none, (sockaddr + 4_u64).as(Pointer(UInt32)).value,
+          data.as(Void*), size.to_u16, none, reply.as(Void*), room.to_u32, patience)
+      end
+      code = LibKernel32.GetLastError
+      if sent == 0_u32 && code == 997
+        # ERROR_IO_PENDING: posted, and the system's now.
+        cancelled = await(block, timeout_ms)
+        # A set event is the one sign that a request is over: an unset
+        # one, and a wait that fails, leave it the system's.
+        over = LibC.WaitForSingleObject(event, 0) == 0
+        # Here with time left and the request not over, the thread pool
+        # ended the wait short - it counts a wait's time in the system's
+        # timer ticks, and on Windows 11 ended one of 1 ms after 738 us -
+        # or had no wait to give. What is left of the task's time is slept by the scheduler's
+        # clock, which keeps the millisecond, and the event asked between
+        # sleeps of a millisecond to fifty, as std/process asks for a
+        # child's end when it has no wait.
+        pause = 1
+        while cancelled.nil? && !over
+          short = deadline - __iyi_monotonic_ns
+          break if short <= 0_i64
+          left = ((short + 999999_i64) // 1000000_i64).to_i32
+          cancelled = sleep(left < pause ? left : pause)
+          over = LibC.WaitForSingleObject(event, 0) == 0
+          pause = pause * 2 if pause < 50
+          pause = 50 if pause > 50
+        end
+        unless over
+          leave(block)
+          return cancelled if cancelled.is_a?(Cancelled)
+          return SocketError.timed_out(operation)
+        end
+        if cancelled.is_a?(Cancelled)
+          release(block)
+          return cancelled
+        end
+        sent = v6 ? LibIphlpapi.Icmp6ParseReplies(reply.as(Void*), room.to_u32) : LibIphlpapi.IcmpParseReplies(reply.as(Void*), room.to_u32)
+        code = LibKernel32.GetLastError
+      end
+      # No reply, and the reason; or one, read where the system left it:
+      # in a call that answered at once that is here already.
+      answer = sent == 0_u32 ? failure(operation, code) : read(operation, reply, room, size, v6)
+      release(block)
+      answer
+    end
+
+    # Parks the task until the request of *block* has ended, *timeout_ms*
+    # have passed or the task is cancelled: `Cancelled` for the last, nil
+    # for the others, which the event tells apart, and nil at once when
+    # the thread pool has no wait to give. No callback is running or to
+    # come when this returns, and the block is the task's alone.
+    @[Effect(:network)]
+    private def self.await(block : Pointer(UInt64), timeout_ms : Int32) : Nil | Cancelled
+      event = Pointer(Void).new(block[2])
+      # No handle: a cancellation's `CancelIoEx` has no operation to stop.
+      ov = IyiScheduler.prepare_overlapped_current
+      block[0] = ov.address
+      block[4] = IyiScheduler.pollfd.to_u64
+      # WT_EXECUTEONLYONCE: one call, when the event is set or the time is
+      # up.
+      if LibKernel32.RegisterWaitForSingleObject((block + 3).as(Void**), event, callback, block.as(Void*), timeout_ms, 8) == 0
+        # No wait to be had from the thread pool: `exchange` asks the
+        # event itself, and sleeps between asks.
+        return nil
+      end
+      parked = IyiScheduler.park_overlapped_current
+      if parked.is_a?(Cancelled)
+        # Either the word is still the task's and nothing will be posted,
+        # or the callback took it and its packet is on the port, where it
+        # would wake this task's next overlapped call with an end that call
+        # never had: that packet is waited out first.
+        if IyiAtomic.rmw(:xchg, block, 0_u64, :sequentially_consistent, false) == 0_u64
+          IyiScheduler.park_overlapped_current
+        end
+      end
+      # INVALID_HANDLE_VALUE: return once a callback in flight has finished.
+      LibKernel32.UnregisterWaitEx(Pointer(Void).new(block[3]), Pointer(Void).new(0xffffffffffffffff_u64))
+      parked.is_a?(Cancelled) ? parked : nil
+    end
+
+    # Hands the request of *block*, which the system has not ended, to a
+    # wait with no end of its own: its callback lets go of the request
+    # when the system ends it, however long the task has been gone.
+    @[Effect(:network)]
+    private def self.leave(block : Pointer(UInt64)) : Nil
+      event = Pointer(Void).new(block[2])
+      @@abandoned_count.add(1)
+      block[0] = 2_u64
+      # INFINITE, WT_EXECUTEONLYONCE. With no wait to be had from the
+      # thread pool there is nobody to let go of the request when the
+      # system ends it: this task is leaving, and waiting here would hold
+      # the thread and every task on it for the rest of the request's
+      # time. The request is kept, a block and two handles, and counted
+      # for as long as the program runs.
+      return if LibKernel32.RegisterWaitForSingleObject((block + 3).as(Void**), event, callback, block.as(Void*), -1, 8) == 0
+      # The callback's now, whenever it runs.
+      return if IyiAtomic.rmw(:xchg, block, 1_u64, :sequentially_consistent, false) == 2_u64
+      # The callback ran first, before the wait's handle was in the block
+      # for it to end the wait by, and so left the block here.
+      LibKernel32.UnregisterWaitEx(Pointer(Void).new(block[3]), Pointer(Void).new(0xffffffffffffffff_u64))
+      @@abandoned_count.sub(1)
+      release(block)
+    end
+
+    # `__ended` as the address a thread-pool wait calls.
+    private def self.callback : Void*
+      proc = ->(context : Void*, fired : UInt8) { Icmp.__ended(context) }
+      Pointer(Void).new(Pointer(UInt64).new(pointerof(proc).address).value)
+    end
+
+    # A wait's one call: the event of the request at *context* is set, or
+    # the task's time is up. On a thread-pool thread: no allocation, no
+    # lock, no fiber. The word that says whose the request is is taken,
+    # and a waiting task is posted its packet, while a request nobody
+    # waits for is let go of - its wait ended without waiting for this
+    # call, which is the wait's own. Reached only through `await` and
+    # `leave`, which have a network effect, and it must remain unwrapped
+    # on the foreign thread.
+    @[Effect(:primitive)]
+    def self.__ended(context : Void*) : Nil
+      block = context.as(Pointer(UInt64))
+      whose = IyiAtomic.rmw(:xchg, block, 0_u64, :sequentially_consistent, false)
+      if whose == 1_u64
+        LibKernel32.UnregisterWaitEx(Pointer(Void).new(block[3]), Pointer(Void).new(0_u64))
+        @@abandoned_count.sub(1)
+        release(block)
+      elsif whose > 2_u64
+        LibC.PostQueuedCompletionStatus(Pointer(Void).new(block[4]), 0, 0_u64, Pointer(Void).new(whose))
+      end
+    end
+
+    # The answer the system left in *reply*. ICMP_ECHO_REPLY is the
+    # address, the status at 4, the round trip at 8, the data's size at 12
+    # and its address at 16; ICMPV6_ECHO_REPLY a packed address whose 16
+    # bytes are at 6, the status at 28, the round trip at 32, and the data
+    # behind it, at 36.
+    #
+    # The system matches a reply to its request by numbers it counts up
+    # itself, which a stranger can guess. So the data is compared here
+    # with what was sent, random bytes first, as the other platforms'
+    # `echo_reply?` compares it; the size and the address are the
+    # system's, and are held to the buffer before they are followed.
+    private def self.read(operation : String, reply : Pointer(UInt8), room : Int32, size : Int32, v6 : ::Bool) : PingReply | SocketError
+      status = (reply + (v6 ? 28_i64 : 4_i64)).as(Pointer(Int32)).value
+      return failure(operation, status) if status != 0
+      echoed = reply + 36_i64
+      unless v6
+        return unechoed(operation) unless (reply + 12_i64).as(Pointer(UInt16)).value.to_i32 == size
+        echoed = Pointer(UInt8).new((reply + 16_i64).as(Pointer(UInt64)).value)
+        # Where no data came back there is no address to hold to anything.
+        return unechoed(operation) if size > 0 && (echoed.address < reply.address || echoed.address + size.to_u64 > reply.address + room.to_u64)
+      end
+      sent = reply + room.to_i64
+      index = 0
+      while index < size
+        return unechoed(operation) unless echoed[index] == sent[index]
+        index = index + 1
+      end
+      trip = (reply + (v6 ? 32_i64 : 8_i64)).as(Pointer(UInt32)).value.to_i64 * 1000_i64
+      return PingReply.new(IPv6Address.new(reply + 6_i64).to_s, size, trip) if v6
+      PingReply.new("#{reply[0]}.#{reply[1]}.#{reply[2]}.#{reply[3]}", size, trip)
+    end
+
+    # A reply the system took for this request's, and that is not its
+    # echo. The request is over all the same: the system waits for one.
+    private def self.unechoed(operation : String) : SocketError
+      SocketError.layered(operation, "the reply does not echo the request")
+    end
+
+    # An IP_STATUS as the `SocketError` the other platforms answer: 11010 a
+    # reply that did not come; 11002 to 11005 a network, host, protocol or
+    # port no router reaches; 1231 and 1232 no route from this machine. 0
+    # is a failure that left no number, and reads as 11050, the system's
+    # "general failure".
+    private def self.failure(operation : String, code : Int32) : SocketError
+      return SocketError.timed_out(operation) if code == 11010
+      return SocketError.new(operation, 10065) if (code >= 11002 && code <= 11005) || code == 1231 || code == 1232
+      SocketError.new(operation, code == 0 ? 11050 : code)
+    end
+
+    # Closes an ended request's handles and frees its *block*. The thread
+    # pool's thread lets go of a request through this too, so it stays
+    # unwrapped as `__ended` does.
+    @[Effect(:primitive)]
+    private def self.release(block : Pointer(UInt64)) : Nil
+      LibIphlpapi.IcmpCloseHandle(Pointer(Void).new(block[1]))
+      LibC.CloseHandle(Pointer(Void).new(block[2]))
+      LibKernel32.HeapFree(LibKernel32.GetProcessHeap, 0_u32, block.as(Void*))
+    end
+  {% else %}
+    private def self.exchange(operation : String, address : String, v6 : ::Bool, timeout_ms : Int32, size : Int32) : PingReply | SocketError | Cancelled
+      raise "std/icmp is not supported on this platform"
+    end
+
+    # Platform bookkeeping, which is Windows' alone: always 0 here.
+    def self.__abandoned : Int32
+      0
+    end
+  {% end %}
+end

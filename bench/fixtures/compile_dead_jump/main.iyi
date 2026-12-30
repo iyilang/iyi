@@ -1,0 +1,67 @@
+# A value asked of what never comes back, though typing gives it a type: a `break`, `next` or `return` under a condition
+# that is true as it is written leaves the block, and the def that yields to it still takes the block's Int32 or struct.
+struct Box
+  getter a : Int32
+
+  def initialize(@a : Int32)
+  end
+end
+
+def plus(x : Int32, &) : Int32
+  yield(x) &+ 1
+end
+
+def field(x : Int32, &) : Int32
+  yield(x).a &+ 1
+end
+
+def chosen(x : Int32, &) : String
+  v = yield(x)
+  if v > 0
+    "#{v}!"
+  else
+    [yield(x), v].size.to_s
+  end
+end
+
+puts plus(5) { |q|
+  break q if true
+  q
+}
+puts plus(5) { |q|
+  break q if q > 0 || true
+  q
+}
+puts plus(5) { |q|
+  next q &* 2 if true
+  q
+}
+puts chosen(3) { |q|
+  break "out" if true
+  q
+}
+puts field(4) { |q|
+  break q if true
+  Box.new(q)
+}
+
+def returned(v : Int32) : Int32
+  plus(v) do |q|
+    return q &+ 10 if true
+    q
+  end
+end
+
+def parted(q : Int32) : Int32
+  z = (return 40 if true; q) &+ 1
+  z
+end
+
+puts returned(3)
+puts parted(2)
+i = 0
+while i < 3
+  i &+= 1
+  puts (next if true; i).to_s
+end
+puts i

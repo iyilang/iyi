@@ -24,10 +24,11 @@
 #                 `index version ca pathlen keyusage eku dns self`.
 
 @[Unsafe("its hex and byte helpers read strings' bytes through to_unsafe and copy bytes into String.new's buffer, the way std/x509 reads its input, and its deep recursion keeps a kilobyte uninitialized array per frame, written through pointerof, to check verification within a small stack")]
-import std/x509::{Certificate, X509, X509Error, X509Purpose, SigningKey}
+import std/x509::{Certificate, X509, X509Error, X509Purpose, SigningKey, MlDsaCertKey}
 import std/static_array
 import std/time::{Time}
 import std/file::{File}
+import std/asn1::{Der}
 import std/curve25519::{Ed25519, Ed25519PublicKey, CurveError}
 
 def check(cond : Bool, label : String) : Nil
@@ -61,6 +62,108 @@ def refused(der : String, phrase : String, label : String) : Nil
 end
 
 NOW = Time.utc(2026, 6, 1)
+
+# DER for the RFC 9881 private-key CHOICE exercised below.
+def pq_tlv(tag : UInt8, body : Array(UInt8)) : Array(UInt8)
+  n = body.size
+  length = if n < 128
+             [n.to_u8]
+           elsif n < 256
+             [0x81_u8, n.to_u8]
+           else
+             [0x82_u8, (n >> 8).to_u8, (n & 255).to_u8]
+           end
+  [tag] + length + body
+end
+
+def pq_pkcs8(algorithm : Array(UInt8), choice : Array(UInt8)) : Array(UInt8)
+  pq_tlv(0x30_u8, [2_u8, 1_u8, 0_u8] + algorithm + pq_tlv(4_u8, choice))
+end
+
+# The certificate is written by a def of its own. Stage one refuses
+# `X509.self_signed` called from a block inside a def ("variable 'k' already
+# declared"), and bench/selfhost_std_programs.floor holds this program as
+# passing under stage one.
+def mldsa_x509_written(dir : String, level : String, key : SigningKey) : Nil
+  written = X509.self_signed(key, ["localhost"], Time.utc(2020, 1, 1), Time.utc(2040, 1, 1)).or_panic
+  File.write("#{dir}/iyi-#{level}.der", String.new(written.size) { |buffer| buffer.copy_from(written.to_unsafe, written.size) })
+end
+
+# Fresh OpenSSL-issued CA and leaf chains, and the three RFC 9881 private
+# key encodings of each leaf. The shell independently checks our output.
+def mldsa_x509(dir : String) : Nil
+  ["44", "65", "87"].each do |level|
+    root = Certificate.from_pem(File.read("#{dir}/root-#{level}.pem")).or_panic[0]
+    leaf = Certificate.from_pem(File.read("#{dir}/leaf-#{level}.pem")).or_panic[0]
+    chain = X509.verify(leaf, [] of Certificate, [root], "localhost", Time.utc)
+    check !chain.is_a?(X509Error), "ML-DSA-#{level} chain refused"
+    key = SigningKey.from_pem(File.read("#{dir}/leaf-#{level}.key")).or_panic
+    private_key = key.mldsa
+    raise "no ML-DSA key" unless private_key
+    seed = private_key.seed
+    raise "OpenSSL's key has no seed" unless seed
+    public = leaf.public_key
+    check public.is_a?(MlDsaCertKey), "ML-DSA-#{level} SPKI"
+    check key.public_key_info == leaf.public_key_info, "ML-DSA-#{level} SPKI written"
+    spki = Der.parse(leaf.public_key_info).or_panic.sequence.or_panic
+    algorithm = spki[0].raw
+    oid = spki[0].sequence.or_panic[0].oid.or_panic
+    choices = [
+      pq_tlv(0x80_u8, seed),
+      pq_tlv(4_u8, private_key.bytes),
+      pq_tlv(0x30_u8, pq_tlv(4_u8, seed) + pq_tlv(4_u8, private_key.bytes)),
+    ]
+    choices.each do |choice|
+      read = SigningKey.from_pkcs8(pq_pkcs8(algorithm, choice))
+      check !read.is_a?(X509Error), "ML-DSA-#{level} PKCS #8 form refused"
+      if read.is_a?(SigningKey)
+        check read.public_key_info == leaf.public_key_info, "ML-DSA-#{level} PKCS #8 changed key"
+      end
+    end
+    wrong = private_key.bytes.dup
+    wrong[wrong.size - 1] = wrong[wrong.size - 1] ^ 1_u8
+    inconsistent = pq_tlv(0x30_u8, pq_tlv(4_u8, seed) + pq_tlv(4_u8, wrong))
+    check SigningKey.from_pkcs8(pq_pkcs8(algorithm, inconsistent)).is_a?(X509Error), "ML-DSA-#{level} inconsistent both form accepted"
+    check SigningKey.from_pkcs8(pq_pkcs8(algorithm, pq_tlv(4_u8, wrong))).is_a?(X509Error), "ML-DSA-#{level} broken expanded key accepted"
+    invalid_params = pq_tlv(0x30_u8, spki[0].sequence.or_panic[0].raw + [5_u8, 0_u8])
+    check SigningKey.from_pkcs8(pq_pkcs8(invalid_params, choices[0])).is_a?(X509Error), "ML-DSA-#{level} key parameters accepted"
+    bad_spki = pq_tlv(0x30_u8, invalid_params + spki[1].raw)
+    outer = Der.parse(leaf.raw).or_panic.sequence.or_panic
+    fields = outer[0].sequence.or_panic
+    body = [] of UInt8
+    fields.each_with_index { |field, index| body.concat(index == 6 ? bad_spki : field.raw) }
+    malformed = pq_tlv(0x30_u8, pq_tlv(0x30_u8, body) + outer[1].raw + outer[2].raw)
+    check Certificate.parse(malformed).is_a?(X509Error), "ML-DSA-#{level} SPKI parameters accepted"
+    corrupt = leaf.raw.dup
+    corrupt[corrupt.size - 1] = corrupt[corrupt.size - 1] ^ 1_u8
+    broken_leaf = Certificate.parse(corrupt).or_panic
+    check X509.verify(broken_leaf, [] of Certificate, [root], "localhost", Time.utc).is_a?(X509Error), "ML-DSA-#{level} tampered certificate accepted"
+    v2 = pq_tlv(0x30_u8, [2_u8, 1_u8, 1_u8] + algorithm + pq_tlv(4_u8, choices[0]) +
+                         pq_tlv(0x81_u8, [0_u8] + private_key.public_key.bytes))
+    check !SigningKey.from_pkcs8(v2).is_a?(X509Error), "ML-DSA-#{level} version 1 public key refused"
+    other_public = private_key.public_key.bytes.dup
+    other_public[other_public.size - 1] = other_public[other_public.size - 1] ^ 1_u8
+    v2_wrong = pq_tlv(0x30_u8, [2_u8, 1_u8, 1_u8] + algorithm + pq_tlv(4_u8, choices[0]) +
+                               pq_tlv(0x81_u8, [0_u8] + other_public))
+    check SigningKey.from_pkcs8(v2_wrong).is_a?(X509Error), "ML-DSA-#{level} inconsistent public key accepted"
+    v0_public = pq_tlv(0x30_u8, [2_u8, 1_u8, 0_u8] + algorithm + pq_tlv(4_u8, choices[0]) +
+                                pq_tlv(0x81_u8, [0_u8] + private_key.public_key.bytes))
+    check SigningKey.from_pkcs8(v0_public).is_a?(X509Error), "ML-DSA-#{level} version 0 public key accepted"
+    signed = [1_u8, 2_u8, 3_u8]
+    signature = private_key.sign(signed, "wrong context", Array(UInt8).new(32, 0_u8)).or_panic
+    check !X509.signature_error(key.public_key, oid, nil, signed, signature, "test", "issuer").nil?, "ML-DSA-#{level} nonempty context accepted"
+    valid_signature = private_key.sign(signed, "", Array(UInt8).new(32, 0_u8)).or_panic
+    check X509.signature_error(key.public_key, oid, nil, signed, valid_signature, "test", "issuer").nil?, "ML-DSA-#{level} valid signature refused"
+    null_parameter = Der.parse([5_u8, 0_u8]).or_panic
+    check !X509.signature_error(key.public_key, oid, null_parameter, signed, valid_signature, "test", "issuer").nil?, "ML-DSA-#{level} signature parameters accepted"
+    mismatch = level == "44" ? "2.16.840.1.101.3.4.3.18" : "2.16.840.1.101.3.4.3.17"
+    check !X509.signature_error(key.public_key, mismatch, nil, signed, valid_signature, "test", "issuer").nil?, "ML-DSA-#{level} wrong algorithm accepted"
+    valid_signature[0] = valid_signature[0] ^ 1_u8
+    check !X509.signature_error(key.public_key, oid, nil, signed, valid_signature, "test", "issuer").nil?, "ML-DSA-#{level} tampered signature accepted"
+    mldsa_x509_written(dir, level, key)
+    puts "ML-DSA-#{level}: chain, three PKCS #8 forms, negatives and certificate"
+  end
+end
 
 # The leaf of the scenario named *what*.
 def leaf_of(what : String) : Certificate
@@ -213,6 +316,10 @@ DUP_TBS_EXT = "3082012e3081d6a003020102020107300a06082a8648ce3d040302300e310c300
 
 args = Program.args
 
+if args.size > 0 && args[0] == "mldsa"
+  mldsa_x509(args[1])
+  exit 0
+end
 if args.size > 0 && args[0] == "verify"
   File.read(args[1]).lines.each do |line|
     next if line.empty?

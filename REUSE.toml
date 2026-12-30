@@ -70,6 +70,24 @@ precedence = "override"
 SPDX-FileCopyrightText = "National Institute of Standards and Technology"
 SPDX-License-Identifier = "LicenseRef-NIST-Software"
 
+# iyi: a subset of NIST's ACVP vectors for ML-KEM-1024, which
+# `bench/std_mlkem1024_exercise.sh` checks std/mlkem against; NIST's notice,
+# the source and what was changed are in the NOTICE beside them.
+[[annotations]]
+path = ["bench/std_mlkem1024_fixture/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "National Institute of Standards and Technology"
+SPDX-License-Identifier = "LicenseRef-NIST-Software"
+
+# iyi: a subset of NIST's ACVP vectors for ML-DSA, which
+# `bench/std_mldsa_exercise.sh` checks std/mldsa against; NIST's notice,
+# the source and what was changed are in the NOTICE beside them.
+[[annotations]]
+path = ["bench/std_mldsa_fixture/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "National Institute of Standards and Technology"
+SPDX-License-Identifier = "LicenseRef-NIST-Software"
+
 # iyi: a subset of RFC 9180's test vectors, from the CFRG's HPKE draft
 # repository, which `bench/std_hpke_exercise.sh` checks std/hpke against;
 # the source, its terms and what was changed are in the NOTICE beside them.

@@ -54,7 +54,7 @@ RUNTIME = {
 # What is built and run for musl too. There the x86-64 program is held to the same sentence.
 MUSL = ("static_roots", "threads", "parallel")
 # These keep files beside their source, where the tree was when they were built.
-IN_PLACE = ("std.std_eiy_exercise", "std.std_html_exercise", "std.std_io_exercise")
+IN_PLACE = ("std.std_eiy_exercise", "std.std_html_exercise", "std.std_io_exercise", "std.std_mtc_exercise")
 # These print the machine's name or the user's, or ask more where the user is not root, as the one that builds them in CI is: their
 # last line and their status are compared.
 MACHINE = ("std.std_system_exercise", "std.std_user_exercise", "std.std_file_exercise", "std.std_file_utils_exercise")

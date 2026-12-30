@@ -214,7 +214,7 @@ body_prove prove_mutation "a proc literal inherits its enclosing scope" "$MAIN_V
   "    inner.scope = @program
     inner.typedef_self = @typedef_self" -- bodies_at_floor || status=1
 body_prove prove_mutation "unit definitions resolve in their lexical scope" "$MAIN_VISITOR" \
-  "      if mod.iyi_unit" \
+  "      if enclosing && mod.iyi_unit && mod.defs[name]?" \
   "      if false" -- bodies_at_floor || status=1
 body_prove prove_mutation "splat arguments bind a tuple" "$REPO/src/compiler/semantic/default_arguments.iyi" \
   "body << Assign.new(Var.new(splat.name).at(splat), TupleLiteral.new(elements).at(splat)).at(splat)" \

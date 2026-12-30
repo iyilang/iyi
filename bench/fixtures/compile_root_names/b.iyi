@@ -1,0 +1,52 @@
+module b
+
+import a::*
+import b/c::{inner}
+
+def deep(x : String) : String
+  "b deep #{x}"
+end
+
+# What the file imports comes before the module around this one.
+puts total(2)
+
+class K
+  def run : String
+    total(3)
+  end
+end
+
+puts K.new.run
+
+# A scope's defs that take none of the arguments leave the call to the next: the import, then the root.
+puts pick(4)
+puts pick("s")
+puts deep("t")
+puts deep(5)
+puts deep(true)
+
+class L
+  def total(x : String) : String
+    "d total #{x}"
+  end
+
+  def run : String
+    total(6) + ", " + total("u") + ", " + pick("v")
+  end
+end
+
+puts L.new.run
+
+puts inner
+
+# The import takes only the Int32 half of the value: the root's two defs take it all.
+u = 1 > 0 ? 8 : "s"
+puts both(u)
+
+# A `::` call in a def walks out as a bare one does.
+def far : String
+  ahead = -> { ::total(9) }
+  ahead.call
+end
+
+puts far

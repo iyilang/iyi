@@ -33,7 +33,7 @@ import compiler/types/types::{GenericInstanceType}
 # has no declaring level and reads the file's own table each time, so the probe
 # types the same name from files that imported it from different units, and from
 # a file where two imports supply it and the call's arguments choose
-# (MainVisitor#resolve_import_clash): each must get its own file's def.
+# (MainVisitor#imported_arms): each must get its own file's def.
 #
 # A generic instance keeps the last name it built (GenericInstanceType#full_name)
 # and builds it again when its base name or an argument's name is another. No
@@ -80,12 +80,16 @@ module SelfhostFrontCacheProbe
     mv.type_of?(exps[0])
   end
 
-  # As `typed`, for a file whose imports supplied *defs*.
+  # As `typed`, for a file whose imports supplied *defs*. A file with no `module` header writes its imports in the
+  # program's scope, which a call at its top level asks (MainVisitor#scope_import_defs).
   def self.typed_importing(prog : SemanticProgram, source : String, filename : String, defs : Hash(String, Array(Def))) : String
     old_defs = prog.current_import_defs
     prog.current_import_defs = defs
+    prog.headerless_import_defs.clear
+    defs.each { |name, found| prog.headerless_import_defs[name] = found }
     result = typed(prog, source, filename)[0]
     prog.current_import_defs = old_defs
+    prog.headerless_import_defs.clear
     result
   end
 

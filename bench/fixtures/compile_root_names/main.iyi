@@ -1,0 +1,26 @@
+module main
+
+# The root module of a program with an iyi.mod is the module around all the others.
+def total(x : Int32) : String
+  "entry total #{x}"
+end
+
+def pick(x : String) : String
+  "entry pick #{x}"
+end
+
+def deep(x : Bool) : String
+  "entry deep #{x}"
+end
+
+def both(x : Int32) : String
+  "entry both #{x}"
+end
+
+def both(x : String) : String
+  "entry both #{x}"
+end
+
+import b
+
+puts total(1)

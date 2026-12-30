@@ -7970,7 +7970,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '(subtypes.empty? ? base_matches.empty? : !base.abstract? && !base_matches.cover_all?)' '(base_matches.empty? && (subtypes.empty? || !base.abstract?))' \
     -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a bare call the class does not take passes the file's private defs over" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    'node, ArmWalk::Own, infer_class_vars, true, autocast)' 'node, ArmWalk::Own, infer_class_vars, false, autocast)' \
+    '(@program, @program, name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)' '(@program, @program, name, node.args, node, ArmWalk::Own, infer_class_vars, false, autocast)' \
     -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a file's private def that takes some of the types keeps a call from the program's" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'      return found if found.error || found.cover_all?\n    end\n    # Private defs' $'      return found if found.error || !found.empty?\n    end\n    # Private defs' \
@@ -8001,7 +8001,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '(@dead_depth > 0 || @speculation.blanks != captured_blanks)' '@dead_depth > 0' \
     -- prelude_mutation pipeline_recursion_free_block || status=1
   prove_mutation "a bare call the class does not take casts no number for the defs around it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      return around if around.cover_all?' '' \
+    $'      return around if around.error || around.cover_all?\n    end' '    end' \
     -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "lowering looks for a subclass's arm in the program" "$REPO/src/compiler/lower/call.iyi" \
     'owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)' 'owner, node.name, node.args, node, ArmWalk::Modules, false, true, converts)' \

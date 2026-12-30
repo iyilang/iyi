@@ -1,0 +1,5 @@
+module f
+
+pub def pick(x : Int32) : String
+  "f pick #{x}"
+end

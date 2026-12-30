@@ -110,16 +110,26 @@ pub class TestReceipts
   end
 
   # Keeps what *record* says for a test that has just passed, with the cases it reported. A test that must run each time
-  # has no receipt.
+  # has no receipt. One that cannot be written (the directory is read-only, a file stands in its place, the disk is full)
+  # is not kept: the test runs next time, and this run, which may not have asked for receipts, does not fail for it.
   def keep(file : String, record : TestRecord, cases : Array(TestCase)) : Nil
     return drop(file) if record.reason
     path = path_of(file)
-    Dir.mkdir_p(File.dirname(path))
+    directory = File.dirname(path)
+    unless File.directory?(directory)
+      # `mkdir_p` ends the run where it cannot make the directory.
+      return nil if File.exists?(directory) || File.symlink?(directory) || !File.writable?(@root)
+      Dir.mkdir_p(directory)
+    end
     staged = "#{path}.#{Process.pid}"
     lines = @world.map { |part| SHA256.hexdigest(part[1]) }.join("\n")
     told = cases.map { |one| "case #{one.verdict} x#{BuildInputs.hex(one.name)} x#{BuildInputs.hex(one.detail)}\n" }.join
-    File.write(staged, "#{lines}\n#{record.inputs}#{told}end\n")
-    File.rename(staged, path)
+    if File.write?(staged, "#{lines}\n#{record.inputs}#{told}end\n").nil?
+      # `rename` ends the run where it is refused; this one says so. A reader between the two runs the test.
+      File.delete?(path)
+      return nil if File.rename_new?(staged, path).nil?
+    end
+    File.delete?(staged)
     nil
   end
 

@@ -217,6 +217,39 @@ def main():
             holds = False
         checks.check(name, holds, [one.stdout.decode() + one.stderr.decode() for one in told])
 
+    # A plain run did not ask for receipts: where none can be written it passes all the same.
+    name = "a plain run passes where no receipt can be written"
+    if checks.wanted(name) and not WINDOWS:
+        kept = os.path.join(checks.dir, "cache", "test-receipts")
+        shutil.rmtree(kept, ignore_errors=True)
+        checks.write(test, text)
+        plain = lambda: subprocess.run([checks.iyi, "test", test], cwd=checks.project, env=checks.env, capture_output=True)
+        with open(kept, "w"):
+            pass
+        ran = [plain()]
+        os.remove(kept)
+        os.mkdir(kept, 0o555)
+        ran.append(plain())
+        os.chmod(kept, 0o755)
+        checks.check(name, all(one.returncode == 0 and "1 passed, 0 failed" in one.stdout.decode() for one in ran),
+                     [(one.returncode, one.stdout.decode() + one.stderr.decode()) for one in ran])
+
+    # The MCP tool's `test` reuses a pass only where the caller asks: `cached: false` is a real run, plain run or not.
+    name = "the MCP test tool runs again unless asked for receipts"
+    if checks.wanted(name):
+        shutil.rmtree(os.path.join(checks.dir, "cache", "test-receipts"), ignore_errors=True)
+        checks.write(test, text)
+        calls = "".join(json.dumps({"jsonrpc": "2.0", "id": at, "method": "tools/call",
+                                    "params": {"name": "test", "arguments": {"path": test, "cached": cached}}}) + "\n"
+                        for at, cached in enumerate([True, False, True]))
+        served = subprocess.run([checks.iyi, "mcp"], cwd=checks.project, env=checks.env, input=calls.encode(), capture_output=True, timeout=600)
+        try:
+            answers = [json.loads(json.loads(line)["result"]["content"][0]["text"])["tests"][0] for line in served.stdout.decode().splitlines()]
+            holds = [one.get("cached", False) for one in answers] == [False, False, True] and all(one["status"] == "pass" for one in answers)
+        except (ValueError, KeyError, IndexError):
+            holds = False
+        checks.check(name, holds, served.stdout.decode() + served.stderr.decode())
+
     print(f"  {checks.ran - checks.bad} of {checks.ran} receipt checks hold")
     unknown = checks.only and checks.ran != len(checks.only)
     if unknown:

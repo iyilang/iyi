@@ -80,7 +80,9 @@
   `--cached` did, `--json` included, and a receipt keeps the named cases, so
   the report names them as the run did. A test that reads the clock, files,
   the network or starts processes always runs, `--no-cached` runs everything,
-  and Windows runs everything unless `--cached` is given (@jwaldrip).
+  and Windows runs everything unless `--cached` is given (@jwaldrip). The MCP
+  `test` tool still reuses a pass only with `cached: true`, and a run that
+  cannot write a receipt passes or fails as before.
 - **A local that no path has set yet can be read in the body of a class or a
   module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
   (or a branch the types rule out), then `puts x.inspect` was refused with

@@ -140,7 +140,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$FIXTURE/app/numbered.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -179,6 +179,16 @@ scoped_alone() {
   "$WORK/second" 2>&1 | diff "$WORK/scoped" -
 }
 if scoped_alone "$PORT"; then echo "  and a type keeps what its body imports"; else fail "a build from an artifact whose types import"; fi
+# numbered_alone TOOL: a `defer`'s flag travels under a temporary's name, and the build that reads it numbers an array
+# literal's temporaries past it. The module between is written anew before that build, as a caller a person edits.
+numbered_alone() {
+  cp "$FIXTURE/app/numberer.iyi" "$WORK/alone/app/numberer.iyi" || return 1
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/numbers" -o "$WORK/first" app/numbered.iyi) || return 1
+  printf '\npub def other : Int32\n  2\nend\n' >>"$WORK/alone/app/numberer.iyi"
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/numbers" --emit-iyimod "$WORK/numbers" -o "$WORK/second" app/numbered.iyi) || return 1
+  "$WORK/second" 2>&1 | diff <(printf '[2]\n[1]\n') -
+}
+if numbered_alone "$PORT"; then echo "  and a cleanup's flag keeps its name to itself"; else fail "a build from an artifact whose body defers beside an array literal"; fi
 # ordered_alone TOOL: overloads that differ in a class and its child, from the artifacts TOOL writes.
 ordered_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/orders" -o "$WORK/first" app/ordered.iyi) || return 1
@@ -425,6 +435,11 @@ kinds_again() {
   mutant || return 2
   kinds_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
+# numbers_again: the temporaries that travel.
+numbers_again() {
+  mutant || return 2
+  numbered_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
 # levels_again: the member a symbol stands for.
 levels_again() {
   mutant || return 2
@@ -658,6 +673,10 @@ prove "a bare block parameter is left out of a def's header" "$SOURCE/artifact/i
   'a_def.macro_yields ? "&" : ""' \
   '""' \
   -- kinds_again
+prove "a temporary of the build takes the name of one that travelled" "$SOURCE/compiler.iyi" \
+  'loader.travelled_temps.each { |prefix, last| prog.normalizer.reserve_temp_vars(prefix, last) }' \
+  'nil' \
+  -- numbers_again
 prove "a longer word is taken for super" "$SOURCE/syntax/lexer.iyi" \
   '      return true unless (found > 0 && word_byte?(text.byte_at(found - 1))) || (after < text.bytesize && word_byte?(text.byte_at(after)))' \
   '      return true' \

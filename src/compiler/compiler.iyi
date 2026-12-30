@@ -1213,6 +1213,7 @@ pub class Compiler
     prog.normalizer.macro_runner = loader.macro_engine.runner
     prog.normalizer.host_flags = loader.macro_engine.host_flags_now
     host_flags = prog.normalizer.host_flags
+    loader.travelled_temps.each { |prefix, last| prog.normalizer.reserve_temp_vars(prefix, last) }
     resolved.each do |mod_info|
       CompileStop.check
       ast = prog.normalizer.normalize(mod_info.ast)

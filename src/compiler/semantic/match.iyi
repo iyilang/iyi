@@ -720,6 +720,14 @@ pub class CallMatch
         i += 1
         next
       end
+      if unmade = CallMatch.restrict_unmade(ts, defining, written, arg_type, owner, match_free, bound, self_type)
+        return MatchAttempt.none if unmade.type.nil?
+        matched << arg_type
+        declared << arg_type
+        mandatory[i] = true
+        i += 1
+        next
+      end
       restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type)
       if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type))
         return MatchAttempt.none if by_parts.type.nil?
@@ -918,6 +926,12 @@ pub class CallMatch
           # A literal may still be cast to it.
           return MatchAttempt.none if named_arg.type.is_a?(UnionMetaclassType)
         end
+        if unmade = CallMatch.restrict_unmade(ts, defining, definition.args[index].restriction, named_arg.type, owner, match_free, bound, self_type)
+          return MatchAttempt.none if unmade.type.nil?
+          named_matched << NamedArgumentType.new(named_arg.name, named_arg.type)
+          named_i += 1
+          next
+        end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, definition.args[index].restriction, named_arg.type, owner, match_free, bound, self_type))
           return MatchAttempt.none if by_parts.type.nil?
@@ -1074,6 +1088,26 @@ pub class CallMatch
     made = Match.new(definition, matched, owner, defining, exact, named_matched, declared, bound)
     made.kept_bound = bound if narrowed
     MatchAttempt.matched(made)
+  end
+
+  # *type* against a written `G(...)` where nothing needs what is written as a type: it meets no instance of `G`, or it
+  # is one that meets `G(M)`, M a module, as it is. Hosted restricts by what is written and makes no instance, and one
+  # made here is one of the program's types (a struct `G(M)` that includes the `M` it holds has no size). Nil for the
+  # rest, what does not resolve among them, which goes on to the lookup.
+  def self.restrict_unmade(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult?
+    return nil unless written.is_a?(Generic)
+    node = written.as(Generic)
+    return nil if type.is_a?(NoReturnType) || ArgRestriction.written_union?(node) || !ArgRestriction.writes_generic?(ts, scope, node)
+    answer = ArgRestriction.restrict_argument(ts, scope, node.as(ASTNode), type, owner, free, bound.dup, self_type)
+    return nil if answer.error
+    return answer if answer.type.nil?
+    return nil unless type.is_a?(GenericInstanceType) && answer.type == type
+    module_written = node.type_vars.any? do |arg|
+      next false unless arg.is_a?(Path)
+      found = ArgRestriction.lookup_bound(ts, scope, arg, owner, self_type)
+      found.is_a?(Type) && found.is_a?(NonGenericModuleType)
+    end
+    module_written ? answer : nil
   end
 
   # *type* restricted by what *written* writes, part by part, for a restriction that makes no type of its own: hosted reads

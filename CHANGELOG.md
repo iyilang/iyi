@@ -137,6 +137,9 @@ repaired (see Fixed).
   objects 0.22.0 does not give it, and `alias X = H(Value)?` passed over an
   `H(Char)` held in a union. Each ran another `f` without a word. So did an
   arrow (`X -> Nil`) written with such an alias.
+- **A parameter written for a generic over a module no longer stops the build.**
+  With `struct G(T)` including `M`, a call on `def f(x : G(M))` and `def f(x)`
+  ended in `recursive struct G(M) detected`. 0.22.0 builds it.
 - **A class made from a generic of its parent no longer stops the build.** With
   `class K(T) < H(T)` in the program, a call that asks `H(_)` or `forall T` of a
   value held as `H`'s base class ended in a compiler fault.

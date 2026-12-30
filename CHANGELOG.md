@@ -113,6 +113,10 @@ repaired (see Fixed).
   programs were right.
 - **On arm64 Linux with 16 or 64 KB pages** (Raspberry Pi 5, Asahi) a collection
   could set live objects to zero. 0.22.0's programs do it too: build them again.
+- **`std/zip` and `std/yaml` answer an error for archives and documents made to
+  make them panic** (#469 and #470, Mahir Gul).
+- **A Windows program no longer commits 16 MB for the collector's directory**
+  (#466).
 - **An array and a table let go of what was taken out of them** (#439).
 
 ### Known
@@ -1068,6 +1072,17 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **`iyi check` of a program that embeds a file with `read_file` is faster, in
   the self-hosted compiler,** and `--release` copies a function of a few
   instructions wherever it is called.
+
+- **A packed loop that sums numbers into a total of twice their width does as
+  many of them a turn as of the narrow kind.** An `Int32` array summed into an
+  `Int64` took two elements a register, and now takes four: the loop in #462
+  runs about a quarter faster on x86-64.
+
+- **A program of one thread collects sooner done on a machine of 8 to 15
+  cores.** Its mark asks for every helper on 8 cores and for fewer the more
+  there are up to 15, where it asked for two and one more for every 8 MiB
+  alive. A binary-trees run on 8 cores takes 12% less time for 9% more
+  processor time; under 8 cores and from 16 up nothing changes.
 
 - **The self-hosted AArch64 backend selects shorter code** (#399, #405 and
   #407, Jason Waldrip). Immediate arithmetic, signed loads, some branches
@@ -2181,6 +2196,34 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **An inline asm input in a callee-saved register is saved, and the reference allocator pins no value to one (present since amd64-m3 on x86_64 Linux; on AArch64 the selector had the same staging).** An input the constraints put in a callee-saved register (`{r12}`, `{x19}`) is copied there before the asm, and the frame saved only the registers an output or a clobber named, so code from the linear allocator returned with the caller's registers holding the inputs: `__iyi_thread_clone` on x86_64 Linux handed `rbx` and `r12`–`r15` back changed in every program that starts a thread. A function now saves every callee-saved register it writes. Under `IYI_NATIVE_REGALLOC=pin` the clone's parameters were pinned to those same registers and the copies overwrote each other, so every input became the first and a mark helper started executing at its stack top; pin now leaves out any register an instruction names. `asm_rt.ir` checks both on x86_64 Linux under both allocators against C, `native_regalloc/asm_named.ir` on macOS arm64, and a broken copy of each fix is caught at run time on Linux.
 
 #### The language, the library and the runtime
+
+- **A thread holds nothing its parent had in a register, on Linux.** `clone`
+  gives a new thread its parent's registers, and the thread's first frames kept
+  them as long as it lived: 61 MiB of a text a task had made stayed in a worker
+  that never saw it.
+
+- **A Windows program no longer commits 16 MB for the collector's arena
+  directory.** The directory is reserved, and a page of it is committed when
+  an arena or a large object first lands in it: 4 KB in a small program,
+  and its private bytes fall by 16 MB (#466).
+
+- **`std/zip` refuses a ZIP64 record it cannot hold, instead of panicking**
+  (#469, Mahir Gul). A ZIP64 locator in an archive shorter than 76 bytes, or a
+  ZIP64 end record with a field past 2^31 - 1 (the disk numbers) or 2^63 - 1
+  (the counts, the central directory's size and offset), ended `ZipReader.open`
+  with "arithmetic overflow": the bound was computed as an unsigned number
+  before it was known to be positive, and the fields were narrowed before they
+  were checked. `ZipReader.open` now answers a `ZipError`, as it does for the
+  other malformed records. `read` answers one for a declared size of
+  2^31 - 1, which panicked the same way.
+
+- **`std/yaml` bounds properties alone on their lines, instead of
+  overflowing the stack** (#470, Mahir Gul). An anchor or tag alone on a line
+  puts its node on the lines below, and the parser read it with a call the stack
+  holds but no collection counted against the 100-level limit: 40,000 lines of
+  `&a` ended `YAML.parse?` and the process with a stack overflow. More than 100
+  such lines open at once are now refused with "nesting deeper than 100 levels",
+  and a value anchored above its collection still counts as one level.
 
 - **`iyi guide`, the language guide in the binary.** Pages on getting started,
   syntax, types, errors, modules, tests, concurrency, unsafe code, the standard
@@ -32711,7 +32754,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,335-line library and nothing else. Every other
+  written against iyi's own 38,420-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

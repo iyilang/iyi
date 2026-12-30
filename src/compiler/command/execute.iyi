@@ -148,6 +148,7 @@ pub class CommandExecutor
     inputs = BuildInputs.new(opts.filenames[0], cache_root, true)
     StageClock.watch(opts.stats, opts.progress)
     StageClock.start("Up-to-date check")
+    budget_for_check
     stale = opts.force ? "--force" : inputs.stale_reason
     StageClock.finish
     if stale.nil?
@@ -169,6 +170,14 @@ pub class CommandExecutor
       inputs.record("") if inputs.forget
     end
     result
+  end
+
+  # The up-to-date check runs before the compile has a budget of its own, and on
+  # the collector's first, 4 MB, it marked the record it was reading over and
+  # over. A growth the environment names is set by the compile, as it was.
+  private def self.budget_for_check : Nil
+    growth = Program.env("IYI_GC_GROWTH")
+    first_collection_budget if growth.nil? || growth.empty?
   end
 
   def self.fail(message : String) : Int32
@@ -329,6 +338,7 @@ pub class CommandExecutor
     unless opts.force
       StageClock.watch(opts.stats, opts.progress)
       StageClock.start("Up-to-date check")
+      budget_for_check
       stale = inputs.stale_reason
       StageClock.finish
     end
@@ -484,6 +494,7 @@ pub class CommandExecutor
     handle = lock.as(Std::File::FileIO)
     defer handle.close
     return nil if handle.flock_exclusive.is_a?(Cancelled)
+    budget_for_check
     if !opts.force && inputs.stale_reason.nil?
       StageClock.watch(opts.stats, opts.progress)
       now = Time.utc.to_unix

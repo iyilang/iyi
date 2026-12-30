@@ -1,0 +1,13 @@
+module app/use
+
+import shape
+
+puts Shape::LIMIT
+
+class Seen
+  def limit : Int32
+    Shape::LIMIT
+  end
+end
+
+puts Seen.new.limit

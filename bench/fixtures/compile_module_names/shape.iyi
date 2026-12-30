@@ -1,0 +1,30 @@
+module shape
+
+pub LIMIT = 7
+pub SIZE  = 9
+
+pub def go : String
+  "root-go"
+end
+
+pub struct T
+  def initialize
+  end
+
+  def who : String
+    "root-T"
+  end
+end
+
+pub trait Named
+  abstract def nm : String
+
+  def full : String
+    "root-full " + nm
+  end
+end
+
+pub enum Color
+  Red
+  Blue
+end

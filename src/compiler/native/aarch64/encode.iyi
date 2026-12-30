@@ -341,11 +341,11 @@ pub class Encoder
     elsif op == MOp::Ubfm
       word(0xD3400000_i64 | ((inst.imm - 1) << 10) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::Cmp
-      word(0xEB00001F_i64 | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5))
+      word((inst.size == 32 ? 0x6B00001F_i64 : 0xEB00001F_i64) | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5))
     elsif op == MOp::CmpImm
-      word(0xF100001F_i64 | (inst.imm << 10) | (field(inst.uses[0].reg) << 5))
+      word((inst.size == 32 ? 0x7100001F_i64 : 0xF100001F_i64) | (inst.imm << 10) | (field(inst.uses[0].reg) << 5))
     elsif op == MOp::CmnImm
-      word(0xB100001F_i64 | (inst.imm << 10) | (field(inst.uses[0].reg) << 5))
+      word((inst.size == 32 ? 0x3100001F_i64 : 0xB100001F_i64) | (inst.imm << 10) | (field(inst.uses[0].reg) << 5))
     elsif op == MOp::Cset
       word(0x9A9F07E0_i64 | (cond_invert(inst.cond).to_i64 << 12) | field(inst.defs[0].reg))
     elsif op == MOp::Csel
@@ -453,7 +453,7 @@ pub class Encoder
       if op == MOp::Bcond
         word(0x54000000_i64 | (2_i64 << 5) | cond_invert(inst.cond).to_i64)
       elsif op == MOp::Cbz || op == MOp::Cbnz
-        base = op == MOp::Cbz ? 0xB5000000_i64 : 0xB4000000_i64
+        base = op == MOp::Cbz ? (inst.size == 32 ? 0x35000000_i64 : 0xB5000000_i64) : (inst.size == 32 ? 0x34000000_i64 : 0xB4000000_i64)
         word(base | (2_i64 << 5) | field(inst.uses[0].reg))
       else
         raise "invalid test bit #{inst.imm}" if inst.imm < 0_i64 || inst.imm >= 64_i64
@@ -468,7 +468,7 @@ pub class Encoder
     if op == MOp::Bcond
       word(0x54000000_i64 | inst.cond.to_i64)
     elsif op == MOp::Cbz || op == MOp::Cbnz
-      base = op == MOp::Cbz ? 0xB4000000_i64 : 0xB5000000_i64
+      base = op == MOp::Cbz ? (inst.size == 32 ? 0x34000000_i64 : 0xB4000000_i64) : (inst.size == 32 ? 0x35000000_i64 : 0xB5000000_i64)
       word(base | field(inst.uses[0].reg))
     else
       raise "invalid test bit #{inst.imm}" if inst.imm < 0_i64 || inst.imm >= 64_i64

@@ -1,0 +1,78 @@
+module native_aarch64_narrow_run
+
+# Negative 32-bit values read through 64 bits: a register left unextended where something reads it whole prints a
+# number near 2 to the 32nd instead. With an argument, a 32-bit product that overflows, which must still be caught.
+
+@[NoInline]
+def whole(n : Int64) : Nil
+  puts n
+end
+
+@[NoInline]
+def down(n : Int32) : Int32
+  n &- 8
+end
+
+@[NoInline]
+def sum(a : Int32, b : Int32) : Int64
+  (a &+ b).to_i64
+end
+
+@[NoInline]
+def product(a : Int32, b : Int32) : Int64
+  (a * b).to_i64
+end
+
+@[NoInline]
+def loaded(list : Array(Int32), i : Int32) : Int64
+  list[i].to_i64
+end
+
+@[NoInline]
+def picked(a : Int32, b : Int32, first : Bool) : Int64
+  (first ? a : b).to_i64
+end
+
+@[NoInline]
+def below?(a : Int32, b : Int64) : Bool
+  a.to_i64 < b
+end
+
+@[NoInline]
+def negative?(a : Int32) : Bool
+  a < 0
+end
+
+@[NoInline]
+def before_zero?(a : Int32) : Bool
+  a &+ 1 == 0
+end
+
+@[NoInline]
+def at(list : Array(Int32), i : Int32) : Int32
+  list[i]
+end
+
+if Program.args.size == 1
+  puts product(1_000_000_000 &+ Program.args.size, 3)
+end
+
+seed = -Program.args.size - 5
+list = [seed, seed &- 1, 7]
+whole(down(seed).to_i64)
+whole(seed.to_i64)
+puts sum(seed, -3)
+puts product(seed, 3)
+puts loaded(list, 1)
+puts picked(seed, 9, true)
+puts below?(seed, -4_i64)
+puts negative?(down(seed))
+puts before_zero?(-1 - Program.args.size)
+puts at(list, -2)
+total = 0_i64
+i = seed
+while i < 3
+  total &+= i.to_i64
+  i += 1
+end
+puts total

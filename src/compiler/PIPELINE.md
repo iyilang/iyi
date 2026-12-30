@@ -20,6 +20,13 @@ function whose code the last build left is not optimized again (`native/driver.i
 `IYI_VERIFY_PASSES=1` and `IYI_TIME_PASSES=1` run the default tier as an `opt` phase, with the same code from it. A build
 for wasm32 without a flag runs no pass, and neither does one with `--debug` alone: each variable stays where a debugger
 reads it.
+
+The release tier is in two parts. Its head, up to the passes after escape analysis (`release_head`), reads other functions
+and runs on the module in the `opt` phase. Its tail (`release_tail`) reads one function and `TailFacts`, what it needs of the
+module read once behind the head, and a thread of the native phase runs it on a copy of the function where it makes the
+code. A function no code reaches any more is left out of the object, as the tier's last `deadfn` leaves it out. `--emit ir`,
+`IYI_VERIFY_PASSES=1`, `IYI_TIME_PASSES=1`, `--debug` and wasm32 run the whole tier as the `opt` phase, the tail a function
+at a time.
 `-O1`, `-O2`, `-Os` and `-Oz` are refused by name, and so are `--release` and `-O3` on an IR input, which runs no
 pass. The command (`iyi build`) takes `--release`, `-O 3` and `-O 0` the same
 way. `IYI_VERIFY_PASSES=1` also verifies each function a pass changed, after that pass; the module is verified after
@@ -58,7 +65,8 @@ lowered whole, so a layout, a type id or an inlined body that another file chang
 line are not, and are taken from the build at hand, so code whose lines moved is kept. A file that is damaged, of another
 compiler or not there is as good as an empty one. The files take 256 MiB at the most, and the least lately used go first.
 `iyi build --stats` says how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds without them. An optimizing
-build looks its functions up after the passes. `bench/native_code_cache_exercise.sh` holds the digest and the file, and
+build looks its functions up after the passes, but the release tier's before its tail, which a function found does not run.
+A function whose tail made a float constant of the module is compiled each build. `bench/native_code_cache_exercise.sh` holds the digest and the file, and
 `bench/code_cache_edits.py` compares builds of a program edited at random with builds that start from nothing.
 
 What the up-to-date check goes by (`compiler/command/build_inputs.iyi`) is each file's bytes, and for a file of the program's

@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **A `--release` build runs the last part of the optimizer on the code
+  generator's threads, in the self-hosted compiler.** The passes after escape
+  analysis run on a copy of each function where its code is made, and a rebuild
+  takes an unchanged function's code from the last build without running them.
 - **A local that no path has set yet can be read in the body of a class or a
   module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
   (or a branch the types rule out), then `puts x.inspect` was refused with

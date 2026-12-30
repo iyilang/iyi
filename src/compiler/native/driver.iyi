@@ -13,7 +13,8 @@ import compiler/ir/values::{Value}
 import compiler/ir/function::{DebugSubprogram, Function, FunctionSink, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
-import compiler/ir/opt/pipeline::{PassId, pass_name, run_apart}
+import compiler/ir/opt/pipeline::{PassId, TailFacts, pass_name, run_apart, run_tail}
+import compiler/ir/opt/deadfn::{entered_from_outside}
 import compiler/platform/target::{Target}
 import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFrame, DebugFunc, FrameDesc, LineRow}
 import compiler/native/obj/dwarf::{add_eh_frame, add_debug_tables}
@@ -72,7 +73,8 @@ end
 # With `every`, which is x86_64's and ELF's, each undefined symbol no relocation names is taken out, a declaration the
 # module never uses among them: a static link with no libc has nothing to resolve `printf` to, and an object another
 # compiler writes carries no such symbol either. Mach-O's objects keep theirs, as they always have.
-def drop_unreferenced_helpers(mod : Module, obj : ObjectFile, every : Bool) : Nil
+# *dead*: the symbols of functions left out of the object (NativeStream#unreached), which go too.
+def drop_unreferenced_helpers(mod : Module, obj : ObjectFile, every : Bool, dead : Hash(Int32, Bool)? = nil) : Nil
   used = [] of Bool
   obj.symbols.each { |_| used << false }
   obj.sections.each do |s|
@@ -85,8 +87,8 @@ def drop_unreferenced_helpers(mod : Module, obj : ObjectFile, every : Bool) : Ni
   i = 0
   while i < obj.symbols.size
     sym = obj.symbols[i]
-    if sym.kind == SymbolKind::Undefined && !used[i] &&
-       (every || (runtime_helper?(sym.name) && !mod.functions.any? { |fn| fn.name == sym.name })) # unused-undefined-symbols
+    if (dead && dead.has_key?(i)) || (sym.kind == SymbolKind::Undefined && !used[i] &&
+                                      (every || (runtime_helper?(sym.name) && !mod.functions.any? { |fn| fn.name == sym.name }))) # unused-undefined-symbols
       remap << -1
     else
       remap << kept.size
@@ -317,12 +319,14 @@ class StreamSymbols
   @rounds : Array(Int32) = [] of Int32
   @round : Int32 = 0
 
-  def initialize
+  # *extra*: names that code made of a function may hold though the function does not, which count as routines.
+  def initialize(extra : Array(String) = [] of String)
     @table = Hash(String, Int32).new
     @names = [] of String
     isel_helpers.each { |name| add(name) }
     windows_helpers.each { |name| add(name) }
     memory_routines.each { |name| add(undecided_routine(name)) }
+    extra.each { |name| add(name) }
     @routines = @names.size
   end
 
@@ -392,6 +396,39 @@ end
 # The number a jump table of a streamed function has until its symbol is declared: beyond every symbol.
 STREAM_TABLES = 1073741824
 
+# A thread's module of a stream: for the release tier's tail the module is whole, and it answers for the write barrier by name.
+def thread_view(mod : Module, facts : TailFacts?) : Module
+  return mod.aside if facts.nil?
+  made = mod.aside_whole
+  facts.barrier.each { |fn| made.know(fn) }
+  made
+end
+
+# The names the followed entries and the write barrier bring into a function that does not name them.
+def names_brought(facts : TailFacts) : Array(String)
+  seen = StreamSymbols.new
+  facts.bodies.each { |body| seen.meet(body) }
+  facts.barrier.each { |fn| seen.add(fn.name) }
+  names = [] of String
+  k = seen.routines
+  while k < seen.names.size
+    names << seen.names[k]
+    k += 1
+  end
+  names
+end
+
+# What the digests of the tail's functions start from beside the target and the passes: what the tail reads of the module.
+def tail_seed(facts : TailFacts, cache : CodeCache) : String
+  seed = " contained=#{facts.contained} partitioned=#{facts.partitioned}" # seed-module
+  facts.barrier.each { |fn| seed = seed + " #{fn.name}:#{fn.fn_type.key}:#{fn.declaration?}" }
+  probe = cache.digest("entry", true)
+  facts.bodies.each do |body|
+    seed = seed + (probe.read(body) ? " #{body.name}:#{probe.high}.#{probe.low}" : " #{body.name}") # seed-entries
+  end
+  seed
+end
+
 # A few functions of a stream, and what the thread that took them made of each: the rules it breaks, its MIR and its code,
 # whose symbols are the thread's (StreamSymbols). What could not be made is nil, and compile_module's loop makes it.
 @[Share]
@@ -405,6 +442,8 @@ pub class NativePiece < ParallelPiece
   getter worker : Int32 = 0
   # What of the functions a cache keeps: the ones it had, and the ones made for it here.
   getter kept : Array(CodeEntry) = [] of CodeEntry
+  # The constants the passes made for each function (ir/opt/pool.iyi), for the module to take (NativeStream#adopt_globals).
+  getter pooled : Array(Array(Global)?)
 
   def initialize(@stream : NativeStream, @functions : Array(Function), @whole : Bool)
     count = @functions.size
@@ -412,6 +451,7 @@ pub class NativePiece < ParallelPiece
     @mfs = Array(MFunction?).new(count, nil)
     @encoded = Array(EncodedFunction?).new(count, nil)
     @left = [] of Function
+    @pooled = Array(Array(Global)?).new(count, nil)
   end
 
   def run(worker : Int32) : Nil
@@ -422,9 +462,15 @@ pub class NativePiece < ParallelPiece
       digest = cache ? @stream.digests[worker] : nil
       digest = nil if digest && !digest.read(fn)
       next if cache && digest && kept?(cache, digest, fn, at)
-      errors = verify_function(@stream.module, fn, @stream.views[worker].types)
-      @errors[at] = errors
-      compile(fn, at, digest) if errors.empty?
+      if @stream.facts
+        # The code is made of what the tail leaves, so that is what is verified.
+        @errors[at] = [] of IrError
+        compile(fn, at, digest)
+      else
+        errors = verify_function(@stream.module, fn, @stream.views[worker].types)
+        @errors[at] = errors
+        compile(fn, at, digest) if errors.empty?
+      end
     end
     nil
   end
@@ -472,6 +518,17 @@ pub class NativePiece < ParallelPiece
       return nil
     end
     body = @stream.optimized(fn, @worker)
+    if @stream.facts
+      view = @stream.views[@worker]
+      constants = view.take_globals
+      @pooled[at] = constants unless constants.empty?
+      errors = verify_function(view, body, view.types)
+      unless errors.empty?
+        @errors[at] = errors
+        return nil
+      end
+      symbols.meet(body) # the tail's code names what the function did not
+    end
     made = function_mir(@stream.module, body, symbols.table, @stream.darwin, @stream.desc, @stream.views[@worker].layout)
     # A function with exception funclets names symbols in its tables too.
     return nil unless made.is_a?(MFunction) && made.eh.nil?
@@ -512,14 +569,20 @@ pub class NativeStream < FunctionSink
   getter digests : Array(CodeDigest)
   getter rows : Array(EntryRows)
   getter pieces : Array(NativePiece)
+  # What the release tier's tail reads of the module, where the passes are its tail; nil where each reads one function only.
+  getter facts : TailFacts?
+  # Whether a function no code reaches any more is left out of the object, as the release tier's last DeadFn leaves it out.
+  property sweeps : Bool = false
 
-  def initialize(@feed : ParallelFeed, @module : Module, @desc : TargetDesc, @darwin : Bool, @threads : Int32, @cache : CodeCache?, @passes : Array(PassId))
-    @symbols = Array(StreamSymbols).new(@threads) { StreamSymbols.new }
-    @views = Array(Module).new(@threads) { @module.aside }
+  def initialize(@feed : ParallelFeed, @module : Module, @desc : TargetDesc, @darwin : Bool, @threads : Int32, @cache : CodeCache?, @passes : Array(PassId), @facts : TailFacts? = nil)
+    extra = facts ? names_brought(facts) : [] of String
+    @symbols = Array(StreamSymbols).new(@threads) { StreamSymbols.new(extra) }
+    @views = Array(Module).new(@threads) { thread_view(@module, facts) }
     kind = @module.target.to_s
     @passes.each { |id| kind = kind + " " + pass_name(id) } # digest-passes
     cache = @cache
-    @digests = cache ? Array(CodeDigest).new(@threads) { cache.digest(kind) } : [] of CodeDigest
+    kind = kind + tail_seed(facts, cache) if cache && facts
+    @digests = cache ? Array(CodeDigest).new(@threads) { cache.digest(kind, !facts.nil?) } : [] of CodeDigest
     @rows = Array(EntryRows).new(@digests.size) { EntryRows.new }
     @whole = false
     @pieces = [] of NativePiece
@@ -530,23 +593,29 @@ pub class NativeStream < FunctionSink
     @numbers = [] of Array(Int32)
   end
 
+  # Whether a stream can be made of the module: its target has a code generator.
+  def self.takes?(mod : Module) : Bool
+    native_program?(mod) && target_desc(mod, mod.target.darwin?).is_a?(TargetDesc)
+  end
+
   # The stream of a module on *threads* threads, or nil for a target that has no code generator. *passes*: what is still to
-  # run on each function, all of them passes that read nothing else (ir/opt/pipeline.iyi `apart?`).
-  def self.of(feed : ParallelFeed, mod : Module, threads : Int32, cache : CodeCache?, passes : Array(PassId)) : NativeStream?
+  # run on each function, all of them passes that read nothing else (ir/opt/pipeline.iyi `apart?`), or the release tier's
+  # tail with *facts*.
+  def self.of(feed : ParallelFeed, mod : Module, threads : Int32, cache : CodeCache?, passes : Array(PassId), facts : TailFacts? = nil) : NativeStream?
     return nil unless native_program?(mod)
     darwin = mod.target.darwin?
     desc = target_desc(mod, darwin)
-    desc.is_a?(TargetDesc) ? NativeStream.new(feed, mod, desc, darwin, threads, cache, passes) : nil
+    desc.is_a?(TargetDesc) ? NativeStream.new(feed, mod, desc, darwin, threads, cache, passes, facts) : nil
   end
 
   # The stream of a module that is whole, all its functions optimized and compiled where nothing was beside the lowering. The
   # numbers of the threads are run_parallel's; one alone does the pieces in turn.
-  def self.whole(mod : Module, cache : CodeCache?, passes : Array(PassId)) : NativeStream?
+  def self.whole(mod : Module, cache : CodeCache?, passes : Array(PassId), facts : TailFacts? = nil) : NativeStream?
     fns = mod.functions.reject { |fn| fn.declaration? }
     weight = fns.sum { |fn| fn.blocks.sum { |block| block.insts.size }.to_i64 }
     threads = parallel_threads(fns.size, weight, NATIVE_SHARE)
     feed = ParallelFeed.new
-    made = NativeStream.of(feed, mod, threads, cache, passes)
+    made = NativeStream.of(feed, mod, threads, cache, passes, facts)
     return nil if made.nil?
     made.paces = true
     made.compile_all(fns)
@@ -559,8 +628,73 @@ pub class NativeStream < FunctionSink
     return fn if @passes.empty?
     view = @views[worker]
     made = fn.copied(view.numbers)
-    run_apart(view, made, @passes)
+    if facts = @facts
+      run_tail(view, made, @passes, facts)
+    else
+      run_apart(view, made, @passes)
+    end
     made
+  end
+
+  # Takes the constants the threads' passes made (ir/opt/pool.iyi) as the module's, in the order of its functions, as the
+  # passes on the module itself would have made them.
+  def adopt_globals : Nil
+    @module.functions.each do |fn|
+      place = @found[fn]?
+      next if place.nil?
+      if made = place[0].pooled[place[1]]
+        made.each { |g| @module.adopt_global(g) }
+      end
+    end
+    nil
+  end
+
+  # Which of *fns* nothing placed reaches from outside the module's code: what the release tier's last DeadFn takes out, by
+  # what the encoded code names, which is all that a function from the cache says of itself.
+  def unreached(fns : Array(Function)) : Array(Bool)
+    live = Hash(Function, Bool).new
+    work = [] of Function
+    entered_from_outside(@module, live, work, Hash(Value, Bool).new)
+    places = Hash(Function, Int32).new
+    fns.each_with_index { |fn, at| places[fn] = at }
+    head = 0
+    while head < work.size
+      fn = work[head]
+      head += 1
+      next unless places[fn]?
+      if made = made?(fn)
+        numbers = made[2]
+        made[1].relocs.each do |reloc|
+          next if reloc.symbol >= STREAM_TABLES
+          # A function's symbol has its place among the module's functions (symbol_table).
+          symbol = numbers[reloc.symbol]
+          reach(@module.functions[symbol], live, work) if symbol < @module.functions.size
+        end
+      else
+        fn.blocks.each do |block|
+          block.insts.each do |inst|
+            inst.each_arg { |arg| reach_named(arg, live, work) }
+          end
+        end
+      end
+    end
+    fns.map { |fn| !live.has_key?(fn) && (fn.linkage == Linkage::Internal || fn.linkage == Linkage::Private) }
+  end
+
+  private def reach(fn : Function, live : Hash(Function, Bool), work : Array(Function)) : Nil
+    return nil if live.has_key?(fn)
+    live[fn] = true
+    work << fn
+    nil
+  end
+
+  private def reach_named(value : Value, live : Hash(Function, Bool), work : Array(Function)) : Nil
+    if value.is_a?(Function)
+      reach(value, live, work)
+    elsif value.is_a?(Inst) && (value.op == Op::ConstExpr || value.op == Op::ConstAggregate || value.op == Op::FunctionAddr)
+      value.each_arg { |arg| reach_named(arg, live, work) }
+    end
+    nil
   end
 
   # Whether the threads run the collections of the compile, as NativeWork's do: beside a lowering that thread does.
@@ -735,6 +869,7 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
   if desc.darwin
     obj.build_version = BuildVersion.new(1, 0x000E0400, 0x000E0400)
   end
+  stream.adopt_globals if stream # pool-order
   syms = symbol_table(mod, obj)
   text = SectionWriter.new
   rodata = SectionWriter.new
@@ -752,7 +887,14 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
   fns = mod.functions.reject { |fn| fn.declaration? }
   ahead = stream ? nil : compile_ahead(mod, fns, syms, darwin, desc)
   stream.number(syms) if stream
+  left_out = stream && stream.sweeps ? stream.unreached(fns) : nil
+  dead = Hash(Int32, Bool).new
   fns.each_with_index do |fn, at|
+    if left_out && left_out[at]
+      dead[syms[fn.name]] = true # unreached-symbols
+      fn.release_body
+      next
+    end
     pace_collector unless ahead || stream
     streamed = stream ? stream.made?(fn) : nil
     mf = (ahead ? ahead.mfs[at] : nil) || (streamed ? streamed[0] : nil) || function_mir(mod, stream ? stream.optimized(fn, 0) : fn, syms, darwin, desc)
@@ -877,7 +1019,7 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
     obj.sections << Section.new(".xdata", SectionKind::Unwind, 4, to_bytes(xdata.bytes), xdata.bytes.size.to_i64, xrelocs)
     obj.sections << Section.new(".pdata", SectionKind::Unwind, 4, to_bytes(pdata.bytes), pdata.bytes.size.to_i64, pdata.relocs)
   end
-  drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64 || desc.object_format == ObjFormat::Elf)
+  drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64 || desc.object_format == ObjFormat::Elf, dead.empty? ? nil : dead)
   if desc.object_format == ObjFormat::Elf && mod.unwind_tables
     add_eh_frame(obj)
     if debug = mod.debug

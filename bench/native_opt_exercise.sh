@@ -2237,8 +2237,8 @@ prove_mutation 'EN6: the first way in answers every phi' src/compiler/ir/opt/ent
   -- mutation_check EN6 entry constant || fail 'EN6 was not caught'
 mutation_result EN6
 prove_mutation 'EN7: the entries are written out before escape analysis' src/compiler/ir/opt/pipeline.iyi \
-  '            PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \
-  '            PassId::Entry, PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \
+  '   PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \
+  '   PassId::Entry, PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \
   -- mutation_check EN7 release entry_after_escape || fail 'EN7 was not caught'
 mutation_result EN7
 prove_mutation 'SS1: one write of a part ends the need for the whole' src/compiler/ir/opt/stack_share.iyi \

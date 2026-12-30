@@ -78,17 +78,23 @@ def profitable_condition?(cond : Value) : Bool
   if test.op == Op::Call
     return false if test.args.empty? || !test.args[0].is_a?(Function)
     callee = test.args[0].as(Function)
-    return false if callee.declaration?
-    returns = 0
-    callee.blocks.each do |block|
-      next unless block.terminated? && block.terminator.op == Op::Ret
-      term = block.terminator
-      return false unless term.args.size == 1 && bit_test?(term.args[0])
-      returns = returns + 1
-    end
-    return returns > 0
+    noted = callee.bit_tests
+    return noted.nil? ? returns_bit_tests?(callee) : noted
   end
   bit_test?(test)
+end
+
+# Whether the function returns a bit test wherever it returns.
+pub def returns_bit_tests?(callee : Function) : Bool
+  return false if callee.declaration?
+  returns = 0
+  callee.blocks.each do |block|
+    next unless block.terminated? && block.terminator.op == Op::Ret
+    term = block.terminator
+    return false unless term.args.size == 1 && bit_test?(term.args[0])
+    returns = returns + 1
+  end
+  returns > 0
 end
 
 def bit_test?(value : Value) : Bool

@@ -1,10 +1,10 @@
 module compiler/ir/opt/analysis
 
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Op, Inst, Block, AsmAux}
+import compiler/ir/inst::{Op, Inst, Block}
 import compiler/ir/function::{Function}
 import compiler/ir/numbering::{Numbering, ValueInts, BlockInts}
-import compiler/ir/numbers::{Numbers, WorkTables}
+import compiler/ir/numbers::{Numbers, WorkTables, local_value?}
 import compiler/ir/rows::{cut, int_row, int_row_again}
 
 pub struct Use
@@ -13,13 +13,6 @@ pub struct Use
 
   def initialize(@user : Inst, @index : Int32)
   end
-end
-
-pub def local_value?(v : Value) : Bool
-  return true if v.is_a?(Param)
-  return false unless v.is_a?(Inst)
-  # The constants and the addresses of globals and functions are the first of the operations.
-  v.as(Inst).op.value > Op::FunctionAddr.value && !v.as(Inst).aux.is_a?(AsmAux)
 end
 
 # The passes that make a use table of their own (DefUse.spare).
@@ -163,7 +156,7 @@ pub class DefUse
 
   # Where the row of a value begins, -1 when it has none.
   private def place?(value : Value) : Int32
-    at = (value.number - @base) * WIDTH
+    at = (@numbers.number_of(value) - @base) * WIDTH
     at < @rows.size ? at : -1
   end
 

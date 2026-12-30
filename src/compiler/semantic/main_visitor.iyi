@@ -7939,6 +7939,9 @@ pub class MainVisitor < TypeNodeHost
     end
 
     before_body = @vars.dup
+    # A variable a test around the handler left no type (narrowed out) is not in the table, and is no name the body
+    # introduced: hosted keeps it in its table, as the loops and the `if` merge here ask too.
+    before_untyped = @untyped_locals.dup
     handler_vars = @vars.dup
     @handler_vars << handler_vars
     left_early = jump_states
@@ -7963,7 +7966,7 @@ pub class MainVisitor < TypeNodeHost
       handler_vars.release(after_body)
       assigned = handler_vars.dup
       handler_vars.each do |name, type|
-        unless before_body.has_key?(name)
+        unless before_body.has_key?(name) || before_untyped.has_key?(name)
           handler_vars[name] = @program.type_merge(type, @program.nil_type)
           merge_nil_if_read(name)
         end

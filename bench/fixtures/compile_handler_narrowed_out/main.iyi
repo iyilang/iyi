@@ -1,0 +1,53 @@
+# A `defer` in a branch whose test leaves a variable no type, with a write of the variable after it. The variable was there
+# before the handler the `defer` makes, so it gains no Nil: a block parameter keeps the value the yield gave it, and a
+# written type without Nil holds.
+def oneof(x, &)
+  yield x
+end
+
+oneof(1 || nil) do |x|
+  sh = -> { x }
+  if x.responds_to?(:nope)
+    defer puts 0
+    x = 2
+  end
+  puts x.inspect
+  puts sh.call.inspect
+end
+
+[3, nil].each do |x|
+  if x.is_a?(String)
+    defer puts 0
+    x = 4
+  end
+  case x
+  when String
+    defer puts x
+    x = 5
+  end
+  unless x.responds_to?(:inspect)
+    defer puts 0
+    x = 6
+  end
+  puts x.inspect
+end
+
+def declared
+  x : Int32 = 7
+  if x.is_a?(String)
+    defer puts x
+    x = 8
+  end
+  puts x
+end
+
+def given(x : Int32)
+  if x.is_a?(String)
+    defer puts(x + 1)
+    x = 9
+  end
+  puts x + 1
+end
+
+declared
+given(10)

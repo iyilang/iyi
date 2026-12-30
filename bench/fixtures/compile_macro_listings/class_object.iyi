@@ -1,0 +1,11 @@
+# Hosted lists the class objects made so far, an order the port does not have.
+class Base
+end
+
+class K < Base
+end
+
+class J < K
+end
+
+puts {{ Base.class.subclasses.stringify }}

@@ -121,6 +121,12 @@ repaired (see Fixed).
   The same program could run one instance's method for every value narrowed by
   `is_a?(G)` or `when G`, or end in that fault on a call after the narrowing.
 - **An array and a table let go of what was taken out of them** (#439).
+- **A macro's list is no longer given short where a generic is involved.** A
+  module's `includers` names the generic classes and modules that include it, as
+  in 0.22.0, and `type_vars` of a superclass such as `Holder(Item)` is `[Item]`,
+  not `[Item+]`. A list that would be missing an instance such as `G(Int32)`, a
+  class object's `subclasses`, and the class object above a class under an
+  instance are refused by name; 0.22.0 answers them.
 
 ### Known
 

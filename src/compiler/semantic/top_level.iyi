@@ -420,6 +420,11 @@ pub abstract class Type
     nil
   end
 
+  # Whether this is an instance over a type parameter (`G(T)` as `class H(T) < G(T)` names it).
+  def macro_unbound? : Bool
+    false
+  end
+
   # Hosted `Type#subclasses` (its own list, in the order they were added).
   def macro_subclasses : Array(Type)
     [] of Type
@@ -865,7 +870,7 @@ pub abstract class ModuleType < NamedType
   # A class and an enum have no includers list, only a module does (hosted TypeNode.includers).
   def macro_includers : Array(Type)
     return [] of Type if self.is_a?(ClassType) || self.is_a?(EnumType)
-    @including_types
+    @written_includers || [] of Type
   end
 
   def macro_types : Hash(String, Type)?
@@ -893,6 +898,10 @@ pub abstract class ModuleType < NamedType
   # apart from the macros (types.cr add_hook), so a call by that name finds none.
   getter hooks : Array(HookMacro)
   @metaclass : ModuleType?
+  # The includers as a macro lists them (hosted NonGenericModuleType#add_including_type): every type that wrote the
+  # include, a generic class or module among them, and no instance of one. `including_types` holds the instances a call
+  # is typed over in the generic's place.
+  @written_includers : Array(Type)? = nil
 
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String)
     super(program, namespace, name)
@@ -1634,6 +1643,10 @@ pub abstract class ModuleType < NamedType
   # already recorded is not recorded again: the walks over including_types
   # expand a recorded module at each occurrence.
   def add_including_type(type : Type) : Nil
+    unless type.generic_base
+      written = @written_includers ||= [] of Type
+      written << type unless written.any? { |known| known.object_id == type.object_id }
+    end
     return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
     return nil if @including_types.any? { |known| known.object_id == type.object_id }
     @including_types << type
@@ -4909,7 +4922,8 @@ pub class MacroTypeLinks
     RestrictionResolver.generic_vars(generic).each do |name|
       argument = type.type_var?(name)
       return nil unless argument && argument.macro_answerable?
-      shape = node(argument, generic)
+      # An argument written as a class with subclasses is that class to a macro (hosted `G(Base)`, not `G(Base+)`).
+      shape = node(argument.devirtualize, generic)
       members << MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
     end
     members
@@ -5196,6 +5210,14 @@ pub class MacroTypeLinks
   end
 
   def self.superclass_node(type : Type, scope : ModuleType?) : ASTNode?
+    # The class object of a class under a generic instance stands under the generic's (resolve_pending_generic_superclasses):
+    # the instance's is what hosted answers, and there is none until the instance is made.
+    if type.is_a?(MetaclassType)
+      instance = type.as(MetaclassType).instance_type
+      if instance.is_a?(ClassType) && instance.as(ClassType).superclass_node && (sc = instance.as(ClassType).superclass)
+        return sc.generic_base ? metaclass_node(sc, scope) : nil
+      end
+    end
     if type.is_a?(ClassType) && (written = type.superclass_node) && (sc = type.superclass)
       return node(sc, scope) if sc.generic_base
       # Held as its generic until the program's types make the instance: the macro reads the instance as it is written.
@@ -5205,13 +5227,18 @@ pub class MacroTypeLinks
       return named
     end
     if sc = type.macro_superclass
-      return nil if sc.is_a?(GenericClassType)
+      return nil if sc.is_a?(GenericClassType) || generic_class_object?(sc)
       return node(sc, scope)
     end
     NilLiteral.new
   end
 
   def self.subclass_nodes(type : Type, all : Bool, scope : ModuleType?) : Array(ASTNode)?
+    # Hosted makes a subclass's class object, and lists it under its superclass's, when the program first asks for it,
+    # an order the port does not have.
+    if type.is_a?(MetaclassType)
+      return type.as(MetaclassType).instance_type.macro_subclasses.empty? ? [] of ASTNode : nil
+    end
     open = open_types(scope)
     return nil if open.nil?
     found = [] of Type
@@ -5225,6 +5252,7 @@ pub class MacroTypeLinks
       found << held
       collect_subclasses(held, all, found, open) if all
     end
+    return nil if unmade_instance_below?(type) || (all && found.any? { |sub| unmade_instance_below?(sub) })
     seen = visible_types(found)
     return nil if seen.nil?
     type_nodes(seen, scope)
@@ -5242,6 +5270,31 @@ pub class MacroTypeLinks
 
   def self.written_generic?(type : Type) : Bool
     type.is_a?(ClassType) && !type.as(ClassType).superclass_node.nil?
+  end
+
+  # Hosted lists an instance of a generic class under its superclass from the moment it is written; the port makes it
+  # when it types the program, so until then the list is short of it.
+  private def self.unmade_instance_below?(type : Type) : Bool
+    type.macro_subclasses.any? do |sub|
+      sub.is_a?(GenericClassType) && sub.as(ClassType).superclass_node.nil? && instance_written?(sub)
+    end
+  end
+
+  # Whether an instance of *generic* is written, itself or of a generic class below it over its parameters
+  # (`H(T) < G(T)`), whose instance makes one of *generic*.
+  private def self.instance_written?(generic : Type) : Bool
+    return true if generic.program.written_generics.includes?(generic.as(ClassType).name)
+    generic.macro_subclasses.any? do |sub|
+      sub.is_a?(GenericClassType) && !sub.as(ClassType).superclass_node.nil? && instance_written?(sub)
+    end
+  end
+
+  # Whether *type* is the class object of a generic class, or of an instance over its parameters, standing where the
+  # class object of an instance would (resolve_pending_generic_superclasses).
+  private def self.generic_class_object?(type : Type) : Bool
+    return false unless type.is_a?(MetaclassType)
+    instance = type.as(MetaclassType).instance_type
+    instance.is_a?(GenericClassType) || instance.macro_unbound?
   end
 
   def self.constant_names(type : Type) : Array(String)?
@@ -5326,6 +5379,7 @@ pub class MacroTypeLinks
     found = [] of Type
     collect_ancestors(type, found)
     return nil if found.any? { |ancestor| ancestor.is_a?(ModuleType) && !ancestor.is_a?(MetaclassType) && !ancestor.as(ModuleType).generic_type_vars.nil? }
+    return nil if found.any? { |ancestor| generic_class_object?(ancestor) }
     type_nodes(found, scope)
   end
 
@@ -5731,6 +5785,8 @@ pub class SemanticProgram < NonGenericModuleType
   getter instance_var_initializers : Array(InstanceVarInitializer)
   getter pending_generic_superclasses : Array(PendingGenericSuperclass)
   getter pending_generic_includes : Array(PendingGenericInclude)
+  # The names of the generic types an instance is written of where hosted makes it (note_written_generics).
+  getter written_generics : Set(String) = Set(String).new
   # The includes of a type that stand where an artifact noted them (Include#noted), by the object ids of the type and the module.
   getter noted_includes : Set(String) = Set(String).new
   # iyi: the typed dump's mode. Strict (the default) refuses a name the program
@@ -8612,6 +8668,57 @@ pub class SemanticProgram < NonGenericModuleType
     found ? found.devirtualize : nil
   end
 
+  # Records the generics *written* writes an instance of, itself or among its arguments, where hosted makes it: a
+  # superclass, an include or extend, an impl's trait arguments, a macro's `resolve`. *params* are the type parameters of
+  # the type that writes it: a generic written over them makes none.
+  def note_written_generics(written : ASTNode, scope : ModuleType, params : Array(String)?, aliases : Int32 = 0) : Nil
+    case written
+    when Generic
+      name = written.name
+      if name.is_a?(Path) && !(params && names_parameter?(written, params))
+        @written_generics.add(name.names.last)
+      end
+      written.type_vars.each { |argument| note_written_generics(argument, scope, params, aliases) }
+      if named = written.named_args
+        named.each { |argument| note_written_generics(argument.value, scope, params, aliases) }
+      end
+    when Union
+      written.types.each { |member| note_written_generics(member, scope, params, aliases) }
+    when Metaclass
+      note_written_generics(written.name, scope, params, aliases)
+    when Path
+      found = lookup_type_path_any?(written, scope)
+      if aliases < 8 && found.is_a?(AliasType) && (value = written_instance?(found.as(AliasType)))
+        note_written_generics(value.node, value.scope, nil, aliases + 1)
+      end
+    end
+    nil
+  end
+
+  private def names_parameter?(written : ASTNode, params : Array(String)) : Bool
+    case written
+    when Path      then written.names.size == 1 && !written.global && params.includes?(written.names[0])
+    when Generic   then written.type_vars.any? { |argument| names_parameter?(argument, params) }
+    when Union     then written.types.any? { |member| names_parameter?(member, params) }
+    when Metaclass then names_parameter?(written.name, params)
+    when Splat     then names_parameter?(written.exp, params)
+    else                false
+    end
+  end
+
+  # A written instance the program holds none of yet is answered with its generic, whose subclasses and includers are not
+  # the instance's: neither list is given.
+  private def unmade_instance_facts(node : TypeNode, found : Type) : Nil
+    facts = node.facts
+    return nil if facts.nil?
+    if found.is_a?(GenericClassType) && !found.macro_subclasses.empty?
+      facts.subclasses_of = ->(all : Bool) : Array(ASTNode)? { nil }
+    elsif found.is_a?(GenericModuleType) && !found.as(GenericModuleType).include_log.empty?
+      facts.includers_of = -> : Array(ASTNode)? { nil }
+    end
+    nil
+  end
+
   # The paths a macro reads, looked up from *scope* (hosted MacroInterpreter#resolve?, interpreter.cr:555-568): a
   # constant reads as its value and a type as its TypeNode, so `{% if A::Inn %}` is true for a declared type.
   def macro_path_lookup(scope : ModuleType) : Proc(Path, ASTNode?)
@@ -8619,7 +8726,14 @@ pub class SemanticProgram < NonGenericModuleType
       if written = path.written_type
         found = path.written_argument ? written_argument_type?(written, scope) : written_macro_type?(written, scope)
         return nil if found.nil?
-        return found.is_a?(UnionType) ? MacroTypeLinks.written_union(found.as(UnionType), scope) : MacroTypeLinks.node(found, scope)
+        return MacroTypeLinks.written_union(found.as(UnionType), scope) if found.is_a?(UnionType)
+        node = MacroTypeLinks.node(found, scope)
+        if written.is_a?(Generic)
+          # A macro's `resolve` makes the instance in hosted.
+          note_written_generics(written, scope, nil)
+          unmade_instance_facts(node, found)
+        end
+        return node
       end
       found = lookup_type_path?(path, scope, false)
       if found.is_a?(AliasType)
@@ -10587,6 +10701,7 @@ pub class TopLevelVisitor < Visitor
       if node.superclass.is_a?(Generic)
         type.superclass_node = node.superclass.as(Generic)
         type.superclass_scope = @current_type
+        @program.note_written_generics(node.superclass.as(Generic), @current_type, node.type_vars)
       end
       # A non-generic class written under a generic instance (`class Fixed < Cell(Int32)`) has that instance as its
       # superclass too, as hosted, so `T` read through its parents is the instance's argument (path_lookup.cr
@@ -11107,6 +11222,9 @@ pub class TopLevelVisitor < Visitor
     # the impl stands for: an answer that names no type is refused at the impl.
     if trait_type.is_a?(GenericTraitType)
       @program.impl_trait_arguments(trait_type.as(GenericTraitType), node, target_mod, old_type)
+      if trait_args = node.trait_args
+        trait_args.each { |argument| @program.note_written_generics(argument, old_type, node.type_vars) }
+      end
     end
 
     target_mod.include(trait_type)
@@ -13749,6 +13867,7 @@ pub class TopLevelVisitor < Visitor
   private def include_once(owner : ModuleType, type : Type, written : ASTNode, node : ASTNode, noted : Bool) : Nil
     # What an `extend` names is looked up in the class that writes it, as what its `include` names is.
     writer = owner.naming_type
+    @program.note_written_generics(written, writer, writer.generic_type_vars) if written.is_a?(Generic)
     ancestors = writer.parents.dup
     own_names = writer.types.keys
     generic = @program.merge_hook.nil? ? written.as?(Generic) : nil

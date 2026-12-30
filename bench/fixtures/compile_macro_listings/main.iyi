@@ -1,0 +1,61 @@
+# What a macro's listings answer where a generic is involved, each as hosted: the includers of a module a generic class or
+# module includes, the type argument of a superclass that is an instance, the class object above a class under one, and
+# the subclasses where no instance is written.
+module Plain
+end
+
+module Wrap(T)
+  include Plain
+end
+
+class Gen(T)
+  include Plain
+end
+
+puts {{ Plain.includers.stringify }}
+
+class Under < Gen(Int32)
+end
+
+class Own
+  include Plain
+  include Wrap(Int32)
+end
+
+class Item
+end
+
+class Narrower < Item
+end
+
+class Holder(T)
+end
+
+class Held < Holder(Item)
+  def argument : String
+    {{ @type.superclass.type_vars.stringify }}
+  end
+
+  def above : String
+    {{ @type.class.superclass.stringify }}
+  end
+end
+
+class Tree
+end
+
+class Branch(T) < Tree
+end
+
+class Twig(T) < Branch(T)
+end
+
+puts {{ Tree.subclasses.stringify }}, {{ Tree.all_subclasses.stringify }}, {{ Own.class.subclasses.stringify }}
+
+def show : Nil
+  puts {{ Plain.includers.stringify }}
+end
+
+puts {{ Plain.includers.stringify }}
+show
+puts Held.new.argument, Held.new.above

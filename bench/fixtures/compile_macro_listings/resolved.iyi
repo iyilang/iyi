@@ -1,0 +1,10 @@
+# A macro's `resolve` makes the instance.
+class Base
+end
+
+class G(T) < Base
+end
+
+{% G(Int16).resolve %}
+
+puts {{ Base.subclasses.stringify }}

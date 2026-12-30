@@ -383,6 +383,10 @@ pub class GenericClassInstanceType < GenericInstanceType
     @superclass
   end
 
+  def macro_unbound? : Bool
+    TypeQueries.unbound?(self)
+  end
+
   def macro_subclasses : Array(Type)
     @subclasses
   end

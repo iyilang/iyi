@@ -1,0 +1,11 @@
+# `G(Int32)`'s subclasses are K alone; `G`'s are K and L.
+class G(T)
+end
+
+class K < G(Int32)
+end
+
+class L < G(String)
+end
+
+puts {{ K.superclass.subclasses.stringify }}

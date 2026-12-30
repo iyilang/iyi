@@ -15,8 +15,9 @@ import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
-import compiler/syntax/ast::{Annotation, Arg, ASTNode, Assign, Call, Def, InstanceVar, Macro, MacroLiteral, NilLiteral, Path, Primitive, Visibility}
+import compiler/syntax/ast::{Annotation, Arg, ASTNode, Assign, Call, ClassDef, Def, EnumDef, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVerbatim, ModuleDef, NilLiteral, Path, Primitive, TraitDef, Visibility}
 import compiler/syntax/lexer::{Lexer}
+import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType}
@@ -61,6 +62,98 @@ class ConstantWriteFinder < Visitor
       end
     end
     !@found
+  end
+end
+
+# A list a file's macro code asks a type for: of the type *path* names, of `@type` in the class or module *path* names, or,
+# with no path, of a type only the expansion knows.
+class ListingAsk
+  getter list : String
+  getter path : Array(String)?
+  getter itself : Bool
+
+  def initialize(@list : String, @path : Array(String)?, @itself : Bool = false)
+  end
+end
+
+# The `constants` and `includers` a file's macro code asks for (ModuleCollector#listed_types).
+class ListingFinder < Visitor
+  getter asks : Array(ListingAsk) = [] of ListingAsk
+  # The classes, modules, traits and enums around the node, the macro code around it and the `macro`s.
+  @around : Array(String) = [] of String
+  @code : Int32 = 0
+  @macros : Int32 = 0
+  @parameters : Set(String) = Set(String).new
+
+  def initialize
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if node.is_a?(MacroExpression) || node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroVerbatim)
+      @code += 1
+    elsif node.is_a?(Macro)
+      @macros += 1
+    elsif node.is_a?(MacroLiteral)
+      # Code a macro writes, to be read when it is expanded.
+      text = node.as(MacroLiteral).value
+      {"constants", "includers"}.each { |list| @asks << ListingAsk.new(list, nil) if text.includes?(".#{list}") }
+    elsif node.is_a?(Def)
+      if free = node.as(Def).free_vars
+        free.each { |name| @parameters.add(name) }
+      end
+    elsif node.is_a?(Call)
+      note(node.as(Call)) if @code > 0
+    else
+      enter(node)
+    end
+    true
+  end
+
+  def end_visit_any(node : ASTNode) : Nil
+    if node.is_a?(MacroExpression) || node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroVerbatim)
+      @code -= 1
+    elsif node.is_a?(Macro)
+      @macros -= 1
+    elsif node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(TraitDef) || node.is_a?(EnumDef)
+      @around.pop
+    end
+  end
+
+  private def enter(node : ASTNode) : Nil
+    variables : Array(String)? = nil
+    if node.is_a?(ClassDef)
+      @around << node.as(ClassDef).name.names.join("::")
+      variables = node.as(ClassDef).type_vars
+    elsif node.is_a?(ModuleDef)
+      @around << node.as(ModuleDef).name.names.join("::")
+      variables = node.as(ModuleDef).type_vars
+    elsif node.is_a?(TraitDef)
+      @around << node.as(TraitDef).name.names.join("::")
+      variables = node.as(TraitDef).type_vars
+    elsif node.is_a?(EnumDef)
+      @around << node.as(EnumDef).name.names.join("::")
+    end
+    variables.each { |name| @parameters.add(name) } if variables
+  end
+
+  private def note(call : Call) : Nil
+    list = call.name
+    return unless list == "constants" || list == "includers"
+    object = call.obj
+    while object.is_a?(Call) && object.as(Call).name == "resolve"
+      object = object.as(Call).obj
+    end
+    return if object.nil?
+    if object.is_a?(Path)
+      names = object.as(Path).names
+      @asks << ListingAsk.new(list, names.size == 1 && @parameters.includes?(names[0]) ? nil : names)
+    elsif object.is_a?(InstanceVar) && object.as(InstanceVar).name == "@type" && @macros == 0
+      here = [] of String
+      @around.each { |name| name.split("::").each { |part| here << part } }
+      @asks << ListingAsk.new(list, here, true)
+    else
+      @asks << ListingAsk.new(list, nil)
+    end
   end
 end
 
@@ -131,8 +224,9 @@ pub class ModuleCollector
       if @held
         types = as_declared(unit, types)
         check_default_order(unit, types)
-        check_includer_order(unit, types)
-        check_constant_order(unit)
+        asks = listing_asks
+        check_includer_order(types, listed_types(unit, "includers", asks))
+        check_constant_order(types, listed_types(unit, "constants", asks))
         check_finished_hooks
       end
       class_vars = class_vars_of(unit)
@@ -183,16 +277,65 @@ pub class ModuleCollector
     end
   end
 
+  # What the file's macro code asks a list of. A file without the words is not read again.
+  private def listing_asks : Array(ListingAsk)
+    source = File.read(@file)
+    return [] of ListingAsk unless Lexer.mentions_word?(source, "constants") || Lexer.mentions_word?(source, "includers")
+    finder = ListingFinder.new
+    Parser.new(source, @file).parse.accept(finder)
+    finder.asks
+  end
+
+  # The types of the module the file's macro code asks *list* of: an order no code of it asks for changes no answer.
+  private def listed_types(unit : ModuleType, list : String, asks : Array(ListingAsk)) : Array(ModuleType)
+    found = [] of ModuleType
+    return found unless asks.any? { |ask| ask.list == list }
+    tree = [unit] of ModuleType
+    index = 0
+    while index < tree.size
+      tree[index].types.each_value { |inner| tree << inner.as(ModuleType) if inner.is_a?(ModuleType) && !inner.as(ModuleType).iyi_unit }
+      index += 1
+    end
+    asks.each do |ask|
+      next unless ask.list == list
+      asked_types(tree, ask).each { |type| found << type unless found.any? { |other| other.object_id == type.object_id } }
+    end
+    found
+  end
+
+  private def asked_types(tree : Array(ModuleType), ask : ListingAsk) : Array(ModuleType)
+    path = ask.path
+    return tree if path.nil?
+    # A name an alias or a constant has stands for a type this does not follow.
+    return tree if !ask.itself && tree.any? { |type| !type.is_a?(EnumType) && stands_for?(type, path.last) }
+    ending = "::#{path.join("::")}"
+    named = path.empty? ? [tree.first] : tree.select { |type| "::#{IyiMod.claim_key(type.full_name, "").strip}".ends_with?(ending) }
+    return named unless ask.itself
+    # `@type` is the class below or the includer where the method is asked on one.
+    tree.select { |type| named.any? { |one| one.object_id == type.object_id || descends?(type, one) } }
+  end
+
+  private def stands_for?(holder : ModuleType, name : String) : Bool
+    entry = holder.types[name]?
+    entry.is_a?(AliasType) || entry.is_a?(Const)
+  end
+
+  private def descends?(type : ModuleType, above : ModuleType) : Bool
+    ancestors = [] of Type
+    MacroTypeLinks.collect_ancestors(type, ancestors)
+    ancestors.any? do |ancestor|
+      holder = ancestor.is_a?(GenericInstanceType) ? ancestor.as(GenericInstanceType).generic_type : ancestor
+      holder.object_id == above.object_id
+    end
+  end
+
   # A module lists its includers in the order of their `include`s, and a reader's are in the order of its declarations: a
-  # type's block behind those of the types nested in it. Refused where the file asks for the list and the two differ.
-  private def check_includer_order(unit : ModuleType, types : Array(TypeDecl)) : Nil
-    return unless asks_listing?("includers")
+  # type's block behind those of the types nested in it. Refused for a module the file asks the list of where the two differ.
+  private def check_includer_order(types : Array(TypeDecl), listed : Array(ModuleType)) : Nil
+    return if listed.empty?
     places = {} of String => Int32
     note_closes(types, "", places)
-    pending = [unit] of ModuleType
-    until pending.empty?
-      type = pending.pop
-      type.types.each_value { |inner| pending << inner.as(ModuleType) if inner.is_a?(ModuleType) }
+    listed.each do |type|
       last = -1
       type.macro_includers.each do |includer|
         next unless includer.is_a?(ModuleType)
@@ -215,29 +358,44 @@ pub class ModuleCollector
     end
   end
 
-  # Whether the file's code asks a type for *name*, which only macro code can: a comment that has the word asks nothing.
-  private def asks_listing?(name : String) : Bool
-    asked = ".#{name}"
-    File.read(@file).lines.any? { |line| line.includes?(asked) && !line.strip.starts_with?("#") && Lexer.mentions_word?(line, name) }
-  end
-
-  # A type lists its constants and its types as written, and a reader's constants stand behind its types, for they travel in
-  # the initialiser. Refused where the file asks for the list and a constant is written before a type.
-  private def check_constant_order(unit : ModuleType) : Nil
-    return unless asks_listing?("constants")
-    pending = [unit] of ModuleType
-    until pending.empty?
-      type = pending.pop
-      constant : Const? = nil
-      type.types.each_value do |inner|
-        if inner.is_a?(Const)
-          constant = inner.as(Const) unless constant
-        elsif inner.is_a?(ClassType) || inner.is_a?(NonGenericModuleType) || inner.is_a?(GenericClassType) || inner.is_a?(GenericModuleType) || inner.is_a?(EnumType)
-          if first = constant
-            raise_at Path.new([first.to_s]).at((first.locations || [] of Location).first?), "`#{type}.constants` lists `#{first}` before `#{inner}`, and an artifact would list the type first: it cannot hold that order. Write the constants of `#{type}` after its types, or build without `--emit-iyimod`"
-          end
-          pending << inner.as(ModuleType) unless inner.is_a?(EnumType)
+  # A type lists its constants and its types as written. A reader declares its annotation types first and its other types
+  # as declared_order puts them, and has its constants behind them all, for they travel in the initialiser. Refused for a
+  # type the file asks the list of where the two differ.
+  private def check_constant_order(types : Array(TypeDecl), listed : Array(ModuleType)) : Nil
+    listed.each do |type|
+      next if type.is_a?(EnumType)
+      path = path_in_module(type)
+      nested = types
+      prefix = ""
+      found = true
+      path.split("::").each do |segment|
+        next if segment.empty?
+        name = segment.split('(').first
+        if declaration = nested.find { |one| one.name == name }
+          nested = declaration.types
+          prefix = "#{prefix}#{name}::"
+        else
+          found = false
         end
+      end
+      next unless found
+      read = [] of String
+      IyiMod.declared_order(nested, @held_claims, prefix).each { |declaration| read << declaration.name if type.types.has_key?(declaration.name) }
+      constants = [] of String
+      written = [] of String
+      type.types.each do |name, inner|
+        if inner.is_a?(Const)
+          constants << name
+        elsif !read.includes?(name)
+          next
+        end
+        written << name
+      end
+      read.concat(constants)
+      written.each_with_index do |name, index|
+        next if read[index] == name
+        first = type.types[name]
+        raise_at Path.new([first.to_s]).at((first.locations || [] of Location).first?), "`#{type}.constants` lists `#{first}` before `#{type.types[read[index]]}`, and an artifact would list them the other way round: it cannot hold that order. Declare the annotation types of `#{type}` first and its constants after its types, or build without `--emit-iyimod`"
       end
     end
   end

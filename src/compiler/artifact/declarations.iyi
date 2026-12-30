@@ -185,12 +185,9 @@ pub class Declarations
     end
   end
 
-  # The order the types of one body are declared in, *prefix* being that body's path. A build's declarations carry every
-  # annotation written, one stands only behind its annotation type, and a reopening may wear one declared behind the type.
+  # The order the types of one body are declared in, *prefix* being that body's path.
   private def declared_order(types : Array(TypeDecl), prefix : String) : Array(TypeDecl)
-    return IyiMod.inheritance_order(types) unless @whole
-    ordered = IyiMod.inheritance_order(types, @artifact.held_claims, prefix)
-    ordered.select { |declaration| declaration.kind == "annotation" } + ordered.reject { |declaration| declaration.kind == "annotation" }
+    @whole ? IyiMod.declared_order(types, @artifact.held_claims, prefix) : IyiMod.inheritance_order(types)
   end
 
   # *path* is its type's, as add_type names it.

@@ -31,7 +31,14 @@ end
 module Listed
 end
 
-# A constant before a type, and nothing here asks for the list of constants: the word in a comment asks nothing.
+# A constant before a type, and only an enum's own list is asked for: that order changes no answer.
+pub LIMIT = 10
+
+pub enum Shade
+  Red
+  Green
+end
+
 module Sized
   FIRST = 1
 
@@ -84,5 +91,5 @@ end
 
 pub def told : String
   asked = Late.new.tagged + " " + Late.later + " " + Late.new.word
-  Both.new.who + " " + Both.named + " " + Toolbox.named + " " + {{ Listed.includers.map(&.stringify).join(",") }} + " " + asked
+  Both.new.who + " " + Both.named + " " + Toolbox.named + " " + {{ Listed.includers.map(&.stringify).join(",") }} + " " + asked + " " + {{ Shade.constants.map(&.stringify).join(",") }} + LIMIT.to_s
 end

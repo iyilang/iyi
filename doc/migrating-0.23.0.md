@@ -286,7 +286,8 @@ puts Counter.hits
 The same check reads `std/http`'s server, also with
 `Server.serve(listener, workers: 1)`: there the handler runs on one thread, but
 a class variable that it, or a socket the listener accepts, writes is refused
-all the same. 0.22.0 took it. Use an `Atomic` or a `Mutex`.
+all the same. 0.22.0 took it. Use an `Atomic` or a `Mutex`. A method of a class
+the program never makes, nor a subclass of it, writes nothing and is not asked.
 
 A lock that guards a list others can still reach by name is refused too. Give it
 a copy: `Mutex.new { Rows.all.dup }`.

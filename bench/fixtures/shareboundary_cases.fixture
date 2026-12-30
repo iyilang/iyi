@@ -241,6 +241,152 @@ class Counter
 end
 Counter.go
 
+# A virtual call reaches every subclass's override, one nothing makes included (std/http's sockets and a program's own
+# `IyiSocket` subclass, which keeps a count and is never made).
+#=== virtual_cell_never_made: builds
+class Reader
+  def read : Int32
+    1
+  end
+end
+class Counting < Reader
+  @@reads = 0
+
+  def read : Int32
+    @@reads = @@reads + 1
+    2
+  end
+end
+class Owner
+  def initialize(@r : Reader)
+  end
+
+  def go : Int32
+    @r.read
+  end
+end
+group do |g|
+  g.spawn(unit: :new) { Owner.new(Reader.new).go }
+  nil
+end
+
+#=== virtual_cell_made: port refuses reaches the class variable `@@reads`
+class Reader
+  def read : Int32
+    1
+  end
+end
+class Counting < Reader
+  @@reads = 0
+
+  def read : Int32
+    @@reads = @@reads + 1
+    2
+  end
+end
+class Owner
+  def initialize(@r : Reader)
+  end
+
+  def go : Int32
+    @r.read
+  end
+end
+Counting.new.read
+group do |g|
+  g.spawn(unit: :new) { Owner.new(Reader.new).go }
+  nil
+end
+
+#=== virtual_cell_subclass_made: port refuses reaches the class variable `@@reads`
+class Reader
+  def read : Int32
+    1
+  end
+end
+class Counting < Reader
+  @@reads = 0
+
+  def read : Int32
+    @@reads = @@reads + 1
+    2
+  end
+end
+class Sub < Counting
+end
+class Owner
+  def initialize(@r : Reader)
+  end
+
+  def go : Int32
+    @r.read
+  end
+end
+Sub.new.read
+group do |g|
+  g.spawn(unit: :new) { Owner.new(Reader.new).go }
+  nil
+end
+
+#=== virtual_cell_class_object: port refuses reaches the class variable `@@reads`
+class Reader
+  def read : Int32
+    1
+  end
+end
+class Counting < Reader
+  @@reads = 0
+
+  def read : Int32
+    @@reads = @@reads + 1
+    2
+  end
+end
+class Owner
+  def initialize(@r : Reader)
+  end
+
+  def go : Int32
+    @r.read
+  end
+end
+def made(kind : Reader.class) : Int32
+  kind.allocate.read
+end
+made(ITEMS.size > 1 ? Counting : Reader)
+group do |g|
+  g.spawn(unit: :new) { Owner.new(Reader.new).go }
+  nil
+end
+
+#=== virtual_cell_generic_made: port refuses reaches the class variable `@@reads`
+class Reader
+  def read : Int32
+    1
+  end
+end
+class Counting(T) < Reader
+  @@reads = 0
+
+  def read : Int32
+    @@reads = @@reads + 1
+    2
+  end
+end
+class Owner
+  def initialize(@r : Reader)
+  end
+
+  def go : Int32
+    @r.read
+  end
+end
+Counting(Int32).new.read
+group do |g|
+  g.spawn(unit: :new) { Owner.new(Reader.new).go }
+  nil
+end
+
 #=== new_nested_inner: refuses the block IyiThread.start runs on another thread captures `b : Box`
 b = Box.new(1)
 group do |g|

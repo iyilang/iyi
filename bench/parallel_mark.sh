@@ -3,7 +3,7 @@
 #
 #     bash bench/parallel_mark.sh
 #
-# Fifteen steps, ten of them failure proofs:
+# Sixteen steps, eleven of them failure proofs:
 #   1. The program holds, release: a million-node tree survives five marks
 #      alone and five with helpers, and the helpers blackened nodes; a
 #      mark's round of permits, closed, gives none to a late helper; the
@@ -47,6 +47,9 @@
 #      counts the tree in full.
 #  15. Failure proof: that copy dropping the count its slot held when
 #      another arena takes it counts short.
+#  16. Failure proof: that copy adding the held count to the arena taking
+#      the slot keeps the total, and the arena it left counts short of the
+#      tree nodes in it.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -94,7 +97,7 @@ if ! timeout -k 5 300 ./marks > answers.txt 2>&1; then
   cat answers.txt; exit 1
 fi
 grep -q 'every property held' answers.txt || { cat answers.txt; exit 1; }
-grep -q '^counts: .* with helpers$' answers.txt || { cat answers.txt; exit 1; }
+grep -q '^counts: .* with helpers,' answers.txt || { cat answers.txt; exit 1; }
 
 step "the mark, alone and with helpers ($CORES cores here)"
 grep -E '^(tree|counts|permits|mark|pool|stack|idle|park):' answers.txt | sed 's/^/  /'
@@ -198,6 +201,10 @@ grep '^counts:' one-slot/out.txt | sed 's/^/  /'
 
 prove_fails "a slot taken over without adding the count it held is refused" \
   "$ONE_SLOT"'{ sub(/add_live\(held, IyiHeap\.read64\(cell &\+ 8_u64\)\)/, "add_live(held, 0_u64)"); print }' "counts:" 1
+# The same takeover, adding the held count to the arena taking the slot:
+# the total is whole, and the arena it came from counts short.
+prove_fails "a slot's count added to the arena taking it over is refused" \
+  "$ONE_SLOT"'{ sub(/add_live\(held, IyiHeap\.read64\(cell &\+ 8_u64\)\)/, "add_live(arena, IyiHeap.read64(cell \\&+ 8_u64))"); print }' "counts:" 1
 
 # A helper woken for one round that reaches its take only once the next
 # round is open - preempted between its wake and its take - takes a

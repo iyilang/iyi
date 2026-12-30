@@ -614,7 +614,7 @@ pub class ZipReader
 
   # *entry*'s whole content, checked as `open`'s stream checks it.
   def read(entry : ZipEntry) : String | ZipError
-    if entry.size > 2147483647_i64
+    if entry.size >= 2147483647_i64
       return ZipError.new("zip: #{entry.name.inspect} holds #{entry.size} bytes, more than a string holds; read it with open")
     end
     stream = open(entry)!

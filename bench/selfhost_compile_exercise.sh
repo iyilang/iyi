@@ -1996,12 +1996,32 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="generic_variance handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names"
+TYPING_FIXTURES="macro_listings generic_variance handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
+}
+# A list hosted answers with an instance of a generic the port has not made is refused, never given short
+# (compile_macro_listings): macro_listing_refused FILE WORDS.
+macro_listing_refused() {
+  local file=$1 words=$2 rc=0
+  rm -f "$WORK/iyi_listing_$file$EXE"
+  (cd "$REPO/bench/fixtures/compile_macro_listings" && "$COMPILE" "$file.iyi" -o "$WORK_NATIVE/iyi_listing_$file$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_listing_$file.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_listing_$file$EXE" ] && grep -qF -- "$words" "$WORK/iyi_listing_$file.log" && return 0
+  printf '%s\n' "$file is not refused with '$words' (rc=$rc): $(port_message "$WORK/iyi_listing_$file.log")" > "$WORK/why"
+  return 1
+}
+macro_listing_refusals_port() {
+  macro_listing_refused below '`subclasses` of Base has no answer here' \
+    && macro_listing_refused chain '`all_subclasses` of Base has no answer here' \
+    && macro_listing_refused resolved '`subclasses` of Base has no answer here' \
+    && macro_listing_refused alias '`subclasses` of Base has no answer here' \
+    && macro_listing_refused superclass '`subclasses` of G(Int32) has no answer here' \
+    && macro_listing_refused class_object '`subclasses` of Base.class has no answer here' \
+    && macro_listing_refused class_above "'TypeNode#superclass' is not ported" \
+    && macro_listing_refused class_ancestors "'TypeNode#ancestors' is not ported"
 }
 AO_DIR="$REPO/bench/fixtures/compile_argument_order"
 # answers_as TAG EXPECTED WHO: the output of a program just run ($WORK/out_TAG.txt) is EXPECTED's, line by line.
@@ -4595,6 +4615,13 @@ if prelude_shipped block_input_virtual "$REPO/bench/fixtures/compile_block_input
   echo "  compile_block_input_virtual: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_input_virtual.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a block parameter's class diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if macro_listing_refusals_port; then
+  echo "  compile_macro_listings: the lists short of an instance are refused"
+else
+  echo "  FAIL: compile_macro_listings: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 for typing in $TYPING_FIXTURES $FRONT_FIXTURES; do
@@ -10676,7 +10703,7 @@ mutate_compiler_source "a branch that ends in a loop without a break leaves the 
   -- check_port_fn typing_port loop_entries
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      unless ArgRestriction.stands_for_subtypes?(arg) || arg.is_a?(GenericModuleInstanceType) || ArgRestriction.reads_written_arguments?(written)' \
+  '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \
   '      unless arg.is_a?(GenericModuleInstanceType) || ArgRestriction.reads_written_arguments?(written)' \
   -- check_port_fn typing_port generic_variance
 mutate_compiler_source "a module or a trait value meets a written generic by the one instance written" \
@@ -10699,6 +10726,61 @@ mutate_compiler_source "a call on a generic class's value is typed for its unbou
   '        next if member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member)' \
   '        next if member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member) && first_pass' \
   -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a union with an alternative that names no type joins what it takes into their parent" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    RestrictResult.matched(TypeIntersect.union_or_nil(ts.program, pieces).as(Type))' \
+  '    RestrictResult.matched(TypeMerge.merge_all(ts.program, pieces))' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a macro's includers are those a call is typed over, no generic among them" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @written_includers || [] of Type' \
+  '    @including_types' \
+  -- check_port_fn typing_port macro_listings
+mutate_compiler_source "a macro reads a superclass's argument as the hierarchy" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      shape = node(argument.devirtualize, generic)' \
+  '      shape = node(argument, generic)' \
+  -- check_port_fn typing_port macro_listings
+mutate_compiler_source "a macro's class object above a class under an instance is the generic's" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        return sc.generic_base ? metaclass_node(sc, scope) : nil' \
+  '        return metaclass_node(sc, scope)' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "a list is given without the instance it is short of" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return nil if unmade_instance_below?(type) || (all && found.any? { |sub| unmade_instance_below?(sub) })' \
+  '' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "an instance a generic class below makes is not seen" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      sub.is_a?(GenericClassType) && !sub.as(ClassType).superclass_node.nil? && instance_written?(sub)' \
+  '      false' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "a macro's resolve writes no instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          note_written_generics(written, scope, nil)' \
+  '' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "an include writes no instance among its arguments" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @program.note_written_generics(written, writer, writer.generic_type_vars) if written.is_a?(Generic)' \
+  '' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "a written instance is listed as its generic" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          unmade_instance_facts(node, found)' \
+  '' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "a class object's subclasses are none" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return type.as(MetaclassType).instance_type.macro_subclasses.empty? ? [] of ASTNode : nil' \
+  '      return [] of ASTNode' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "the ancestors of a class object hold the generic's" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return nil if found.any? { |ancestor| generic_class_object?(ancestor) }' \
+  '' \
+  -- check_port_fn macro_listing_refusals_port
 mutate_compiler_source "a variable a test left no type is none the body of a defer's handler introduced" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        unless before_body.has_key?(name) || before_untyped.has_key?(name)' \
@@ -11678,8 +11760,8 @@ mutate_compiler_source "a module's first includer binds a free variable" \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "an instance of a generic module is one of a class that includes it" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      unless ArgRestriction.stands_for_subtypes?(arg) || arg.is_a?(GenericModuleInstanceType) || ArgRestriction' \
-  '      unless arg.is_a?(VirtualType) || ArgRestriction' \
+  '    arg.is_a?(VirtualType) || TypeIntersect.module_like?(arg)' \
+  '    arg.is_a?(VirtualType) || TypeIntersect.module_like?(arg) && !arg.is_a?(GenericModuleInstanceType)' \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "a class is stricter than a generic of _" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

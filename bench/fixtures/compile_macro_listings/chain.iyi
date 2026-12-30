@@ -1,0 +1,14 @@
+# The instance of `H(Int32)` makes one of `G(Int32)`, which is Base's subclass.
+class Base
+end
+
+class G(T) < Base
+end
+
+class H(T) < G(T)
+end
+
+class K < H(Int32)
+end
+
+puts {{ Base.all_subclasses.stringify }}

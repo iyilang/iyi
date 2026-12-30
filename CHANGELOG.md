@@ -124,18 +124,33 @@ repaired (see Fixed).
   as.** With `Q < P`, `def f(x : H(P))` takes an `H(Q)`. It was passed over
   without a word, for `def f(x : A)`, when the argument was held as a base class,
   a module or a trait. 0.22.0 takes it.
+  A union with such a member, `def f(x : B | H(Value))`, took every subclass of
+  the class `B` and `H` come from.
 - **A class made from a generic of its parent no longer stops the build.** With
   `class K(T) < H(T)` in the program, a call that asks `H(_)` or `forall T` of a
   value held as `H`'s base class ended in a compiler fault.
   The same program could run one instance's method for every value narrowed by
   `is_a?(G)` or `when G`, or end in that fault on a call after the narrowing.
 - **An array and a table let go of what was taken out of them** (#439).
+- **A macro's list is no longer given short where a generic is involved.** A
+  module's `includers` names the generic classes and modules that include it, as
+  in 0.22.0, and `type_vars` of a superclass such as `Holder(Item)` is `[Item]`,
+  not `[Item+]`. A list that would be missing an instance such as `G(Int32)`, a
+  class object's `subclasses`, and the class object above a class under an
+  instance are refused by name; 0.22.0 answers them.
 
 ### Known
 
 - **A method that lists the fields** (`{% for iv in @type.instance_vars %}`),
   written in a class between, can leave out the field of a class below when the
   object comes out of a generic box. Write it in the class at the top.
+- **`subclasses` of a class object** (`Base.class.subclasses`) is refused in a
+  macro where `Base` has a class below it; 0.22.0 lists nothing there. The
+  refusal speaks of generic classes even where there is none.
+- **`subclasses` of a class with a generic class below it** is refused in a
+  macro where an unrelated generic of the same short name has an instance written
+  (`Outer::G(T) < Base` beside `class K < G(Int32)` of another `G`). Name the
+  classes the macro is for.
 - **A class method that calls `super` in a generic class and leads to
   `{{ @type }}`**, called on one of several class objects, runs until the stack
   is full. Call it on each class by its name, or make it a method of the object.

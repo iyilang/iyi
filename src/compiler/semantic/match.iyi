@@ -1114,7 +1114,9 @@ pub class CallMatch
       end
     end
     return RestrictResult.no_match if pieces.empty?
-    RestrictResult.matched(TypeMerge.merge_all(ts.program, pieces))
+    # The pieces side by side, as restrict_alternatives joins them: a merge would make `B | H(Value)` the class both
+    # come from, and the parameter would take every subclass of it.
+    RestrictResult.matched(TypeIntersect.union_or_nil(ts.program, pieces).as(Type))
   end
 
   # Whether a parameter that restricted an argument to *taken* takes all of it (hosted matches_exactly? asks

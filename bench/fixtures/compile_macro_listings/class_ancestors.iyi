@@ -1,0 +1,14 @@
+# The class object of `H(Int32)` stands under `G(T).class` in the port, and under `G(Int32).class` in hosted.
+class G(T)
+end
+
+class H(T) < G(T)
+end
+
+class K < H(Int32)
+  def above : String
+    {{ @type.class.ancestors.stringify }}
+  end
+end
+
+puts K.new.above

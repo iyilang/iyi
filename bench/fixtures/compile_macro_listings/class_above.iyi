@@ -1,0 +1,8 @@
+# Hosted answers `G(Int32).class`, whose class object the port makes when it types the program.
+class G(T)
+end
+
+class K < G(Int32)
+end
+
+puts {{ K.class.superclass.stringify }}

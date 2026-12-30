@@ -3243,7 +3243,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      collect_subclasses(sub, false, found, open) if all' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a module has no includers" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'    return [] of Type if self.is_a?(ClassType) || self.is_a?(EnumType)\n    @including_types' \
+    $'    return [] of Type if self.is_a?(ClassType) || self.is_a?(EnumType)\n    @written_includers || [] of Type' \
     '    [] of Type' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "constants lists none of the table" "$REPO/src/compiler/semantic/top_level.iyi" \

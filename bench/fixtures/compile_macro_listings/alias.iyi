@@ -1,0 +1,17 @@
+# An alias of an instance writes it where an `include` reads the alias.
+class Base
+end
+
+class G(T) < Base
+end
+
+alias Narrow = G(Int32)
+
+module M(T)
+end
+
+class C
+  include M(Narrow)
+end
+
+puts {{ Base.subclasses.stringify }}

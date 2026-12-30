@@ -1,19 +1,17 @@
-# Exercises `std/mldsa` against Project Wycheproof's ML-DSA-44, ML-DSA-65 and
-# ML-DSA-87 vectors.
+# Holds `std/mldsa` to Project Wycheproof's ML-DSA-44, -65 and -87 vectors.
 #
-# Run via:
-#     ./bin/iyi run bench/mldsa_wycheproof.iyi [-- DIR]
+#     ./bin/iyi run bench/mldsa_wycheproof.iyi -- DIR
 #
-# With DIR holding mldsa{44,65,87}_verify.tsv and mldsa{44,65,87}_sign.tsv
-# (written by bench/mldsa_wycheproof_vectors.py from C2SP/wycheproof's
-# mldsa_{44,65,87}_verify_test.json and mldsa_{44,65,87}_sign_seed_test.json),
-# every case of every level is checked: 180 + 210 + 241 verification cases
-# and 86 + 105 + 96 signing cases. With no DIR, a self test per level runs:
-# sizes, deterministic signing, context separation, a tampered signature,
-# and the error sentences.
+# DIR holds mldsa{44,65,87}_verify.tsv and mldsa{44,65,87}_sign.tsv, as
+# bench/mldsa_wycheproof_vectors.py writes them from Wycheproof's JSON.
+# bench/std_mldsa_exercise.sh runs it on the subset vendored in
+# bench/std_mldsa_fixture; on the whole set every case of every level is
+# checked. Each signing case that carries a message is signed from it, and
+# each that carries mu is signed from mu (FIPS 204's external mu) and the
+# signature verified from it.
 module bench/mldsa_wycheproof
 
-import std/mldsa::{MlDsa44, MlDsa65, MlDsa87, MlDsaError}
+import std/mldsa::{MlDsaParams, MlDsaPrivateKey, MlDsaPublicKey, MlDsaError}
 import std/file::{File}
 
 def b(hex : String) : Array(UInt8)
@@ -23,210 +21,100 @@ def b(hex : String) : Array(UInt8)
   while i < n
     hi = hex.byte_at(i * 2)
     lo = hex.byte_at(i * 2 + 1)
-    hi = hi >= 97 ? hi - 87 : hi - 48
-    lo = lo >= 97 ? lo - 87 : lo - 48
+    hi = hi >= 97 ? hi - 87 : (hi >= 65 ? hi - 55 : hi - 48)
+    lo = lo >= 97 ? lo - 87 : (lo >= 65 ? lo - 55 : lo - 48)
     obuf[i] = ((hi << 4) | lo).to_u8
     i = i + 1
   end
   obuf
 end
 
-def hx(bytes : Array(UInt8)) : String
-  digits = "0123456789abcdef"
-  obuf = Array(UInt8).new(bytes.size * 2, 0_u8)
-  i = 0
-  while i < bytes.size
-    obuf[i * 2] = digits.byte_at(bytes[i] >> 4)
-    obuf[i * 2 + 1] = digits.byte_at(bytes[i] & 15)
-    i = i + 1
-  end
-  String.new(obuf)
+def params(lv : Int32) : MlDsaParams
+  return MlDsaParams.ml_dsa_65 if lv == 65
+  return MlDsaParams.ml_dsa_87 if lv == 87
+  MlDsaParams.ml_dsa_44
 end
 
-def verify_one(lv : Int32, pk : Array(UInt8), msg : Array(UInt8), sig : Array(UInt8), ctx : Array(UInt8)) : Bool
-  if lv == 65
-    MlDsa65.verify(pk, msg, sig, ctx)
-  elsif lv == 87
-    MlDsa87.verify(pk, msg, sig, ctx)
-  else
-    MlDsa44.verify(pk, msg, sig, ctx)
-  end
+# Whether *sig* is what the case expects: its signature where it is valid,
+# an error where it is not.
+def expected(sig : Array(UInt8) | MlDsaError, want : Array(UInt8), result : String) : Bool
+  return result == "invalid" if sig.is_a?(MlDsaError)
+  result != "invalid" && sig == want
 end
 
-def sign_one(lv : Int32, seed : Array(UInt8), msg : Array(UInt8), ctx : Array(UInt8), rnd : Array(UInt8)) : Array(UInt8) | MlDsaError
-  if lv == 65
-    MlDsa65.sign_seed(seed, msg, ctx, rnd)
-  elsif lv == 87
-    MlDsa87.sign_seed(seed, msg, ctx, rnd)
-  else
-    MlDsa44.sign_seed(seed, msg, ctx, rnd)
-  end
-end
-
-def sign_mu_one(lv : Int32, seed : Array(UInt8), mu : Array(UInt8), rnd : Array(UInt8)) : Array(UInt8) | MlDsaError
-  pair = if lv == 65
-           MlDsa65.keygen(seed)
-         elsif lv == 87
-           MlDsa87.keygen(seed)
-         else
-           MlDsa44.keygen(seed)
-         end
-  return MlDsaError.new("keygen") if pair.is_a?(MlDsaError)
-  sk = pair.as({Array(UInt8), Array(UInt8)})[1]
-  if lv == 65
-    MlDsa65.sign_mu(sk, mu, rnd)
-  elsif lv == 87
-    MlDsa87.sign_mu(sk, mu, rnd)
-  else
-    MlDsa44.sign_mu(sk, mu, rnd)
-  end
-end
-
-def run_level(lv : Int32, dir : String) : {Int32, Int32, Int32, Int32}
+def run_level(lv : Int32, dir : String) : {Int32, Int32, Int32, Int32, Int32}
   vok = 0
   vbad = 0
   File.read(dir + "/mldsa#{lv}_verify.tsv").split('\n').each do |row|
     next if row.bytesize == 0
     p = row.split('\t')
     next if p.size < 6
-    got = verify_one(lv, b(p[1]), b(p[2]), b(p[3]), b(p[4]))
-    exp = p[5]
-    good = exp == "acceptable" ? true : (exp == "valid" ? got : !got)
-    if good
+    key = MlDsaPublicKey.from_bytes(params(lv), b(p[1]))
+    got = false
+    if key.is_a?(MlDsaPublicKey)
+      got = key.verify(b(p[2]), b(p[3]), b(p[4]))
+    end
+    if p[5] == "acceptable" || got == (p[5] == "valid")
       vok = vok + 1
     else
       vbad = vbad + 1
-      puts "ML-DSA-#{lv} VERIFY MISMATCH id=#{p[0]} exp=#{exp} got=#{got}"
+      puts "ML-DSA-#{lv} VERIFY MISMATCH id=#{p[0]} exp=#{p[5]} got=#{got}"
     end
   end
   sok = 0
   sbad = 0
+  mus = 0
   File.read(dir + "/mldsa#{lv}_sign.tsv").split('\n').each do |row|
     next if row.bytesize == 0
     p = row.split('\t')
-    next if p.size < 9
+    next if p.size < 10
     seed = b(p[1])
     msg = b(p[3])
     ctx = b(p[4])
-    rnd = b(p[5])
+    rnd = p[5].bytesize == 0 ? Array(UInt8).new(32, 0_u8) : b(p[5])
     mu = b(p[6])
-    exp = p[7]
-    res = p[8]
-    got = ""
-    if seed.size != 32
-      got = sign_one(lv, seed, msg, ctx, rnd).is_a?(MlDsaError) ? "" : "accepted"
-    elsif mu.size > 0 && msg.size == 0
-      sig = sign_mu_one(lv, seed, mu, rnd)
-      got = sig.is_a?(MlDsaError) ? "" : hx(sig.as(Array(UInt8)))
+    want = b(p[7])
+    result = p[8]
+    signed_message = p[9] == "1"
+    key = MlDsaPrivateKey.from_seed(params(lv), seed)
+    good = true
+    if key.is_a?(MlDsaError)
+      good = result == "invalid"
     else
-      sig = sign_one(lv, seed, msg, ctx, rnd)
-      got = sig.is_a?(MlDsaError) ? "" : hx(sig.as(Array(UInt8)))
+      good = key.public_key.bytes == b(p[2]) if result == "valid"
+      if signed_message
+        good = false unless expected(key.sign(msg, ctx, rnd), want, result)
+      end
+      if mu.size > 0
+        mus = mus + 1
+        good = false unless expected(key.sign_mu(mu, rnd), want, result)
+        good = false if result == "valid" && !key.public_key.verify_mu(mu, want)
+      end
     end
-    good = res == "invalid" ? got.bytesize == 0 : got == exp
     if good
       sok = sok + 1
     else
       sbad = sbad + 1
-      puts "ML-DSA-#{lv} SIGN MISMATCH id=#{p[0]} res=#{res}"
+      puts "ML-DSA-#{lv} SIGN MISMATCH id=#{p[0]} res=#{result}"
     end
   end
-  puts "ML-DSA-#{lv} verify ok=#{vok} bad=#{vbad} sign ok=#{sok} bad=#{sbad}"
-  {vok, vbad, sok, sbad}
+  puts "ML-DSA-#{lv} verify ok=#{vok} bad=#{vbad} sign ok=#{sok} bad=#{sbad} mu=#{mus}"
+  {vok, vbad, sok, sbad, mus}
 end
 
-def selftest : Nil
-  seed = Array(UInt8).new(32, 42_u8)
-  [44, 65, 87].each do |lv|
-    pair = if lv == 65
-             MlDsa65.keygen(seed)
-           elsif lv == 87
-             MlDsa87.keygen(seed)
-           else
-             MlDsa44.keygen(seed)
-           end
-    raise "keygen #{lv}" if pair.is_a?(MlDsaError)
-    kv = pair.as({Array(UInt8), Array(UInt8)})
-    pk = kv[0]
-    sk = kv[1]
-    raise "pk size #{lv}" unless pk.size == (lv == 65 ? 1952 : (lv == 87 ? 2592 : 1312))
-    raise "sk size #{lv}" unless sk.size == (lv == 65 ? 4032 : (lv == 87 ? 4896 : 2560))
-    sig = if lv == 65
-            MlDsa65.sign(sk, "hello")
-          elsif lv == 87
-            MlDsa87.sign(sk, "hello")
-          else
-            MlDsa44.sign(sk, "hello")
-          end
-    raise "sign #{lv}" if sig.is_a?(MlDsaError)
-    sigb = sig.as(Array(UInt8))
-    raise "sig size #{lv}" unless sigb.size == (lv == 65 ? 3309 : (lv == 87 ? 4627 : 2420))
-    oks = if lv == 65
-            MlDsa65.verify(pk, "hello", sigb)
-          elsif lv == 87
-            MlDsa87.verify(pk, "hello", sigb)
-          else
-            MlDsa44.verify(pk, "hello", sigb)
-          end
-    raise "verify #{lv}" unless oks
-    no = if lv == 65
-           MlDsa65.verify(pk, "hellO", sigb)
-         elsif lv == 87
-           MlDsa87.verify(pk, "hellO", sigb)
-         else
-           MlDsa44.verify(pk, "hellO", sigb)
-         end
-    raise "tamper #{lv}" if no
-    sig2 = if lv == 65
-             MlDsa65.sign(sk, "hello")
-           elsif lv == 87
-             MlDsa87.sign(sk, "hello")
-           else
-             MlDsa44.sign(sk, "hello")
-           end
-    raise "determinism #{lv}" unless sig2.as(Array(UInt8)) == sigb
-    csig = if lv == 65
-             MlDsa65.sign(sk, "hello", "ctx")
-           elsif lv == 87
-             MlDsa87.sign(sk, "hello", "ctx")
-           else
-             MlDsa44.sign(sk, "hello", "ctx")
-           end
-    raise "ctx sign #{lv}" if csig.is_a?(MlDsaError)
-    cok = if lv == 65
-            MlDsa65.verify(pk, "hello", csig.as(Array(UInt8)), "ctx")
-          elsif lv == 87
-            MlDsa87.verify(pk, "hello", csig.as(Array(UInt8)), "ctx")
-          else
-            MlDsa44.verify(pk, "hello", csig.as(Array(UInt8)), "ctx")
-          end
-    raise "ctx yes #{lv}" unless cok
-    bad = if lv == 65
-            MlDsa65.keygen("short")
-          elsif lv == 87
-            MlDsa87.keygen("short")
-          else
-            MlDsa44.keygen("short")
-          end
-    raise "seed error #{lv}" unless bad.as(MlDsaError).message == "mldsa: a seed is 32 bytes, not 5"
-  end
-  puts "selftest ok"
+dir = Program.args[0]
+tv = 0
+tvb = 0
+ts = 0
+tsb = 0
+tm = 0
+[44, 65, 87].each do |lv|
+  r = run_level(lv, dir)
+  tv = tv + r[0]
+  tvb = tvb + r[1]
+  ts = ts + r[2]
+  tsb = tsb + r[3]
+  tm = tm + r[4]
 end
-
-if Program.args.size > 0
-  d = Program.args[0]
-  tv = 0
-  tvb = 0
-  ts = 0
-  tsb = 0
-  [44, 65, 87].each do |lv|
-    r = run_level(lv, d)
-    tv = tv + r[0]
-    tvb = tvb + r[1]
-    ts = ts + r[2]
-    tsb = tsb + r[3]
-  end
-  puts "total verify ok=#{tv} bad=#{tvb} sign ok=#{ts} bad=#{tsb}"
-  raise "wycheproof failed" unless tvb == 0 && tsb == 0
-else
-  selftest
-end
+puts "total verify ok=#{tv} bad=#{tvb} sign ok=#{ts} bad=#{tsb} mu=#{tm}"
+raise "wycheproof failed" unless tvb == 0 && tsb == 0 && tv > 0 && ts > 0 && tm > 0

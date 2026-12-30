@@ -106,6 +106,12 @@ TOOLS = {
     # heap_verify_fuzz in its place. Run by hand.
     "heap_verify_matrix.sh",
     "heap_verify_web.py",
+    # `python3 bench/mldsa_wycheproof_vectors.py JSON_DIR OUT [--subset]`
+    # turns Project Wycheproof's ML-DSA JSON into the rows
+    # bench/mldsa_wycheproof.iyi reads; std_mldsa_exercise.sh runs that on
+    # the subset vendored in bench/std_mldsa_fixture. Run when the vectors
+    # are refreshed, or with the whole set to check every case.
+    "mldsa_wycheproof_vectors.py",
 }
 
 # A command's place in a line: its start, after `;`, `&&`, `|`, `$(`, a

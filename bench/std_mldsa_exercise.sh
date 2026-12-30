@@ -64,6 +64,15 @@ run_exercise() {
 run_exercise plain
 run_exercise release --release
 
+echo "== the vendored Project Wycheproof subset, signing from the message and from mu"
+if "$IYI" run --release "$REPO/bench/mldsa_wycheproof.iyi" -- "$REPO/bench/std_mldsa_fixture" >"$WORK/wycheproof.out" 2>&1; then
+  tail -n 4 "$WORK/wycheproof.out"
+else
+  cat "$WORK/wycheproof.out"
+  echo "FAIL: the Wycheproof run"
+  status=1
+fi
+
 echo "== the same program with no argument: the round trips alone"
 if "$IYI" run "$PROGRAM" >"$WORK/bare.out" 2>&1; then
   tail -n 3 "$WORK/bare.out"

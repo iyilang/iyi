@@ -6555,20 +6555,6 @@ require "./file"
       # line from its own heap (`say_mark`).
       W_ASSISTS = 96_u64
       W_LINE = 2048_u64
-      # The live counts this worker has not added to their arenas yet
-      # (`count_live`): a slot per arena, its address and its count, picked
-      # by the arena's place in the address space, and W_LIVE_MASK's bit
-      # for each slot in use. The table ends the page, past the report
-      # line, which is under 500 bytes.
-      W_LIVE_TABLE = 3072_u64
-      LIVE_SLOTS = 64_u64
-      LIVE_SLOT_BYTES = 16_u64
-      WORKER_BYTES = 4096_u64
-
-      \{% if W_LINE + 1024 > W_LIVE_TABLE || W_LIVE_TABLE + LIVE_SLOTS * LIVE_SLOT_BYTES > WORKER_BYTES || LIVE_SLOTS > 64 %}
-        \{% raise "iyi: IyiMark's live table (W_LIVE_TABLE, LIVE_SLOTS of LIVE_SLOT_BYTES) must lie past the report line at W_LINE and within the worker's page, with a bit of W_LIVE_MASK for each slot" %}
-      \{% end %}
-
       @@worker_pages : UInt64 = 0_u64
 
       @[Effect(:collector)]; def self.worker : UInt64
@@ -7089,6 +7075,20 @@ require "./file"
         IyiHeap.write64(w &+ W_BYTES, IyiHeap.read64(w &+ W_BYTES) &+ size)
         count_live(w, arena)
       end
+
+      # The live counts a worker has not added to their arenas yet: a slot
+      # per arena on the worker's page, its address and its count, picked
+      # by the arena's place in the address space, and W_LIVE_MASK's bit
+      # for each slot in use. The table ends the page, past the report
+      # line at W_LINE, which is under 500 bytes.
+      W_LIVE_TABLE = 3072_u64
+      LIVE_SLOTS = 64_u64
+      LIVE_SLOT_BYTES = 16_u64
+      WORKER_BYTES = 4096_u64
+
+      \{% if W_LINE + 1024 > W_LIVE_TABLE || W_LIVE_TABLE + LIVE_SLOTS * LIVE_SLOT_BYTES > WORKER_BYTES || LIVE_SLOTS > 64 %}
+        \{% raise "iyi: IyiMark's live table (W_LIVE_TABLE, LIVE_SLOTS of LIVE_SLOT_BYTES) must lie past the report line at W_LINE and within the worker's page, with a bit of W_LIVE_MASK for each slot" %}
+      \{% end %}
 
       # One more live object in its arena, counted on this worker's page
       # and added to the arena once. Workers trace objects of many arenas

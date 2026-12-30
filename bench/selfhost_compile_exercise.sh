@@ -1959,7 +1959,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="macro_listings generic_variance handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names"
+TYPING_FIXTURES="macro_listings generic_variance generic_module_walk handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -1985,6 +1985,14 @@ macro_listing_refusals_port() {
     && macro_listing_refused class_object '`subclasses` of Base.class has no answer here' \
     && macro_listing_refused class_above "'TypeNode#superclass' is not ported" \
     && macro_listing_refused class_ancestors "'TypeNode#ancestors' is not ported"
+}
+# A block's result meets a written `C(Int32)` by hosted's walk too (compile_generic_module_walk).
+GMW_DIR="$REPO/bench/fixtures/compile_generic_module_walk"
+generic_module_walk_refusals_port() {
+  local file
+  for file in yielded unread handed; do
+    refusal_shipped "walk_$file" "$GMW_DIR" "$file.iyi" prelude && refusal_port "walk_$file" "$GMW_DIR" "$file.iyi" prelude || return 1
+  done
 }
 AO_DIR="$REPO/bench/fixtures/compile_argument_order"
 # answers_as TAG EXPECTED WHO: the output of a program just run ($WORK/out_TAG.txt) is EXPECTED's, line by line.
@@ -4579,6 +4587,13 @@ if argument_order_shipped && argument_order_port && argument_receiver_port && ar
   echo "  compile_argument_order: the language's answers at both tiers ($(wc -l < "$AO_DIR/expected.txt" | tr -d ' ') lines of arguments, $(wc -l < "$AO_DIR/expected-receiver.txt" | tr -d ' ') of receivers in thread-locals), the shipped compiler's its own, and no copy where nothing changes"
 else
   echo "  FAIL: compile_argument_order: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if generic_module_walk_refusals_port; then
+  echo "  compile_generic_module_walk: three blocks refused as the shipped compiler refuses them"
+else
+  echo "  FAIL: compile_generic_module_walk: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -10655,6 +10670,51 @@ mutate_compiler_source "a branch that ends in a loop without a break leaves the 
   '        @unreachable = body_unreachable' \
   '        @unreachable = true' \
   -- check_port_fn typing_port loop_entries
+mutate_compiler_source "a written generic module is met through a plain module by the type it names" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        return RestrictResult.matched(restricted) if restricted && ArgRestriction.walk_reaches?(arg, allowed)' \
+  '        return RestrictResult.matched(restricted) if restricted' \
+  -- check_port_fn typing_port generic_module_walk
+mutate_compiler_source "an argument's type is met against a written generic module through a plain module" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    if node.is_a?(Generic) && !ArgRestriction.walk_reaches?(concrete_arg, allowed)' \
+  '    if node.is_a?(Generic) && free.size < 0' \
+  -- check_port_fn typing_port generic_module_walk
+mutate_compiler_source "any instance of the generic module the walk comes to stands for the written one" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return found.any? { |instance| instance.object_id == allowed.object_id }' \
+  '      return !found.empty?' \
+  -- check_port_fn typing_port generic_module_walk
+mutate_compiler_source "a written tuple's elements are not walked to" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        return false if i < theirs.size && !ArgRestriction.walk_reaches?(type, theirs[i])' \
+  '        return false if i > theirs.size' \
+  -- check_port_fn typing_port generic_module_walk
+mutate_compiler_source "a written named tuple's entries are not walked to" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        return false if !taken.nil? && !ArgRestriction.walk_reaches?(entry.type, taken.as(Type))' \
+  '        return false if taken.nil?' \
+  -- check_port_fn typing_port generic_module_walk
+mutate_compiler_source "a written proc's output is not walked to" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    ArgRestriction.walks_to?(written.output.as(ASTNode), arg.return_type, allowed.return_type) ? arg : nil' \
+  '    arg' \
+  -- check_port_fn typing_port generic_module_walk
+mutate_compiler_source "a written proc's inputs are not walked to" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return nil unless i >= inputs.size || ArgRestriction.walks_to?(inputs[i], type, allowed.arg_types[i])' \
+  '      return nil unless i >= 0' \
+  -- check_port_fn typing_port generic_module_walk
+mutate_compiler_source "a yielded block's result is not walked to the written output" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'expected_ret.is_a?(VoidType) || (bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret))' \
+  'expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)' \
+  -- check_port_fn generic_module_walk_refusals_port
+mutate_compiler_source "a forwarded proc's result is not walked to the written output" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'unless return_fits?(proc_type.return_type, expected) && ArgRestriction.walks_to?(output, proc_type.return_type, expected)' \
+  'unless return_fits?(proc_type.return_type, expected)' \
+  -- check_port_fn generic_module_walk_refusals_port
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

@@ -948,7 +948,7 @@ pub class ArgRestriction
       if union = ArgRestriction.written_union?(written)
         return ArgRestriction.restrict_written_union(ts, scope, union, arg, owner, free, bound, self_type)
       end
-      unless ArgRestriction.stands_for_subtypes?(arg) || arg.is_a?(GenericModuleInstanceType) || ArgRestriction.reads_written_arguments?(written)
+      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)
         restricted = ts.restrict(arg, allowed)
         return RestrictResult.matched(restricted) if restricted
       end

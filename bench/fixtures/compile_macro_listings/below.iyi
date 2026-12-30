@@ -1,0 +1,11 @@
+# Hosted lists `G(Int32)` among Base's subclasses from the line that writes it; the port refuses the list.
+class Base
+end
+
+class G(T) < Base
+end
+
+class K < G(Int32)
+end
+
+puts {{ Base.subclasses.stringify }}

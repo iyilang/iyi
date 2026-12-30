@@ -2749,7 +2749,8 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   It writes none where it cannot tell that the operands have those types each
   time the line runs, where the program has a method of its own on them, where
   the line is given to a macro, and in a `module` other than `main`, which other
-  files import. A tree
+  files import. `iyi check -f json` and the editor offer none of these edits. A
+  tree
   takes the other operand's type even when that type settles later, as a
   recursive call's does (`2 * 1 * g(n - 1)`). A union is checked member by
   member, each integer one on the right against each on the left: a literal

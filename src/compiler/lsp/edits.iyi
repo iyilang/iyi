@@ -298,7 +298,8 @@ pub class Edits
 
   private def quick_fix(one : Diagnostic, uri : String, lines : Array(String), first : Int32, last : Int32) : String?
     edit = one.edit
-    return nil if edit.nil? || one.size < 1 || one.line - 1 < first || one.line - 1 > last
+    # An edit that takes something for granted is `iyi fix`'s, which asks first.
+    return nil if edit.nil? || edit.proof || one.size < 1 || one.line - 1 < first || one.line - 1 > last
     range = Wire.span(lines[one.line - 1]? || "", one.line, one.column, one.size)
     # An edit at another place writes something new there.
     moved = edit.line != one.line || edit.column != one.column || edit.size != one.size

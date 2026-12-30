@@ -29,7 +29,8 @@ pub class JsonReport
     written += ",\"severity\":\"#{severity}\"" unless severity.empty?
     sections = severity == "note" ? [] of String : Suggestions.sections(text)
     written += ",\"spec\":[#{sections.map { |section| "\"#{section}\"" }.join(",")}]" unless sections.empty?
-    if edit && place.macro_text.nil?
+    # An edit that takes something for granted is `iyi fix`'s, which asks first.
+    if edit && edit.proof.nil? && place.macro_text.nil?
       written += ",\"suggested_edit\":{\"file\":#{JSON.to_json(HostNames.of(place.filename))},\"line\":#{edit.line},\"column\":#{edit.column}," \
                  "\"size\":#{edit.size},\"replacement\":#{JSON.to_json(edit.replacement)}}"
     end

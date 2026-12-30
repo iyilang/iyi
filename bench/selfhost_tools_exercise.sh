@@ -105,6 +105,13 @@ integers() {
     echo "  FAILED: iyi fix wrote into a body several types are made from: $said"
     return 1
   fi
+  # Only `iyi fix` asks a compile whether a conversion is exact, so nothing else offers one.
+  cp "$REPO/bench/fixtures/fix_edits/slash.iyi" "$at/slash.iyi" || return 1
+  said="$(cd "$at" && "$1/bin/iyi$EXE" check -f json slash.iyi 2>&1)"
+  if printf '%s' "$said" | grep -qF suggested_edit; then
+    echo "  FAILED: check -f json offers a conversion nothing has borne out: $said"
+    return 1
+  fi
   echo "  iyi fix writes the conversion of integer operands"
 }
 integers "$WORK/instP" || status=1
@@ -383,6 +390,11 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix asks the program without its import about the import" "$COMMAND/fix.iyi" \
   "    added = made.count('\\n') - text.count('\\n')" "    added = 0" \
   -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "check offers a conversion nothing has borne out" "$COMMAND/json_report.iyi" \
+  'if edit && edit.proof.nil? && place.macro_text.nil?' 'if edit && place.macro_text.nil?' \
+  -- asks_integers || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix runs an index twice" "$INTEGERS" \

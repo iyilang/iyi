@@ -35,27 +35,31 @@ pub def unsigned_value(bits : Int32, value : Int64) : UInt64
   result
 end
 
-def double_value(v : Value) : Float64?
-  return nil unless v.is_a?(Inst) && v.type.double?
+# The number of a double's or a single's constant, a single widened: a NaN keeps its sign and payload.
+def float_value(v : Value) : Float64?
+  return nil unless v.is_a?(Inst) && (v.type.double? || v.type.float32?)
   inst = v.as(Inst)
   return nil unless inst.op == Op::ConstFloat
   bits = inst.aux_int
-  pointerof(bits).as(Float64*).value
+  return pointerof(bits).as(Float64*).value if v.type.double?
+  narrow = bits.unsafe_to_u32
+  pointerof(narrow).as(Float32*).value.to_f64
 end
 
 pub def fold_binary(b : Builder, op : Op, type : IrType, lhs : Value, rhs : Value, flags : Int64) : Value?
   return nil unless flags == 0_i64 && lhs.type == type
-  if type.double?
+  if type.double? || type.float32?
     return nil unless rhs.type == type
     if op == Op::FNeg
       return nil unless lhs.is_a?(Inst) && lhs.as(Inst).op == Op::ConstFloat
-      bits = lhs.as(Inst).aux_int ^ -9223372036854775808_i64
+      bits = lhs.as(Inst).aux_int ^ (type.double? ? -9223372036854775808_i64 : 2147483648_i64)
       return Inst.new(Op::ConstFloat, type, [] of Value, bits, nil, [] of Block, [] of Int64)
     end
-    a = double_value(lhs)
+    a = float_value(lhs)
     return nil unless a
-    c = double_value(rhs)
+    c = float_value(rhs)
     return nil unless c
+    # A single's sum, difference, product and quotient made in double and rounded again are the single's own.
     value = case op
             when Op::FAdd then a + c
             when Op::FSub then a - c
@@ -66,7 +70,8 @@ pub def fold_binary(b : Builder, op : Op, type : IrType, lhs : Value, rhs : Valu
             end
     # A NaN made of no NaN: the machine that compiles sets its sign (x86-64) or does not (arm64), LLVM's constant does not.
     if value != value && a == a && c == c
-      return Inst.new(Op::ConstFloat, type, [] of Value, 9221120237041090560_i64, nil, [] of Block, [] of Int64) # fold-nan
+      nan = type.double? ? 9221120237041090560_i64 : 2143289344_i64
+      return Inst.new(Op::ConstFloat, type, [] of Value, nan, nil, [] of Block, [] of Int64) # fold-nan
     end
     return b.const_float(type, value)
   end
@@ -260,6 +265,28 @@ pub def fold_range_icmp(b : Builder, predicate : Int64, lhs : Value, rhs : Value
              return nil
            end
   b.const_int(b.types.int1, result ? 1_i64 : 0_i64)
+end
+
+# A constant made a float of another width, as hosted's builder makes it: left to run time, x86-64 makes another NaN of
+# what a later fold would have.
+pub def fold_float_cast(b : Builder, op : Op, value : Value, dest : IrType) : Value?
+  return nil unless dest.double? || dest.float32?
+  if op == Op::FPExt || op == Op::FPTrunc
+    number = float_value(value)
+    return number ? b.const_float(dest, number) : nil
+  end
+  return nil unless op == Op::SIToFP || op == Op::UIToFP
+  whole = int_value(value)
+  return nil unless whole
+  bits = value.type.bits
+  number = if op == Op::SIToFP
+             signed = signed_value(bits, whole)
+             dest.float32? ? signed.to_f32.to_f64 : signed.to_f64 # sitofp-once
+           else
+             unsigned = unsigned_value(bits, whole)
+             dest.float32? ? unsigned.to_f32.to_f64 : unsigned.to_f64
+           end
+  b.const_float(dest, number)
 end
 
 pub def fold_cast(b : Builder, op : Op, value : Value, dest : IrType) : Value?

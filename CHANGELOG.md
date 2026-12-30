@@ -99,6 +99,10 @@ repaired (see Fixed).
 
 ### Fixed
 
+- A NaN's bits are 0.22.0's where the compiler folds: `0.0_f32 / 0.0_f32`
+  and a constant converted between `Float32`, `Float64` and the integers give
+  the same NaN as with a `Float64`. `Math.copysign` of such a NaN answered
+  the negative.
 - **An atomic operation no longer hangs a `--release` build on Apple silicon.**
   0.23.0-rc1 could keep a value in memory in the middle of an atomic's retry
   loop, when a function had many values alive, and the loop then never ended.

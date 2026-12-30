@@ -12,7 +12,7 @@ import compiler/ir/opt/analysis::{DefUse, local_value?, KeptTables}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/between::{passing, outside, apart?, common, told_by}
-import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_overflow, value_bound, unsigned_value}
+import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_float_cast, fold_overflow, value_bound, unsigned_value}
 
 # Constants are not interned: equal incoming constants can be separate objects.
 def same_value?(a : Value, b : Value) : Bool
@@ -793,6 +793,10 @@ class Simplifier
       value = doubled_float(inst) if !value && inst.op == Op::FMul
       value = inverted_divisor(inst) if !value && inst.op == Op::FDiv
       replace(inst, value) if value
+    when Op::FPExt, Op::FPTrunc, Op::SIToFP, Op::UIToFP
+      if value = fold_float_cast(@builder, inst.op, inst.args[0], inst.type)
+        replace(inst, value)
+      end
     when Op::FNeg
       if value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[0], inst.aux_int)
         replace(inst, value)

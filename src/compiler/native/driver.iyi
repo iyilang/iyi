@@ -626,6 +626,9 @@ pub class NativeStream < FunctionSink
   # over again and may still write in one (lower/preempt), so a pass changes none of them.
   def optimized(fn : Function, worker : Int32) : Function
     return fn if @passes.empty?
+    if made = @late[fn]?
+      return made
+    end
     view = @views[worker]
     made = fn.copied(view.numbers)
     if facts = @facts
@@ -636,15 +639,27 @@ pub class NativeStream < FunctionSink
     made
   end
 
+  # The copies made for the functions no thread made code of (one with exception funclets), which compile_module's loop takes.
+  @late : Hash(Function, Function) = Hash(Function, Function).new
+
   # Takes the constants the threads' passes made (ir/opt/pool.iyi) as the module's, in the order of its functions, as the
-  # passes on the module itself would have made them.
+  # passes on the module itself would have made them: all of them before the module's symbols are numbered, so the tail runs
+  # here on a function no thread made code of.
   def adopt_globals : Nil
+    return nil if @facts.nil?
     @module.functions.each do |fn|
-      place = @found[fn]?
-      next if place.nil?
-      if made = place[0].pooled[place[1]]
-        made.each { |g| @module.adopt_global(g) }
+      next if fn.declaration?
+      if place = @found[fn]?
+        piece, at = place
+        if piece.mfs[at] && piece.encoded[at]
+          if made = piece.pooled[at]
+            made.each { |g| @module.adopt_global(g) }
+          end
+          next
+        end
       end
+      @late[fn] = optimized(fn, 0) # late-constants
+      @views[0].take_globals.each { |g| @module.adopt_global(g) }
     end
     nil
   end
@@ -671,7 +686,8 @@ pub class NativeStream < FunctionSink
           reach(@module.functions[symbol], live, work) if symbol < @module.functions.size
         end
       else
-        fn.blocks.each do |block|
+        body = @late[fn]? || fn
+        body.blocks.each do |block|
           block.insts.each do |inst|
             inst.each_arg { |arg| reach_named(arg, live, work) }
           end

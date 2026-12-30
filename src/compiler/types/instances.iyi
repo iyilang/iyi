@@ -60,6 +60,7 @@ pub class TypeInstances
     inst.tracks_includes = true
     inst.included_modules
     include_in_inherited(inst)
+    record_extending(inst)
     generic_type.instantiated_types << inst
     inst.announced_at = @program.tick_type_clock
     # Hosted GenericClassType#instantiate copies the generic's declared instance variables onto the new instance,
@@ -79,6 +80,19 @@ pub class TypeInstances
         parent.add_including_type(inst) if parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
       end
       above = TypeMerge.superclass_of(klass)
+    end
+    nil
+  end
+
+  # A module the generic extends at its parameters (`extend C(T)`) records the instance's metaclass as an includer of the
+  # instance at these arguments, so `is_a?(C(Int32))` narrows `K(Int32).class` to itself among the other extenders.
+  private def record_extending(inst : GenericClassInstanceType) : Nil
+    return nil if TypeQueries.unbound?(inst)
+    inst.generic_type.as(GenericClassType).metaclass.parents.each do |parent|
+      next unless parent.is_a?(GenericModuleInstanceType)
+      at = TypeQueries.replace_type_parameters(parent, inst.type_vars)
+      next if at.object_id == parent.object_id || !at.is_a?(GenericModuleInstanceType)
+      at.add_including_type(inst.metaclass)
     end
     nil
   end
@@ -141,6 +155,7 @@ pub class TypeInstances
   def register_module_includers : Nil
     @generic_cache.values.each do |cached|
       register_module_includer(cached.as(GenericModuleInstanceType)) if cached.is_a?(GenericModuleInstanceType)
+      record_extending(cached.as(GenericClassInstanceType)) if cached.is_a?(GenericClassInstanceType)
     end
     nil
   end

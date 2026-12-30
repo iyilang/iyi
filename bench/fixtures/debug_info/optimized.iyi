@@ -102,6 +102,22 @@ def gathered(list : Array(Int64), turns : Int64, a : Int64, b : Int64, c : Int64
   sum
 end
 
+# A loop the passes write out, one turn behind the other. What it reads is not known while building: every turn has its code.
+def shares(prices : Array(Int32), times : Int32) : Int32
+  sum = 0
+  i = 0
+  while i < 3
+    sum += prices[i] * times # at-written-out
+    i += 1
+  end
+  sum
+end
+
+@[NoInline]
+def shared(prices : Array(Int32), times : Int32) : Int32
+  shares(prices, times) &+ 1
+end
+
 shelf = Shelf.new("oak", 7)
 puts many(1_i64, 2_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64, 8_i64, 9_i64)
 puts shelf.fits(6_i64, 2.5, true, 'K') + shelf.fits(1_i64, 1.0, false, 'A')
@@ -111,3 +127,4 @@ puts widened(5.0, 4_i64)
 puts summed(5.0, 4.0)
 puts gathered([] of Int64, 40_i64, 1_i64, 2_i64, 3_i64, 4_i64)
 puts gathered([] of Int64, 9_i64, 5_i64, 6_i64, 7_i64, 8_i64)
+puts shared([10, 20, 30], Tally.made)

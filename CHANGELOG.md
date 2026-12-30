@@ -1096,6 +1096,11 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   alive. A binary-trees run on 8 cores takes 12% less time for 9% more
   processor time; under 8 cores and from 16 up nothing changes.
 
+- **An arm64 program extends a 32-bit value to 64 bits only where something
+  reads the upper half** (#472, Jason Waldrip). Extensions and signed 32-bit
+  loads nothing reads are gone, extended values are compared at 32 bits, and
+  instructions whose register nothing reads are removed.
+
 - **The self-hosted AArch64 backend selects shorter code** (#399, #405 and
   #407, Jason Waldrip). Immediate arithmetic, signed loads, some branches
   and multiplication by a power of two take the shorter forms (#399); bit and

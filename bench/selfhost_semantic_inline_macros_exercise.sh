@@ -585,7 +585,7 @@ prove_mutation "macro elsif prints as if" "$REPO/src/compiler/syntax/ast.iyi" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "string literal escapes are omitted" "$REPO/src/compiler/syntax/ast.iyi" \
-  "    sb << @value.inspect
+  "    sb << string_literal_text(@value)
   end
 end
 

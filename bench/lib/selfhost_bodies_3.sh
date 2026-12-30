@@ -1071,7 +1071,7 @@ body_prove prove_mutation "an interpolated regex literal with a leading space is
   '        if first.is_a?(StringLiteral) && starts_with_space?(first.value)' \
   '        if first.is_a?(StringLiteral) && first.value == "never written"' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
 body_prove prove_mutation "a string a macro writes back is escaped, so an interpolation's text stays text" "$REPO/src/compiler/macros/interpreter.iyi" \
-  '          @str << val.as(StringLiteral).value.inspect' \
+  '          @str << string_literal_text(val.as(StringLiteral).value)' \
   '          @str << "\"" + val.as(StringLiteral).value + "\""' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
 body_prove prove_mutation "an interpolated string is written back with its #{...} pieces" "$REPO/src/compiler/syntax/ast.iyi" \
   '        sb << '"'"'#'"'"' << '"'"'{'"'"'
@@ -1090,12 +1090,12 @@ body_prove prove_mutation "a char literal is written back as its escaped literal
   end
 end
 
-pub class StringLiteral < ASTNode' \
+# *value* as a string literal spells it, byte for byte what `String#inspect` writes, with no string made for an escape' \
   '    sb << "'"'"'" << @value << "'"'"'"
   end
 end
 
-pub class StringLiteral < ASTNode' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+# *value* as a string literal spells it, byte for byte what `String#inspect` writes, with no string made for an escape' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
 body_prove prove_mutation "a regex literal's source is its pattern" "$REPO/src/compiler/macros/nodes.iyi" \
   '      return node.value if method == "source"' \
   '      return NilLiteral.new if method == "source"' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1

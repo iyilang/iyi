@@ -1064,6 +1064,10 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   second look at it. A float read as its bits, as `Math.exp` does, no longer
   goes through memory.
 
+- **`iyi check` of a program that embeds a file with `read_file` is faster, in
+  the self-hosted compiler,** and `--release` copies a function of a few
+  instructions wherever it is called.
+
 - **The self-hosted AArch64 backend selects shorter code** (#399, #405 and
   #407, Jason Waldrip). Immediate arithmetic, signed loads, some branches
   and multiplication by a power of two take the shorter forms (#399); bit and

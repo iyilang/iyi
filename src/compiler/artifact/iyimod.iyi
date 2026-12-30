@@ -2542,6 +2542,13 @@ pub class IyiMod
     decl.types.any? { |inner| inner.kind == "annotation" || holds_annotation?(inner) }
   end
 
+  # The order a build's artifact declares the types of one body in: its declarations carry every annotation written, one
+  # stands only behind its annotation type, and a reopening may wear one declared behind the type.
+  def self.declared_order(types : Array(TypeDecl), claims : Hash(String, String), prefix : String) : Array(TypeDecl)
+    ordered = inheritance_order(types, claims, prefix)
+    ordered.select { |declaration| declaration.kind == "annotation" } + ordered.reject { |declaration| declaration.kind == "annotation" }
+  end
+
   # The declarations reordered so what a type is written in terms of comes first. *claims* and *prefix*, the path of the
   # body they stand in, are a build's artifact's.
   def self.inheritance_order(types : Array(TypeDecl), claims : Hash(String, String)? = nil, prefix : String = "") : Array(TypeDecl)

@@ -165,9 +165,9 @@ repaired (see Fixed).
   any message; `.subclasses`, `.includers` and `.methods` listed by name, and a
   type the module exports lost what it extends. `--emit-iyimod` now refuses
   what an artifact cannot hold: a default or an include added by reopening a
-  type, out of that order, a constant before a type where the file lists
-  `.constants`, and a `macro finished` that reads the program or
-  writes a constant.
+  type, out of that order, a list of `.constants` that the module asks of one of
+  its types and would come back in another order, and a `macro finished` that
+  reads the program or writes a constant.
 
 ### Known
 

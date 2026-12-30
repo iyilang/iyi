@@ -8644,11 +8644,14 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted Program#iyi_check_import_reach (type_lookup.cr 187): the refusal of a qualified *path*, or of a unit's own name, that
   # names something of a unit the file that wrote it does not reach. A name that is a type parameter of *scope* is whatever the
   # program put there, and a path the compiler wrote is no reach.
-  def import_wall_error?(path : Path, found : Type, scope : ModuleType) : String?
+  # *alone* asks it of a name written alone too, which only a lookup that has to answer does: one that probes for
+  # a name runs before every declaration is read, and may meet an outer module's of the name before the one the
+  # body will be typed with (hosted asks the wall only where the lookup raises).
+  def import_wall_error?(path : Path, found : Type, scope : ModuleType, alone : Bool = false) : String?
     return nil unless iyi_prelude
     location = path.location
     return nil if location.nil? || path.iyi_synthetic
-    if path.names.size == 1 && !(found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit)
+    if !alone && path.names.size == 1 && !(found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit)
       # A name alone is the file's own, unless another file without a `module` header imported it.
       shared = headerless_imports[path.names[0]]?
       return nil if shared.nil? || shared.object_id != found.object_id
@@ -8946,9 +8949,11 @@ pub class SemanticProgram < NonGenericModuleType
         # A generic instance answers its type variables: inside `impl Container for Ints`, `Elem` is the impl's answer.
         found = lookup_path_item_in_parents(scope, first_name)
       end
-      if found.nil? && hosts && imports_open
+      # What a unit module around the file imports answers too, after its own names (hosted path_lookup.cr asks each
+      # scope's imports): the file's first, then theirs.
+      if found.nil? && hosts
+        found = imports_open ? imported_in_scope?(scope, first_name) : unit_imported_type?(scope, first_name)
         imports_open = false
-        found = imported_in_scope?(scope, first_name)
       end
       if found
         t = found
@@ -9012,6 +9017,9 @@ pub class SemanticProgram < NonGenericModuleType
   # Both lookups follow the same path; only the treatment of a miss differs.
   def lookup_type_path(path : Path, current_type : ModuleType) : Type
     if found = lookup_type_path?(path, current_type)
+      if path.names.size == 1 && !@total_mode && !@private_paths_unresolved && (message = import_wall_error?(path, found, current_type, true))
+        raise_at path, message
+      end
       return found
     end
     refuse_constant(path, current_type)

@@ -10076,12 +10076,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   prove_mutation "a file's imports are looked up before the namespaces around the code, for a body" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      if found.nil? && hosts && imports_open' \
-    '      if found.nil? && imports_open' -- \
+    $'      if found.nil? && hosts\n' \
+    $'      if found.nil?\n' -- \
     closure_run_refusal_check pipeline_lookup_imports || status=1
   prove_mutation "a file's imports are looked up before the namespaces around the code, for a type restriction" "$REPO/src/compiler/types/lookup.iyi" \
-    '      elsif hosts && imports_open' \
-    '      elsif imports_open' -- \
+    $'      elsif hosts\n' \
+    $'      elsif true\n' -- \
     closure_run_refusal_check pipeline_lookup_imports || status=1
   prove_mutation "a unit module does not keep the imports of its file" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit' \

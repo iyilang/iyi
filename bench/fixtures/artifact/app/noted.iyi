@@ -4,7 +4,7 @@ import std/json::{JSON, serializable}
 
 # What a macro of another module reads of these: annotations on variables, on a variable's `getter` and on an enum, which
 # the declarations of the hosted compiler leave out, the order the methods are written in, and the variable a module with
-# nothing else in it gives its includer. `Tag` sorts behind the types that wear it.
+# nothing else in it gives its includer.
 pub annotation Tag
 end
 

@@ -1,0 +1,9 @@
+module kit
+
+pub struct Item
+  def self.v : String
+    "item"
+  end
+end
+
+pub NAME = "kit"

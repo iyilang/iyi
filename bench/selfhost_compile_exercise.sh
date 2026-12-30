@@ -613,6 +613,7 @@ GP_DIR="$REPO/bench/fixtures/compile_global_path"
 MN_DIR="$REPO/bench/fixtures/compile_module_names"
 RN_DIR="$REPO/bench/fixtures/compile_root_names"
 ON_DIR="$REPO/bench/fixtures/compile_outer_names"
+TN_DIR="$REPO/bench/fixtures/compile_template_names"
 FR_DIR="$REPO/bench/fixtures/compile_finished_require"
 # prelude_shipped / prelude_port TAG CWD ENTRY: the shipped build with its default prelude and the pure compiler's with --prelude,
 # as header_guard is built; 0 when both build and the programs print the same.
@@ -2325,6 +2326,11 @@ root_names_port() {
 # reaches it.
 outer_names_port() {
   prelude_port outer_names "$ON_DIR" main.iyi && refusal_port outer_wall "$ON_DIR" refused.iyi prelude
+}
+# The names a template writes are typed with the scope of the macro that renders it and meet no import wall of that
+# macro's file.
+template_names_port() {
+  prelude_port template_names "$TN_DIR" main.iyi
 }
 finished_port() {
   init_rank_port finished_loaded "$FR_DIR" loaded.iyi && init_rank_port finished_late "$FR_DIR" loaded_late.iyi \
@@ -4704,6 +4710,16 @@ if prelude_shipped outer_names "$ON_DIR" main.iyi \
 else
   echo "  FAIL: a name a module around the file imports diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_outer_names.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped template_names "$TN_DIR" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_template_names.txt")" = "item item kit kit mine" ] \
+   && template_names_port; then
+  echo "  compile_template_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_template_names.txt"))"
+else
+  echo "  FAIL: the names a template writes diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_template_names.log" 2>/dev/null
   status=1
 fi
 rm -f "$WORK/why"
@@ -10176,6 +10192,11 @@ mutate_compiler_source "a name written alone meets no import wall" \
   '      if path.names.size == 1 && !@total_mode && !@private_paths_unresolved && reach_known?(path.location) && (message = import_wall_error?(path, found, current_type, true))' \
   '      if false && (message = import_wall_error?(path, found, current_type, true))' \
   -- check_port_fn outer_names_port
+mutate_compiler_source "a template's name meets the wall of the file that holds the macro" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    writer_name = location.filename' \
+  '    writer_name = location.import_file' \
+  -- check_port_fn template_names_port
 # A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong
 # directory it is refused; the file it would load first is refused by name.
 mutate_compiler_source "a require a finished hook writes reaches the lowering" \

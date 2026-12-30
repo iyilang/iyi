@@ -8590,7 +8590,9 @@ pub class SemanticProgram < NonGenericModuleType
     unit_file = TopLevelVisitor.expanded_source(header.filename)
     unit_path = @module_paths[unit_file]?
     return false if unit_path.nil?
-    writer_name = location.import_file
+    # The wall asks the file a pragma names, as hosted does: a template's code is in no file the build read and meets
+    # none, whatever the macro's file imports. (Its names are typed with that macro's scope, Location#import_file.)
+    writer_name = location.filename
     writer = TopLevelVisitor.expanded_source(writer_name)
     return false if writer == unit_file
     return false unless writer == TopLevelVisitor.expanded_source(@entry_file) || @module_paths.has_key?(writer)

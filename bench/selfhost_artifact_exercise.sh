@@ -769,6 +769,9 @@ prove "a reopening extends what is declared behind the type" "$SOURCE/artifact/i
 prove "a constant a hook writes is lost in silence" "$SOURCE/artifact/collect.iyi" \
   '      next unless asks.found || writes.found' '      next unless asks.found' \
   -- declared_again
+prove "a comment's word is taken for a question" "$SOURCE/artifact/collect.iyi" \
+  '    File.read(@file).lines.any? { |line| line.includes?(asked) && !line.strip.starts_with?("#") && Lexer.mentions_word?(line, name) }' '    File.read(@file).lines.any? { |line| Lexer.mentions_word?(line, name) }' \
+  -- declared_again
 prove "a hook over the whole program is left out in silence" "$SOURCE/artifact/collect.iyi" \
   '        check_finished_hooks' '        nil' \
   -- declared_again

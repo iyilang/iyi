@@ -10248,8 +10248,8 @@ mutate_compiler_source "a name written alone meets no import wall" \
   -- check_port_fn outer_names_port
 mutate_compiler_source "a template's name meets the wall of the file that holds the macro" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    writer_name = location.filename' \
-  '    writer_name = location.import_file' \
+  '    writer_name = artifact_of(location.filename)' \
+  '    writer_name = artifact_of(location.import_file)' \
   -- check_port_fn template_names_port
 # A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong
 # directory it is refused; the file it would load first is refused by name.

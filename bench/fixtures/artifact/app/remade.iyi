@@ -1,0 +1,8 @@
+module app/remade
+
+import app/remade/over::*
+import app/remade/under
+
+puts k(1)
+puts App::Remade::Over.use
+puts App::Remade::Under.use

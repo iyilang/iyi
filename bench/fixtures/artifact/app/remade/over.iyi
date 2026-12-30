@@ -1,0 +1,25 @@
+# A def the hook of a module taken in makes, written again below the `extend`: the one written last is the one there is,
+# though the hook runs again where the artifact is read.
+module app/remade/over
+
+module Mix
+  macro extended
+    def k(x : Int32) : String
+      "hook"
+    end
+  end
+end
+
+extend Mix
+
+pub def k(x : Int32 | String) : String
+  "union"
+end
+
+pub def k(x : Int32) : String
+  "own"
+end
+
+pub def use : String
+  "#{k(2)} #{k("s")}"
+end

@@ -102,6 +102,11 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A module built from its artifact reads its names as from source.** A
+  generic, untyped or block method in it read a constant or a type of a module
+  its file does not import (a module's private `LIM` in place of the
+  program's), and a def a macro hook of a module taken in makes was there in
+  place of one written after it. Neither said a word.
 - A NaN's bits are 0.22.0's where the compiler folds: `0.0_f32 / 0.0_f32`
   and a constant converted between `Float32`, `Float64` and the integers give
   the same NaN as with a `Float64`. `Math.copysign` of such a NaN answered

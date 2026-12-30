@@ -1,0 +1,18 @@
+# What a body that travels reads is what it reads from source: `LIM` of the module around this one is not this file's to
+# read, and `Array` is std's, for this file does not import the module of that name beside it.
+module app/walls/outer/body
+
+pub class Reads(E)
+  def go : String
+    LIM
+  end
+end
+
+pub def twice(& : Int32 -> Int32) : String
+  yield 1
+  "#{LIM} #{Array(Int32).new.size}"
+end
+
+pub def sized(x : T) : String forall T
+  "#{Array(T).new.size}"
+end

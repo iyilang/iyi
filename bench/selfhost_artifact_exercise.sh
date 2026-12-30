@@ -281,6 +281,28 @@ levels_alone() {
   "$WORK/second" 2>&1 | diff <(printf 'High\nLow\n[Low]\n') -
 }
 if levels_alone "$PORT"; then echo "  and a symbol is the member it stands for"; else fail "a build from an artifact whose symbols stand for members"; fi
+# walls_alone TOOL: a body that travels reads its names by its module's imports, as from source: `LIM` of the module around
+# it, which it does not import, is not the one it reads, nor is `Array` the module of that name beside it.
+walls_alone() {
+  printf "the unit's\nroot\nroot 0\n0\n" >"$WORK/walls.told"
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/walled" -o "$WORK/first" app/walls.iyi) || return 1
+  "$WORK/first" 2>&1 | diff "$WORK/walls.told" - || return 1
+  cp "$FIXTURE/app/walls.iyi" "$WORK/alone/app" || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/walled" -o "$WORK/second" app/walls.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/walls.told" -
+}
+if walls_alone "$PORT"; then echo "  and a body reads what its module's imports reach"; else fail "a build from an artifact whose bodies name what their module does not import"; fi
+# remade_alone TOOL: a def of the module made again, by the module or by the hook of one it takes in, is the one made last,
+# as from source.
+remade_alone() {
+  printf 'own\nown union\nhook\n' >"$WORK/remade.told"
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/remaking" -o "$WORK/first" app/remade.iyi) || return 1
+  "$WORK/first" 2>&1 | diff "$WORK/remade.told" - || return 1
+  cp "$FIXTURE/app/remade.iyi" "$WORK/alone/app" || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/remaking" -o "$WORK/second" app/remade.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/remade.told" -
+}
+if remade_alone "$PORT"; then echo "  and a def made again is the one made last"; else fail "a build from an artifact whose hooks make a def again"; fi
 # noted_alone TOOL: what a macro of another module reads of this one's annotations and of the order of its methods. With the
 # source beside the artifact the source is compiled, and the artifact is written over by no build, one that generates no code
 # among them. From the artifact alone the annotations, which the hosted compiler's declarations leave out, and the order of
@@ -464,6 +486,16 @@ levels_again() {
   mutant || return 2
   levels_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
+# walls_again: what a body that travels reads by its module's imports.
+walls_again() {
+  mutant || return 2
+  walls_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# remade_again: which of a def made twice is there.
+remade_again() {
+  mutant || return 2
+  remade_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
 # noted_again: what a macro reads of an artifact's module.
 noted_again() {
   mutant || return 2
@@ -588,10 +620,10 @@ prove "what a module extends stays behind" "$SOURCE/artifact/declarations.iyi" \
   '    extended = claims[IyiMod.claim_key("", IyiMod::EXTENDED)]?' '    extended = nil.as(String?)' \
   -- mixes_alone
 prove "a class method a hook makes again goes before those of the file" "$SOURCE/artifact/declarations.iyi" \
-  $'      add_class_functions\n      add_class_functions if add_taken_modules' $'      add_taken_modules\n      add_class_functions' \
+  $'      add_class_functions\n      if add_taken_modules\n        add_functions\n        add_class_functions\n      end' $'      if add_taken_modules\n        add_functions\n      end\n      add_class_functions' \
   -- mixes_alone
 prove "a class method a hook makes again is the one there is" "$SOURCE/artifact/declarations.iyi" \
-  '      add_class_functions if add_taken_modules' '      add_taken_modules' \
+  $'        add_functions\n        add_class_functions' '        add_functions' \
   -- mixes_alone
 prove "a class method of a module's file stays behind" "$SOURCE/artifact/collect.iyi" \
   '        next if compiler_made?(item) || class_object_copy?(meta, unit, item) || item.body.is_a?(Primitive)' '        next' \
@@ -737,6 +769,13 @@ prove "a module whose source is here is read from its artifact" "$SOURCE/loader.
 prove "a module compiled from source beside its artifact is described over it" "$SOURCE/compiler.iyi" \
   'current = @loader.artifacts.merge(@loader.fresh_artifacts)' 'current = @loader.artifacts' \
   -- noted_again
+prove "a body that travels reads past its module's imports" "$SOURCE/semantic/top_level.iyi" \
+  '    return name if @artifact_sources.empty?' '    return name' \
+  -- walls_again
+prove "a module's functions stay behind the hooks of what it takes in" "$SOURCE/artifact/declarations.iyi" \
+  '        add_functions
+        add_class_functions' '        add_class_functions' \
+  -- remade_again
 prove "a module's variables stay behind" "$SOURCE/artifact/collect.iyi" \
   '          fields: @held ? fields_of(declared) : [] of {String, String, String},' '          fields: [] of {String, String, String},' \
   -- noted_again

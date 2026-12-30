@@ -6011,6 +6011,7 @@ pub class SemanticProgram < NonGenericModuleType
   # The source each artifact read in place of a module was written from, by the artifact's loaded name.
   getter artifact_sources : Hash(String, String) = Hash(String, String).new
   @artifact_files : Set(String)? = nil
+  @artifacts_by_source : Hash(String, String)? = nil
 
   # Whether *place*, in a module's source, is where an artifact says a body it carries was written (hosted
   # Location#artifact): the file this build read is the artifact.
@@ -8587,12 +8588,12 @@ pub class SemanticProgram < NonGenericModuleType
       return false if places.nil? || places.empty?
       header = places[0]
     end
-    unit_file = TopLevelVisitor.expanded_source(header.filename)
+    unit_file = TopLevelVisitor.expanded_source(artifact_of(header.filename))
     unit_path = @module_paths[unit_file]?
     return false if unit_path.nil?
     # The wall asks the file a pragma names, as hosted does: a template's code is in no file the build read and meets
     # none, whatever the macro's file imports. (Its names are typed with that macro's scope, Location#import_file.)
-    writer_name = location.filename
+    writer_name = artifact_of(location.filename)
     writer = TopLevelVisitor.expanded_source(writer_name)
     return false if writer == unit_file
     return false unless writer == TopLevelVisitor.expanded_source(@entry_file) || @module_paths.has_key?(writer)
@@ -8608,12 +8609,26 @@ pub class SemanticProgram < NonGenericModuleType
     true
   end
 
-  # Whether the build recorded what the file that wrote *location* imports: a body of a source file the compiler loaded.
-  # Only there is it known which unit modules the file reaches, and the walk for a name goes by that. The text an
-  # artifact carries, and a program a tool declares file by file (typed_dump, the semantic gates' probes), are answered
-  # by the older rule: a unit module met on the way out loses to the program's type of its name.
+  # Whether the build recorded what the file that wrote *location* imports: a body of a module the compiler loaded, from
+  # source or from its artifact. Only there is it known which unit modules the file reaches, and the walk for a name goes
+  # by that. A program a tool declares file by file (typed_dump, the semantic gates' probes) is answered by the older
+  # rule: a unit module met on the way out loses to the program's type of its name.
   def reach_known?(location : Location?) : Bool
-    !location.nil? && @module_edges.has_key?(normalize_path(location.import_file))
+    !location.nil? && @module_edges.has_key?(normalize_path(artifact_of(location.import_file)))
+  end
+
+  # The artifact the build read for the module *name* was written in, when it read one; *name* itself for any other
+  # file. A body an artifact carries is placed in its module's source, which the build did not read: the module's imports
+  # are recorded under the artifact.
+  def artifact_of(name : String) : String
+    return name if @artifact_sources.empty?
+    table = @artifacts_by_source
+    if table.nil?
+      table = Hash(String, String).new
+      @artifact_sources.each { |file, source| table[TopLevelVisitor.expanded_source(source)] = file }
+      @artifacts_by_source = table
+    end
+    table[TopLevelVisitor.expanded_source(name)]? || name
   end
 
   # The unit module *found* is or lives in.

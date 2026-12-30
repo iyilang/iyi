@@ -50,14 +50,16 @@ pub class Declarations
     # A build's annotation types stand before whatever wears one, a function of the module's too.
     worn = @whole ? types.count { |declaration| declaration.kind == "annotation" } : 0
     types.first(worn).each { |declaration| add_type(declaration, "", declaration.name) }
-    exports.functions.each { |signature| add_function(signature, true) }
-    exports.carried_functions.each { |signature| add_function(signature, false) }
+    add_functions
     types.each_with_index { |declaration, index| add_type(declaration, "", declaration.name) if index >= worn }
     if @whole
-      # The hooks of what the module takes in run again here. Its class methods stand before them, for a def made again keeps its
-      # place among the overloads, and behind them, for the last one written is the one there is.
+      # The hooks of what the module takes in run again here. Its functions and class methods stand before them, for a def
+      # made again keeps its place among the overloads, and behind them, for the last one written is the one there is.
       add_class_functions
-      add_class_functions if add_taken_modules
+      if add_taken_modules
+        add_functions
+        add_class_functions
+      end
     end
     artifact.reopened.each { |declaration| note_enum(declaration, declaration.name) }
     # After the types: an impl needs its target declared.
@@ -100,6 +102,11 @@ pub class Declarations
 
   private def add_doc(doc : String, indent : String) : Nil
     doc.each_line { |text| line("#{indent}# #{text}") } unless doc.empty?
+  end
+
+  private def add_functions : Nil
+    @artifact.exports.functions.each { |signature| add_function(signature, true) }
+    @artifact.exports.carried_functions.each { |signature| add_function(signature, false) }
   end
 
   private def add_function(signature : Signature, exported : Bool) : Nil

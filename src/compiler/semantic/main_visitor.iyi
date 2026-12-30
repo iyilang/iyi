@@ -16772,10 +16772,15 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     # What reads a call left untyped for want of a concrete class (leaf_call_untyped?) is untyped too, also through a
-    # literal that holds one (`merge([a, leaf.call])`).
+    # literal that holds one (`merge([a, leaf.call])`). So is a call given a value of a generic class nothing made
+    # (`x.is_a?(G3)` narrows to it): no such value exists, and a def typed for it has the parameters unbound.
     leaf_arg = node.args.any? { |arg| type_of?(arg).nil? && leaf_call_below?(arg) }
     if !leaf_arg && (named = node.named_args)
       leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && leaf_call_below?(arg.value) }
+    end
+    leaf_arg ||= node.args.any? { |arg| never_made?(arg) }
+    if !leaf_arg && (named = node.named_args)
+      leaf_arg = named.any? { |arg| never_made?(arg.value) }
     end
     if leaf_arg
       @node_types.delete(node)
@@ -16898,6 +16903,9 @@ pub class MainVisitor < TypeNodeHost
         rec_type = concrete
         trait_receiver = true
       end
+      # A module nothing includes has no value, so hosted looks the call up over no type and types no def of the
+      # module's for it (`super` in one has no class as its self). An includer made later types the call again.
+      return false if TypeIndirection.nothing_includes?(rec_type) && leaf_call_untyped?(node, rec_type)
       # A value narrowed to a generic class (`o.is_a?(GB)` on a `Base+`) is typed GB itself (hosted
       # type_intersect.cr 196: GB.virtual_type), alone or in a union (`o.is_a?(GB) || o.is_a?(Kid)`). Hosted call.cr
       # lookup_matches_in(GenericType) looks it up over GB#including_types, its instances and subclasses, so the call
@@ -17101,6 +17109,12 @@ pub class MainVisitor < TypeNodeHost
       @closing_defs[origin] = closes
     end
     closes
+  end
+
+  # Whether *arg* is typed as a generic class that has no instance and no subclass, so it holds nothing.
+  private def never_made?(arg : ASTNode) : Bool
+    type = type_of?(arg)
+    type.is_a?(GenericClassType) && valueless?(type)
   end
 
   def leaf_call_untyped?(node : Call, rec_type : Type) : Bool

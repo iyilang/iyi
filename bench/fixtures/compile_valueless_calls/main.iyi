@@ -1,0 +1,106 @@
+# Calls the shipped compiler types nothing for, since no value they are on or given ever exists: a def of a module
+# nothing includes (with `super` in it, or a name nothing defines), and a call given a value narrowed to a generic
+# class nothing made. A module included later is called all the same.
+module Alone
+  def f
+    super
+  end
+end
+
+module Unnamed
+  def g
+    nosuch
+  end
+end
+
+module Later
+  def h
+    "h"
+  end
+end
+
+alones = [] of Alone
+alones.each do |x|
+  puts x.f
+end
+
+unnamed = [] of Unnamed
+unnamed.each do |x|
+  x.g
+end
+
+later = [] of Later
+later.each { |x| puts x.h }
+
+class Included
+  include Later
+end
+
+later << Included.new
+later.each { |x| puts x.h }
+puts later.map(&.h).size
+
+class R
+end
+
+class G0(T, U) < R
+  def t
+    "G0 " + T.to_s + " " + U.to_s
+  end
+end
+
+class G1(T) < G0(Int32, T)
+end
+
+class G2 < G1(String)
+  def t
+    "G2 " + ""
+  end
+end
+
+class G3(T, U) < G2
+  def u(x : Int32)
+    "G3.u " + T.to_s
+  end
+end
+
+def d(x)
+  "d- " + x.class.to_s
+end
+
+all = [G2.new, G0(Int32, Bool).new]
+all.each do |x|
+  puts x.class
+  puts d(x)
+  if x.responds_to?(:t)
+    puts x.t
+  end
+  if x.responds_to?(:u)
+    puts x.u(1)
+  end
+  if x.is_a?(G3)
+    puts "is G3"
+    puts x.class
+    puts d(x)
+  else
+    puts "not G3 " + x.class.to_s
+    puts d(x)
+  end
+  if x.is_a?(G1)
+    puts "is G1"
+    puts x.class
+    puts d(x)
+  else
+    puts "not G1 " + x.class.to_s
+    puts d(x)
+  end
+  case x
+  when G2
+    puts "case G2"
+    puts x.t
+    puts d(x)
+  else
+    puts "else"
+    puts d(x)
+  end
+end

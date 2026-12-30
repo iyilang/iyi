@@ -298,7 +298,7 @@ pub class Dir
     nil
   end
 
-  @[Effect(:stdio)]
+  @[Effect(:dir_stream)]
   private def open_dir(dir_path : String) : Void*
     {% if flag?(:darwin) || flag?(:linux) %}
       p = LibC.opendir(Dir.c_str(dir_path))
@@ -542,7 +542,9 @@ pub class Dir
   #
   # Dir.cd("/tmp")
   # ```
-  @[Effect(:cwd)]
+  # Asks whether *path* is a directory that can be entered, so its effect is a
+  # look at the file system, not a read of the working directory.
+  @[Effect(:file_stat)]
   def self.cd(path : String | Path) : String
     target = path.to_s
     {% if flag?(:darwin) || flag?(:linux) %}

@@ -1367,6 +1367,7 @@ class ::File
   # by its extension: it is executable when its extension is one of
   # `PATHEXT`'s (`.COM;.EXE;.BAT;.CMD` when unset) and it can be read; a
   # directory is searchable when it can be read.
+  @[Effect(:file_stat)]
   def self.executable?(path : String | Path) : Bool
     {% if flag?(:darwin) || flag?(:linux) %}
       Std::File::LibC.access(sys_path(path.to_s), 1) == 0

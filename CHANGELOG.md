@@ -99,6 +99,11 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A test that opens or enters a directory (`Dir.new`, `Dir.open`, `Dir.cd`)
+  or asks `File.executable?` is no longer answered from a receipt.** The
+  directory could be removed, or the file lose its execute bit, and
+  `iyi test --cached` still reported the earlier pass.
+
 - **An object is no longer freed while a task on another core still uses it.** A
   program built with `--release` on Linux x86-64 whose tasks run on more than one
   core could read a wrong value, without any message, or crash: a collection did

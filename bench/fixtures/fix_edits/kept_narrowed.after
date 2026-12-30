@@ -1,5 +1,0 @@
-import std/int
-
-a = -5
-big = 2147483658_u64
-puts "ığ", a + big

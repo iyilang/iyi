@@ -15764,9 +15764,6 @@ pub class MainVisitor < TypeNodeHost
     end
     return true if integer_operand_fits?(node.name, obj_type, arg_type)
     message = mixed_integer_message(node, obj, obj_type, arg, arg_type)
-    if ErrorTelling.on? && (edit = integer_edit(node, obj, obj_type, arg, arg_type))
-      message = ErrorSites.at_place(node.name_location, message, node.name.size, nil, edit)
-    end
     refuse(node, message)
   end
 
@@ -15789,79 +15786,6 @@ pub class MainVisitor < TypeNodeHost
     held_bits = NumericAutocast.integer_bits(held)
     signed = integer_kind(type).signed?
     signed == integer_kind(held).signed? ? held_bits <= bits : signed && held_bits < bits
-  end
-
-  # What `iyi fix` writes for two operands neither of which it may choose silently, only where the converted line answers
-  # what 0.22.0 answered for every value it answered (checked by running both at the ends of every pair of types): the left
-  # operand of `+`, `-`, `*`, and of `&` when it is unsigned, to the right's wider type; the right operand of `/` to a float.
-  # A converted right operand panics where 0.22.0 answered, a widened `|`, `^` or signed `&` keeps bits 0.22.0 cut off, and
-  # 0.22.0 has no `//`, `%` or `**` of two types to compare with. None for `&+`, `&-` and `&*`, which wrap in the type of
-  # their left side, for a body several types are made from, where another instance would need another one, for what a macro
-  # wrote and for an operand of several lines.
-  def integer_edit(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : ErrorEdit?
-    return nil if node.name == "&+" || node.name == "&-" || node.name == "&*"
-    return nil if node.name == "//" || node.name == "%" || node.name == "**"
-    return nil if @scope.is_a?(GenericInstanceType)
-    if (enclosing = @current_def) && (enclosing.free_vars || enclosing.args.any? { |written| written.restriction.nil? })
-      return nil
-    end
-    place = node.name_location
-    return nil if place.nil?
-    source = EntrySource.read?(place.filename)
-    return nil if source.nil?
-    # A byte order mark is no column of line 1.
-    lines = source.lchop('\uFEFF').split('\n')
-    return nil if place.line_number < 1 || place.line_number > lines.size
-    if node.name != "/"
-      return nil if ErrorText.chars(lines[place.line_number - 1], place.column_number + node.name.size, 1) == "="
-      return nil unless integer_holds?(right, left)
-      return nil if node.name == "|" || node.name == "^" || node.name == "&" && integer_kind(left).signed?
-    end
-    operand = node.name == "/" ? arg : obj
-    start = operand.location
-    finish = operand.end_location
-    return nil if start.nil? || finish.nil? || start.line_number != finish.line_number || start.filename != place.filename
-    return nil if start.line_number < 1 || start.line_number > lines.size
-    size = finish.column_number + 1 - start.column_number
-    return nil if size < 1
-    text = ErrorText.chars(lines[start.line_number - 1], start.column_number, size)
-    if node.name == "/"
-      return ErrorEdit.new(start.line_number, start.column_number, size, (converted_bare?(operand, text) ? text : "(#{text})") + ".to_f")
-    end
-    converted = integer_converted(operand, converted_bare?(operand, text) ? text : "(#{text})", right)
-    return nil if converted.nil?
-    unless hint_tree?(operand)
-      found = [] of Def
-      collect_candidate_defs(left, "to_#{integer_suffix(right)}", found, Set(String).new)
-      return MainVisitor.import_edit(lines, "std/int") if found.empty?
-    end
-    ErrorEdit.new(start.line_number, start.column_number, size, converted)
-  end
-
-  # `import *path*` written into a file: before its first import, else below its `module` header, else before its first line
-  # of code.
-  def self.import_edit(lines : Array(String), path : String) : ErrorEdit?
-    # The lines it adds end as the file's do.
-    ending = lines[0].ends_with?("\r") ? "\r\n" : "\n"
-    if index = lines.index { |line| line.starts_with?("import ") }
-      return ErrorEdit.new(index + 1, 1, 1, "import #{path}#{ending}i")
-    end
-    if index = lines.index { |line| line.starts_with?("module ") }
-      header = lines[index].rstrip
-      return ErrorEdit.new(index + 1, header.size, 1, "#{ErrorText.chars(header, header.size, 1)}#{ending}#{ending}import #{path}")
-    end
-    index = lines.index { |line| !line.strip.empty? && !line.starts_with?('#') }
-    index ? ErrorEdit.new(index + 1, 1, 1, "import #{path}#{ending}#{ending}#{ErrorText.first_chars(lines[index], 1)}") : nil
-  end
-
-  # Whether a call written behind *text*, the source of *operand*, is a call on all of it.
-  def converted_bare?(operand : ASTNode, text : String) : Bool
-    return true if operand.is_a?(Var) || operand.is_a?(InstanceVar) || operand.is_a?(ClassVar) || operand.is_a?(Path)
-    return text.starts_with?('(') if operand.is_a?(Expressions)
-    return false unless operand.is_a?(Call)
-    name = operand.name
-    return true if name == "[]" || name == "[]?"
-    Lexer.ident?(name) && (operand.args.empty? && operand.named_args.nil? && operand.block.nil? || text.ends_with?(')') || text.ends_with?('}'))
   end
 
   # Hosted Call#iyi_integer_rule?: an arithmetic or bitwise operator with one argument, in an iyi file built with

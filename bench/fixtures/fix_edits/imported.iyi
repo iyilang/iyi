@@ -1,7 +1,0 @@
-import std/text
-
-def f(a : Int8, b : Int32)
-  a + b
-end
-
-puts "😀", f(1_i8, 2), " a ".strip

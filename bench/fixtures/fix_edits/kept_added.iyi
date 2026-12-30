@@ -1,6 +1,0 @@
-import std/int
-
-a = 1
-big = 2_i64
-a += big
-puts "ığ", a

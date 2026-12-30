@@ -1069,7 +1069,7 @@ prove_mutation "a metaclass takes Class as its parent even when its superclass h
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "a file's imports are never consulted when a name is looked up" "$MUT_SEM" \
-  "        found = imported_in_scope?(scope, first_name)" \
+  "        found = imports_open ? imported_in_scope?(scope, first_name) : unit_imported_type?(scope, first_name)" \
   "        found = nil" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

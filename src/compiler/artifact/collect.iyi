@@ -15,12 +15,54 @@ import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
-import compiler/syntax/ast::{Annotation, Arg, ASTNode, Def, Macro, MacroLiteral, NilLiteral, Path, Primitive, Visibility}
+import compiler/syntax/ast::{Annotation, Arg, ASTNode, Assign, Call, Def, InstanceVar, Macro, MacroLiteral, NilLiteral, Path, Primitive, Visibility}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType}
 import std/text
+
+# Whether a `macro finished` asks anything that the program it is expanded in answers: any method but those that only work
+# on what the macro holds, or `@top_level` (ModuleCollector#check_finished_hooks).
+class ProgramAskFinder < Visitor
+  OWN = %w(! != % & && * + - .. ... < << <= == > >= >> [] []? abs camelcase capitalize chars compact downcase each
+    each_with_index empty? ends_with? filter find first flag? flatten group_by gsub id includes? join keys last lines map
+    map_with_index max min name push reduce reject reverse select size sort sort_by split squish starts_with? strip
+    stringify symbolize to_a to_i tr uniq underscore upcase values zip | ||)
+
+  getter found : Bool = false
+
+  def initialize
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if node.is_a?(Call)
+      @found = true unless OWN.includes?(node.as(Call).name)
+    elsif node.is_a?(InstanceVar)
+      @found = true unless node.as(InstanceVar).name == "@type"
+    end
+    !@found
+  end
+end
+
+# Whether what a `macro finished` wrote assigns a constant.
+class ConstantWriteFinder < Visitor
+  getter found : Bool = false
+
+  def initialize
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if node.is_a?(Assign)
+      @found = true if node.as(Assign).target.is_a?(Path)
+    elsif node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        expanded.accept(self)
+      end
+    end
+    !@found
+  end
+end
 
 # Whether macro code writes `super` or `previous_def` (ModuleCollector#check_copy).
 class HandOnFinder < Visitor
@@ -86,6 +128,13 @@ pub class ModuleCollector
       end
       carried_functions = carried_functions.sorted { |a, b| a.name <=> b.name }
       types.concat(carried_types(unit, unit.exported_names))
+      if @held
+        types = as_declared(unit, types)
+        check_default_order(unit, types)
+        check_includer_order(unit, types)
+        check_constant_order(unit)
+        check_finished_hooks
+      end
       class_vars = class_vars_of(unit)
       # What the module itself includes, whose macros and defs a body that travels names.
       if @held && !(modules = included_modules(unit)).empty?
@@ -96,17 +145,138 @@ pub class ModuleCollector
     Exports.new(functions, types, impls, carried_functions, class_vars)
   end
 
+  # In a build's artifact the types stand as the source declares them, for a reader's program takes the defaults, the
+  # initialisers and the hooks in that order, and a macro lists subclasses and includers in it. The hosted compiler's
+  # declarations, which a build that generates no code writes byte for byte, are by name.
+  private def as_declared(unit : ModuleType, types : Array(TypeDecl)) : Array(TypeDecl)
+    places = {} of String => Int32
+    unit.types.each_key { |name| places[name] = places.size }
+    types.sorted { |a, b| places[a.name] <=> places[b.name] }
+  end
+
+  # A reader takes the defaults of instance variables in the order of its declarations, one block a type. Refuses a default
+  # that another, written before it, would replace there: a type reopened, or a type nested in one, says it out of that order.
+  private def check_default_order(unit : ModuleType, types : Array(TypeDecl)) : Nil
+    places = {} of String => Int32
+    note_places(types, "", places)
+    earlier = {} of String => Array({ModuleType, Int32, String})
+    @program.instance_var_initializers.each do |entry|
+      owner = entry.owner
+      place = places[IyiMod.claim_key(path_in_module(owner), "")]?
+      next if place.nil?
+      text = entry.value.to_s
+      list = earlier[entry.name]? || (earlier[entry.name] = [] of {ModuleType, Int32, String})
+      list.each do |other|
+        next unless other[1] > place && other[2] != text && one_object?(owner, other[0])
+        raise_at entry.value, "`#{entry.name}` of `#{owner}` takes this default after `#{other[0]}` wrote its own, and an artifact keeps each type's declaration whole, so it would take that one: an artifact cannot hold this order. Write the default where `#{owner}` is first declared, or build without `--emit-iyimod`"
+      end
+      list << {owner, place, text}
+    end
+  end
+
+  # The order add_type writes the types in, which is that of their fields.
+  private def note_places(types : Array(TypeDecl), prefix : String, places : Hash(String, Int32)) : Nil
+    IyiMod.inheritance_order(types, @held_claims, prefix).each do |declaration|
+      path = "#{prefix}#{declaration.name}"
+      places[IyiMod.claim_key(path, "")] = places.size
+      note_places(declaration.types, "#{path}::", places)
+    end
+  end
+
+  # A module lists its includers in the order of their `include`s, and a reader's are in the order of its declarations: a
+  # type's block behind those of the types nested in it. Refused where the file asks for the list and the two differ.
+  private def check_includer_order(unit : ModuleType, types : Array(TypeDecl)) : Nil
+    return unless asks_listing?("includers")
+    places = {} of String => Int32
+    note_closes(types, "", places)
+    pending = [unit] of ModuleType
+    until pending.empty?
+      type = pending.pop
+      type.types.each_value { |inner| pending << inner.as(ModuleType) if inner.is_a?(ModuleType) }
+      last = -1
+      type.macro_includers.each do |includer|
+        next unless includer.is_a?(ModuleType)
+        place = places[IyiMod.claim_key(path_in_module(includer.as(ModuleType)), "")]?
+        next if place.nil?
+        if place < last
+          raise_at Path.new([type.to_s]).at((includer.locations || [] of Location).first?), "`#{type}.includers` lists `#{includer}` after a type an artifact would declare later, one reopened or holding another that includes the module, and an artifact cannot hold that order. Include the module where each type is first declared, or build without `--emit-iyimod`"
+        end
+        last = place
+      end
+    end
+  end
+
+  # The order add_type closes the types in, which is that of their `include`s.
+  private def note_closes(types : Array(TypeDecl), prefix : String, places : Hash(String, Int32)) : Nil
+    IyiMod.inheritance_order(types, @held_claims, prefix).each do |declaration|
+      path = "#{prefix}#{declaration.name}"
+      note_closes(declaration.types, "#{path}::", places)
+      places[IyiMod.claim_key(path, "")] = places.size
+    end
+  end
+
+  # Whether the file's code asks a type for *name*, which only macro code can: a comment that has the word asks nothing.
+  private def asks_listing?(name : String) : Bool
+    asked = ".#{name}"
+    File.read(@file).lines.any? { |line| line.includes?(asked) && !line.strip.starts_with?("#") && Lexer.mentions_word?(line, name) }
+  end
+
+  # A type lists its constants and its types as written, and a reader's constants stand behind its types, for they travel in
+  # the initialiser. Refused where the file asks for the list and a constant is written before a type.
+  private def check_constant_order(unit : ModuleType) : Nil
+    return unless asks_listing?("constants")
+    pending = [unit] of ModuleType
+    until pending.empty?
+      type = pending.pop
+      constant : Const? = nil
+      type.types.each_value do |inner|
+        if inner.is_a?(Const)
+          constant = inner.as(Const) unless constant
+        elsif inner.is_a?(ClassType) || inner.is_a?(NonGenericModuleType) || inner.is_a?(GenericClassType) || inner.is_a?(GenericModuleType) || inner.is_a?(EnumType)
+          if first = constant
+            raise_at Path.new([first.to_s]).at((first.locations || [] of Location).first?), "`#{type}.constants` lists `#{first}` before `#{inner}`, and an artifact would list the type first: it cannot hold that order. Write the constants of `#{type}` after its types, or build without `--emit-iyimod`"
+          end
+          pending << inner.as(ModuleType) unless inner.is_a?(EnumType)
+        end
+      end
+    end
+  end
+
+  # A `macro finished` is expanded over the program that writes the artifact, and no declaration says it to a reader's: what
+  # it asks of the types there would answer for that program, and a constant it writes would be gone.
+  private def check_finished_hooks : Nil
+    @program.finished_macros.each_with_index do |found, index|
+      hook = found.a_macro
+      next unless written_here?(hook.location)
+      asks = ProgramAskFinder.new
+      hook.body.accept(asks)
+      writes = ConstantWriteFinder.new
+      @program.finished_expansions[index].node.accept(writes)
+      next unless asks.found || writes.found
+      raise_at hook, "this `macro finished` reads the whole program or writes a constant, and an artifact keeps only what it wrote in the program that made it: an artifact cannot hold the hook. Write what it writes in the module, or build without `--emit-iyimod`"
+    end
+  end
+
+  # Whether one object can take a default from both: two modules, or a class and a module it takes in.
+  private def one_object?(a : ModuleType, b : ModuleType) : Bool
+    return takes_in?(a, b) if a.is_a?(ClassType) || a.is_a?(GenericClassType)
+    return takes_in?(b, a) if b.is_a?(ClassType) || b.is_a?(GenericClassType)
+    a.object_id != b.object_id
+  end
+
+  private def takes_in?(type : ModuleType, taken : ModuleType) : Bool
+    type.parents.any? do |parent|
+      holder = parent.is_a?(GenericInstanceType) ? parent.as(GenericInstanceType).generic_type : parent
+      holder.is_a?(ModuleType) && holder.module? && (holder.object_id == taken.object_id || takes_in?(holder.as(ModuleType), taken))
+    end
+  end
+
   # What the class object of the module itself has besides its functions: the modules it extends, and the class methods
   # (`def self.x`) of the file, each whole. A body that travels calls them bare. The declarations do not name them, for the hosted
   # compiler's have no place for them.
   private def hold_class_functions(unit : ModuleType) : Nil
     meta = unit.metaclass
-    extended = [] of String
-    meta.parents.each do |parent|
-      next if parent.object_id == unit.object_id || parent.trait? || parent.is_a?(GenericTraitInstanceType)
-      next unless parent.is_a?(NonGenericModuleType) || parent.is_a?(GenericModuleInstanceType)
-      extended << edge_name(unit, parent.to_s)
-    end
+    extended = extended_modules(unit)
     @held_claims[IyiMod.claim_key("", IyiMod::EXTENDED)] = extended.join("\n") unless extended.empty?
     index = 0
     meta.defs.each_value do |defs|
@@ -115,6 +285,25 @@ pub class ModuleCollector
         index = hold_class_function(item, index)
       end
     end
+  end
+
+  # The modules *type*'s class object takes in, but itself.
+  private def extended_modules(type : ModuleType) : Array(String)
+    names = [] of String
+    meta = type.metaclass
+    return names unless meta.is_a?(ModuleType)
+    meta.as(ModuleType).parents.each do |parent|
+      next if parent.object_id == type.object_id || parent.trait? || parent.is_a?(GenericTraitInstanceType)
+      next unless parent.is_a?(NonGenericModuleType) || parent.is_a?(GenericModuleInstanceType)
+      names << edge_name(type, parent.to_s)
+    end
+    names
+  end
+
+  # What the declarations of a type under them do not name, the hosted compiler's leaving it out: a build's artifact says
+  # it beside them.
+  private def hold_extended(path : String, names : Array(String)) : Nil
+    @held_claims[IyiMod.claim_key(path, IyiMod::EXTENDED)] = names.join("\n") if @held && !names.empty?
   end
 
   # One of them, behind the def its `previous_def` calls. The index of the next.
@@ -214,19 +403,22 @@ pub class ModuleCollector
       end
       included = unit ? included_modules(type).select { |name| IyiMod.drop_prefix(name, "::").starts_with?(prefix) } : [] of String
       fields = declared_here ? fields_written_here(type) : [] of {String, String, String}
+      extended = unit ? extended_modules(holder).select { |name| IyiMod.drop_prefix(name, "::").starts_with?(prefix) } : [] of String
       class_vars = class_vars_written_here(holder)
       macros = macros_on(holder, true)
-      next if methods.empty? && included.empty? && fields.empty? && class_vars.empty? && macros.empty?
+      next if methods.empty? && included.empty? && extended.empty? && fields.empty? && class_vars.empty? && macros.empty?
+      hold_extended(container, extended)
       # `Tuple` and `NamedTuple` describe themselves as no keyword does; reopened, they are structs.
       kind = type.type_desc
       kind = "struct" if kind == "tuple" || kind == "named tuple"
       declarations << TypeDecl.new(name: container, kind: kind, type_parameters: type_parameters(type), fields: fields,
         class_vars: class_vars, methods: by_name(methods), visibility: "", includes: included, usings: type_usings(type), macros: macros)
     end
-    declarations.sorted { |a, b| a.name <=> b.name }
+    @held ? declarations : declarations.sorted { |a, b| a.name <=> b.name }
   end
 
-  # The module's own macros and its types', each with its comment, in the order of their text.
+  # The module's own macros and its types', each with its comment: in the order of their text, and in a build's artifact as
+  # declared, which is the order hooks run in.
   def macros : Array(String)
     unit = @unit
     unit ? macros_on(unit) : [] of String
@@ -246,6 +438,7 @@ pub class ModuleCollector
     if @held && !(modules = included_modules(type)).empty?
       @held_claims[IyiMod.claim_key(name, IyiMod::INCLUDED)] = modules.join("\n")
     end
+    hold_extended(name, extended_modules(holder))
     travels = generic?(type) || type.is_a?(TraitType)
     methods = [] of Signature
     # Both sides: a `def self.` is on the metaclass, and its signature's receiver says so.
@@ -315,6 +508,7 @@ pub class ModuleCollector
         declarations << carried_trait(declared.as(TraitType), name, container)
       elsif declared.is_a?(NonGenericModuleType) || declared.is_a?(GenericModuleType)
         inner = declared.as(ModuleType)
+        hold_extended(container, extended_modules(inner))
         # A module's variables are its includers', which get them from its declaration as from its text, with each
         # default read where the module wrote it. The hosted compiler's declarations list them on the includers.
         declarations << TypeDecl.new(name: name, kind: declared.type_desc, type_parameters: type_parameters(declared), class_vars: class_vars_of(inner),
@@ -324,6 +518,7 @@ pub class ModuleCollector
           includes: included_modules(declared), doc: declared.doc || "", usings: type_usings(declared))
       elsif declared.is_a?(ClassType)
         inner = declared.as(ModuleType)
+        hold_extended(container, extended_modules(inner))
         declarations << TypeDecl.new(name: name, kind: kind_of(declared), type_parameters: type_parameters(declared),
           fields: fields_of(declared), class_vars: class_vars_of(inner), annotations: share_marker(declared) + read_annotations(declared),
           methods: carried_methods(container, inner), visibility: hidden, types: carried_types(inner, nil, container),
@@ -331,7 +526,7 @@ pub class ModuleCollector
           usings: type_usings(declared))
       end
     end
-    declarations.sorted { |a, b| a.name <=> b.name }
+    @held ? declarations : declarations.sorted { |a, b| a.name <=> b.name }
   end
 
   # A trait the module keeps to itself, of which a consumer types the bodies that travel. No `private` stands before a trait:
@@ -579,8 +774,9 @@ pub class ModuleCollector
     nil
   end
 
+  # A build's artifact keeps them as declared, which is how a macro lists them.
   private def by_name(signatures : Array(Signature)) : Array(Signature)
-    signatures.sorted { |a, b| a.name <=> b.name }
+    @held ? signatures : signatures.sorted { |a, b| a.name <=> b.name }
   end
 
   # Whether a module this file writes is included into a type declared elsewhere: its instance methods are stencilled onto
@@ -834,7 +1030,8 @@ pub class ModuleCollector
     type.macros.each_value { |overloads| overloads.each { |item| found << {item.to_s, item} } }
     type.hooks.each { |hook| found << {hook.a_macro.to_s, hook.a_macro} }
     found = found.select { |entry| written_here?(entry[1].location) } if here
-    found.sorted { |a, b| a[0] <=> b[0] }.map { |entry| IyiMod.with_doc(entry[0], entry[1].doc) }
+    found = found.sorted { |a, b| a[0] <=> b[0] } unless @held
+    found.map { |entry| IyiMod.with_doc(entry[0], entry[1].doc) }
   end
 
   # --- where things are written ---

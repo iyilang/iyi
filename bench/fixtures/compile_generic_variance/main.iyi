@@ -241,6 +241,20 @@ class Wrapped(T) < Plainer
   def of : String
     T.to_s
   end
+
+  def bool? : Bool
+    T == Bool
+  end
+
+  # What a method makes of `T` as a value: no such method is typed for `Wrapped(T)`, which could not be built.
+  def held : String
+    x = T
+    "#{[T].size} #{[T, Int32].size} #{{T, 1}[1]} #{x.inspect} #{T.inspect}"
+  end
+
+  def twice : String
+    of + held
+  end
 end
 
 class Deeper(T) < Wrapped(T)
@@ -252,6 +266,8 @@ held.each do |x|
     puts x.of
   end
   puts x.as(Wrapped).of
+  puts x.as(Wrapped).bool?
+  puts x.as(Wrapped).twice
 end
 
 # A union whose member names no type as written (`H(Value)`) takes what its members take, not their parent.
@@ -276,3 +292,309 @@ def own_or_value(x : Either)
 end
 
 [Kept(String).new, Kept(Char).new, Own.new, Left.new].each { |v| puts own_or_value(v) }
+
+# Such a union keeps its members where it is nested: under `?`, and as a generic's argument.
+def nested(x : Own | Kept(Value)?)
+  "Own | Kept(Value)?"
+end
+
+def nested(x)
+  "any"
+end
+
+[Own.new, Kept(Char).new, Kept(String).new, Left.new, nil].each { |v| puts nested(v) }
+
+def alone(x : Tuple(Own | Kept(Value)))
+  "Tuple(Own | Kept(Value))"
+end
+
+def alone(x)
+  "any"
+end
+
+puts alone({Own.new})
+puts alone({Kept(Char).new})
+puts alone({Left.new})
+
+# A union takes the members its alternatives name and no other: an alternative naming what no value holds (`H(Value)`,
+# `H(Int)`) left `B | H(Char)` as the class both come from, which took every class under it.
+class Yard
+end
+
+class Crate(T) < Yard
+end
+
+class Shed < Yard
+end
+
+class Barn < Yard
+end
+
+def in_union(x : Shed | Crate(Value))
+  "Shed | Crate(Value)"
+end
+
+def in_union(x : Yard)
+  "Yard"
+end
+
+# A metaclass, a `_`, and a union written as a generic, beside such an alternative.
+def by_meta(x : Crate(Int).class)
+  "Crate(Int).class"
+end
+
+def by_meta(x)
+  "other"
+end
+
+def by_meta_union(x : (Shed | Crate(Number)).class)
+  "(Shed | Crate(Number)).class"
+end
+
+def by_meta_union(x)
+  "other"
+end
+
+def by_written_union(x : Union(Shed, Crate(Int)))
+  "Union(Shed, Crate(Int))"
+end
+
+def by_written_union(x)
+  "other"
+end
+
+def by_anything(x : (Shed | _)?)
+  "(Shed | _)?"
+end
+
+def by_anything(x)
+  "other"
+end
+
+[Crate(String).new, Crate(Char).new, Crate(Int32).new, Shed.new, Barn.new].each do |x|
+  puts in_union(x)
+  puts by_written_union(x)
+  puts by_anything(x)
+end
+[Shed, Crate(Int32), Crate(String)].each do |x|
+  puts by_meta(x)
+  puts by_meta_union(x)
+end
+
+# An alias of a union two of whose classes stand under one is that class's hierarchy where two defs are placed: the def
+# written last replaces the other, a generic class's instance among the members too.
+alias ShedOrUnheld = Shed | Crate(Value)
+alias ShedOrBox = Shed | Crate(Int32)
+
+def placed_unheld(x : ShedOrUnheld)
+  "ShedOrUnheld"
+end
+
+def placed_unheld(x : Yard)
+  "Yard"
+end
+
+def placed_instance(x : ShedOrBox)
+  "ShedOrBox"
+end
+
+def placed_instance(x : Yard)
+  "Yard"
+end
+
+[Shed.new, Crate(Int32).new, Barn.new].each do |x|
+  puts placed_unheld(x)
+  puts placed_instance(x)
+end
+
+# The same one union inside another, as `?` after such a member makes it.
+def by_nilable(x : Shed | Crate(Value)?)
+  "Shed | Crate(Value)?"
+end
+
+def by_nilable(x)
+  "other"
+end
+
+puts by_nilable(Shed.new)
+puts by_nilable(Crate(String).new)
+puts by_nilable(nil)
+
+# A module is met by an alias of a union as a whole, also where another alternative names what no value holds.
+module Keeps(T)
+end
+
+module Tagged
+end
+
+class Plainly
+  include Keeps(Int32)
+end
+
+class Tagging(T)
+  include Keeps(T)
+  include Tagged
+end
+
+alias TaggedOrChar = Tagged | Char
+
+def by_held(x : TaggedOrChar | Crate(Value))
+  "TaggedOrChar | Crate(Value)"
+end
+
+def by_held(x)
+  "other"
+end
+
+held_values = [] of Keeps(Int32)
+held_values << Plainly.new << Tagging(Int32).new
+held_values.each { |value| puts by_held(value) }
+
+def by_deep(x : ((Shed | Crate(Value)) | Barn)?)
+  "((Shed | Crate(Value)) | Barn)?"
+end
+
+def by_deep(x)
+  "other"
+end
+
+puts by_deep(Shed.new)
+puts by_deep(Barn.new)
+puts by_deep(Crate(String).new)
+puts by_deep(nil)
+
+# An alias of a union is that union looked up as a type. A virtual argument takes of it what each member leaves, merged
+# (`Tinted | Flat` leaves `Figure` itself); a class object meets it only as the class's parents name it; an instance
+# meets an instance of its generic whose arguments its own are under, itself or through the class it inherits.
+module Tinted
+end
+
+class Figure
+end
+
+class Round < Figure
+end
+
+class Flat < Figure
+end
+
+class Dyed < Figure
+  include Tinted
+end
+
+class Cup(T) < Figure
+end
+
+class Mug < Cup(Int32)
+end
+
+alias TintedOrFlat = Tinted | Flat | Nil
+
+def by_alias(x : TintedOrFlat)
+  "TintedOrFlat"
+end
+
+def by_alias(x)
+  "any"
+end
+
+[Round.new, Flat.new, Dyed.new].each { |v| puts by_alias(v) }
+tinted = [] of Tinted
+tinted << Dyed.new
+tinted.each { |v| puts by_alias(v) }
+
+alias FlatClass = Flat.class
+alias FlatClassOrNil = Flat.class | Nil
+alias FigureClassOrNil = Figure.class | Nil
+
+def by_class_name(x : FlatClass)
+  "FlatClass"
+end
+
+def by_class_name(x)
+  "any"
+end
+
+def by_class_union(x : FlatClassOrNil)
+  "FlatClassOrNil"
+end
+
+def by_class_union(x)
+  "any"
+end
+
+def by_root_class(x : FigureClassOrNil)
+  "FigureClassOrNil"
+end
+
+def by_root_class(x)
+  "any"
+end
+
+[Round, Flat, Figure].each do |k|
+  puts by_class_name(k), by_class_union(k), by_root_class(k)
+end
+puts by_class_name(Flat), by_class_union(Flat)
+
+alias CupOrNil = Cup(Value) | Nil
+alias TintedOrCup = Cup(Value) | Tinted
+
+def by_cup(x : CupOrNil)
+  "CupOrNil"
+end
+
+def by_cup(x)
+  "any"
+end
+
+def by_tinted_cup(x : TintedOrCup)
+  "TintedOrCup"
+end
+
+def by_tinted_cup(x)
+  "any"
+end
+
+cups = [] of Cup(Char) | Nil
+cups << Cup(Char).new << nil
+cups.each { |v| puts by_cup(v) }
+mixed = [] of Tinted | Cup(Char) | Nil
+mixed << Dyed.new << Cup(Char).new << nil
+mixed.each { |v| puts by_cup(v), by_tinted_cup(v) }
+puts by_cup(Cup(Char).new)
+puts by_cup(Mug.new)
+
+alias OneCup = Cup(Value)
+
+def by_one_cup(x : OneCup)
+  "OneCup"
+end
+
+def by_one_cup(x)
+  "any"
+end
+
+puts by_one_cup(Mug.new)
+puts by_one_cup(Cup(Char).new)
+puts by_one_cup(Flat.new)
+
+# A free name beside a type in a union takes the union of the members left, unmerged: `Tinted | Flat`, not `Tinted`.
+def what_is_left(x : T | Char) forall T
+  T.to_s
+end
+
+def what_is_left(x : Char)
+  "c"
+end
+
+def left_of(x : Tinted | Flat | Char)
+  what_is_left(x)
+end
+
+def left_of(x)
+  "any"
+end
+
+shades = [] of Tinted | Figure | Char
+shades << Dyed.new << Flat.new << 'c'
+shades.each { |v| puts left_of(v) }

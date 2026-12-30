@@ -1,0 +1,1 @@
+<%= Item.v %> <%= Kit::Item.v %> <%= NAME %> <%= Kit::NAME %> <%= Mine.v %>

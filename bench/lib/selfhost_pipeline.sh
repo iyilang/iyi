@@ -4296,6 +4296,10 @@ prove_mutation "a union holding a union's metaclass takes it member by member" \
   "$REPO/src/compiler/types/restrictions.iyi" \
   '    return nil if TypeQueries.virtualizing_metaclass?(type) && names_metaclass?(type, restriction) && !restriction.is_a?(UnionType)' '    nil' -- \
   refuses_with_mutation_check pipeline_union_metaclass_virtual_union_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
+prove_mutation "a union holding a metaclass hosted holds as virtual is taken by itself" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return arg if arg == allowed && !TypeQueries.virtualizing_any?(arg)' '      return arg if arg == allowed' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_union_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
 prove_mutation "a generic instance's metaclass is restricted to itself though hosted holds it virtual" \
   "$REPO/src/compiler/types/restrictions.iyi" \
   '    if type.is_a?(GenericClassInstanceMetaclassType) && TypeQueries.virtualizing_metaclass?(type)' '    if false' -- \
@@ -6819,7 +6823,7 @@ if [ "$decl_baseline" -eq 1 ]; then
   # A call's instance matches an alias of the same generic's instance when each type argument restricts to itself
   # (GenericInstanceType#restrict(GenericInstanceType)): a Box(Bar) takes `alias BU = Box(Foo | Bar)`.
   prove_mutation "an instance named through an alias matches only itself" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    $'    ArgRestriction.restrict_instance(ts, arg, allowed)\n  end' \
+    $'    ArgRestriction.restrict_instance(ts, arg, allowed) || (ArgRestriction.stands_under?(arg, allowed, 0) ? arg : nil)\n  end' \
     $'    nil\n  end' \
     -- decl_mutation lower_alias_resolved_calls 42 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
@@ -7851,6 +7855,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # `when GB`'s subject, read by `it`, is a temporary typed GB: laid out as an i1 it is no pointer.
   prove_mutation "a generic class with implementors is laid out as an i1" "$REPO/src/compiler/lower/typer.iyi" \
     '      return llvm_type(including, wants_size) unless including.object_id == type.object_id' '      nil' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
+  # `.class` is the one call asked of the unbound instance GB(T): left out with the rest, its metaclass is not numbered.
+  prove_mutation "an unbound instance is not asked its class" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    'next if node.name != "class" && ' 'next if ' \
     -- prelude_mutation pipeline_generic_narrow || status=1
   # GB's metaclass and its unbound instance GB(T)'s both print `GB(T).class`: numbered as one, Class's id is one less.
   prove_mutation "a generic class's metaclass is numbered under its instance's name" "$REPO/src/compiler/lower/type_id.iyi" \
@@ -10142,12 +10150,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   prove_mutation "a file's imports are looked up before the namespaces around the code, for a body" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      if found.nil? && hosts && imports_open' \
-    '      if found.nil? && imports_open' -- \
+    $'      if found.nil? && hosts\n' \
+    $'      if found.nil?\n' -- \
     closure_run_refusal_check pipeline_lookup_imports || status=1
   prove_mutation "a file's imports are looked up before the namespaces around the code, for a type restriction" "$REPO/src/compiler/types/lookup.iyi" \
-    '      elsif hosts && imports_open' \
-    '      elsif imports_open' -- \
+    $'      elsif hosts\n' \
+    $'      elsif true\n' -- \
     closure_run_refusal_check pipeline_lookup_imports || status=1
   prove_mutation "a unit module does not keep the imports of its file" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit' \

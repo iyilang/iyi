@@ -1,0 +1,3 @@
+module outer
+
+import y::*

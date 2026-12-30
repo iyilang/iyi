@@ -1,0 +1,88 @@
+module app/declares
+
+# What a type takes from the modules it includes and extends, declared in an order that is not that of their names: the
+# default written last is the one there is, and a module lists its includers as they were written.
+module Second
+  @n : Int32 = 5
+
+  def who : String
+    "s" + @n.to_s
+  end
+end
+
+module First
+  @n : Int32 = 6
+
+  def who : String
+    "f" + @n.to_s
+  end
+end
+
+module Named
+  def named : String
+    "named"
+  end
+end
+
+module Toolbox
+  extend Named
+end
+
+module Listed
+end
+
+# A constant before a type, and nothing here asks for the list of constants: the word in a comment asks nothing.
+module Sized
+  FIRST = 1
+
+  class Held
+  end
+end
+
+pub class Both
+  extend Named
+  include Second
+  include First
+end
+
+class Zeta
+  include Listed
+end
+
+class Alpha
+  include Listed
+end
+
+# An artifact declares a type once, so what a reopening names is declared before it, and a hook that asks nothing of the
+# program is read from what it wrote.
+pub class Late
+end
+
+annotation Tag
+end
+
+module Later
+  def later : String
+    "later"
+  end
+end
+
+pub class Late
+  extend Later
+
+  @[Tag]
+  def tagged : String
+    "tagged"
+  end
+
+  macro finished
+    def word : String
+      {{ ["w", "x"].map(&.upcase).join("") }}
+    end
+  end
+end
+
+pub def told : String
+  asked = Late.new.tagged + " " + Late.later + " " + Late.new.word
+  Both.new.who + " " + Both.named + " " + Toolbox.named + " " + {{ Listed.includers.map(&.stringify).join(",") }} + " " + asked
+end

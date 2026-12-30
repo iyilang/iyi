@@ -23,7 +23,8 @@ import compiler/native/obj/merge::{merge_objects, object_bytes}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, fpr_id?}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
 import compiler/native/mir_const::{hoist_constants}
-import compiler/native/target::{op_name, register_name, condition_shown?, TargetDesc, isa_amd64, undecided_routine}
+import compiler/native/aarch64/narrow::{narrow}
+import compiler/native/target::{isa_aarch64, op_name, register_name, condition_shown?, TargetDesc, isa_amd64, undecided_routine}
 import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
@@ -206,6 +207,7 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   end
   mf = selected.as(MFunction)
   fold_result_copies(mf)
+  narrow(mf) if mf.isa == isa_aarch64 && !mf.debug_in_place?
   hoist_constants(mf) unless mf.debug_in_place?
   drop_unread_halves(mf) if mf.wide
   allocate(mf)

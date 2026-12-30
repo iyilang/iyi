@@ -38,47 +38,45 @@ wrong number, without a message. Without `--release` all runs were right, and
 
   | Seconds you wait, Linux (Intel Core i5-14400F) | 0.22.0 | 0.23.0 |
   |---|---|---|
-  | `hello`, `--release` | 2.6 | 0.54 |
-  | 618 lines, `--release` | 5.3 | 1.4 |
-  | a small web app, `--release` | 16.5 | 9.3 |
-  | the same, processor time | 152 | 21 |
-  | 618 lines, first build | 0.55 | 0.56 |
-  | a small web app, first build | 2.9 | 2.7 |
-  | 618 lines, build after one edit | 0.39 | 0.51 |
-  | a small web app, build after one edit | 2.1 | 2.5 |
-  | 618 lines, `iyi check` | 0.25 | 0.36 |
-  | a small web app, `iyi check` | 1.5 | 1.9 |
-  | iyi-web's `hello` example, `iyi check` | 1.5 | 1.9 |
-  | size of `hello`, plain / `--release` | 435 / 521 KB | 320 / 234 KB |
+  | `hello`, `--release` | 2.7 | 0.64 |
+  | 618 lines, `--release` | 5.4 | 1.6 |
+  | a small web app, `--release` | 18.2 | 10.5 |
+  | the same, processor time | 173 | 25 |
+  | 618 lines, first build | 0.54 | 0.49 |
+  | a small web app, first build | 2.8 | 2.4 |
+  | 618 lines, build after one edit | 0.40 | 0.42 |
+  | a small web app, build after one edit | 2.0 | 2.0 |
+  | 618 lines, `iyi check` | 0.25 | 0.28 |
+  | a small web app, `iyi check` | 1.4 | 1.5 |
+  | iyi-web's `hello` example, `iyi check` | 1.4 | 1.5 |
+  | size of `hello`, plain / `--release` | 447 / 523 KB | 328 / 264 KB |
 
-  <!-- 29 December, a quiet machine, best of seven (the iyi-web `hello` row: of five), rc1's package bd4c4adb5a -->
+  <!-- 30 December, best of five, the machine at a load of 8 on 16 threads, t23-rc2 415f79fd98 -->
 
-- **`iyi check` and a build after one edit take longer**, a fifth to a half
-  more in the table. 0.22.0 was compiled by LLVM and kept the machine code LLVM
-  had made; this compiler is compiled by itself. A build with nothing changed is
-  skipped by both, in about 0.01 s. Some programs are read more than once:
-  iyi-web apps that use sessions or keep values in the request's context,
-  programs on kilim and some on kurt. `iyi check` of those measured takes 1.5 to
-  5.5 times as long: iyi-web's `sessions_and_csrf` 1.5 s → 3.3 s and
-  `cookies_and_context` 1.5 → 3.2 s, kilim's `notes_app` 1.6 → 2.4 s,
-  `smoke_files` 1.6 → 4.1 s and `smoke_access` 1.8 → 9.7 s.
+- **`iyi check` takes a little longer**, up to 1.4 times as long on what was
+  measured: about the same on a hello and on iyi-web's examples
+  (`sessions_and_csrf` 1.26 s → 1.29 s), 1.1 to 1.3 on a 618-line program and
+  1.2 to 1.4 on kilim's (`smoke_access` 1.55 → 2.1 s). 0.22.0 was compiled by
+  LLVM and kept the machine code LLVM had made; this compiler is compiled by
+  itself. A build with nothing changed is skipped by both, in about 0.01 s.
 - **Some programs run slower.** Built with `--release`, 26 programs that stress
-  one thing each take on average 1.05 times as long as with 0.22.0, whose code
-  LLVM optimized. Measure yours before you move a program that has to be fast:
+  one thing each take on average as long as with 0.22.0, whose code LLVM
+  optimized, and single ones up to 1.4 times as long. Measure yours before you
+  move a program that has to be fast:
 
   | Seconds, `--release` | 0.22.0 | 0.23.0 |
   |---|---|---|
-  | a Brainfuck interpreter | 1.18 | 1.85 |
-  | binary trees | 0.67 | 0.89 |
-  | JSON, reading | 0.33 | 0.43 |
-  | pancake flips in small arrays | 2.10 | 2.44 |
-  | JSON, writing | 1.48 | 1.65 |
-  | digits of pi, big integers | 0.61 | 0.66 |
-  | spectral norm | 0.84 | 0.82 |
-  | matrix product | 0.45 | 0.43 |
-  | Mandelbrot | 1.19 | 0.89 |
+  | binary trees | 0.64 | 0.87 |
+  | reverse complement of DNA | 0.81 | 0.95 |
+  | Base64, decoding | 0.87 | 0.99 |
+  | pancake flips in small arrays | 2.25 | 2.52 |
+  | JSON, writing | 1.53 | 1.70 |
+  | a Brainfuck interpreter | 1.22 | 1.35 |
+  | JSON, reading | 0.35 | 0.34 |
+  | matrix product | 0.49 | 0.43 |
+  | Mandelbrot | 1.34 | 0.88 |
 
-  <!-- 28 December 13:30, a quiet machine, least of three, landing 3 with t23-call-speed (table-26-quiet-1228.txt); measured again with rc1's package. With t23-set-aside the first row is 1.16 and the average 1.03 -->
+  <!-- 30 December, least of seven, t23-rc2 415f79fd98 -->
 
   Built without flags, the same 26 take 0.87 of 0.22.0's time on average. The
   exceptions: binary trees take 11% longer, Fannkuch 5%, and a loop that builds a

@@ -17,17 +17,12 @@ the answer.
 [Moving from 0.22.0](doc/migrating-0.23.0.md) has every case with the line to
 write, what answers differently, what is left out, and the known faults.
 
-**What is slower than 0.22.0.** `iyi check` of a program the compiler reads once
-takes 1.2 to 1.4 times as long (a hello, iyi-web's `hello` and `json_api`
-examples, a 618-line program), and a build after one edit up to 1.3 times.
-Some programs are read more than once: iyi-web apps that use sessions or keep
-values in the request's context, programs on kilim, some on kurt. `iyi check`
-of those measured takes 1.5 to 5.5 times as long: iyi-web's `sessions_and_csrf`
-1.5 s → 3.3 s and `cookies_and_context` 1.5 → 3.2 s, kilim's `notes_app`
-1.6 → 2.4 s, `smoke_files` 1.6 → 4.1 s and `smoke_access` 1.8 → 9.7 s. Some
-programs built with `--release` run slower, since LLVM optimized them before: a
-Brainfuck interpreter, binary trees and reading JSON take 1.3 to 1.6 times as
-long, 26 programs on average 1.05 times. The guide has the seconds.
+**What is slower than 0.22.0.** `iyi check` takes up to 1.4 times as long on
+what was measured: about the same on a hello and on iyi-web's examples, 1.1 to
+1.3 times on a 618-line program and 1.2 to 1.4 on kilim's (`smoke_access`
+1.55 → 2.1 s). Some programs built with `--release` run slower, since LLVM
+optimized them before: binary trees take 1.4 times as long, and 26 programs on
+average as long as before. The guide has the seconds.
 
 **Also repaired, faults 0.22.0 has:** on Linux, `Process.run` or
 `Process.spawn` in a task of the pool could hang the program or run its other

@@ -76,7 +76,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 38,399 lines, of which 4,906 are the library held to the 4,906 ceiling (7,961 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 159,265 lines of Crystal |
+| hosted compiler | 159,272 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -1229,8 +1229,8 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 159,265 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 38,328-line own prelude + 161,489 in std |
+| Compiler | 24,984 lines, **written in Crystal** | 159,272 lines, Crystal, forked |
+| Library | 8,161 lines (3,551 of it core) | 38,399-line own prelude + 162,777 in std |
 | Specs | 21,146 lines | 20,164 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -8830,7 +8830,7 @@ worker's protocol handler.
 | `gofmt` | **`iyi fmt`, built** (`tool format`) | nine visit methods (above); `--check` makes a change the exit code |
 | `go vet` | **`iyi vet`, built** | the verb the row asked for: `tool unreachable`'s analysis, go vet's contract — findings are the exit code |
 | `go doc` | **`iyi doc`, built** | the `Docs` section from III.7, then a renderer: a module's exported surface, docs included, or a prelude type's |
-| `go test` | **`iyi test`, built** | a runner: every `*_test.iyi` is a program, exit 0 passes and anything else fails; opt-in `--cached` reuses passing receipts |
+| `go test` | **`iyi test`, built** | a runner: every `*_test.iyi` is a program, exit 0 passes and anything else fails; passing receipts are reused, by a plain run of the self-hosted compiler and with `--cached` |
 | `go get`, `go mod` | **`iyi get`, `iyi mod tidy`, built** | III.7's steps 1 and 2; the registry half is still proposed |
 | `go doc` offline | **built** | falls out of artifacts: `iyi doc lib/thing.iyimod` reads one with no source beside it |
 
@@ -8855,7 +8855,9 @@ one a person notices second. The answer that was built is the small one: a
 test is a program, and its exit status is the verdict.
 
 
-**Native stale testing: opt-in `--cached`, `--fresh`, and `--explain`.** Default `iyi test` behavior and output are unchanged. `--cached` is opt-in. A test reports as passing from a receipt without generating code, linking, or running a test process when two conditions hold: its build key matches the recorded build key, and every recorded run observation replays equal now. A `--cached` check that starts a compiler type-checks the test first. The compiler computes the build key itself after semantic analysis and before codegen; a hit stops there. A test whose recorded inputs are unchanged is reported from its receipt with no compiler started: the stale build records the files, listings, environment values and `pkg-config` answers it read, and a fast serve checks them without one. The source-side build key is `CallPathFp`, a SHA signature over the typed call path (every function, initializer, and type layout reached from program entry, with program-wide numbering left out), linked object units from `.iyimod` artifacts by content, linker flags (`LinkFp` including `CHILD_ENV`), compiler environment reads (`CompilerEnvFp`), toolchain identity, and the effective compiler behavior key.
+**A plain `iyi test` reuses passes (self-hosted compiler, from 0.24.0).** It does what `--cached` does there: a test is answered from its receipt while everything its build read (each file, each file looked for and not there, each directory listed), the compiler, the working directory, the environment, the timeout and the system's limits are as they were. A test whose program can be told anything a receipt does not hold (the clock, a file or a directory, the network, a process, a signal, randomness, the machine, a task's order, an address, C) has none and runs every time; that is decided from the code the build lowers, not by watching a run. A receipt keeps the named cases, so the report and `--json` name them as the run did, and `--json` carries `cached` and `reason`. `--no-cached` runs everything. A plain run also runs everything with `-v`, `--run`, `--seed`, `-D`, `--release`, `--chaos` or `--shard`, on Windows, and where the cache cannot be written; a receipt that cannot be written is not kept and fails nothing. The MCP `test` tool reuses only when asked with `cached: true`.
+
+**The hosted compiler's stale testing: opt-in `--cached`, `--fresh`, and `--explain`.** Its plain `iyi test` is unchanged, and it takes `--no-cached`. A test reports as passing from a receipt without generating code, linking, or running a test process when two conditions hold: its build key matches the recorded build key, and every recorded run observation replays equal now. A `--cached` check that starts a compiler type-checks the test first. The compiler computes the build key itself after semantic analysis and before codegen; a hit stops there. A test whose recorded inputs are unchanged is reported from its receipt with no compiler started: the stale build records the files, listings, environment values and `pkg-config` answers it read, and a fast serve checks them without one. The source-side build key is `CallPathFp`, a SHA signature over the typed call path (every function, initializer, and type layout reached from program entry, with program-wide numbering left out), linked object units from `.iyimod` artifacts by content, linker flags (`LinkFp` including `CHILD_ENV`), compiler environment reads (`CompilerEnvFp`), toolchain identity, and the effective compiler behavior key.
 
 `--fresh` forces execution and records a receipt under observation. `--explain` prints one decision line per test naming why it ran: toolchain, behavior, compiler environment, link, call path (with files whose elements differ), profile, or run observation mismatch. JSON output (`--json`) reports per-test fields: `cached` (boolean), `source` (`local` or imported namespace), `reuse` (`hit`, `miss`, or `not reusable`), `reason` (mismatch or taint site), `check` (`inputs` when no compiler started, else `compiler`), and `check_reason` (the first cause, for `compiler`). The top-level `builds` count is the compiler processes started.
 
@@ -8891,7 +8893,7 @@ Chaos mode: combining `--cached` with chaos testing (`--chaos`, `--chaos=SEED`, 
 - *Windows:* Nothing on Windows is reusable yet. Its platform arms are not classified (RG3 below), so every test reaches an unclassified site and runs. macOS and Linux are classified.
 - *Host questions:* A test that asks the machine something through an `@[Effect(:host)]` def (its name, its page size, who the program runs as, an account or a group) is never reused. The answer is recorded, but a check has no way to ask the question again, so the receipt is not one it can validate and the test runs.
 - *Chaos mode:* `--cached` cannot be combined with `--chaos`, `--chaos=SEED`, or `--chaos-runs`; chaos runs always execute fresh.
-- *No speedup for every change:* A cached run is faster than plain `iyi test` when most tests are untouched, and slower when a file every test reads changed or on the first run. Both are measured below.
+- *No speedup for every change:* A cached run is faster than a run that reuses nothing when most tests are untouched, and slower when a file every test reads changed or on the first run. Both are measured below.
 
 **Verification gates (RG1-RG10).**
 
@@ -10424,11 +10426,11 @@ binary (`Crystal::IYI_UNSAFE_MODULES`), and the Windows handler prints
 it in pieces, allocating nothing.
 
 **Where the repository stands.** `src/std` has 88 marked modules of
-127, every reason read and rewritten by hand from `iyi fix`'s starting
+128, every reason read and rewritten by hand from `iyi fix`'s starting
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-110 marked programs of 254, and none of `samples/iyi`'s 28 programs
+110 marked programs of 255, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the

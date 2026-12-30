@@ -10141,7 +10141,7 @@ mutate_compiler_source "a \`::\` call at a file's top level asks what the file i
   -- check_port_fn root_names_port
 mutate_compiler_source "a number is cast for the module around a call that hosted only asks as written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    converting = retried_with_casts?(call_node, levels, name) if converting && beyond_class' \
+  '    converting = retried_with_casts?(call_node, levels, name) if converting && beyond_class && private_level.nil?' \
   '' \
   -- check_port_fn root_names_port
 # A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong
@@ -11009,6 +11009,16 @@ mutate_compiler_source "a proc of the program carries no self for a def of a mod
   "$REPO/src/compiler/lower/proc.iyi" \
   '      if class_owner.nil? && carried.nil? && !frame.nil? && !frame.is_a?(SemanticProgram)' \
   '      if class_owner.nil? && carried.nil?' \
+  -- check_port_fn typing_port extended_program
+mutate_compiler_source "a call a class does not take passes over the modules the program extends" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'lookup_in.is_a?(SemanticProgram) ? declared_arm_levels(lookup_in, name, ArmWalk::Parents) : [lookup_in] of Type' \
+  '[lookup_in] of Type' \
+  -- check_port_fn typing_port extended_program
+mutate_compiler_source "a file's private def comes after the one of a module the program extends" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    lookup_in.is_a?(SemanticProgram) ? file : nil' \
+  '    lookup_in.is_a?(SemanticProgram) && declared_arm_levels(lookup_in, name, ArmWalk::Parents).empty? ? file : nil' \
   -- check_port_fn typing_port extended_program
 mutate_compiler_source "a call on a generic class no instance is made of is typed on its type parameters" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

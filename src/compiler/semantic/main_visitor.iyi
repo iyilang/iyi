@@ -10320,7 +10320,8 @@ pub class MainVisitor < TypeNodeHost
   # or a block (`path_lookup` is set for those alone): at a file's or a class body's top level it asks the program only.
   private def lexical_call_scope(node : Call) : Type
     return @program unless walks_out?(node)
-    TypeQueries.instance_type(@current_type).devirtualize
+    scope = TypeQueries.instance_type(@current_type).devirtualize
+    scope.is_a?(GenericInstanceType) ? scope.as(GenericInstanceType).generic_type : scope
   end
 
   private def walks_out?(node : Call) : Bool
@@ -10498,13 +10499,12 @@ pub class MainVisitor < TypeNodeHost
 
   # The same for the arm lookup: the private scope of *call_node*'s file, when it has a def of *name* and the lookup
   # reaches the top level (*lookup_in* is the program, or the levels found are none or the program's).
-  def file_private_level(lookup_in : Type, levels : Array(Type), name : String, call_node : Call) : FileModule?
+  def file_private_level(lookup_in : Type, name : String, call_node : Call) : FileModule?
     return nil unless call_node.obj.nil?
     file = @program.file_module?(call_node.location)
     return nil if file.nil?
     return nil unless file.as(FileModule).defs.has_key?(name)
-    return file if lookup_in.is_a?(SemanticProgram) && (levels.empty? || (levels.size == 1 && levels[0].object_id == @program.object_id))
-    nil
+    lookup_in.is_a?(SemanticProgram) ? file : nil
   end
 
   # The name a refusal gives the method *call_node* asked for, *found* being the defs it met: a bare call of a file module's
@@ -10835,10 +10835,11 @@ pub class MainVisitor < TypeNodeHost
     signature = CallSignature.new(name, arg_types, named_types, !call_node.block.nil?)
     signature.infer_class_vars = infer_class_vars
     signature.splatted = @written_args.has_key?(call_node.object_id)
-    levels = walk == ArmWalk::Own ? [lookup_in] of Type : declared_arm_levels(lookup_in, name, walk)
+    # The program's own lookup walks its parents too: the modules it extends.
+    levels = walk != ArmWalk::Own ? declared_arm_levels(lookup_in, name, walk) : lookup_in.is_a?(SemanticProgram) ? declared_arm_levels(lookup_in, name, ArmWalk::Parents) : [lookup_in] of Type
     # A file's private defs come before the program's; the program's are asked when none of those matches, and with
     # none of the name, the private lookup's answer stands (hosted then finds nothing more).
-    private_level = scope_fallback ? file_private_level(lookup_in, levels, name, call_node) : nil
+    private_level = scope_fallback ? file_private_level(lookup_in, name, call_node) : nil
     named_nodes = [] of ASTNode
     named_arg_types = [] of Type
     if named = call_node.named_args
@@ -10852,7 +10853,7 @@ pub class MainVisitor < TypeNodeHost
     beyond_class = call_node.obj.nil? && scope_fallback && walk != ArmWalk::Own
     cast_nodes = castable_arguments(args)
     converting = autocast && (NumericAutocast.any?(cast_nodes, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))
-    converting = retried_with_casts?(call_node, levels, name) if converting && beyond_class
+    converting = retried_with_casts?(call_node, levels, name) if converting && beyond_class && private_level.nil?
     literal_pass = converting && @literal_pass && !call_node.obj.nil?
     found = Matches.new([] of Match, false)
     if !literal_pass && (file_level = private_level)
@@ -10914,7 +10915,7 @@ pub class MainVisitor < TypeNodeHost
   # the call, the call is undefined, whatever a cast would take.
   private def retried_with_casts?(call_node : Call, levels : Array(Type), name : String) : Bool
     return true unless levels.empty?
-    return true if MethodLookup.own_defs(@program, name)
+    return true unless declared_arm_levels(@program, name, ArmWalk::Parents).empty?
     if ws = @with_scope
       return true unless declared_arm_levels(ws, name, ArmWalk::Parents).empty?
     end

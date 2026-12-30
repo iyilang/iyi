@@ -20,7 +20,8 @@ Crystal, which 0.22.0 was and this release no longer has.
   name, the first and the third taking the call are ambiguous, as two are. A
   `::` call at a file's top level asks the program alone, and a number is no
   longer cast for a def only the module around the call has: 0.22.0 refuses
-  both, and both built.
+  both, and both built. A file's `private def` comes before the def of a module
+  the program extends, which ran in its place.
 - **A module whose name ends like one it imports is itself inside.** In
   `module b/shape`, importing `shape`, `Shape` in a class body was the root
   `shape`: `Shape.go` ran its `go` and not the one of `b/shape`, without a

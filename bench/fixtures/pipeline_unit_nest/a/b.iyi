@@ -1,0 +1,8 @@
+# Its path's first segment is a type it imports: the unit is the root `A::B`, never a module inside `B::C::A`.
+module a/b
+
+import b/c::*
+
+pub def go(x : Int32) : String
+  "ab"
+end

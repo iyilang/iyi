@@ -1,0 +1,15 @@
+module main
+
+import a/b::{go}
+import inner
+import inner/m/n
+import regex/x::{word}
+import b/c::*
+import b/d::*
+
+puts A::B.go(1)
+puts go(1)
+puts Inner.here
+puts M::N.deep(1)
+puts word(1)
+puts Regex::X.twice(2)

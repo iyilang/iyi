@@ -1,0 +1,13 @@
+# `Regex` is the program's empty shell to the header and `std/regex`'s type to the file: a def of this unit is
+# typed by the unit's name read from the program.
+module regex/x
+
+import std/regex::{Regex}
+
+pub def word(x : Int32) : String
+  Regex.new("a+").source + x.to_s
+end
+
+pub def self.twice(x : Int32) : String
+  Regex.new("b").source + x.to_s
+end

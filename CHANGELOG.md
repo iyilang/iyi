@@ -111,6 +111,11 @@ repaired (see Fixed).
   and a constant converted between `Float32`, `Float64` and the integers give
   the same NaN as with a `Float64`. `Math.copysign` of such a NaN answered
   the negative.
+- **A module whose path shares a name with a type it imports is the module its
+  path says.** With `import b/c::*` in `a/b.iyi` and a `pub struct A` in `b/c`,
+  0.23.0-rc1 declared `a/b` inside that struct: `A::B.go(1)` answered from the
+  wrong place, or the import of `a/b` was refused. 0.22.0 did not have this.
+
 - **An atomic operation no longer hangs a `--release` build on Apple silicon.**
   0.23.0-rc1 could keep a value in memory in the middle of an atomic's retry
   loop, when a function had many values alive, and the loop then never ended.

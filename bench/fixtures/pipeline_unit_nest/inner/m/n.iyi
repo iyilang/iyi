@@ -1,0 +1,5 @@
+module inner/m/n
+
+pub def deep(x : Int32) : String
+  "imn"
+end

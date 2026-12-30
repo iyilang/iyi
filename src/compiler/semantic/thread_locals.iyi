@@ -34,11 +34,13 @@ pub class ThreadLocals
     end
   end
 
-  # The runtime's own files: its scheduler's state is on a list the collector reads as well.
+  # The runtime's own files, the ones in the prelude's directory: its scheduler's state is on a list the collector reads
+  # as well. A program's directory with a `prelude.iyi` of its own is not the runtime's.
   private def runtime?(place : Location?) : Bool
     return false if place.nil?
-    file = File.expand_path(TopLevelVisitor.expanded_source(place.filename))
-    File.exists?(File.join(File.dirname(file), "prelude.iyi"))
+    return false unless dir = @visitor.program.iyi_prelude_dir
+    file = TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(place.filename))
+    File.dirname(file) == TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(dir))
   end
 
   # The reference a value of *type* may hold, as a reader finds it; nil when it holds none.

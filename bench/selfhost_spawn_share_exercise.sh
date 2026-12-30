@@ -565,7 +565,13 @@ def port_words_of(expect):
     return expect[len('port refuses '):] if expect.startswith('port refuses ') else None
 def run(case):
     name, expect, body = case
-    path = os.path.join(work, name + '.iyi')
+    # `*_beside_prelude`: the case's directory holds a `prelude.iyi` of its own.
+    folder = work
+    if name.endswith('_beside_prelude'):
+        folder = os.path.join(work, name)
+        os.makedirs(folder, exist_ok=True)
+        open(os.path.join(folder, 'prelude.iyi'), 'w').close()
+    path = os.path.join(folder, name + '.iyi')
     lines = body.split('\n')
     # A case that opens with `@[Unsafe(...)]` (the program is marked unsafe) and/or `module name` (its defs are a
     # module's) has those lines above the common section.
@@ -747,6 +753,9 @@ prove_mutation "a Unit's subclass is a Unit" "$REPO/src/compiler/semantic/spawn_
 prove_mutation 'a thread-local may hold a reference' "$REPO/src/compiler/semantic/thread_locals.iyi" \
   '      next unless held = reference_in(type)' '      next unless (held = reference_in(type)) && false' -- \
   check_boundary_mutation m-thread-local thread_local_string thread_local_guessed thread_local_struct || exit 1
+prove_mutation "a program's directory with a prelude.iyi is read as the runtime's" "$REPO/src/compiler/semantic/thread_locals.iyi" \
+  '    File.dirname(file) == TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(dir))' '    File.exists?(File.join(File.dirname(file), "prelude.iyi"))' -- \
+  check_boundary_mutation m-thread-local-beside thread_local_beside_prelude || exit 1
 prove_mutation "a struct's fields are not asked for a reference" "$REPO/src/compiler/semantic/thread_locals.iyi" \
   '      type.struct? ? in_fields(name, type.all_instance_vars) : "#{name} is a class"
     else' '      type.struct? ? nil : "#{name} is a class"

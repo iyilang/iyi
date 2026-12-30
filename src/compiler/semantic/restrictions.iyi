@@ -649,6 +649,9 @@ pub class ArgRestriction
     return RestrictResult.no_match if node.is_a?(Generic) && ArgRestriction.computed_number?(ts, scope, node, allowed)
     concrete_arg = ArgRestriction.unwrap_alias(ts, arg_type)
     return RestrictResult.failed(concrete_arg.as(LookupError).message) if concrete_arg.is_a?(LookupError)
+    if node.is_a?(Generic) && ArgRestriction.stands_for_subtypes?(concrete_arg)
+      return ArgRestriction.restrict_generic_parents(ts, scope, node, concrete_arg, owner, free, bound, self_type)
+    end
     restricted = ArgRestriction.restrict_type(ts, concrete_arg.as(Type), allowed.as(Type))
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
@@ -945,7 +948,7 @@ pub class ArgRestriction
       if union = ArgRestriction.written_union?(written)
         return ArgRestriction.restrict_written_union(ts, scope, union, arg, owner, free, bound, self_type)
       end
-      unless arg.is_a?(GenericModuleInstanceType) || ArgRestriction.reads_written_arguments?(written)
+      unless ArgRestriction.stands_for_subtypes?(arg) || arg.is_a?(GenericModuleInstanceType) || ArgRestriction.reads_written_arguments?(written)
         restricted = ts.restrict(arg, allowed)
         return RestrictResult.matched(restricted) if restricted
       end
@@ -957,6 +960,13 @@ pub class ArgRestriction
     end
     restricted = ArgRestriction.restrict_by_written(ts, written, arg, allowed)
     restricted.nil? ? RestrictResult.no_match : RestrictResult.matched(restricted)
+  end
+
+  # A virtual type or a module is met by a written generic one subtype at a time (hosted VirtualType#restrict(Generic),
+  # NonGenericModuleType#restrict): restricting it by the type written keeps `H(P)` alone and leaves out `H(Q)`, which
+  # `H(P)` takes as written.
+  def self.stands_for_subtypes?(arg : Type) : Bool
+    arg.is_a?(VirtualType) || TypeIntersect.module_like?(arg)
   end
 
   # Whether *arg* is a module, or a union one is a member of.

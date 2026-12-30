@@ -29,7 +29,7 @@ samples/iyi/std_time.iyi 2
 samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 0
 samples/iyi/workers.iyi 8
-src/compiler/artifact/collect.iyi 73
+src/compiler/artifact/collect.iyi 76
 src/compiler/artifact/declarations.iyi 34
 # file shrank: the file holds 609 declarations and every one agrees; this row was 611 while the file held more
 src/compiler/artifact/iyimod.iyi 613
@@ -181,7 +181,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 243
+src/compiler/loader.iyi 244
 src/compiler/lower/argument_order.iyi 40
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 15
@@ -450,7 +450,7 @@ src/compiler/semantic/owner_trace.iyi 39
 src/compiler/semantic/reach_proof.iyi 327
 src/compiler/semantic/recursive_struct_checker.iyi 15
 # file shrank: the file holds 74 declarations and every one agrees; this row was 75 while the file held more
-src/compiler/semantic/restrictions.iyi 82
+src/compiler/semantic/restrictions.iyi 83
 # file shrank: the file holds 51 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/semantic/share.iyi 108
 src/compiler/semantic/share_boundary.iyi 22

@@ -12,8 +12,8 @@ LLVM, is gone, and what only it did with it.
 **What a user must change.** Most programs nothing: of 27 public projects that
 build with 0.22.0, 20 build as they are. `iyi check` names the lines of the
 others. Nearly always it is an integer operation whose right side is the wider
-type (`n * big`), and `iyi fix` writes the conversion where it cannot change
-the answer.
+type (`n * big`): the error names the conversions, and `iyi fix` writes none
+of them.
 [Moving from 0.22.0](doc/migrating-0.23.0.md) has every case with the line to
 write, what answers differently, what is left out, and the known faults.
 
@@ -98,6 +98,10 @@ repaired (see Fixed).
   artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
   the name the `defer`'s flag carried in the artifact, and refused the program
   ("variable '__temp_6' is captured").
+- **A test that opens or enters a directory (`Dir.new`, `Dir.open`, `Dir.cd`)
+  or asks `File.executable?` is no longer answered from a receipt.** The
+  directory could be removed, or the file lose its execute bit, and
+  `iyi test --cached` still reported the earlier pass.
 - **An object is no longer freed while a task on another core still uses it.** A
   program built with `--release` on Linux x86-64 whose tasks run on more than one
   core could read a wrong value, without any message, or crash: a collection did
@@ -112,6 +116,15 @@ repaired (see Fixed).
   make them panic** (#469 and #470, Mahir Gul).
 - **A Windows program no longer commits 16 MB for the collector's directory**
   (#466).
+- **The overload written for a generic is taken whatever the argument is held
+  as.** With `Q < P`, `def f(x : H(P))` takes an `H(Q)`. It was passed over
+  without a word, for `def f(x : A)`, when the argument was held as a base class,
+  a module or a trait. 0.22.0 takes it.
+- **A class made from a generic of its parent no longer stops the build.** With
+  `class K(T) < H(T)` in the program, a call that asks `H(_)` or `forall T` of a
+  value held as `H`'s base class ended in a compiler fault.
+  The same program could run one instance's method for every value narrowed by
+  `is_a?(G)` or `when G`, or end in that fault on a call after the narrowing.
 - **An array and a table let go of what was taken out of them** (#439).
 
 ### Known
@@ -2705,9 +2718,9 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   Int64`, `Int32 + UInt64`, `UInt32 | Int32`, `UInt64 // Int8`) is a compile
   error that names both conversions, a suffixed literal's
   as another suffix (`9_i64 * big` for `9_i32 * big`), a tree's by suffixing its
-  literals (`2_i64 ** 40 * x`), and `iyi fix` writes one where it cannot change
-  the answer: the left operand of `+ - *`, or of an unsigned `&`, in the wider
-  type, and the right operand of `/` as a float. A tree
+  literals (`2_i64 ** 40 * x`). `iyi fix` writes none of them: a conversion can
+  give the result another type, which the next operator reads, or panic where
+  the line answered. A tree
   takes the other operand's type even when that type settles later, as a
   recursive call's does (`2 * 1 * g(n - 1)`). A union is checked member by
   member, each integer one on the right against each on the left: a literal
@@ -2721,9 +2734,9 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   `--prelude empty` programs are unchanged. The printer writes a literal back
   the way it was written (`2_i32` keeps its suffix, `3000000000` gains none),
   which is how a body travels in an artifact. Migration: convert one operand
-  where the compiler asks, as its message spells (`a.to_i64 + b`), or run
-  `iyi fix`; a constant written as a tree of literals needs nothing. The left operand's
-  type used to be the result's, so swapping the operands changed the type;
+  where the compiler asks, as its message spells (`a.to_i64 + b`); a constant
+  written as a tree of literals needs nothing. The left operand's type used to
+  be the result's, so swapping the operands changed the type;
   the repository needed 70 such lines, and the rule fixed
   `samples/iyi/cores.iyi`'s `collatz_steps` and `std/debug`'s 64-bit DWARF
   unit check (SPEC.md, "0.1.0", item 3). Reported by @Lillevang.
@@ -2783,12 +2796,6 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   - the targets x86_64-darwin, x86_64-windows-gnu and aarch64-linux-android;
   - the switches of the compiler's own tests, `--stale-key` and the like, and
     `iyi test --import-index` and `--export-index`.
-
-- **`iyi fix` converts integer operands where a letter past ASCII stands before
-  them, or the file has a byte order mark.** A column counted as a byte cut the
-  operand short, and the program it wrote could build and answer differently
-  (`puts "ı", ab + t` became `puts "ı",  t.to_i64 + t`); the import it adds
-  replaced the first character of a marked file with the mark.
 
 - **A `WeakRef` no longer answers freed memory in a `--release` program with
   threads.** The target's address was in the reference before the collector

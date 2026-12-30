@@ -20,8 +20,9 @@ maybe                # => nil
 Arithmetic that overflows panics; it never wraps silently. An operation on two
 integer types answers in the left one's, and only where that type holds every
 value of the right one's: an `Int64` takes an `Int32`, an `Int32` takes no
-`Int64` and no `UInt32`. Convert one of them otherwise; `iyi fix` writes it. A
-number written without a suffix takes the other side's type by itself.
+`Int64` and no `UInt32`. Convert one of them otherwise; the error names the
+conversion, which `iyi fix` does not write. A number written without a suffix
+takes the other side's type by itself.
 
 ```iyi
 sizes = [1, 2, 3]

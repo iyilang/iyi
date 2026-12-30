@@ -1,6 +1,0 @@
-import std/int
-
-a = 5
-t = 100_i64
-c : Int8 = 1_i8
-puts c.to_i32 + a

@@ -306,9 +306,9 @@ In these the port is wrong:
 ```text
 table: hello defs-reached=1025 defs-typed-clean=1025 root-refusals=0 refusal-sites=0
 table: hello defs-lowered-clean=833 defs-probed=833 lowering-refusal-sites=0
-table: parse defs-reached=8786 defs-typed-clean=8786 root-refusals=0 refusal-sites=0
-table: parse defs-lowered-clean=7649 defs-probed=7649 lowering-refusal-sites=0
-table: compile_native defs-reached=73095 defs-typed-clean=73095 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=64282 defs-probed=64282 lowering-refusal-sites=0
+table: parse defs-reached=8810 defs-typed-clean=8810 root-refusals=0 refusal-sites=0
+table: parse defs-lowered-clean=7671 defs-probed=7671 lowering-refusal-sites=0
+table: compile_native defs-reached=73431 defs-typed-clean=73431 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=64607 defs-probed=64607 lowering-refusal-sites=0
 ```
 <!-- table:end -->

@@ -206,7 +206,10 @@ pub class TailFacts
         barrier << found
       end
     end
-    facts = TailFacts.new(marking_contained?(mod), partitioned_heap?(mod), allocating_entries(mod), [] of Function, barrier)
+    # An entry with a personality is not followed: the code cache reads no such body (native/code_cache), so it could not tell
+    # that it changed.
+    entries = allocating_entries(mod).reject { |entry| !entry.personality.nil? } # entry-personality
+    facts = TailFacts.new(marking_contained?(mod), partitioned_heap?(mod), entries, [] of Function, barrier)
     before = [] of PassId
     release_tail.each do |id|
       break if id == PassId::Entry

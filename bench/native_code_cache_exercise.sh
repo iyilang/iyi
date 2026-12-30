@@ -348,6 +348,13 @@ left_out "what the head left settled" '    word(fn.settled) # digest-settled
 ' '' tails
 left_out "what a load of an immutable global folds to" '      folded_value(value) if @tail
 ' '' tails
+left_out "whether a global the tail names is defined" ' | flag(value.nil?).unsafe_shl(1_u64)) # digest-folded' ') # digest-folded' tails
+left_out "a loop's mark on a block" '      word(flag(block.loop_id != 0)) if @tail # digest-loop
+' '' tails
+proof "an entry with a personality is followed" src/compiler/ir/opt/pipeline.iyi 'allocating_entries(mod).reject { |entry| !entry.personality.nil? } # entry-personality' 'allocating_entries(mod)' -- caught_by tails
+proof "reading a constant's operands writes in it" src/compiler/ir/inst.iyi '@args = words if @op.value > Op::ConstZero.value # leaf-args' '@args = words' -- caught_by tails
+proof "a helper the selector alone calls is swept" "$DRIVER" '        reach_implicit(live, work) # implicit-helpers
+' '' -- caught_by tails
 proof "the tail's digests leave out the module's facts" "$DRIVER" '  seed = " contained=#{facts.contained} partitioned=#{facts.partitioned}" # seed-module' '  seed = ""' -- caught_by tails
 proof "the tail's digests leave out the barrier's functions" "$DRIVER" '  facts.barrier.each { |fn| seed = seed + " #{fn.name}:#{fn.fn_type.key}:#{fn.declaration?}" }
 ' '' -- caught_by tails

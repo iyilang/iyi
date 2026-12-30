@@ -222,6 +222,8 @@ pub class CodeDigest
     word(fn.blocks.size.to_u64)
     fn.blocks.each do |block|
       word(block.insts.size.to_u64.unsafe_shl(1_u64) | flag(block.no_vectorize))
+      # A loop the tail's passes leave as it is (ir/opt/ifconv.iyi, thread.iyi, pack.iyi); the loop's number is the module's.
+      word(flag(block.loop_id != 0)) if @tail # digest-loop
       @mix.text(block.name)
       block.insts.each { |inst| instruction(inst) }
     end
@@ -380,7 +382,8 @@ pub class CodeDigest
     folds = global.constant && global.tls == TlsModel::None && !value.nil? &&
             (global.linkage == Linkage::Internal || global.linkage == Linkage::Private || global.linkage == Linkage::External) &&
             (type.int? || type.float? || type.pointer?)
-    word(flag(folds)) # digest-folded
+    # Whether it is defined here too, which the selector asks of a thread's variable an entry's body brings.
+    word(flag(folds) | flag(value.nil?).unsafe_shl(1_u64)) # digest-folded
     return nil unless folds && !met?(global)
     type(type)
     operand(value.as(Value), false)

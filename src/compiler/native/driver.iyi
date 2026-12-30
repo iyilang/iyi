@@ -686,6 +686,7 @@ pub class NativeStream < FunctionSink
           reach(@module.functions[symbol], live, work) if symbol < @module.functions.size
         end
       else
+        reach_implicit(live, work) # implicit-helpers
         body = @late[fn]? || fn
         body.blocks.each do |block|
           block.insts.each do |inst|
@@ -695,6 +696,22 @@ pub class NativeStream < FunctionSink
       end
     end
     fns.map { |fn| !live.has_key?(fn) && (fn.linkage == Linkage::Internal || fn.linkage == Linkage::Private) }
+  end
+
+  # What the selector may call of a function no thread made though no operand names it: a memory routine of the module's, or
+  # one of its helpers.
+  private def reach_implicit(live : Hash(Function, Bool), work : Array(Function)) : Nil
+    memory_routines.each do |name|
+      if found = @module.function?(name)
+        reach(found, live, work)
+      end
+    end
+    isel_helpers.each do |name|
+      if found = @module.function?(name)
+        reach(found, live, work)
+      end
+    end
+    nil
   end
 
   private def reach(fn : Function, live : Hash(Function, Bool), work : Array(Function)) : Nil

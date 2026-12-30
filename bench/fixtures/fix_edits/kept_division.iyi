@@ -1,0 +1,9 @@
+struct Int32
+  def /(other : Int64) : Int64
+    777_i64
+  end
+end
+
+a = 7
+b = 2_i64
+puts "ığ", a / b

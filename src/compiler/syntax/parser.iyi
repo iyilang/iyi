@@ -1440,7 +1440,9 @@ pub class Parser < Lexer
           check_void_value(left, location)
           op_loc = @token.location
           method = sign
+          # The column goes back with the position, or every column after it on the line is off by the number's length.
           self.current_pos = @token.start + 1
+          self.column_number = @token.column_number + 1
           next_token
           right = parse_mul_or_div
           call = Call.new(left, method, [right] of ASTNode).at(location).at_end(right)

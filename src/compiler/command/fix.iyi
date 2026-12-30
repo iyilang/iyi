@@ -4,13 +4,21 @@
 module compiler/command/fix
 
 import compiler/command/analysis::{Analysis}
+import compiler/compiler::{Compiler}
 import compiler/command/diagnostic::{Diagnostic, PlacedFrame}
 import compiler/command/driver::{CommandDriver, CompilerOptions, Exit}
 import compiler/command/using_rewrite::{FixEdit, UsingRewrite}
-import compiler/foundation/error_text::{ErrorEdit, ErrorText}
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/error_text::{ErrorEdit, ErrorText, ExactOperation}
+import compiler/foundation/location::{Location, MacroTexts}
 import compiler/foundation/working_dir::{hosted_current_dir, HostNames, relative_to}
 import compiler/mod/modfile::{ModErrors}
 import compiler/mod/zip::{ModZip}
+import compiler/lower/program::{TypedProgram}
+import compiler/semantic/top_level::{OperandWatch, Type}
+import compiler/syntax/ast::{ASTNode, Call, Def, ModuleHeader}
+import compiler/syntax/parser::{Parser}
+import compiler/syntax/visitor::{Visitor}
 import compiler/foundation/port_warnings::{PortWarnings}
 import std/dir::{Dir}
 import std/file::{File}
@@ -21,6 +29,8 @@ pub class FixCommand
   CAP = 32
 
   @library : Array(String)
+  # The operator whose conversion was offered and not written: its operands are not of the same types each time it runs.
+  @unproven : ExactOperation? = nil
 
   def initialize(@config_path : String?, @json : Bool)
     @library = Analysis.search_path(@config_path).entries.map { |dir| File.expand_path(dir) }
@@ -92,6 +102,7 @@ pub class FixCommand
     path = File.expand_path(CommandDriver.stored_name(file))
     remaining : Diagnostic? = nil
     capped = false
+    @unproven = nil
     while true
       text = File.read(path)
       unless ModZip.valid_utf8?(text)
@@ -108,6 +119,10 @@ pub class FixCommand
       break if edit.nil?
       made = FixCommand.edited(text, edit)
       break if made.nil?
+      if (operation = edit.proof) && !proven?(path, operation, text, made[0])
+        @unproven = operation
+        break
+      end
       applied << FixEdit.new(edit.line, edit.column, made[1], edit.replacement)
       ModErrors.write(path, made[0])
     end
@@ -138,17 +153,105 @@ pub class FixCommand
     {lines.join("\n"), from}
   end
 
-  # The first error of a compile of *path* that offers an edit, else its first; else a warning that offers one.
-  private def diagnose(path : String) : Diagnostic?
+  # Whether a compile of *path* with no rule about integer operands, which types it as 0.22.0 did, finds the operands of
+  # *operation* of the types its conversions are written for, in every instance and on every path, and no method of the
+  # program's own that the line or its conversions would reach. Not told of a program that does not compile so. *text* is
+  # the file and *made* it with the edit: an edit that adds lines is an import, and the program is the one that has it.
+  private def proven?(path : String, operation : ExactOperation, text : String, made : String) : Bool
+    added = made.count('\n') - text.count('\n')
+    return typed_as?(path, operation) if added == 0
+    moved = ExactOperation.new(operation.file, operation.line + added, operation.column, operation.name, operation.left, operation.right)
+    EntrySource.give(path, made)
+    proven = typed_as?(path, moved)
+    EntrySource.withdraw(path)
+    proven
+  end
+
+  private def typed_as?(path : String, operation : ExactOperation) : Bool
+    compiler = front(path)
+    return false if compiler.is_a?(String)
+    watch = OperandWatch.new(operation)
+    compiler.config.operand_watch = watch
+    compiler.compile(path)
+    typed = compiler.analysed
+    return false if compiler.refusal || typed.nil? || watch.seen.empty?
+    lefts = [] of Type
+    rights = [] of Type
+    watch.seen.each do |call|
+      left = typed.visitor.type_of?(call.obj.as(ASTNode))
+      right = typed.visitor.type_of?(call.args[0])
+      return false if left.nil? || right.nil?
+      return false unless left.as(Type).full_name == operation.left && right.as(Type).full_name == operation.right
+      lefts << left.as(Type)
+      rights << right.as(Type)
+    end
+    !own_methods?(typed, lefts[0], rights[0], operation) && !in_macro_call?(path, operation) && !imported?(path)
+  end
+
+  # Whether the operation is written in what a macro is given, which the macro may write again where its names are of other
+  # types, or as text.
+  private def in_macro_call?(path : String, operation : ExactOperation) : Bool
+    around = CallsAround.new(operation.line, operation.column)
+    pristine(path).accept(around)
+    # Where each expansion of this compile was written.
+    index = 1
+    while index < MacroTexts.size
+      if site = MacroTexts.at(index).site
+        return true if around.found.any? { |place| place.line_number == site.line_number && place.column_number == site.column_number } && HostNames.of(site.filename) == path
+      end
+      index += 1
+    end
+    false
+  end
+
+  # Whether the file is a module other files import: a program that does can give its code what this compile never types,
+  # a subtype whose methods answer in other types.
+  private def imported?(path : String) : Bool
+    header = ModuleNamed.new
+    pristine(path).accept(header)
+    name = header.name
+    !name.nil? && name != "main"
+  end
+
+  private def pristine(path : String) : ASTNode
+    Parser.new(EntrySource.read(path).lchop('\uFEFF'), path).parse
+  end
+
+  # Whether the program declares a method that 0.22.0 ran for the operator, or that its conversions would run for the
+  # library's: one by the operator's or a conversion's name where an operand's type finds it.
+  private def own_methods?(typed : TypedProgram, left : Type, right : Type, operation : ExactOperation) : Bool
+    roots = @library.select { |dir| File.exists?(File.join(dir, "iyi", "prelude.iyi")) }
+    names = [operation.name, "to_f", "to_#{typed.visitor.integer_suffix(left)}", "to_#{typed.visitor.integer_suffix(right)}"]
+    found = [] of Def
+    names.each do |name|
+      typed.visitor.collect_candidate_defs(left, name, found, Set(String).new)
+      typed.visitor.collect_candidate_defs(right, name, found, Set(String).new)
+    end
+    found.any? do |one|
+      place = one.location
+      next false if place.nil?
+      file = File.expand_path(HostNames.of(place.filename))
+      roots.none? { |root| file.starts_with?(File.join(root, "iyi", "")) || file.starts_with?(File.join(root, "std", "")) }
+    end
+  end
+
+  private def front(path : String) : Compiler | String
     opts = CompilerOptions.new
     opts.prelude = "iyi/prelude"
     opts.no_codegen = true
     opts.color = false
     opts.filenames = [path]
     compiler = Analysis.compiler(opts, "fix", @config_path)
-    return Diagnostic.whole(compiler) if compiler.is_a?(String)
+    return compiler if compiler.is_a?(String)
     PortWarnings.reset
     PortWarnings.watch(false, ["lib"])
+    compiler
+  end
+
+  # The first error of a compile of *path* that offers an edit, else its first; else a warning that offers one.
+  private def diagnose(path : String) : Diagnostic?
+    compiler = front(path)
+    return Diagnostic.whole(compiler) if compiler.is_a?(String)
     compiler.compile(path)
     if refusal = compiler.refusal
       found = compiler.error_frames.map { |error| Diagnostic.of(error, path) }
@@ -173,6 +276,10 @@ pub class FixCommand
     end
     STDERR.puts "#{file}:#{remaining.line}:#{remaining.column}: #{remaining.message}"
     program = CommandDriver.program_name
+    if operation = @unproven
+      STDERR.puts "no conversion is written for the `#{operation.name}` at #{file}:#{operation.line}:#{operation.column}: its operands are not " \
+                  "#{operation.left} and #{operation.right} each time it runs, or something else could make the converted line answer otherwise"
+    end
     if cause
       shown = relative_to(cause.file, hosted_current_dir, {{ flag?(:win32) }})
       STDERR.puts "the cause is in #{shown}:#{cause.line}:#{cause.column}, which this run does not edit: run `#{program} fix #{shown}`"
@@ -189,5 +296,41 @@ pub class FixCommand
     text += ",\"capped\":true" if capped
     text += ",\"cause\":{\"file\":#{JSON.to_json(cause.file)},\"line\":#{cause.line},\"column\":#{cause.column}}" if cause
     STDOUT.puts text + "}"
+  end
+end
+
+# The places of the calls written around a place.
+private class CallsAround < Visitor
+  getter found : Array(Location) = [] of Location
+
+  def initialize(@line : Int32, @column : Int32)
+  end
+
+  def visit(node : Call) : Bool
+    first = node.location
+    last = node.end_location
+    if first && last && (first.line_number < @line || first.line_number == @line && first.column_number <= @column) &&
+       (last.line_number > @line || last.line_number == @line && last.column_number >= @column)
+      @found << first
+    end
+    true
+  end
+
+  def visit(node : ASTNode) : Bool
+    true
+  end
+end
+
+# The name a file's `module` line gives it.
+private class ModuleNamed < Visitor
+  getter name : String? = nil
+
+  def visit(node : ModuleHeader) : Bool
+    @name = node.path.join("/")
+    false
+  end
+
+  def visit(node : ASTNode) : Bool
+    @name.nil?
   end
 end

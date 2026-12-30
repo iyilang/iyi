@@ -31,8 +31,26 @@ pub class ErrorEdit
   getter column : Int32
   getter size : Int32
   getter replacement : String
+  # What a replacement that converts both ways takes for granted: `iyi fix` asks it before it writes the edit.
+  property proof : ExactOperation? = nil
 
   def initialize(@line : Int32, @column : Int32, @size : Int32, @replacement : String)
+  end
+end
+
+# An operator of *file* and the integer types of its two operands. The conversions written for it are exact only where
+# these are its types every time the program types it, with no rule about integer operands, as 0.22.0 typed it (a
+# variable a loop, a block or a proc assigns something wider later is typed by the first assignment alone when the rule
+# refuses the operator), and where the program adds no method of its own that the line or its conversions would reach.
+pub class ExactOperation
+  getter file : String
+  getter line : Int32
+  getter column : Int32
+  getter name : String
+  getter left : String
+  getter right : String
+
+  def initialize(@file : String, @line : Int32, @column : Int32, @name : String, @left : String, @right : String)
   end
 end
 

@@ -1,0 +1,6 @@
+# Another instance would answer in another type.
+def sum(x : Int, k : Int64) : Nil
+  puts x + k
+end
+
+sum(1, 2_i64)

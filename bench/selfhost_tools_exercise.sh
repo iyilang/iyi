@@ -91,18 +91,21 @@ echo
 echo "== 4. Receipts of tests that passed"
 receipts() { "$PY" "$REPO/bench/lib/selfhost_receipts.py" --work "$WORK" "$@"; }
 receipts --port "$WORK/instP" || status=1
-# `iyi fix` offers no edit for two integer operands that need a conversion, as the hosted compiler: a converted line can
-# answer in another type, or keep what the next operator then reads. The error names what to write.
+# What `iyi fix` writes where two integer operands need a conversion; the hosted compiler offers none. Its import, too.
 integers() {
   local at="$WORK/integers" said
-  rm -rf "$at" && mkdir -p "$at" && cp "$REPO/bench/fixtures/fix_integers/before.iyi" "$at/" || return 1
-  if said="$(cd "$at" && "$1/bin/iyi$EXE" fix before.iyi 2>&1)" ||
-     ! cmp -s "$REPO/bench/fixtures/fix_integers/before.iyi" "$at/before.iyi" ||
-     ! printf '%s' "$said" | grep -qF 'convert one: `a.to_i64 + b`'; then
+  rm -rf "$at" && mkdir -p "$at" && cp "$REPO/bench/fixtures/fix_integers/before.iyi" "$REPO/bench/fixtures/fix_integers/generic.iyi" "$at/" || return 1
+  if ! said="$(cd "$at" && "$1/bin/iyi$EXE" fix before.iyi 2>&1)" ||
+     ! diff "$REPO/bench/fixtures/fix_integers/after.iyi" "$at/before.iyi"; then
     echo "  FAILED: iyi fix of integer operands: $said"
     return 1
   fi
-  echo "  iyi fix writes no conversion of integer operands and names it"
+  if said="$(cd "$at" && "$1/bin/iyi$EXE" fix generic.iyi 2>&1)" ||
+     ! cmp -s "$REPO/bench/fixtures/fix_integers/generic.iyi" "$at/generic.iyi"; then
+    echo "  FAILED: iyi fix wrote into a body several types are made from: $said"
+    return 1
+  fi
+  echo "  iyi fix writes the conversion of integer operands"
 }
 integers "$WORK/instP" || status=1
 # Where the hosted compiler writes into a place that does not hold the name, or offers none: each pair of
@@ -338,12 +341,99 @@ prove_mutation "fix writes nothing" "$COMMAND/fix.iyi" \
   '      ModErrors.write(path, made[0])' '      ModErrors.write(path, text)' \
   -- asks "fix typo.iyi" || status=1
 
+INTEGERS="$REPO/src/compiler/semantic/main_visitor.iyi"
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "fix writes an edit for integer operands" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    message = mixed_integer_message(node, obj, obj_type, arg, arg_type)
-    refuse(node, message)' '    message = mixed_integer_message(node, obj, obj_type, arg, arg_type)
-    refuse(node, ErrorSites.at_place(node.name_location, message, node.name.size, nil, ErrorEdit.new(1, 1, 1, "M")))' \
+prove_mutation "fix keeps the widened type" "$INTEGERS" \
+  '    answer = "#{wide}.to_#{integer_suffix(left)}"' '    answer = wide' \
   -- asks_integers || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix writes an integer right of a slash" "$INTEGERS" \
+  '      return float_edit(start, second.size, (converted_bare?(argument, second) ? second : "(#{second})") + ".to_f", place, left, right)' \
+  '      return float_edit(start, second.size, (converted_bare?(argument, second) ? second : "(#{second})") + ".to_i", place, left, right)' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix writes a conversion no compile has borne out" "$COMMAND/fix.iyi" \
+  '      if (operation = edit.proof) && !proven?(path, operation, text, made[0])' '      if (operation = edit.proof) && operation.line < 0' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix passes by a method of the program's own" "$COMMAND/fix.iyi" \
+  '    !own_methods?(typed, lefts[0], rights[0], operation)' '    true' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts what a macro writes again" "$COMMAND/fix.iyi" \
+  ' && !in_macro_call?(path, operation)' '' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts in a module other files import" "$COMMAND/fix.iyi" \
+  ' && !imported?(path)' '' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix writes a float conversion no compile has borne out" "$INTEGERS" \
+  '    proven_edit(ErrorEdit.new(start.line_number, start.column_number, size, written), place, "/", left, right)' \
+  '    ErrorEdit.new(start.line_number, start.column_number, size, written)' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix asks the program without its import about the import" "$COMMAND/fix.iyi" \
+  "    added = made.count('\\n') - text.count('\\n')" "    added = 0" \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix runs an index twice" "$INTEGERS" \
+  '    call.args.all? { |index| plain_value?(index) }' '    true' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a signed number shifts the columns after it" "$REPO/src/compiler/syntax/parser.iyi" \
+  '          self.column_number = @token.column_number + 1' '          nil' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix writes a conversion no module gives" "$INTEGERS" \
+  '    if there.empty? || back.empty?' '    if false' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts the last name of an expression" "$INTEGERS" \
+  '      converted = "#{converted_bare?(receiver, first) ? first : "(#{first})"}.to_#{integer_suffix(right)}"' \
+  '      converted = "#{first}.to_#{integer_suffix(right)}"' \
+  -- asks_integers || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix reads an operand from the byte of its column" "$INTEGERS" \
+  '    size < 1 ? nil : ErrorText.chars(line, start.column_number, size)' '    size < 1 ? nil : line[start.column_number - 1, size]' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix reads a byte order mark as the first column" "$INTEGERS" \
+  "    text = source.lchop('\\uFEFF')" "    text = source" \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts an operand of a wrapping operator" "$INTEGERS" \
+  '    return false unless name == "+" || name == "-" || name == "*" || name == "&" && !integer_kind(left).signed?' '    return false unless name == "+" || name == "-" || name == "*" || name == "&" && !integer_kind(left).signed? || name.starts_with?("&")' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts a side the other type does not hold" "$INTEGERS" \
+  '    integer_holds?(right, left)' '    true' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix widens a side of a bit operator that changes the answer" "$INTEGERS" \
+  '    return false unless name == "+" || name == "-" || name == "*" || name == "&" && !integer_kind(left).signed?' '    return false unless name == "+" || name == "-" || name == "*" || name == "&" && !integer_kind(left).signed? || name == "|" || name == "^" || name == "&"' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts in a body several types are made from" "$INTEGERS" \
+  '    return nil unless typed_once?' '    nil' \
+  -- asks_edits || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an edit keeps the first byte of a line, not its first character" "$REPO/src/compiler/semantic/unsafe_check.iyi" \

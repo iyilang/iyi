@@ -1,0 +1,7 @@
+module main # açıklama ğ
+
+def f(a : Int8, b : Int32)
+  puts "ı😀", a + b
+end
+
+f(1_i8, 2)

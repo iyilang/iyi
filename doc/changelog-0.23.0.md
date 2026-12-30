@@ -28,11 +28,14 @@ Crystal, which 0.22.0 was and this release no longer has.
   written only where the file holds the name it replaces: `c.coutn += 2` and
   `c.coutn = 3` are no longer rewritten into something else, as they were with
   0.22.0 too.
-- **`iyi fix` writes no integer conversion.** The error names the conversions.
-  Written for you, one could change the answer: `h ^ k` of an `Int32` and an
-  `Int64` became `h.to_i64 ^ k`, which printed 5858420224 where 0.22.0 printed
-  1563452928, and `(a - b) ^ 1000` of a `UInt8` and a `UInt32` printed 790
-  where 0.22.0 printed 22.
+- **`iyi fix` writes an integer conversion only where the line then answers
+  what 0.22.0 answered, value, type and overflow.** `+ - *`, and an unsigned
+  `&`, are computed in the right side's wider type and converted back:
+  `(a.to_i64 + b).to_i32`, and `a = (a.to_i64 + b).to_i32` for `a += b`. The
+  forms that kept the wider type changed what the next operator read:
+  `(a - b) ^ 1000` of a `UInt8` and a `UInt32` printed 790 where 0.22.0 printed
+  22. `|`, `^`, a signed `&`, `&+`, `&-`, `&*`, `//`, `%` and `**` are left to a
+  hand.
 
 - **An arm64 Linux program whose variables lie more than 4 GiB apart is
   refused (self-hosted compiler).** It was linked with an address cut short,

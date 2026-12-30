@@ -514,7 +514,7 @@ format: ## Format sources
 # and cannot parse a def without parentheses (compile_def_parens_refused)
 # or an entry with a syntax error (compile_entry_first/);
 # error_text/ holds programs whose errors, places and spacing are compared,
-# fix_edits/ texts `iyi fix` is held to byte for byte.
+# fix_edits/ texts `iyi fix` is held to byte for byte: tabs, two statements on a line.
 	git -c safe.directory='*' ls-files -z --cached --others --exclude-standard '*.cr' '*.iyi' \
 	  ':!:bench/fixtures/magic_names/**' ':!:bench/fixtures/pipeline_macro_run_pragma.iyi' \
 	  ':!:bench/fixtures/compile_header_forms/**' \

@@ -1,0 +1,10 @@
+# The loop assigns x something wider later: 0.22.0 adds as Int64 the second time.
+x = 0
+k = 5_000_000_000_i64
+i = 0
+while i < 2
+  y = x + k
+  puts "ığ", y
+  x = k
+  i += 1
+end

@@ -50,6 +50,10 @@ pub class MacroTexts
     @@texts[index]
   end
 
+  def self.size : Int32
+    @@texts.size
+  end
+
   def self.reset : Nil
     @@texts = [MacroText.new("", "", nil, nil)]
   end

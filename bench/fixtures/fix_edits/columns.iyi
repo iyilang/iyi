@@ -1,0 +1,4 @@
+a = 1
+k = 2_i64
+puts a+1_i64; y = a + k; puts a -1_i64
+puts "ğ #{a + (k)} ı #{(a) + k * (k)}", y

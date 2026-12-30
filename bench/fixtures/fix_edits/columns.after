@@ -1,0 +1,4 @@
+a = 1
+k = 2_i64
+puts (a.to_i64 + 1_i64).to_i32; y = (a.to_i64 + k).to_i32; puts (a.to_i64 - 1_i64).to_i32
+puts "ğ #{(a.to_i64 + (k)).to_i32} ı #{((a).to_i64 + k * (k)).to_i32}", y

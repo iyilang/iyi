@@ -415,9 +415,23 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   another number or answer one the left's type has no sign for, `UInt32 |
   Int32`, `UInt64 // Int8`. "`Int32 * Int64`: integer operands
   of different types; convert one: `a.to_i64 * b`, or `a * b.to_i32`". `iyi
-  fix` writes none of them: a converted operand gives a result of the wider
-  type, which the next operator or overload reads, and a converted right operand
-  panics where 0.22.0 answered.
+  fix` writes a conversion only where the line then answers what 0.22.0
+  answered, value, type and overflow: for `+ - *`, and for `&` when the left
+  side is unsigned, the operation in the right's wider type and its answer back
+  in the left's, `(a.to_i64 + b).to_i32`, and `a = (a.to_i64 + b).to_i32` for
+  `a += b`; for `/`, the right operand as a float. It writes none for a
+  converted right operand, which panics where 0.22.0 answered, for `| ^`, a
+  signed `&` and `&+ &- &*`, whose wider answer holds bits a checked conversion
+  refuses, for `// % **`, which 0.22.0 does not have of two types, where
+  writing `a` twice would run something twice, and for a body several types are
+  made from. Before it writes one it types the program with this rule off, as
+  0.22.0 did, and writes nothing unless the operands are of those two types
+  every time (a variable a loop, a block or a proc assigns something wider later
+  has a union there), and nothing where the program declares a method of its own
+  by the operator's or a conversion's name on them. Nor for what a macro is
+  given, which it may write again elsewhere or as text, nor in a file whose
+  `module` line names a module other than `main`: another program that imports
+  it can hand its code a subtype that answers in another type.
   The compiler that was built on Crystal refuses every pair of two types, and
   so do the sources it builds: the compiler's own and the library's.
   A suffixed literal is converted by its suffix: `9_i32 *

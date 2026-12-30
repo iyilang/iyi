@@ -1,0 +1,34 @@
+import std/int
+
+class Box
+  property n : Int32 = 1
+  @m : Int32 = 2
+  @@e : Int32 = 3
+  def add(k : Int64) : Nil
+    @m += k
+    @@e -= k
+    puts @m
+    puts @@e
+  end
+end
+
+big = 2_i64
+a = 1
+a += big
+a *= big + 1
+u = 3_u32
+u &= big
+l = [1, 2]
+i = 0
+l[i] += big
+h = {"ı" => 1}
+h["ı"] += big
+box = Box.new
+box.n += big
+box.add(big)
+puts "ığ"
+puts a
+puts u
+puts l
+puts h
+puts box.n

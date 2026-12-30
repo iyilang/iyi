@@ -239,10 +239,12 @@ pub def link_with_msvc(objects : Array(ObjectFile), ask : LinkAsk, why : String,
   direct = Linker.direct_msvc_linker?(linker)
   args = tools.command[1, tools.command.size - 1]
   args << "/nologo"
+  paths = [] of String
   objects.each_with_index do |obj, k|
     add_codeview(obj) if ask.debug
     path = File.join(dir, "iyi-link-#{k}.obj")
     File.write(path, String.new(object_bytes(obj)))
+    paths << path
     args << path
   end
   args << (direct ? "/OUT:#{output}" : "/Fe#{output}")
@@ -259,6 +261,7 @@ pub def link_with_msvc(objects : Array(ObjectFile), ask : LinkAsk, why : String,
   args.concat(files)
   # The linker reads libraries, and the ones those name, which are not recorded: the next build links again.
   BuildInputs.cannot
+  ask.print_link(linker, args, paths, output, true)
   ran = Process.run(linker, args)
   answer = msvc_answer(linker, ran, output, database, why)
   Dir.children(dir).each { |name| File.delete?(File.join(dir, name)) }

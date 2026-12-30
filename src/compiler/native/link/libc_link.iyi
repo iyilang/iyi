@@ -142,6 +142,7 @@ pub def link_with_cc(objects : Array(ObjectFile), ask : LinkAsk, why : String, i
   # The C driver can load linker scripts, plugins and tools not visible in
   # its arguments. Do not reuse an external link without its actual inputs.
   BuildInputs.cannot
+  ask.print_link(cc, args, paths, output, false)
   ran = Process.run(cc, args)
   answer = cc_answer(cc, ran, output, why, ask)
   paths.each { |path| File.delete?(path) }

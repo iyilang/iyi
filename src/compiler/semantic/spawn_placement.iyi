@@ -634,7 +634,7 @@ class SpawnSiteCollector < Visitor
           return SpawnVerdict.new(SpawnTarget::Refused, placement, "`unit: :new` is not available on wasm32-unknown-unknown: it needs threads, and this target runs tasks on one thread (SPEC.md III.4.12a)", site)
         end
         unless @threads
-          return SpawnVerdict.new(SpawnTarget::Refused, placement, "`unit: :new` needs threads, and a build under -Dgc_none or -Dgc_boehm has none: a thread would race the bump pointer, or be one Boehm never heard of (SPEC.md III.4.13)", site)
+          return SpawnVerdict.new(SpawnTarget::Refused, placement, "`unit: :new` needs threads, and this build has none (SPEC.md III.4.13)", site)
         end
         proof = spawn_boundary_proof(call, "new")
         if reason = proof.reason
@@ -652,7 +652,7 @@ class SpawnSiteCollector < Visitor
       return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "a wasm32 program has one thread (SPEC.md III.4.12a)", site)
     end
     unless @threads
-      return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "a build under -Dgc_none or -Dgc_boehm has no threads (SPEC.md III.4.13)", site)
+      return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "this build has no threads (SPEC.md III.4.13)", site)
     end
     target = call_target(@visitor, call)
     if target.nil? || typed_beside(@visitor, target.as(Def), "spawn_pooled").nil?

@@ -756,6 +756,14 @@ pub class Parser
   # and `==` on the last value then took the process down with a stack
   # overflow.
   @depth : Int32
+  # Properties alone on a line whose node is still being read below: each
+  # is a call of `parse_inline_node` the stack holds, and no collection is
+  # opened for it, so `@depth` does not see it. 40,000 lines of `&a` were
+  # 40,000 calls deep, and `YAML.parse?` took the process down with a
+  # stack overflow. Bounded by DEPTH_LIMIT on their own, not added to
+  # `@depth`: a value anchored on the line above its collection is one
+  # level, as it is written.
+  @property_lines : Int32
   @peak : Int32
   @anchor_depths : Hash(String, Int32)
   @open_peaks : Array(Int32)
@@ -778,6 +786,7 @@ pub class Parser
     @anchor_sizes = Hash(String, Int64).new
     @open_sizes = [] of Int64
     @depth = 0
+    @property_lines = 0
     @peak = 0
     @anchor_depths = Hash(String, Int32).new
     @open_peaks = [] of Int32
@@ -1191,8 +1200,12 @@ pub class Parser
     value = Any.new(nil)
     if line_end?(pos)
       # Properties alone on the line: the node is below.
+      @property_lines = @property_lines + 1
+      fail("nesting deeper than #{DEPTH_LIMIT} levels", anchor_pos) if @property_lines > DEPTH_LIMIT
       @line = @line + 1
-      if tag.nil? || tag == "!!seq" || tag == "!!map"
+      if @error
+        # Nothing more is read below.
+      elsif tag.nil? || tag == "!!seq" || tag == "!!map"
         value = parse_block_node(parent, sequence_at_parent)
         value = apply_tag(tag, value, anchor_pos)
       else
@@ -1215,6 +1228,7 @@ pub class Parser
           value = parse_inline_node(@heads[@line], parent, sequence_at_parent, tag) if @error.nil?
         end
       end
+      @property_lines = @property_lines - 1
     else
       unless anchor.nil?
         # An anchor in front of what would otherwise be a key: `&a k: v`.

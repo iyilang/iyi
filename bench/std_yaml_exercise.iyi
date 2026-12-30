@@ -392,6 +392,20 @@ while link < 100
   link = link + 1
 end
 refused(chained + "a100: &a100 [*a99]\n", "nesting deeper than 100 levels at line 101, column 14")
+# Properties alone on a line put their node on the lines below, and each such line is a call the stack holds with no
+# collection opened: 40,000 lines of `&a` took `YAML.parse?` and the process down with a stack overflow. A hundred in a
+# row are read; the next is refused, and so is the long run.
+properties = ""
+101.times { |i| properties = properties + "&p#{i}\n" }
+refused(properties + "x\n", "nesting deeper than 100 levels at line 101, column 1")
+hundred = ""
+100.times { |i| hundred = hundred + "&p#{i}\n" }
+assert_true YAML.parse(hundred + "x\n") == Any.new("x"), "a hundred lines of properties alone are read"
+refused("&a\n" * 40000 + "x\n", "nesting deeper than 100 levels at line 101, column 1")
+# A value anchored on the line above its mapping, at every level the limit allows, in a task.
+deep_anchored = ""
+99.times { |i| deep_anchored = deep_anchored + "  " * i + "k#{i}: &n#{i}\n" }
+deep_anchored = deep_anchored + "  " * 99 + "leaf: x\n"
 # The deepest document read is one a task can use: parse, compare, print,
 # hash and dump. At a limit of 256 a task died of a stack overflow parsing
 # 256 nested sequences and comparing 128, and the process with it.
@@ -400,7 +414,7 @@ deepest_map = "{a: " * 100 + "1" + "}" * 100
 in_task = false
 group do |g|
   g.spawn do
-    [deepest_seq, deepest_map, chained].each do |deepest|
+    [deepest_seq, deepest_map, chained, deep_anchored].each do |deepest|
       one = YAML.parse(deepest)
       raise "ASSERTION FAILED: the deepest document does not equal itself in a task" unless one == YAML.parse(deepest)
       one.inspect

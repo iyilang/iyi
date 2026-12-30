@@ -59,7 +59,7 @@ src/compiler/command/diagnostic.iyi 31
 src/compiler/command/doc.iyi 84
 src/compiler/command/doctor.iyi 24
 # file shrank: the file holds 331 nodes and every one matches; this row was 353 while the file held more
-src/compiler/command/driver.iyi 332
+src/compiler/command/driver.iyi 341
 src/compiler/command/endings.iyi 12
 src/compiler/command/environment.iyi 41
 src/compiler/command/execute.iyi 162

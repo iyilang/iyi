@@ -15,7 +15,7 @@ case "$(uname -s)" in
 esac
 export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
 
-"$IYI" build -o "$WORK/stream" "$REPO/bench/std_quic_stream_exercise.iyi" >"$WORK/build.log" 2>&1 || {
+"$IYI" build -Diyi_quic_open_count -o "$WORK/stream" "$REPO/bench/std_quic_stream_exercise.iyi" >"$WORK/build.log" 2>&1 || {
   echo 'stream exercise build failed'
   tail -40 "$WORK/build.log"
   exit 1
@@ -42,7 +42,7 @@ if source.count(old) != 1:
     raise SystemExit('final-size mutation site missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, new))
 PY
-IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-stream" "$REPO/bench/std_quic_stream_exercise.iyi" >"$WORK/broken-build.log" 2>&1 || {
+IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/broken-stream" "$REPO/bench/std_quic_stream_exercise.iyi" >"$WORK/broken-build.log" 2>&1 || {
   echo 'mutated stream build failed'
   tail -40 "$WORK/broken-build.log"
   exit 1
@@ -72,7 +72,7 @@ if source.count(old) != 1:
     raise SystemExit('reassembly mutation site missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, new))
 PY
-  IYI_PATH="$WORK/$name${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/$name-stream" "$REPO/bench/std_quic_stream_exercise.iyi" >"$WORK/$name.build.log" 2>&1 || {
+  IYI_PATH="$WORK/$name${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/$name-stream" "$REPO/bench/std_quic_stream_exercise.iyi" >"$WORK/$name.build.log" 2>&1 || {
     echo "$name mutation build failed"
     tail -40 "$WORK/$name.build.log"
     exit 1
@@ -93,6 +93,10 @@ reassembly_mutation unbounded-chunks \
   '    nil' \
   'failed fragmented data was not bounded'
 reassembly_mutation unjoined-chunks \
-  '    if chunk && chunk.last == position && chunk.remaining < MERGE' \
+  '    if chunk && chunk.last == position && chunk.held < MERGE' \
   '    if chunk && false' \
   'failed contiguous one-byte fragments were refused'
+reassembly_mutation drained-only-chunks \
+  '    if chunk && chunk.last == position && chunk.held < MERGE' \
+  '    if chunk && chunk.last == position && chunk.remaining < MERGE' \
+  'failed a partly read chunk is not grown past its bound'

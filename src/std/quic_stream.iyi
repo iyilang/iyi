@@ -337,6 +337,11 @@ class RecvChunk
     @data.size - @at
   end
 
+  # The bytes this chunk holds on to, those already read included.
+  def held : Int32
+    @data.size
+  end
+
   # Appends *count* bytes of *source* starting at *start*, which follow `last`.
   def append(source : Array(UInt8), start : Int32, count : Int32) : Nil
     i = 0
@@ -461,7 +466,10 @@ pub class RecvBuffer
     start = (position - source_offset).to_i32
     count = (last - position).to_i32
     chunk = index > 0 ? @chunks[index - 1] : nil
-    if chunk && chunk.last == position && chunk.remaining < MERGE
+    # What a chunk holds is bounded, not what is left unread: a reader that
+    # never quite empties the first chunk would otherwise grow it for the
+    # stream's whole life.
+    if chunk && chunk.last == position && chunk.held < MERGE
       chunk.append(data, start, count)
     else
       chunk = RecvChunk.new(position, data[start, count])
@@ -470,7 +478,7 @@ pub class RecvBuffer
     end
     if index < @chunks.size
       after = @chunks[index]
-      if after.offset == chunk.last && after.remaining < MERGE && chunk.remaining < MERGE
+      if after.offset == chunk.last && after.remaining < MERGE && chunk.held < MERGE
         chunk.absorb(after)
         @chunks.delete_at(index)
       end
@@ -597,7 +605,7 @@ pub class RecvBuffer
   {% if flag?(:iyi_quic_open_count) %}
     def retained_bytes : Int32
       size = 0
-      @chunks.each { |chunk| size = size + chunk.remaining }
+      @chunks.each { |chunk| size = size + chunk.held }
       size
     end
   {% end %}

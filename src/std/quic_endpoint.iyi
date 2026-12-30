@@ -413,6 +413,9 @@ pub class QuicConnection
   # no limit), or the task is cancelled. Returns the new `QuicStream`, a
   # `QuicError` on close, interruption or timeout, or `Cancelled`.
   def open_stream(bidi : Bool = true, timeout_ms : Int32? = nil) : QuicStream | QuicError | Cancelled
+    # The flag answers for this open: an earlier one's timeout would name a
+    # later GOAWAY or close a timeout.
+    @open_timed_out = false
     bell = @core.open_bell
     generation = @open_generation
     started = timeout_ms ? QuicNetwork.now : 0_i64

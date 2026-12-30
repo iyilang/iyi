@@ -655,7 +655,7 @@ src/std/quic_endpoint.iyi 154
 src/std/quic_packet.iyi 25
 src/std/quic_params.iyi 42
 src/std/quic_recovery.iyi 150
-src/std/quic_stream.iyi 180
+src/std/quic_stream.iyi 181
 src/std/random.iyi 83
 src/std/reference_storage.iyi 15
 src/std/regex.iyi 300

@@ -222,6 +222,54 @@ def stream_echo(directory : String, immediate : Bool = false) : Nil
   puts immediate ? "immediate handler return drained 64 KiB passed" : "64 KiB stream echo passed"
 end
 
+# A stream open that timed out is marked; a later open that fails for another
+# reason is not.
+def stream_open_timeout(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  client_settings = QuicSettings.new
+  client_settings.handshake_timeout_ms = 3000
+  server_settings = QuicSettings.new
+  server_settings.handshake_timeout_ms = 3000
+  server_settings.max_streams_bidi = 0_u64
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, server_settings)
+  raise server.message if server.is_a?(SocketError)
+  port = server.local_port
+  state = EchoState.new
+  deadline = Time.monotonic_nanoseconds.to_i64 + 12000000000_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) do |connection|
+        while !connection.closed?
+          before(deadline, "the client never closed")
+          sleep(1)
+        end
+      end
+      state.server_done = true
+      0
+    end
+    result = QuicClient.connect("127.0.0.1", port, "localhost", client_tls, client_settings) do |connection|
+      first = connection.open_stream(true, 50)
+      check(first.is_a?(QuicError), "an open past the peer's stream limit did not fail")
+      check(connection.open_timed_out?, "a timed out open was not marked")
+      connection.close
+      second = connection.open_stream(true, 50)
+      check(second.is_a?(QuicError), "an open on a closed connection did not fail")
+      check(!connection.open_timed_out?, "a later failed open still reads as timed out")
+    end
+    check(result.is_a?(QuicCloseInfo), "stream open timeout connection close")
+    while !state.server_done
+      before(deadline, "stream open timeout server did not stop")
+      sleep(1)
+    end
+    0
+  end
+  puts "stream open timeout mark passed"
+end
+
 class DrainState
   property server_ready : Bool = false
   property server_done : Bool = false
@@ -1813,6 +1861,8 @@ elsif Program.args.size > 1 && Program.args[1] == "q2-retired-accept-only"
   {% end %}
 elsif Program.args.size > 1 && Program.args[1] == "no-confirmation"
   run_case(Program.args[0], "confirmation")
+elsif Program.args.size > 1 && Program.args[1] == "stream-open-timeout-only"
+  stream_open_timeout(Program.args[0])
 elsif Program.args.size > 1 && Program.args[1] == "stream-echo-only"
   stream_echo(Program.args[0], true)
 elsif Program.args.size > 1 && Program.args[1] == "stream-codes-only"
@@ -1828,6 +1878,7 @@ else
   concurrent_dispatch(Program.args[0])
   stream_echo(Program.args[0])
   stream_echo(Program.args[0], true)
+  stream_open_timeout(Program.args[0])
   bounded_drain(Program.args[0])
   stream_codes(Program.args[0])
   stream_directions(Program.args[0])

@@ -1,0 +1,100 @@
+# A parameter written `G(M)` is restricted by what is written: no `G(M)` is made for it. A struct `G(T)` that includes
+# `M` and holds a `T` would have no size as `G(M)`, and the shipped compiler builds these.
+module M
+end
+
+struct A
+  include M
+end
+
+struct G(T)
+  include M
+
+  def initialize(@v : T)
+  end
+end
+
+class H(T)
+  def initialize(@v : T)
+  end
+end
+
+class J < H(A)
+end
+
+enum E
+  One
+end
+
+alias Js = Int32 | Array(Js)
+
+def f(x : G(M))
+  "G(M)"
+end
+
+def f(x : Array(G(M)))
+  "Array(G(M))"
+end
+
+def f(x)
+  "-"
+end
+
+puts f(1)
+puts f(G(Int32).new(1))
+puts f(G(A).new(A.new))
+puts f(G(G(Int32)).new(G(Int32).new(1)))
+puts f("a")
+puts f(nil)
+puts f(E::One)
+puts f(H(Int32).new(1))
+puts f([1])
+puts f(1 == 1 ? "a" : 2)
+list = [] of Js
+puts f(list.size == 0 ? 1 : list[0])
+
+def named(*, y : G(M))
+  "G(M)"
+end
+
+def named(*, y)
+  "-"
+end
+
+puts named(y: 1)
+puts named(y: G(A).new(A.new))
+
+def held(x : M)
+  f(x)
+end
+
+puts held(A.new)
+puts held(G(Int32).new(1))
+
+def of(x : H(M))
+  "H(M)"
+end
+
+def of(x)
+  "-"
+end
+
+puts of(H(A).new(A.new))
+puts of(J.new(A.new))
+puts of(H(String).new("a"))
+
+def paired(x : {G(M), Int32})
+  "pair"
+end
+
+def paired(x)
+  "-"
+end
+
+puts paired({1, 2})
+
+def only(x : G(M) = G.new(A.new))
+  "G(M)"
+end
+
+puts only(G(A).new(A.new))

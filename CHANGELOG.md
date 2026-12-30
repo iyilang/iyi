@@ -171,6 +171,9 @@ repaired (see Fixed).
   includes `A` is no `C(Int32)` for `def f(x : C(Int32))`, as in 0.22.0: it took
   that def without a word, for `def f(x)`. A block or a proc whose result is such
   a value is refused where 0.22.0 refuses it.
+- **A parameter written for a generic over a module no longer stops the build.**
+  With `struct G(T)` including `M`, a call on `def f(x : G(M))` and `def f(x)`
+  ended in `recursive struct G(M) detected`. 0.22.0 builds it.
 - **A class made from a generic of its parent no longer stops the build.** With
   `class K(T) < H(T)` in the program, a call that asks `H(_)` or `forall T` of a
   value held as `H`'s base class ended in a compiler fault.

@@ -636,6 +636,13 @@ pub class ArgRestriction
     return ArgRestriction.restrict_alternatives(ts, scope, node, arg_type, owner, bound, free, self_type) if node.is_a?(Union)
     # As restrict_named has it.
     return RestrictResult.no_match if node.is_a?(Generic) && arg_type.is_a?(TypeDefType)
+    # A value that is no instance meets `G(...)` through its parents alone (hosted Type#restrict(Generic)), so no
+    # instance is made of what is written: a struct `G(M)` that includes the `M` it holds has no size.
+    if node.is_a?(Generic) && ArgRestriction.writes_generic?(ts, scope, node)
+      concrete = ArgRestriction.unwrap_alias(ts, arg_type)
+      return RestrictResult.failed(concrete.as(LookupError).message) if concrete.is_a?(LookupError)
+      return ArgRestriction.restrict_generic_or_parents(ts, scope, node, concrete.as(Type), owner, free, bound, self_type)
+    end
     found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
     if found.is_a?(LookupError)
       # A generic of what no value holds (`{Number, Int32}`) is met by an instance's members or a type's parents, no other way.
@@ -658,6 +665,24 @@ pub class ArgRestriction
     restricted = ArgRestriction.restrict_type(ts, concrete_arg.as(Type), allowed.as(Type))
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
+  end
+
+  # Whether *node* writes a generic class or module with as many arguments as it takes. Anything else written so is
+  # left to the lookup, which says what is wrong with it.
+  def self.writes_generic?(ts : TypeSystem, scope : ModuleType, node : Generic) : Bool
+    return false if node.named_args || node.type_vars.any? { |arg| arg.is_a?(Splat) }
+    base = TypeLookup.new(ts.instances).lookup(scope, node.name)
+    return false if base.is_a?(LookupError)
+    type = base.as(Type)
+    if type.is_a?(GenericClassType)
+      generic = type.as(GenericClassType)
+      splat = generic.splat_index
+      return splat.nil? ? node.type_vars.size == generic.type_vars.size : node.type_vars.size >= generic.type_vars.size - 1
+    end
+    return false unless type.is_a?(GenericModuleType)
+    included = type.as(GenericModuleType)
+    at = included.splat_index
+    at.nil? ? node.type_vars.size == included.type_vars.size : node.type_vars.size >= included.type_vars.size - 1
   end
 
   # A number among an instance's arguments (`Ring(Int32, 4)`) against what is written for it: a free variable is bound to it,

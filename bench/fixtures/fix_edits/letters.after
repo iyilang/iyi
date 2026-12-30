@@ -1,0 +1,8 @@
+import std/int
+
+t = 100_i64
+b = 2
+ab = 1
+puts "ı", (ab.to_i64 + t).to_i32
+	s = "ğ😀"; acc = 1; puts (acc.to_i64 + t).to_i32
+puts "ç🚀", (acc.to_i64 * t).to_i32, s, b

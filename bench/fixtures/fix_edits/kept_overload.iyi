@@ -1,0 +1,10 @@
+# 0.22.0 ran the program's own method, and the module the conversion needs would replace it.
+struct Int32
+  def +(other : Int128) : Int32
+    777
+  end
+end
+
+a = 7
+b = 2_i128
+puts "ığ", a + b

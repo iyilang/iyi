@@ -1,0 +1,8 @@
+# The macro writes its argument as text too.
+macro show(e)
+  puts "ığ", {{e.stringify}}, {{e}}
+end
+
+a = 2
+b = 3_i64
+show(a + b)

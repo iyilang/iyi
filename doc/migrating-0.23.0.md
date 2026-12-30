@@ -197,12 +197,21 @@ end
 puts bytes(4, 3_i64)
 ```
 
-Convert one of them. The message names the conversions, and `iyi fix` writes
-none of them. A converted operand gives a result of the wider type (`Int64`),
-and what comes after it answers for `Int64`: a wrapping operator, `^`, `<<`, `~`
-or an overload. Where the result has to stay what it was, convert it back:
-`(n.to_i64 + big).to_i32`. A number written without a suffix takes the other
-side's type by itself.
+Convert one of them. The message names the conversions. `iyi fix FILE` writes
+one only where the new line answers what 0.22.0 answered, value, type and
+overflow. For `+`, `-` and `*`, and for `&` where the left side has no sign, it
+computes in the right side's wider type and converts the answer back:
+`(n.to_i64 + big).to_i32`, and `total = (total.to_i64 + big).to_i32` for
+`total += big`. For `/` it writes the right side as a float (`a / b.to_f`).
+Every other case it leaves to you: there a conversion could change the answer.
+So it does for `a += b` where writing `a` twice would run something twice, for
+a method that takes several types or a block, or that a subclass or an
+including type has too, for an expression of several lines, where a loop, a
+block or a proc gives a variable a wider type later, where the program has a
+method of its own that the line would reach (`def /(other : Int64)` on
+`Int32`), where the line is given to a macro, and in every file whose `module`
+line names a module other than `main`, since other files can import it. A number
+written without a suffix takes the other side's type by itself.
 
 <!-- old: 12 | new: 12 -->
 ```iyi

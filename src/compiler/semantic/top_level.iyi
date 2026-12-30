@@ -9,7 +9,7 @@ import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/location::{Location}
 import compiler/foundation/errors::{raise, refuse_port, ErrorTelling}
-import compiler/foundation/error_text::{KeptNames}
+import compiler/foundation/error_text::{ExactOperation, KeptNames}
 import compiler/semantic/error_sites::{raise_at, ErrorHint, ErrorSites}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
@@ -5546,6 +5546,22 @@ pub class UnsafeSite
   end
 end
 
+# The calls of one written operator, each as the typer reaches it: `iyi fix` reads what their operands came to.
+pub class OperandWatch
+  getter operation : ExactOperation
+  getter seen : Array(Call) = [] of Call
+
+  def initialize(@operation : ExactOperation)
+  end
+
+  def see(node : Call) : Nil
+    place = node.name_location
+    return if place.nil? || node.name != @operation.name || node.obj.nil? || node.args.size != 1
+    return unless place.line_number == @operation.line && place.column_number == @operation.column && place.filename == @operation.file
+    @seen << node
+  end
+end
+
 pub class SemanticProgram < NonGenericModuleType
   getter new_expansions : Array(NewExpansion)
   @new_expansions : Array(NewExpansion) = [] of NewExpansion
@@ -5893,6 +5909,8 @@ pub class SemanticProgram < NonGenericModuleType
   # `program.iyi_prelude?`, so choosing iyi's prelude turns it on. typed_dump reads iyi's prelude with the rest of
   # the flag off and sets this alone, so it types operands as the oracle, which builds with iyi's prelude, does.
   property integer_rule : Bool = false
+  # The operator a compile without the rule is asked about.
+  property operand_watch : OperandWatch? = nil
 
   # The hosted `iyi_prelude=` (program.cr): iyi's prelude has the UInt64x2 primitive, a struct under
   # Value made when the prelude is chosen, after every built-in type, so the type-id walk numbers it

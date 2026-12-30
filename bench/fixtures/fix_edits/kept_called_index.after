@@ -1,0 +1,10 @@
+# Written twice, the index would run twice.
+def at : Int32
+  puts "ı"
+  0
+end
+
+l = [1]
+k = 2_i64
+l[at] += k
+puts l

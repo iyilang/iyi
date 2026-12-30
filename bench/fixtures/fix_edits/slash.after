@@ -1,0 +1,6 @@
+import std/int
+
+a = 6
+b = 4_u32
+puts "ığ", a / b.to_f
+puts a / (b + 1).to_f

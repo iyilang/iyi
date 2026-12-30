@@ -1,0 +1,24 @@
+module main
+
+import std/int
+
+class Box
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+end
+
+def sums(a : Int32, b : Int64, u : UInt32) : Nil
+  puts (a.to_i64 + b).to_i32
+  puts ((a * a).to_i64 + b).to_i32
+  puts (Box.new(a).n.to_i64 + b).to_i32
+  puts (u.to_i64 & b).to_u32
+  puts ([a][0].to_i64 * b).to_i32
+  puts ((-a).to_i64 - b).to_i32
+  puts ((a + 1).to_i64 * b).to_i32
+  puts (5_i64 + b).to_i32
+  puts "#{(a.to_i64 + b).to_i32}"
+end
+
+sums(1, 2_i64, 3_u32)

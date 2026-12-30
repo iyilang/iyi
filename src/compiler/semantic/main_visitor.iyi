@@ -68,7 +68,7 @@ import compiler/semantic/call::{CallRecalculation}
 import compiler/semantic/call_error::{CallError, CallFailure}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, ValueHint, VariableTypeHint}
 import compiler/foundation/entry_source::{EntrySource}
-import compiler/foundation/error_text::{ErrorEdit, ErrorText}
+import compiler/foundation/error_text::{ErrorEdit, ErrorText, ExactOperation}
 import compiler/semantic/error_sites::{CallFrame, ErrorSites}
 import compiler/semantic/new::{define_new_methods, expand_new_default_arguments}
 import compiler/semantic/lib_call::{LibCall, LibCallArgument, LibCallTarget}
@@ -15994,6 +15994,9 @@ pub class MainVisitor < TypeNodeHost
     end
     return true if integer_operand_fits?(node.name, obj_type, arg_type)
     message = mixed_integer_message(node, obj, obj_type, arg, arg_type)
+    if ErrorTelling.on? && (edit = integer_edit(node, obj, obj_type, arg, arg_type))
+      message = ErrorSites.at_place(node.name_location, message, node.name.size, nil, edit)
+    end
     refuse(node, message)
   end
 
@@ -16016,6 +16019,211 @@ pub class MainVisitor < TypeNodeHost
     held_bits = NumericAutocast.integer_bits(held)
     signed = integer_kind(type).signed?
     signed == integer_kind(held).signed? ? held_bits <= bits : signed && held_bits < bits
+  end
+
+  # What `iyi fix` writes for two operands neither of which it may choose silently, only where the converted line answers
+  # what 0.22.0 answered, value, type and panic (checked by running both at the ends of every pair of types). For `+`, `-`,
+  # `*`, and `&` of an unsigned left side, whose right side's type holds the left's: the operation in the wider type and its
+  # answer back in the left's, `(a.to_i64 + b).to_i32`, and `a = (a.to_i64 + b).to_i32` for `a += b`. For `/`: the right
+  # operand to a float. A converted right operand panics where 0.22.0 answered, `|`, `^`, a signed `&`, `&+`, `&-` and `&*`
+  # keep bits of the wider answer that a checked conversion refuses, and 0.22.0 has no `//`, `%` or `**` of two types to
+  # compare with. None for a body several types are made from, where another instance would need another one, for what a
+  # macro wrote and for an expression of several lines.
+  def integer_edit(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : ErrorEdit?
+    return nil unless typed_once?
+    place = node.name_location
+    return nil if place.nil?
+    source = EntrySource.read?(place.filename)
+    return nil if source.nil?
+    # A byte order mark is no column of line 1.
+    text = source.lchop('\uFEFF')
+    lines = text.split('\n')
+    return nil if place.line_number < 1 || place.line_number > lines.size
+    line = lines[place.line_number - 1]
+    # The operation is read from the file again: the tree being typed has lost parentheses (a normalized or expanded one)
+    # and holds `a += b` as the calls it stands for.
+    search = OperationAt.new(place, node.name)
+    Parser.new(text, place.filename.as(String)).parse.accept(search)
+    if operation = search.assigned
+      return integer_assign_edit(operation, lines, line, place, left, right)
+    end
+    written = search.called
+    return nil if written.nil?
+    operand = written.obj
+    return nil if operand.nil? || written.args.size != 1
+    receiver = operand.as(ASTNode)
+    argument = written.args[0]
+    second = written_on(argument, place, line)
+    return nil if second.nil?
+    if node.name == "/"
+      start = argument.location.as(Location)
+      return float_edit(start, second.size, (converted_bare?(argument, second) ? second : "(#{second})") + ".to_f", place, left, right)
+    end
+    return nil unless exact_conversion?(node.name, left, right)
+    first = written_on(receiver, place, line)
+    from = receiver.end_location
+    to = argument.location
+    return nil if first.nil? || from.nil? || to.nil?
+    # `a.+(b)` and its like are not written as an operation, and `b` may be more than an operand there.
+    return nil unless ErrorText.chars(line, from.column_number + 1, to.column_number - from.column_number - 1).strip == node.name
+    converted : String? = nil
+    if single_literal?(receiver)
+      converted = integer_converted(receiver, first, right)
+    else
+      converted = "#{converted_bare?(receiver, first) ? first : "(#{first})"}.to_#{integer_suffix(right)}"
+    end
+    return nil if converted.nil?
+    start = receiver.location.as(Location)
+    size = argument.end_location.as(Location).column_number + 1 - start.column_number
+    converted_back("(#{converted} #{node.name} #{second})", place, node.name, left, right, lines, start, size, nil)
+  end
+
+  # `a += b` as `a = (a.to_i64 + b).to_i32`.
+  def integer_assign_edit(operation : OpAssign, lines : Array(String), line : String, place : Location, left : Type, right : Type) : ErrorEdit?
+    value = written_on(operation.value, place, line)
+    start = operation.location
+    return nil if value.nil? || start.nil? || start.line_number != place.line_number
+    name = operation.op
+    if name == "/"
+      from = operation.value.location.as(Location)
+      return float_edit(from, value.size, (converted_bare?(operation.value, value) ? value : "(#{value})") + ".to_f", place, left, right)
+    end
+    return nil unless exact_conversion?(name, left, right) && read_twice?(operation.target)
+    target = ErrorText.chars(line, start.column_number, place.column_number - start.column_number).rstrip
+    value = "(#{value})" unless operation.value.is_a?(NumberLiteral) || converted_bare?(operation.value, value)
+    size = operation.value.end_location.as(Location).column_number + 1 - start.column_number
+    converted_back("(#{target}.to_#{integer_suffix(right)} #{name} #{value})", place, name, left, right, lines, start, size, target)
+  end
+
+  # Whether computing *name* in *right*'s type and converting the answer back to *left*'s is what 0.22.0 did.
+  def exact_conversion?(name : String, left : Type, right : Type) : Bool
+    return false unless name == "+" || name == "-" || name == "*" || name == "&" && !integer_kind(left).signed?
+    integer_holds?(right, left)
+  end
+
+  # The edit whose answer is *wide*, an operation in *right*'s type, converted back to *left*'s and assigned to *target*;
+  # the import of `std/int` where the prelude has one of the two conversions not.
+  def converted_back(wide : String, place : Location, name : String, left : Type, right : Type, lines : Array(String), start : Location, size : Int32, target : String?) : ErrorEdit?
+    there = [] of Def
+    collect_candidate_defs(left, "to_#{integer_suffix(right)}", there, Set(String).new)
+    back = [] of Def
+    collect_candidate_defs(right, "to_#{integer_suffix(left)}", back, Set(String).new)
+    if there.empty? || back.empty?
+      added = MainVisitor.import_edit(lines, "std/int")
+      return nil if added.nil?
+      return proven_edit(added, place, name, left, right)
+    end
+    answer = "#{wide}.to_#{integer_suffix(left)}"
+    proven_edit(ErrorEdit.new(start.line_number, start.column_number, size, target ? "#{target} = #{answer}" : answer), place, name, left, right)
+  end
+
+  # The right side of a `/` as *written*, a float.
+  def float_edit(start : Location, size : Int32, written : String, place : Location, left : Type, right : Type) : ErrorEdit
+    proven_edit(ErrorEdit.new(start.line_number, start.column_number, size, written), place, "/", left, right)
+  end
+
+  # *edit* with what it takes for granted of the operator *name* at *place*.
+  def proven_edit(edit : ErrorEdit, place : Location, name : String, left : Type, right : Type) : ErrorEdit
+    edit.proof = ExactOperation.new(place.filename.as(String), place.line_number, place.column_number, name, left.full_name, right.full_name)
+    edit
+  end
+
+  # *node* as written, where all of it stands on *line*, the line of *place*.
+  def written_on(node : ASTNode, place : Location, line : String) : String?
+    start = node.location
+    finish = node.end_location
+    return nil if start.nil? || finish.nil? || start.filename != place.filename
+    return nil if start.line_number != place.line_number || finish.line_number != place.line_number
+    size = finish.column_number + 1 - start.column_number
+    size < 1 ? nil : ErrorText.chars(line, start.column_number, size)
+  end
+
+  # One integer literal, in parentheses or not: converting it is writing another suffix. More than one is computed, and
+  # would be computed in another type.
+  def single_literal?(node : ASTNode) : Bool
+    return hint_tree?(node) if node.is_a?(NumberLiteral)
+    return false unless node.is_a?(Expressions)
+    expressions = node.as(Expressions).expressions
+    expressions.size == 1 && single_literal?(expressions[0])
+  end
+
+  # Whether the body being typed is typed once. With other types in another instance, the conversions written for this one
+  # would answer in a type that instance has not: a parameter whose restriction takes several types, a block's answer, a
+  # method a subclass or an including type has as well.
+  def typed_once? : Bool
+    scope = @scope
+    return false if scope.is_a?(GenericInstanceType)
+    enclosing = @current_def
+    return true if enclosing.nil?
+    return false if enclosing.free_vars || enclosing.splat_index || enclosing.double_splat || enclosing.block_arg || enclosing.yields
+    return false if enclosing.args.any? { |written| written.restriction.nil? }
+    return false unless enclosing.args.all? { |written| names_one_type?(written.restriction.as(ASTNode)) }
+    return true if scope.nil?
+    owner = TypeQueries.instance_type(scope)
+    return false if owner.is_a?(VirtualType) || owner.is_a?(ClassType) && !owner.as(ClassType).subclasses.empty?
+    home = @program.written_owner(enclosing.origin || enclosing)
+    !home.nil? && home.object_id == scope.object_id
+  end
+
+  # Whether the restriction *written* is met by one type only.
+  def names_one_type?(written : ASTNode) : Bool
+    return true if written.is_a?(Self)
+    if written.is_a?(Generic)
+      generic = written.as(Generic)
+      return false if generic.named_args || !generic.type_vars.all? { |var| var.is_a?(NumberLiteral) || names_one_type?(var) }
+    elsif !written.is_a?(Path)
+      return false
+    end
+    found = @program.lookup_type_node?(written, @current_type)
+    return false if found.nil?
+    type = found.as(Type)
+    type = @program.remove_alias(type) if type.is_a?(AliasType)
+    return false if type.abstract? || type.module? || type.is_a?(UnionType) || type.is_a?(VirtualType)
+    !type.is_a?(ClassType) || type.as(ClassType).subclasses.empty?
+  end
+
+  # Whether the target of `a op= b`, written twice, runs nothing twice that once ran it: a variable, or an attribute or
+  # element of a variable or a constant, the element's indexes variables, constants and literals.
+  def read_twice?(target : ASTNode) : Bool
+    return true if target.is_a?(Var) || target.is_a?(InstanceVar) || target.is_a?(ClassVar)
+    return false unless target.is_a?(Call)
+    call = target.as(Call)
+    obj = call.obj
+    return false if obj.nil? || call.block || call.block_arg || call.named_args
+    return false unless plain_value?(obj.as(ASTNode))
+    return call.args.empty? if call.name != "[]"
+    call.args.all? { |index| plain_value?(index) }
+  end
+
+  def plain_value?(node : ASTNode) : Bool
+    node.is_a?(Var) || node.is_a?(InstanceVar) || node.is_a?(ClassVar) || node.is_a?(Path) || node.is_a?(NumberLiteral) ||
+      node.is_a?(StringLiteral) || node.is_a?(SymbolLiteral) || node.is_a?(CharLiteral)
+  end
+
+  # `import *path*` written into a file: before its first import, else below its `module` header, else before its first line
+  # of code.
+  def self.import_edit(lines : Array(String), path : String) : ErrorEdit?
+    # The lines it adds end as the file's do.
+    ending = lines[0].ends_with?("\r") ? "\r\n" : "\n"
+    if index = lines.index { |line| line.starts_with?("import ") }
+      return ErrorEdit.new(index + 1, 1, 1, "import #{path}#{ending}i")
+    end
+    if index = lines.index { |line| line.starts_with?("module ") }
+      header = lines[index].rstrip
+      return ErrorEdit.new(index + 1, header.size, 1, "#{ErrorText.chars(header, header.size, 1)}#{ending}#{ending}import #{path}")
+    end
+    index = lines.index { |line| !line.strip.empty? && !line.starts_with?('#') }
+    index ? ErrorEdit.new(index + 1, 1, 1, "import #{path}#{ending}#{ending}#{ErrorText.first_chars(lines[index], 1)}") : nil
+  end
+
+  # Whether a call written behind *text*, the source of *operand*, is a call on all of it.
+  def converted_bare?(operand : ASTNode, text : String) : Bool
+    return true if operand.is_a?(Var) || operand.is_a?(InstanceVar) || operand.is_a?(ClassVar) || operand.is_a?(Path)
+    return text.starts_with?('(') if operand.is_a?(Expressions)
+    return false unless operand.is_a?(Call)
+    name = operand.name
+    return true if name == "[]" || name == "[]?"
+    Lexer.ident?(name) && (operand.args.empty? && operand.named_args.nil? && operand.block.nil? || text.ends_with?(')') || text.ends_with?('}'))
   end
 
   # Hosted Call#iyi_integer_rule?: an arithmetic or bitwise operator with one argument, in an iyi file built with
@@ -16632,6 +16840,9 @@ pub class MainVisitor < TypeNodeHost
           return false
         end
       end
+    end
+    if watch = @program.operand_watch
+      watch.see(node)
     end
     unless integer_operands_agree(node)
       @needs_type_filters = saved_call_ntf
@@ -20027,6 +20238,33 @@ private class IntegerLiteralCollector < Visitor
   def visit(node : NumberLiteral) : Bool
     @found << node if node.kind.signed? || node.kind.unsigned?
     false
+  end
+end
+
+# The operation whose operator is written at *place*: a call, or an operator assignment.
+private class OperationAt < Visitor
+  getter called : Call? = nil
+  getter assigned : OpAssign? = nil
+
+  def initialize(@place : Location, @name : String)
+  end
+
+  def visit(node : Call) : Bool
+    @called = node if node.name == @name && at?(node.name_location)
+    true
+  end
+
+  def visit(node : OpAssign) : Bool
+    @assigned = node if node.op == @name && at?(node.name_location)
+    true
+  end
+
+  def visit(node : ASTNode) : Bool
+    true
+  end
+
+  private def at?(location : Location?) : Bool
+    !location.nil? && location.line_number == @place.line_number && location.column_number == @place.column_number
   end
 end
 

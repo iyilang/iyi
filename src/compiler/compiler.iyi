@@ -16,7 +16,7 @@ import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
 import compiler/syntax/ast::{AnnotationDef, AssocTypeDecl, CStructOrUnionDef, Extend, Include, InstanceVar, MacroLiteral, MacroVar, MacroVerbatim, TraitDef, UninitializedVar, Var}
-import compiler/semantic/top_level::{Deprecated, LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, TopLevelVisitor, dir_of, normalize_path, finished_scope_node}
+import compiler/semantic/top_level::{Deprecated, LinkAnnotationRecord, MacroTypeKeys, OperandWatch, SemanticProgram, TopLevelVisitor, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
 import compiler/semantic/closured_hints::{ClosuredHints}
@@ -129,6 +129,8 @@ pub struct CompilerConfig
   # Many files are read as one program that is not to be built, each statement typed whatever the others say (lower/survey):
   # Compiler#analysed holds it and Compiler#untyped what does not type.
   property survey : Bool = false
+  # A compile that types the program with no rule about integer operands, for what one operator's operands come to then.
+  property operand_watch : OperandWatch? = nil
   # Its declarations are read and no body is typed (hosted `top_level_semantic`).
   property top_level_only : Bool = false
   # How a refused program's errors are written (Compiler#error_text): not at all, or as hosted writes them, with every
@@ -654,7 +656,7 @@ pub class Compiler
     typed_start("declarations")
 
     declared = group do |g|
-      task = g.spawn { Compiler.typed_declare(resolved_modules, flags, @loader, @loader.load_prelude, true) }
+      task = g.spawn { Compiler.typed_declare(resolved_modules, flags, @loader, @loader.load_prelude, true, @config.operand_watch) }
       task.value
     end
     if declared.is_a?(Panicked)
@@ -1198,7 +1200,7 @@ pub class Compiler
   # Its macros answer flag? from the same target flags used to resolve imports. With *probes* false no definition probe
   # is appended, as hosted `top_level_semantic` followed by `semantic_after_top_level` appends none (the typed oracle's
   # sequence, bench/selfhost_typed_oracle.cr).
-  pub def self.typed_declare(resolved : Array(ModuleInfo), flags : Array(String), loader : Loader, prelude : Bool, probes : Bool = true) : TypedProgram
+  pub def self.typed_declare(resolved : Array(ModuleInfo), flags : Array(String), loader : Loader, prelude : Bool, probes : Bool = true, watch : OperandWatch? = nil) : TypedProgram
     # Under the library the typing refuses the handlers of what it types (MainVisitor#visit(ExceptionHandler)): a def nothing
     # calls may hold one, as in hosted.
     resolved.each { |mod_info| refuse_exception_handlers(mod_info.ast) } unless prelude
@@ -1207,6 +1209,10 @@ pub class Compiler
     prog = SemanticProgram.new
     SemanticProgram.declaring = nil
     prog.iyi_prelude = prelude
+    if watch
+      prog.operand_watch = watch
+      prog.integer_rule = false
+    end
     prog.surveyed = !loader.left_out.nil?
     prog.define_unsafe_modules(unsafe_modules)
     release = flags.includes?("release")

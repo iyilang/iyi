@@ -1,0 +1,5 @@
+import std/int
+
+a = 7
+big = 2_i64
+puts "ığ", a // big

@@ -105,6 +105,10 @@ pub class MacroTexts
     @@texts[index]
   end
 
+  def self.size : Int32
+    @@texts.size
+  end
+
   # The first expansion of the program's own that writes the temporary *name*; nil where none does.
   def self.home(name : String) : MacroText?
     while @@indexed < @@texts.size

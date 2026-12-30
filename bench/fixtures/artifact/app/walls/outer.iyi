@@ -1,0 +1,3 @@
+module app/walls/outer
+
+LIM = "outer's own"

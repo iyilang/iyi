@@ -1,0 +1,20 @@
+# The `extend` below the def: the hook's is the one written last.
+module app/remade/under
+
+module Mix
+  macro extended
+    def k(x : Int32) : String
+      "hook"
+    end
+  end
+end
+
+pub def k(x : Int32) : String
+  "own"
+end
+
+extend Mix
+
+pub def use : String
+  k(1)
+end

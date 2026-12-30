@@ -1,0 +1,7 @@
+module ambig
+
+# `e` exports `h` though the declaration that stands is unmarked: two imports of the name are ambiguous.
+import e::*
+import g::*
+
+puts h(1)

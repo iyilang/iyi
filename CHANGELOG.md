@@ -142,6 +142,14 @@ repaired (see Fixed).
   objects 0.22.0 does not give it, and `alias X = H(Value)?` passed over an
   `H(Char)` held in a union. Each ran another `f` without a word. So did an
   arrow (`X -> Nil`) written with such an alias.
+- **A name stays exported when a later declaration replaces its `pub` one.**
+  With `pub def h` and then `def h` of the same signature, or a macro in place
+  of either, `import e::*` and `import e::{h}` bring the declaration that
+  stands, as in 0.22.0. The call ran another `h` without a word, or the import
+  was refused, and two modules exporting the name were not ambiguous. Writing
+  an artifact (`--emit-iyimod`) for such a module is now refused: write `pub`
+  on the declaration that stands. A reopened `pub annotation` follows the same
+  rule.
 - **A generic module met only through a plain module no longer takes an
   overload written for it.** With `module A` including `C(Int32)`, a class that
   includes `A` is no `C(Int32)` for `def f(x : C(Int32))`, as in 0.22.0: it took

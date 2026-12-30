@@ -1,0 +1,9 @@
+module r
+
+pub def h(x : Int32) : String
+  "first"
+end
+
+def h(x : Int32) : String
+  "second"
+end

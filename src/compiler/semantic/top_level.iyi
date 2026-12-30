@@ -10001,14 +10001,13 @@ pub class TopLevelVisitor < Visitor
           # reopened without `pub` is imported without refusal and found by no lookup.
           add_imported_type(name, found.as(Type)) unless found.private?
         else
-          # A lowercase name is a def the file declares (`import a/b::{refuse_port}`):
-          # the calls slice resolves calls to it, so the pass records it here.
-          defs = unit.as(ModuleType).defs[name]?
-          next if defs.nil? && import_macro(unit.as(ModuleType), name)
-          unless defs
-            refuse_port("undefined constant #{name} in '#{written}'")
+          # A lowercase name is a def or a macro the file declares (`import a/b::{refuse_port}`), or both: the calls
+          # slice resolves calls to them, so the pass records them here. Exported by its class method alone, it
+          # brings nothing.
+          if defs = unit.as(ModuleType).defs[name]?
+            add_imported_defs(name, defs.as(Array(Def)))
           end
-          add_imported_defs(name, defs.as(Array(Def)))
+          import_macro(unit.as(ModuleType), name)
         end
       end
     end
@@ -10022,9 +10021,10 @@ pub class TopLevelVisitor < Visitor
       unit.as(ModuleType).types.each do |name, found|
         add_imported_type(name, found) if exported_type?(unit.as(ModuleType), name, found) && !found.private?
       end
+      # Every def of an exported name, one a later unmarked declaration replaced among them: it is the name that is
+      # exported, and a call without a receiver reaches a private def.
       unit.as(ModuleType).defs.each do |name, defs|
-        public_defs = defs.reject { |d| d.visibility == Visibility::Private }
-        add_imported_defs(name, public_defs) unless public_defs.empty?
+        add_imported_defs(name, defs) if exported_name?(unit.as(ModuleType), name) && !defs.empty?
       end
       unit.as(ModuleType).macros.each_key { |name| import_macro(unit.as(ModuleType), name) }
     end
@@ -10113,12 +10113,17 @@ pub class TopLevelVisitor < Visitor
     relative_to(spelled, TopLevelVisitor.host_spelling(cwd), {% if flag?(:win32) %} true {% else %} false {% end %})
   end
 
-  # Hosted Type#exported_name? (types.cr 1121-1136) for a type: a unit exports the names any of
-  # their declarations marked `pub` (record_export, an add-only set), so a later unmarked reopening
-  # of a `pub` type keeps it exported, and a `module` (never recorded) is not. Outside a unit, a
-  # type is reachable unless it is private.
+  # Hosted Type#exported_name? (types.cr 1121-1136): a unit exports the names any of their declarations
+  # marked `pub` (record_export, an add-only set), so a later unmarked reopening of a `pub` type, or a def or
+  # macro that replaces a `pub` one, keeps the name exported, and a `module` (never recorded) is not.
+  # Outside a unit every name is.
+  def exported_name?(unit : ModuleType, name : String) : Bool
+    !unit.iyi_unit || unit.exported_names.includes?(name)
+  end
+
+  # Outside a unit, a type is reachable unless it is private.
   def exported_type?(unit : ModuleType, name : String, found : Type) : Bool
-    return unit.exported_names.includes?(name) if unit.iyi_unit
+    return exported_name?(unit, name) if unit.iyi_unit
     !found.private?
   end
 
@@ -10137,22 +10142,8 @@ pub class TopLevelVisitor < Visitor
     declared_unexported = [] of String
     absent = [] of String
     names.each do |name|
-      declared = false
-      exported = false
-      if found = unit.types[name]?
-        declared = true
-        exported = true if exported_type?(unit, name, found)
-      end
-      if defs = unit.defs[name]?
-        declared = true
-        defs.each { |d| exported = true unless d.visibility == Visibility::Private }
-      end
-      if list = unit.macros[name]?
-        declared = true
-        list.each { |item| exported = true unless iyi_unexported?(unit, item.visibility) }
-      end
-      next if exported
-      if declared
+      next if exported_name?(unit, name)
+      if unit.types.has_key?(name) || unit.defs.has_key?(name) || unit.macros.has_key?(name)
         declared_unexported << name
       else
         absent << name
@@ -10171,10 +10162,7 @@ pub class TopLevelVisitor < Visitor
       raise("#{listed} #{one ? "is" : "are"} declared at the root by `#{written}`, not as #{one ? "a name" : "names"} of it: `import #{written}` is enough to write #{listed}, and `import #{written}::{#{rooted.join(", ")}}` asks the module for #{one ? "a name it does not have" : "names it does not have"} (SPEC.md R-2b)")
     end
     hint = ""
-    exported = unit.exported_names.to_a
-    unit.defs.each { |name, defs| exported << name if defs.any? { |item| !iyi_unexported?(unit, item.visibility) } }
-    unit.macros.each { |name, list| exported << name if list.any? { |item| !iyi_unexported?(unit, item.visibility) } }
-    if similar = Levenshtein.find(absent.first, exported)
+    if similar = Levenshtein.find(absent.first, unit.exported_names.to_a)
       hint = "\nDid you mean `#{similar}`?"
     end
     raise("#{unit.to_s} has no #{absent.map { |name| "`#{name}`" }.join(", ")}: nothing by that name is declared in `#{written}`, `pub` or not.#{hint}")
@@ -10200,11 +10188,7 @@ pub class TopLevelVisitor < Visitor
   @import_macros : Hash(String, Array(ModuleType)) = Hash(String, Array(ModuleType)).new
 
   def import_macro(unit : ModuleType, name : String) : Bool
-    list = unit.macros[name]?
-    return false if list.nil?
-    exported = false
-    list.each { |item| exported = true unless iyi_unexported?(unit, item.visibility) }
-    return false unless exported
+    return false unless unit.macros.has_key?(name) && exported_name?(unit, name)
     table = @import_macros
     unless @current_type.is_a?(SemanticProgram)
       table = @current_type.imported_macros || (@current_type.imported_macros = Hash(String, Array(ModuleType)).new)
@@ -13232,10 +13216,14 @@ pub class TopLevelVisitor < Visitor
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
+    # Every declaration records its `pub` and an unmarked one makes the annotation the unit's own, a reopening
+    # too, as hosted.
+    record_export(scope, name, node.visibility)
     if found = existing
       unless found.is_a?(AnnotationType)
         raise("#{found} is not an annotation, it's a #{found.type_desc}")
       end
+      found.visibility = Visibility::Private if iyi_unexported?(scope, node.visibility)
       attach_doc(found, node, annotations)
     else
       kind = AnnotationType.new(@program, scope, name)
@@ -13246,7 +13234,6 @@ pub class TopLevelVisitor < Visitor
       if vis = node.visibility
         kind.visibility = vis
       end
-      record_export(scope, name, node.visibility)
       if iyi_unexported?(scope, node.visibility)
         kind.visibility = Visibility::Private
       end

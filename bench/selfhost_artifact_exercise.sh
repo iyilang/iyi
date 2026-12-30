@@ -376,6 +376,19 @@ else
   fail "the port's refusal: $(cat "$WORK/refused")"
 fi
 
+# kept_refused TOOL: a `pub` def or macro a later unmarked one replaced leaves no `pub` in what a reader parses, so the
+# artifact is refused where it is written.
+KEPT="$REPO/bench/fixtures/compile_export_redef"
+kept_refused() {
+  local main
+  for main in art_def art_macro; do
+    rm -rf "$WORK/redef"
+    (cd "$KEPT" && ! "$1" build --emit-iyimod "$WORK/redef" -o "$WORK/redef.out" "$main.iyi") >"$WORK/refused" 2>&1 || return 1
+    grep -q "replaced by one that is not, and an artifact keeps only the declaration that stands" "$WORK/refused" || return 1
+  done
+}
+if kept_refused "$PORT"; then echo "  and a name whose \`pub\` declaration was replaced is refused, not lost"; else fail "an artifact of a module that replaced a \`pub\` declaration"; cat "$WORK/refused"; fi
+
 echo
 echo "== 5. The samples and what travels, from artifacts with the modules' sources gone"
 if ROUNDTRIP_PORT=1 IYI="$PORT" bash "$REPO/bench/samples_roundtrip.sh" >"$WORK/roundtrip" 2>&1; then
@@ -785,6 +798,17 @@ prove "what extends the type that asks is not looked at" "$SOURCE/artifact/colle
 prove "a hook over the whole program is left out in silence" "$SOURCE/artifact/collect.iyi" \
   '        check_finished_hooks' '        nil' \
   -- declared_again
+# kept_again: the names a reader would lose.
+kept_again() {
+  mutant || return 2
+  kept_refused "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+prove "a replaced pub def is written without its mark" "$SOURCE/artifact/collect.iyi" \
+  '        check_name_kept(unit, name) if @held' '        nil' \
+  -- kept_again
+prove "a replaced pub macro is written without its mark" "$SOURCE/artifact/collect.iyi" \
+  '      return if macros.any? { |item| item.visibility == Visibility::Public }' '      return' \
+  -- kept_again
 
 echo "  $MUTATIONS_RUN mutations tried"
 echo

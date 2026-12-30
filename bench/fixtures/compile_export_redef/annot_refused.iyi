@@ -1,0 +1,7 @@
+module annot_refused
+
+import t::*
+
+{% if Tag %}
+  puts "seen"
+{% end %}

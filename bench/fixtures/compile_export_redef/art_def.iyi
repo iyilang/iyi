@@ -1,0 +1,5 @@
+module art_def
+
+import r::*
+
+puts h(1)

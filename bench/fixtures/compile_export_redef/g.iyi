@@ -1,0 +1,5 @@
+module g
+
+pub def h(x : Int32) : String
+  "g"
+end

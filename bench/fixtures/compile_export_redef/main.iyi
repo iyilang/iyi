@@ -1,0 +1,40 @@
+module main
+
+import f
+import n
+
+# Its own of each name, which the imports above come before.
+def h(x) : String
+  "root"
+end
+
+def made(x) : String
+  "root"
+end
+
+def hidden(x) : String
+  "root"
+end
+
+def previous(x) : String
+  "root"
+end
+
+def mac(x) : String
+  "root"
+end
+
+def both(x) : String
+  "root"
+end
+
+def both(x, y) : String
+  "root"
+end
+
+def hooked(x) : String
+  "root"
+end
+
+puts F.go
+puts N.go

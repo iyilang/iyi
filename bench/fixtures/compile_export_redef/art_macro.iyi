@@ -1,0 +1,5 @@
+module art_macro
+
+import s::*
+
+puts mac(1)

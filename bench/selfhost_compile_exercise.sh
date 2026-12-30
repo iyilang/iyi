@@ -9551,9 +9551,9 @@ mutate_compiler_source "a def declared to answer an error type has it virtual" \
   -- check_port_fn error_contract_virtual_port
 mutate_compiler_source "a type lookup skips the unit the file that wrote the path does not reach" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  '      if found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type), true)
+  '      if found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
 ' \
-  '      if false && found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type), true)
+  '      if false && found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
 ' \
   -- check_port_fn inherited_new_shadow_port
 mutate_compiler_source "a type walk past a walled type ends at the program's imports" \
@@ -10109,8 +10109,8 @@ mutate_compiler_source "a type position's global path reads no imported name" \
   -- check_port_fn global_path_port
 mutate_compiler_source "a module met on the way out loses to the program's of its name" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'      if found\n        t = found\n' \
-  $'      if found\n        if !own && found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit\n          if top = lookup_type(first_name)\n            found = top\n          end\n        end\n        t = found\n' \
+  '        if !own && found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit && !reach_known?(path.location)' \
+  '        if !own && found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit' \
   -- check_port_fn module_names_port
 mutate_compiler_source "a path's first name meets no import wall" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -10173,7 +10173,7 @@ mutate_compiler_source "a written type asks no import of a module around the fil
   -- check_port_fn outer_names_port
 mutate_compiler_source "a name written alone meets no import wall" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      if path.names.size == 1 && !@total_mode && !@private_paths_unresolved && (message = import_wall_error?(path, found, current_type, true))' \
+  '      if path.names.size == 1 && !@total_mode && !@private_paths_unresolved && reach_known?(path.location) && (message = import_wall_error?(path, found, current_type, true))' \
   '      if false && (message = import_wall_error?(path, found, current_type, true))' \
   -- check_port_fn outer_names_port
 # A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong

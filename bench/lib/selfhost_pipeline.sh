@@ -2361,6 +2361,10 @@ fi
 prove_mutation "a place a macro wrote has no key" "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '      return macro_key(where, name) if where.macro_expansion' '      return nil if where.macro_expansion' -- \
   builds_mutation_check pipeline_closure_macro "in a closure a macro wrote" || status=1
+prove_mutation "a hinted %x is asked for by its __temp_N alone" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '    @temporaries = true if noted.starts_with?("%")' '' -- \
+  builds_mutation_check pipeline_closure_macro "$CLOSURE_ANY" || status=1
 prove_mutation "a macro's %x is told by the number of the run that expands it" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '    return name unless name.starts_with?("__temp_")' '    return name' -- \

@@ -160,6 +160,9 @@ pub class ClosuredHints
   # The variables' names the position keys of the tables above end with (adopt_from, the one that fills them): a variable
   # of no such name is hinted nowhere, and no key is built to ask (named?).
   getter names : Hash(String, Bool) = Hash(String, Bool).new
+  # Whether one of those keys is a macro's `%x`'s: it ends with which of the text's temporaries it is (macro_key) and not
+  # with the variable's `__temp_N`, so each such variable's key has to be built to tell.
+  getter? temporaries : Bool = false
   # The locals of a class with classes below it whose address is taken (MainVisitor#addressed_key), each with the names of the
   # classes it was given: what is written through the pointer may be of any of those or below, so every read is of the hierarchy.
   getter addressed : Hash(String, Array(String)) = Hash(String, Array(String)).new
@@ -389,7 +392,7 @@ pub class ClosuredHints
 
   # Whether a read, an assignment or a `pointerof` of a variable called *name* may be hinted.
   def named?(name : String) : Bool
-    @names.has_key?(name)
+    @names.has_key?(name) || (@temporaries && name.starts_with?("__temp_"))
   end
 
   # The name a position key (ClosuredHints.key, cleanup_key) ends with.
@@ -400,7 +403,9 @@ pub class ClosuredHints
       from = from - 1
       finish = from if key.byte_at(from) == 126_u8
     end
-    @names[key[from, finish - from]] = true
+    noted = key[from, finish - from]
+    @names[noted] = true
+    @temporaries = true if noted.starts_with?("%")
     nil
   end
 

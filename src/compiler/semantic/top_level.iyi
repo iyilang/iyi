@@ -2654,8 +2654,8 @@ pub class RestrictionResolver
       args = generic_args(base.base, generic, scope, subst, roots, written)
       return nil if args.nil?
       if base.base.is_a?(GenericClassType) && base.base.full_name == "Union"
-        # Union(Int32, String) is Int32 | String (type_lookup.cr GenericUnionType#instantiate), but that two classes under
-        # one are its hierarchy (Program#type_merge), which a written `A | B` is not.
+        # Union(Int32, String) is Int32 | String (type_lookup.cr GenericUnionType#instantiate), merged as a looked-up
+        # `A | B` is below.
         members = [] of ResolvedRestriction
         args.each { |arg| add_member(members, arg) }
         members = merged_classes(members)
@@ -2671,6 +2671,10 @@ pub class RestrictionResolver
         return nil if resolved.nil?
         add_member(members, virtualize(resolved))
       end
+      # A union looked up as a type (an alias's target, a generic's argument) is Program#type_merge of its members
+      # (type_lookup.cr:217-229): two classes under one are its hierarchy. A union written on a parameter is compared
+      # member by member and never read here.
+      members = merged_classes(members)
       return members.first if members.size == 1
       return ResolvedRestriction.new(ResolvedRestriction::Kind::Members, nil, members)
     end
@@ -2777,9 +2781,11 @@ pub class RestrictionResolver
 
   # The class two members descend from, none of the ones every class or number is under (Type#virtual_root?).
   private def shared_class(a : ResolvedRestriction, b : ResolvedRestriction) : Type?
-    return nil unless a.plain? && b.plain?
-    above = superclasses(a.base)
-    holder : Type? = b.base
+    # A generic class's instance stands under what its generic class names above it.
+    first = merged_from(a)
+    holder : Type? = merged_from(b)
+    return nil if first.nil? || holder.nil?
+    above = superclasses(first)
     while found = holder
       return nil unless found.is_a?(NonGenericClassType)
       if at = above.index { |known| known.object_id == found.object_id }
@@ -2789,6 +2795,13 @@ pub class RestrictionResolver
       holder = found.superclass
     end
     nil
+  end
+
+  private def merged_from(member : ResolvedRestriction) : Type?
+    return member.base if member.plain?
+    return nil unless member.instance?
+    generic = member.base
+    generic.is_a?(GenericClassType) ? generic.superclass : nil
   end
 
   # *type* and the classes above it, the nearest first; none for a type that is no class.

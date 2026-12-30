@@ -10562,6 +10562,61 @@ mutate_compiler_source "the metaclass of a virtual type meets a written generic 
   '    if node.is_a?(Generic) && ArgRestriction.stands_for_subtypes?(concrete_arg)' \
   '    if node.is_a?(Generic) && ArgRestriction.stands_for_subtypes?(concrete_arg) && free.size < 0' \
   -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a metaclass restriction that names no type takes nothing" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  'written.is_a?(ProcNotation) || written.is_a?(Metaclass)' \
+  'written.is_a?(ProcNotation)' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a union's alternative of what no value holds is read as a type" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  ' || alternative.is_a?(Generic) || ' \
+  ' || ' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a _ inside a union restriction is read as a type" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  ' || alternative.is_a?(Underscore))' \
+  ')' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "an alias of two classes under one stays apart where defs are placed" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      members = merged_classes(members)\n      return members.first if members.size == 1' \
+  '      return members.first if members.size == 1' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a generic class's instance shares no class with another where defs are placed" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    generic.is_a?(GenericClassType) ? generic.superclass : nil' \
+  '    nil' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a virtual type keeps apart what the members of a union type leave of it" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return pieces.empty? ? nil : TypeMerge.merge_all(ts.program, pieces)' \
+  '      return TypeIntersect.union_or_nil(ts.program, pieces)' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a class object by a type's name is met by its instance types" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  'return ArgRestriction.stands_under?(arg, allowed, 0) ? arg : nil if arg.is_a?(VirtualMetaclassType)' \
+  '' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a class under a generic instance is under none of wider arguments" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '|| (ArgRestriction.stands_under?(arg, allowed, 0) ? arg : nil)' \
+  '|| nil' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "two virtual types meet by their exact type arguments" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  'if arg.is_a?(VirtualType) && allowed.is_a?(VirtualType)' \
+  'if arg.is_a?(VirtualType) && allowed.is_a?(VirtualType) && arg == allowed' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "what a union leaves a free name is merged into one type" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  'arg_type : TypeUnification.union_of(ts.program, TypeMerge.compact_types(ts.program, left))' \
+  'arg_type : TypeMerge.merge_all(ts.program, left)' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a union inside a union restriction of what no value holds is read as a type" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  ' || alternative.is_a?(Union) || ' \
+  ' || ' \
+  -- check_port_fn typing_port generic_variance
 mutate_compiler_source "an unbound instance is listed among the subclasses of its superclass" \
   "$REPO/src/compiler/types/instances.iyi" \
   '      if TypeQueries.unbound?(inst)' \
@@ -10956,8 +11011,8 @@ mutate_compiler_source "every number among an instance's arguments is met by any
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "an arrow with a _ in it takes no proc" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      arrow = found.is_a?(LookupError) ? alternative.as?(ProcNotation) : nil' \
-  '      arrow = false ? alternative.as?(ProcNotation) : nil' \
+  '(alternative.is_a?(ProcNotation) || alternative.is_a?(Generic)' \
+  '(alternative.is_a?(ProcNotation) && false || alternative.is_a?(Generic)' \
   -- check_port_fn typing_port arrow_restrictions
 mutate_compiler_source "an arrow with a _ in it takes nothing of a \`**\`" \
   "$REPO/src/compiler/semantic/match.iyi" \
@@ -11591,8 +11646,8 @@ mutate_compiler_source "an alias of a class replaces one of its subclasses" \
   -- check_port_fn typing_port alias_overloads
 mutate_compiler_source "a module is taken in part by an alias of a union" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    if written.is_a?(Path) && ArgRestriction.holds_module?(arg)' \
-  '    if false' \
+  '    allowed.union_types.any? { |member| !ArgRestriction.restrict_type(ts, arg, member).nil? } ? arg : nil' \
+  '    ts.restrict(arg, allowed)' \
   -- check_port_fn typing_port alias_overloads
 mutate_compiler_source "a module meets a generic by its own parents only" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

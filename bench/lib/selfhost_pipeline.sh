@@ -4230,6 +4230,10 @@ prove_mutation "a union holding a union's metaclass takes it member by member" \
   "$REPO/src/compiler/types/restrictions.iyi" \
   '    return nil if TypeQueries.virtualizing_metaclass?(type) && names_metaclass?(type, restriction) && !restriction.is_a?(UnionType)' '    nil' -- \
   refuses_with_mutation_check pipeline_union_metaclass_virtual_union_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
+prove_mutation "a union holding a metaclass hosted holds as virtual is taken by itself" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return arg if arg == allowed && !TypeQueries.virtualizing_any?(arg)' '      return arg if arg == allowed' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_union_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
 prove_mutation "a generic instance's metaclass is restricted to itself though hosted holds it virtual" \
   "$REPO/src/compiler/types/restrictions.iyi" \
   '    if type.is_a?(GenericClassInstanceMetaclassType) && TypeQueries.virtualizing_metaclass?(type)' '    if false' -- \

@@ -1031,9 +1031,10 @@ pub class ArgRestriction
       target = ArgRestriction.unwrap_alias(ts, allowed)
       return target.is_a?(LookupError) || target.is_a?(AliasType) ? nil : ArgRestriction.restrict_type(ts, arg, target)
     end
-    # A union is met member by member, by itself too: one that holds a union's metaclass hosted holds as virtual keeps
-    # nothing of that member (TypeSystem#restrict, which also answers a type by itself).
+    # A union is met member by member, by itself too where it holds a metaclass hosted holds as virtual, which keeps
+    # nothing of that member. Any other union by itself is itself: member by member costs a square of its size.
     if arg.is_a?(UnionType)
+      return arg if arg == allowed && !TypeQueries.virtualizing_any?(arg)
       pieces = [] of Type
       arg.union_types.each do |member|
         if piece = ArgRestriction.restrict_type(ts, member, allowed)

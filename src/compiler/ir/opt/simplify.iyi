@@ -11,6 +11,7 @@ import compiler/ir/numbering::{Numbering, ValueSet, ValueMap}
 import compiler/ir/opt/analysis::{DefUse, local_value?, KeptTables}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/cse::{gep_delta}
 import compiler/ir/opt/between::{passing, outside, apart?, common, told_by}
 import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_float_cast, fold_overflow, value_bound, unsigned_value, swap_pred}
 
@@ -627,12 +628,21 @@ class Simplifier
     true
   end
 
+  # A scalar read from a global that nothing writes: the global itself, or a field or element of it at a constant place, as a
+  # string literal's size and bytes are read.
   def constant_global_load(inst : Inst) : Value?
     return nil if @mod.globals_open || inst.args.empty? # simplify-globals-open
     address = inst.args[0]
-    if address.is_a?(Inst)
+    offset = 0_i64
+    while address.is_a?(Inst)
       addr = address.as(Inst)
-      return nil unless addr.op == Op::GlobalAddr && !addr.args.empty?
+      if addr.op == Op::Gep || (addr.op == Op::ConstExpr && addr.aux_int == Op::Gep.value.to_i64)
+        delta = gep_delta(@mod.layout, addr)
+        return nil if delta.nil?
+        offset = offset &+ delta
+      elsif addr.op != Op::GlobalAddr || addr.args.empty?
+        return nil
+      end
       address = addr.args[0]
     end
     return nil unless address.is_a?(Global)
@@ -642,9 +652,10 @@ class Simplifier
     return nil unless global.linkage == Linkage::Internal || global.linkage == Linkage::Private || global.linkage == Linkage::External
     type = inst.type
     return nil unless type.int? || type.float? || type.pointer?
-    return nil unless global.value_type == type
     value = global.initializer
-    return nil unless value && value.type == type
+    return nil unless value
+    value = constant_at(value, offset, type)
+    return nil unless value
     if value.is_a?(Inst)
       case value.as(Inst).op
       when Op::ConstInt, Op::ConstFloat, Op::ConstNull, Op::ConstZero, Op::ConstUndef, Op::ConstPoison, Op::GlobalAddr, Op::FunctionAddr, Op::ConstExpr
@@ -655,6 +666,40 @@ class Simplifier
     end
     return value if value.is_a?(Global) || value.is_a?(Function)
     nil
+  end
+
+  # The part of a constant that starts `offset` bytes in and has the type, when the constant is made of such parts.
+  def constant_at(constant : Value, offset : Int64, type : IrType) : Value?
+    value = constant
+    left = offset
+    while left != 0_i64 || value.type != type
+      return nil unless value.is_a?(Inst)
+      whole = value.as(Inst)
+      return nil unless whole.op == Op::ConstAggregate || whole.op == Op::ConstBytes
+      made = whole.type
+      index = -1_i64
+      if made.struct?
+        fields = made.struct_element_types
+        k = 0
+        while k < fields.size
+          at = @mod.layout.offset_of(made, k)
+          if left >= at && left < at + @mod.layout.alloc_size(fields[k]) # simplify-field-holds
+            index = k.to_i64
+            left = left - at
+            break
+          end
+          k = k + 1
+        end
+      elsif made.array?
+        each = @mod.layout.alloc_size(made.element_type)
+        return nil if each <= 0_i64 || left < 0_i64
+        index = left // each
+        left = left - index * each
+      end
+      return nil if index < 0_i64 || index >= whole.arg_count.to_i64
+      value = whole.args[index.to_i32]
+    end
+    value
   end
 
   # A compare of a value with a known bound against a constant that settles it: `x >> 3 > 2^63 - 1` unsigned, and signed when

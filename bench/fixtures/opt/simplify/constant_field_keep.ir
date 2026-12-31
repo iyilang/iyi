@@ -1,0 +1,31 @@
+; iyi-ir 1
+source_filename = "constant_field_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; A place that is no whole part of the constant, one outside it, and a global that is written.
+@word = private constant { i32, i32, [4 x i8] } { i32 3, i32 3, [4 x i8] c"key\00" }
+@cell = private global { i32, i32 } { i32 1, i32 2 }
+define external i32 @across() {
+entry:
+  %bytes = getelementptr inbounds i8, ptr @word, i64 8
+  %v = load i32, ptr %bytes, align 1
+  ret i32 %v
+}
+define external i8 @past() {
+entry:
+  %out = getelementptr i8, ptr @word, i64 12
+  %v = load i8, ptr %out, align 1
+  ret i8 %v
+}
+define external i8 @before() {
+entry:
+  %out = getelementptr i8, ptr @word, i64 -1
+  %v = load i8, ptr %out, align 1
+  ret i8 %v
+}
+define external i32 @written() {
+entry:
+  %field = getelementptr inbounds { i32, i32 }, ptr @cell, i32 0, i32 1
+  %v = load i32, ptr %field, align 4
+  ret i32 %v
+}

@@ -872,6 +872,7 @@ class Prover
       pred = truth ? inst.aux_int : inverse(inst.aux_int)
       return if pred < 0_i64
       push_pair(pred, left, right)
+      push_run(pred, left, right)
       # A sign extension keeps both orders, so what holds of two extended values holds of the values.
       if sources = extended_pair(left, right)
         push_pair(pred, sources[0], sources[1])
@@ -891,6 +892,24 @@ class Prover
     signed = Fact.new(pred + IntPredicate::SGT.value.to_i64 - IntPredicate::UGT.value.to_i64, left, right)
     push_one(left, signed)
     push_one(right, signed)
+  end
+
+  # `x - c <= k` without signs is how `c <= x && x <= c + k` is tested: x lies from c to c + k, when that run stays below the
+  # signed top of its type. `byte - 48 <= 9` says that byte is a digit, and `byte - 48` then cannot wrap.
+  def push_run(pred : Int64, left : Value, right : Value) : Nil
+    return unless pred == IntPredicate::ULT.value.to_i64 || pred == IntPredicate::ULE.value.to_i64
+    return unless left.is_a?(Inst) && (left.as(Inst).op == Op::Add || left.as(Inst).op == Op::Sub)
+    k = int_value(right)
+    step = int_value(left.as(Inst).args[1])
+    return if k.nil? || step.nil? || k < 0_i64 || step == min_int(64)
+    from = left.as(Inst).op == Op::Add ? -step : step
+    k = k - 1_i64 if pred == IntPredicate::ULT.value.to_i64
+    top = max_int(left.type.bits)
+    return unless from > 0_i64 && k >= 0_i64 && from <= top && k <= top - from # prove-run-below-top
+    x = canonical_value(left.as(Inst).args[0])
+    return unless supported?(x) && !indeterminate?(x)
+    push_pair(IntPredicate::SGE.value.to_i64, x, @builder.const_int(x.type, from))
+    push_pair(IntPredicate::SLE.value.to_i64, x, @builder.const_int(x.type, from + k))
   end
 
   # The two values that `left` and `right` are the sign extensions of, when both are, from one type. A number that the other side's
@@ -1133,7 +1152,7 @@ class Prover
   def pair_safe?(pair : Inst) : Bool
     return false unless pair.op == Op::Intrinsic && pair.aux.is_a?(IntrinsicAux) && pair.args.size == 2
     id = pair.aux.as(IntrinsicAux).id
-    return false unless id == IntrinsicId::SAddOverflow || id == IntrinsicId::UAddOverflow || id == IntrinsicId::SSubOverflow || id == IntrinsicId::SMulOverflow
+    return false unless id == IntrinsicId::SAddOverflow || id == IntrinsicId::UAddOverflow || id == IntrinsicId::SSubOverflow || id == IntrinsicId::USubOverflow || id == IntrinsicId::SMulOverflow
     a = canonical_value(pair.args[0])
     b = canonical_value(pair.args[1])
     return false unless supported?(a) && a.type == b.type
@@ -1153,6 +1172,9 @@ class Prover
       return x.hi <= limit - y.hi
     elsif id == IntrinsicId::SSubOverflow
       return sub_fits?(x.lo, y.hi, lo, hi) && sub_fits?(x.hi, y.lo, lo, hi)
+    elsif id == IntrinsicId::USubOverflow
+      # Neither side has the sign bit, so their order is the same without it.
+      return y.lo >= 0_i64 && x.lo >= y.hi # prove-usub-below
     elsif id == IntrinsicId::SMulOverflow
       cap = 2147483648_i64
       return false if x.lo < -cap || x.hi > cap || y.lo < -cap || y.hi > cap
@@ -1228,6 +1250,9 @@ class Prover
       flags = 1_i64
     elsif id == IntrinsicId::SSubOverflow
       op = Op::Sub
+    elsif id == IntrinsicId::USubOverflow
+      op = Op::Sub
+      flags = 3_i64 # a safe one has neither side's sign bit and does not go below zero
     elsif id == IntrinsicId::SMulOverflow
       op = Op::Mul
     elsif id != IntrinsicId::SAddOverflow

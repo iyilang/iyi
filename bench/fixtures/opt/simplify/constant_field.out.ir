@@ -1,0 +1,23 @@
+; iyi-ir 1
+source_filename = "constant_field"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+@word = private constant { i64, { i32, i32, [4 x i8] } } { i64 4294967296, { i32, i32, [4 x i8] } { i32 3, i32 3, [4 x i8] c"key\00" } }
+define external i32 @size() {
+entry:
+  %field = getelementptr inbounds { i32, i32, [4 x i8] }, ptr getelementptr inbounds ({ i64, { i32, i32, [4 x i8] } }, ptr @word, i32 0, i32 1), i32 0, i32 1
+  ret i32 3
+}
+
+define external i8 @byte() {
+entry:
+  %bytes = getelementptr inbounds { i32, i32, [4 x i8] }, ptr getelementptr inbounds ({ i64, { i32, i32, [4 x i8] } }, ptr @word, i32 0, i32 1), i32 0, i32 2
+  %third = getelementptr inbounds i8, ptr %bytes, i64 2
+  ret i8 121
+}
+
+define external i64 @header() {
+entry:
+  ret i64 4294967296
+}
+

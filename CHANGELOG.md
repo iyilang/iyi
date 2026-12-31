@@ -95,6 +95,12 @@ repaired (see Fixed).
   fewer helper threads.
 - **A server's memory stops growing with the time it runs**: task stacks are
   shared by its threads.
+- **`--release` compares with a string literal and reads digits with fewer
+  checks.** A literal's size and bytes are known while the program is compiled,
+  so `key == "x"` asks a size and a byte, and a byte that passed
+  `b >= 48_u8 && b <= 57_u8` has 48 taken from it without a second test.
+  Reading JSON with `PullParser` or `from_json` is within 3% of 0.22.0's
+  instructions, where it was 7% over.
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.

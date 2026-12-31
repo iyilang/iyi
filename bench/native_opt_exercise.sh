@@ -340,7 +340,7 @@ for name in straight_line diamond loop nested_loops uninitialized_read pointer_s
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use punned_default_keep; do fixture_check mem2reg "$name" keep; done
 fixture_check sroa punned changed
 fixture_check sroa punned_keep keep
-for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global fold_icmp_range_open number_first; do fixture_check simplify "$name" changed; done
+for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global fold_icmp_range_open number_first constant_field; do fixture_check simplify "$name" changed; done
 # The NaN of 0.0 / 0.0 is one constant whatever machine compiles, and a NaN that was there keeps its bits.
 fixture_check simplify fold_nan changed
 # A single's folds too, and a constant made a float of another width or of a whole number: each is the constant hosted folds.
@@ -371,7 +371,7 @@ fixture_check simplify remainder_zero changed
 fixture_check simplify remainder_zero_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
-for name in div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep; do fixture_check simplify "$name" keep; done
+for name in div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep constant_field_keep; do fixture_check simplify "$name" keep; done
 # Memory filled by a pointer that moves on, as the allocator clears it, is filled 32 bytes a turn first.
 fixture_check idiom fill_moving changed
 fixture_check idiom fill_moving_keep keep
@@ -656,8 +656,8 @@ for file in "$FIXTURES/prove/"*.ir; do
   fixture_stats prove "$file"
 done
 # R5 (range proof): each rule's changed and keep fixture, pinned by name. The loop above also runs them.
-for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith extended_pair full_array extended_number shifted; do fixture_check prove "$name" changed; done
-for name in extended_pair_keep full_array_keep srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep extended_number_keep shifted_keep; do fixture_check prove "$name" keep; done
+for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith extended_pair full_array extended_number shifted byte_run; do fixture_check prove "$name" changed; done
+for name in extended_pair_keep full_array_keep srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep extended_number_keep shifted_keep byte_run_keep; do fixture_check prove "$name" keep; done
 
 echo '== 2b-rt. range proof: runtime negatives, hosted and native at release'
 case "$HOST_ID" in
@@ -2657,6 +2657,21 @@ prove_mutation 'R5h: a repeated branch takes the opposite edge fact' src/compile
   'record_known(term.args[0], !truth, 0)' \
   -- mutation_check R5h prove repeat_flag || fail 'R5h was not caught'
 mutation_result R5h
+prove_mutation 'BR1: an unsigned difference that may go below zero keeps no check' src/compiler/ir/opt/prove.iyi \
+  'return y.lo >= 0_i64 && x.lo >= y.hi # prove-usub-below' \
+  'return y.lo >= 0_i64 && x.lo >= y.lo # prove-usub-below' \
+  -- mutation_check BR1 prove byte_run_keep || fail 'BR1 was not caught'
+mutation_result BR1
+prove_mutation 'BR2: every test of a difference says it is inside the run' src/compiler/ir/opt/prove.iyi \
+  'return unless pred == IntPredicate::ULT.value.to_i64 || pred == IntPredicate::ULE.value.to_i64' \
+  'return if false' \
+  -- mutation_check BR2 prove byte_run_keep || fail 'BR2 was not caught'
+mutation_result BR2
+prove_mutation 'CF1: a place in a constant is taken for its first part' src/compiler/ir/opt/simplify.iyi \
+  'if left >= at && left < at + @mod.layout.alloc_size(fields[k]) # simplify-field-holds' \
+  'if left >= at # simplify-field-holds' \
+  -- mutation_check CF1 simplify constant_field || fail 'CF1 was not caught'
+mutation_result CF1
 prove_mutation 'IFCONV: the bypass takes the step too' src/compiler/ir/opt/ifconv.iyi \
   '  calc.args[1] = step # mutation ifconv-unconditional: the step is the condition' \
   '  nil # mutation ifconv-unconditional: the step is the condition' \

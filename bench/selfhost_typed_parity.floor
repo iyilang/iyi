@@ -592,7 +592,7 @@ src/std/dns.iyi 156
 src/std/ecdsa.iyi 161
 src/std/eiy.iyi 83
 src/std/eiy/process.iyi 18
-src/std/enum.iyi 27
+src/std/enum.iyi 37
 src/std/enumerable.iyi 90
 src/std/env.iyi 49
 src/std/errno.iyi 5

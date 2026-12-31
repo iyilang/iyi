@@ -120,6 +120,9 @@ repaired (see Fixed).
   hierarchy are the class above them: `{{ Held(Union(B, C)).stringify }}` prints
   `Held(A)`. 0.23.0-rc1 printed `Held(B | C)`, and `resolve` and `<=` answered
   for that type, without a word.
+- **`using` is a name in a `.cr` file under the compiler written in iyi**, as
+  under the one written in Crystal. 0.23.0-rc1 had the word in every file and
+  refused `def f(using : Int32)` ("can't import inside def").
 - **A written proc type takes the proc 0.22.0 takes.** `x : (B | C) -> Nil`,
   `x : -> B | C` and `x : Array(B | C) -> Nil` restrict each input and the output
   by what is written, so they do not take a proc of the class `B` and `C` come

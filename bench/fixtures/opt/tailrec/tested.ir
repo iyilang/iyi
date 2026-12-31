@@ -42,6 +42,59 @@ done:
   ret i1 false
 }
 
+define internal iyicc i1 @through_join(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %deep = icmp sgt i64 %n, 1
+  br i1 %deep, label %rec, label %flat
+rec:
+  %n1 = sub i64 %n, 1
+  %c = call iyicc i1 (i64) @through_join(i64 %n1)
+  br label %join
+flat:
+  %f = icmp sgt i64 %n, 0
+  br label %join
+join:
+  %r = phi i1 [ %c, label %rec ], [ %f, label %flat ]
+  br i1 %r, label %yes, label %no
+yes:
+  %p = icmp ne i64 %n, 5
+  %q = and i1 %p, %r
+  br label %exit
+no:
+  br label %exit
+exit:
+  %v = phi i1 [ %q, label %yes ], [ false, label %no ]
+  ret i1 %v
+done:
+  ret i1 false
+}
+
+define internal iyicc i1 @around(i64 %n, i1 %k) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %head
+head:
+  %r = phi i1 [ false, label %entry ], [ %c, label %more ]
+  %started = phi i1 [ false, label %entry ], [ true, label %more ]
+  br i1 %r, label %yes, label %not
+yes:
+  %same = icmp eq i1 %r, %k
+  ret i1 %same
+not:
+  br i1 %started, label %over, label %more
+over:
+  ret i1 false
+more:
+  %n1 = sub i64 %n, 1
+  %c = call iyicc i1 (i64, i1) @around(i64 %n1, i1 %k)
+  br label %head
+done:
+  ret i1 %k
+}
+
 define internal iyicc i1 @two_tests(i64 %n, i64 %m) {
 entry:
   %stop = icmp eq i64 %n, 0

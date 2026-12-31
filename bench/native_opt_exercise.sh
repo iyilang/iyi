@@ -3882,6 +3882,11 @@ prove_mutation 'TR15: a read behind a test runs ahead of the call' src/compiler/
   '# tailrec-way-pure' \
   -- mutation_check TR15 tailrec kept || fail 'TR15 was not caught'
 mutation_result TR15
+prove_mutation 'TR16: a way reads the join its answer came through' src/compiler/ir/opt/tailrec.iyi \
+  'chained.each_key { |value| values[value] = answer } # tailrec-answer-joined' \
+  'values[call] = answer # tailrec-answer-joined' \
+  -- mutation_check TR16 tailrec tested || fail 'TR16 was not caught'
+mutation_result TR16
 prove_mutation 'TJ1: a result that is worked on is jumped past' src/compiler/ir/opt/tailrec.iyi \
   'sites << site if site.op == Op::Call && site.result.nil? && site.call.type == @fn.function_type.return_type # tailjump-as-it-came' \
   'sites << site # tailjump-as-it-came' \

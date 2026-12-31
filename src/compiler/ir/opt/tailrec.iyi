@@ -459,7 +459,7 @@ class TailRec
         cond = taken[inst.args[0]]? || inst.args[0]
         known = chained[cond]?
         return nil unless known && known.as_it_came? && known.path.empty? && cond.type.int? && cond.type.int_width == 1
-        return tested(at, inst, Site.new(block, call, gone, copies), taken)
+        return tested(at, inst, Site.new(block, call, gone, copies), chained, taken)
       end
       if inst.op == Op::Ret
         return Site.new(block, call, gone, copies) if inst.arg_count == 0
@@ -496,16 +496,21 @@ class TailRec
   # The site of a call whose Bool result `branch` tests: what each answer makes the function return, worked out ahead of the
   # call of what is pure. False either way it is false, and the answer for true is the term of an `and`; true either way it is
   # true, and the answer for false is the term of an `or`.
-  private def tested(at : Block, branch : Inst, site : Site, taken : Hash(Value, Value)) : Site?
+  private def tested(at : Block, branch : Inst, site : Site, chained : Hash(Value, Chain), taken : Hash(Value, Value)) : Site?
     call = site.call
     return nil unless call.type == @fn.function_type.return_type
+    # The call and the phis it came through stand for its answer: the ways read a constant for each. Something made of the
+    # answer behind the call stays behind it.
+    chained.each_value { |chain| return nil unless chain.as_it_came? && chain.path.empty? } # tailrec-nothing-made
     builder = Builder.new(@mod)
     values = taken.dup
-    values[call] = builder.const_int(call.type, 1_i64)
+    answer = builder.const_int(call.type, 1_i64)
+    chained.each_key { |value| values[value] = answer } # tailrec-answer-joined
     yes = way(at, branch.targets[0], values, site, 0)
     return nil if yes.nil?
     values = taken.dup
-    values[call] = builder.const_int(call.type, 0_i64)
+    answer = builder.const_int(call.type, 0_i64)
+    chained.each_key { |value| values[value] = answer }
     no = way(at, branch.targets[1], values, site, 0)
     return nil if no.nil?
     # True for true and false for false is the result as it came.

@@ -76,6 +76,15 @@ def function(rng, k):
                         # An answer that is neither: no loop.
                         text = f"r = {call()}\n    r ? a > {value(rng)} : {other}"
                         deep = False
+                    elif rng.random() < .25:
+                        # The answer read where it is joined: behind an `if`, or at the top of a loop.
+                        more = f"a != {value(rng)}"
+                        yes, no = (f"{more} && r", "false") if tested == "&&" else ("true", f"{more} && !r")
+                        text = f"r = n > {rng.randint(1, 4)} ? {call()} : b > {value(rng)}\n    if r\n      {yes}\n    else\n      {no}\n    end"
+                    elif rng.random() < .25:
+                        yes, no = (f"r && a != {value(rng)}", "false") if tested == "&&" else ("true", f"r || a != {value(rng)}")
+                        text = (f"r = false\n    started = false\n    while true\n      if r\n        return {yes}\n      elsif started\n        return {no}\n"
+                                f"      end\n      started = true\n      r = {call()}\n    end\n    a < b")
         elif form == "join":
             op = join if rng.random() < .85 else rng.choice(JOINS + ["&-"])
             term = value(rng)

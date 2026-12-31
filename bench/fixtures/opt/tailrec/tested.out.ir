@@ -38,6 +38,75 @@ done:
   ret i1 %4
 }
 
+define internal iyicc i1 @through_join(i64 %n) {
+tailrec:
+  br label %entry
+entry:
+  %0 = phi i64 [ %n, label %tailrec ], [ %n1, label %rec ]
+  %1 = phi i1 [ true, label %tailrec ], [ %4, label %rec ]
+  %stop = icmp eq i64 %0, 0
+  br i1 %stop, label %done, label %more
+more:
+  %deep = icmp sgt i64 %0, 1
+  br i1 %deep, label %rec, label %flat
+rec:
+  %n1 = sub i64 %0, 1
+  %2 = icmp ne i64 %0, 5
+  %3 = and i1 %2, true
+  %4 = and i1 %1, %3
+  br label %entry
+flat:
+  %f = icmp sgt i64 %0, 0
+  br label %join
+join:
+  %r = phi i1 [ %f, label %flat ]
+  br i1 %r, label %yes, label %no
+yes:
+  %p = icmp ne i64 %0, 5
+  %q = and i1 %p, %r
+  br label %exit
+no:
+  br label %exit
+exit:
+  %v = phi i1 [ %q, label %yes ], [ false, label %no ]
+  %5 = and i1 %1, %v
+  ret i1 %5
+done:
+  %6 = and i1 %1, false
+  ret i1 %6
+}
+
+define internal iyicc i1 @around(i64 %n, i1 %k) {
+tailrec:
+  br label %entry
+entry:
+  %0 = phi i64 [ %n, label %tailrec ], [ %n1, label %more ]
+  %1 = phi i1 [ true, label %tailrec ], [ %5, label %more ]
+  %stop = icmp eq i64 %0, 0
+  br i1 %stop, label %done, label %head
+head:
+  %r = phi i1 [ false, label %entry ]
+  %started = phi i1 [ false, label %entry ]
+  br i1 %r, label %yes, label %not
+yes:
+  %same = icmp eq i1 %r, %k
+  %2 = and i1 %1, %same
+  ret i1 %2
+not:
+  br i1 %started, label %over, label %more
+over:
+  %3 = and i1 %1, false
+  ret i1 %3
+more:
+  %n1 = sub i64 %0, 1
+  %4 = icmp eq i1 true, %k
+  %5 = and i1 %1, %4
+  br label %entry
+done:
+  %6 = and i1 %1, %k
+  ret i1 %6
+}
+
 define internal iyicc i1 @two_tests(i64 %n, i64 %m) {
 tailrec:
   br label %entry

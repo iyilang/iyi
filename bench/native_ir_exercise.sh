@@ -1087,8 +1087,8 @@ prove_mutation "unwind: a phi keeps the pair of a removed block" \
   unwind_check
 prove_mutation "unwind: the personality stays on the function" \
   src/compiler/ir/function.iyi \
-  $'    relink\n    @personality = nil' \
-  $'    relink\n    relink' \
+  $'    keep_reached([0])\n    @personality = nil' \
+  $'    keep_reached([0])\n    relink' \
   unwind_check
 prove_mutation "unwind: a declaration only the unwind path named stays" \
   src/compiler/ir/module.iyi \

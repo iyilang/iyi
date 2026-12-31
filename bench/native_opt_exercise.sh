@@ -3673,8 +3673,8 @@ prove_mutation 'SK8: an access is given an address of its own' src/compiler/ir/o
   -- mutation_check SK8 sink fields || fail 'SK8 was not caught'
 mutation_result SK8
 prove_mutation 'SK9: a load is made behind a write' src/compiler/ir/opt/sink.iyi \
-  '        written = true # load-late-written' \
-  '        nil # load-late-written' \
+  '        written = true                                                                                                      # load-late-written' \
+  '        nil                                                                                                      # load-late-written' \
   -- mutation_check SK9 sink load_late_keep || fail 'SK9 was not caught'
 mutation_result SK9
 prove_mutation 'SK10: an address that leaves its base is made behind a call' src/compiler/ir/opt/sink.iyi \
@@ -3683,8 +3683,8 @@ prove_mutation 'SK10: an address that leaves its base is made behind a call' src
   -- mutation_check SK10 sink load_late_keep || fail 'SK10 was not caught'
 mutation_result SK10
 prove_mutation 'SK11: a load is made on every turn of a loop' src/compiler/ir/opt/sink.iyi \
-  '        return false if p == to # load-late-round' \
-  '        nil # load-late-round' \
+  '        return false if p == to                                       # load-late-round' \
+  '        nil                                       # load-late-round' \
   -- mutation_check SK11 sink load_late_keep || fail 'SK11 was not caught'
 mutation_result SK11
 prove_mutation 'SK12: a load passes a read that orders what follows' src/compiler/ir/opt/sink.iyi \
@@ -3698,8 +3698,8 @@ prove_mutation 'SK13: a load passes a write on the way' src/compiler/ir/opt/sink
   -- mutation_check SK13 sink load_late_keep || fail 'SK13 was not caught'
 mutation_result SK13
 prove_mutation 'SK18: a thread-local address is carried past a turn of a loop' src/compiler/ir/opt/sink.iyi \
-  '            !thread_address?(inst.args[0]) # load-late-thread' \
-  '            true # load-late-thread' \
+  '            !thread_address?(inst.args[0])                                                                                  # load-late-thread' \
+  '            true                                                                                  # load-late-thread' \
   -- mutation_check SK18 sink load_late_keep || fail 'SK18 was not caught'
 mutation_result SK18
 prove_mutation 'SK14: a load read besides the phi is joined' src/compiler/ir/opt/sink.iyi \
@@ -3743,13 +3743,13 @@ prove_mutation 'IN6: a callee of one caller handed numbers alone is moved as one
   -- mutation_check IN6 inline loop_site_moved inline || fail 'IN6 was not caught'
 mutation_result IN6
 prove_mutation 'IN7: a recursive function takes the larger callee' src/compiler/ir/opt/inline.iyi \
-  '    return false if may_recurse?(fn, graph) # loop-site-recursive' \
-  '    nil # loop-site-recursive' \
+  '    return false if may_recurse?(fn, graph)                                                                                   # loop-site-recursive' \
+  '    nil                                                                                   # loop-site-recursive' \
   -- mutation_check IN7 inline loop_site_recursive inline || fail 'IN7 was not caught'
 mutation_result IN7
 prove_mutation 'IN8: a recursive function takes a callee that took one' src/compiler/ir/opt/inline.iyi \
-  '  return false if grown && may_recurse?(fn, graph) # loop-site-grown' \
-  '  nil # loop-site-grown' \
+  '  return false if grown && may_recurse?(fn, graph)                                                                                     # loop-site-grown' \
+  '  nil                                                                                     # loop-site-grown' \
   -- mutation_check IN8 inline loop_site_recursive inline || fail 'IN8 was not caught'
 mutation_result IN8
 prove_mutation 'IN9: a call through a pointer is no recursion' src/compiler/ir/opt/inline.iyi \

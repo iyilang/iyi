@@ -460,11 +460,11 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   # A function that may be on the stack many times over takes none of these, and none of a function that took one: the
   # copy's slots are in every one of its frames, and the recursion it ran before would overflow.
   grown = budget.grown?(callee)
-  return false if grown && may_recurse?(fn, graph) # loop-site-grown
+  return false if grown && may_recurse?(fn, graph)                                                                                     # loop-site-grown
   unless match_helper || cost <= 52 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit
     handed = handed_fields(call)
     return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed
-    return false if may_recurse?(fn, graph) # loop-site-recursive
+    return false if may_recurse?(fn, graph)                                                                                   # loop-site-recursive
     grown = true
   end
   budget.grew(fn) if grown

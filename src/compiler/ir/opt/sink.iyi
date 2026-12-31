@@ -457,9 +457,9 @@ class LoadLate
     while k >= 0
       inst = insts[k]
       if writes?(inst)
-        written = true # load-late-written
+        written = true                                                                                                      # load-late-written
       elsif (inst.op == Op::Load ? !written && !opaque?(inst) : inst.op == Op::Gep && (!written || !leaves_base?(inst))) && # load-late-held
-            !thread_address?(inst.args[0]) # load-late-thread
+            !thread_address?(inst.args[0])                                                                                  # load-late-thread
         to = place(b, inst)
         if to != b
           insts.delete_at(k)
@@ -499,7 +499,7 @@ class LoadLate
     while !work.empty?
       @cfg.preds(work.pop).each do |p|
         next if p == b || !@cfg.reachable?(p) || seen.includes?(p)
-        return false if p == to # load-late-round
+        return false if p == to                                       # load-late-round
         return false if seen.size == MOST_CROSSED || block_writes?(p) # load-late-crossed
         seen << p
         work << p

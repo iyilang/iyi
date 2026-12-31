@@ -68,6 +68,10 @@
   analysis run on a copy of each function where its code is made, and a rebuild
   takes an unchanged function's code from the last build without running them
   (#476, @jwaldrip).
+- **AArch64 `--release` code extends a 32-bit value only where something reads
+  past bit 31**, in the self-hosted compiler (#472, @jwaldrip).
+- **A small AArch64 frame is made with one `sp` adjustment**: the frame record
+  is stored as the frame is pushed (#477, @jwaldrip).
 - **The collector's marker keeps its live counts on its worker's own page,
   and reads an object's layout from an index.** Each object a mark blackens
   is counted in its arena. A worker kept one pending count and added it,

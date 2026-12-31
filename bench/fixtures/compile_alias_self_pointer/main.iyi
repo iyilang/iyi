@@ -1,0 +1,17 @@
+# An alias that names itself through nothing but pointers and static arrays is one word: a pointer's layout takes no
+# account of what it points at. 0.22.0 overflows its stack on these, so the output is written in the gate.
+@[Unsafe("the pointers here are compared and counted, never followed past what was stored")]
+alias P = Pointer(P)
+alias Q = Pointer(Pointer(Q))
+alias R = Pointer(S)
+alias S = Pointer(R)
+alias T = Pointer(StaticArray(T, 2))
+
+p = Pointer(P).malloc(2)
+q = p.value
+puts q.address, q ? 1 : 2
+p.value = p
+puts p.value.value == p
+puts sizeof(P), sizeof(Q), sizeof(R), sizeof(S), sizeof(T)
+r = Pointer(R).malloc(1)
+puts r.value.address, Pointer(T).malloc(1).value.address

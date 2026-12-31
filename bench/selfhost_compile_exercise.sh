@@ -951,6 +951,12 @@ alias_declared_port() {
     refusal_port "alias_declared_$file" "$AD_DIR" "$file.iyi" prelude || return 1
   done
 }
+# An alias that names itself through pointers alone is one word. The hosted compiler overflows its stack on it, so the
+# output is written here.
+alias_self_pointer_port() {
+  printf '0\n2\ntrue\n8\n8\n8\n8\n8\n0\n0\n' > "$WORK/out_cr_alias_self_pointer.txt"
+  prelude_port alias_self_pointer "$REPO/bench/fixtures/compile_alias_self_pointer" main.iyi
+}
 # A struct that holds itself through a trait, an abstract struct, a tuple or an alias has no size; through an array it has.
 RS_DIR="$REPO/bench/fixtures/compile_recursive_struct"
 recursive_struct_port() {
@@ -3470,6 +3476,13 @@ if prelude_shipped alias_declared "$AD_DIR" main.iyi \
   echo "  compile_alias_declared: identical stdout, the ten declarations that leave the alias out refused in hosted's words"
 else
   echo "  FAIL: compile_alias_declared diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if alias_self_pointer_port; then
+  echo "  compile_alias_self_pointer: an alias that points at itself is one word"
+else
+  echo "  FAIL: compile_alias_self_pointer diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7733,6 +7746,11 @@ mutate_compiler_source "a written type takes what a recursive alias stands for" 
   '    @program.remove_alias(self).object_id != object_id' \
   '    false' \
   -- check_port_fn alias_declared_port
+mutate_compiler_source "a pointer that points at itself is laid out through itself" \
+  "$REPO/src/compiler/lower/typer.iyi" \
+  '      llvm_embedded_type(pointer.element_type, wants_size) unless points_to_itself?(pointer)' \
+  '      llvm_embedded_type(pointer.element_type, wants_size)' \
+  -- check_port_fn alias_self_pointer_port
 # Hosted recursive_struct_checker.cr walks a module's includers and a virtual type's subtypes.
 mutate_compiler_source "a struct that holds itself through a trait has a size" \
   "$REPO/src/compiler/semantic/recursive_struct_checker.iyi" \

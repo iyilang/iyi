@@ -9,6 +9,175 @@ compiler written in iyi; "hosted" and "the shipped compiler" are the one built o
 Crystal, which 0.22.0 was and this release no longer has.
 
 ## Its faults found and repaired before this release
+- **A macro reads `Union(B, C)` and `AB?` as 0.22.0 does.** Classes of one
+  hierarchy are the class above them: `{{ Held(Union(B, C)).stringify }}` prints
+  `Held(A)`. The new compiler printed `Held(B | C)`, and `resolve` and `<=` answered
+  for that type, without a word.
+- **A written proc type takes the proc 0.22.0 takes.** `x : (B | C) -> Nil`,
+  `x : -> B | C` and `x : Array(B | C) -> Nil` restrict each input and the output
+  by what is written, so they do not take a proc of the class `B` and `C` come
+  from. The new compiler took it and could run another overload than 0.22.0 did,
+  without a word.
+- **The name of a splat generic's instance keeps a union's parentheses, as in
+  0.22.0.** `V(Int32 | String).new.class` of `class V(*T)` prints
+  `V((Int32 | String))`; the new compiler printed `V(Int32 | String)`. A macro that writes
+  such a name keeps them too.
+- **Overloads on `.class` of an alias of a class and its subclass take each
+  other's place as in 0.22.0.** With `alias AB = A | B` where `B < A`,
+  `x : AB.class` and `x : B.class` are one overload, the one written later.
+  The new compiler kept both and could run another than 0.22.0 did, without a word.
+- **Overloads restricted through an alias are ordered as in 0.22.0, wherever
+  the alias is written.** With `alias AB = B | C` under one superclass,
+  `x : Box(AB)` written after `x : Box(B)` takes its place; the new compiler kept both
+  and ran the earlier one without a word (also with `.class`, nested, in a tuple
+  and on a splat). With names, `NamedTuple(a: B)` stays in front of
+  `NamedTuple(a: AB)` and of `NamedTuple(a: B | C)`, which the new compiler could
+  answer with the wider one.
+- **A restriction that writes no `*` takes a splat generic as 0.22.0 did.**
+  Against a `V(Int32, String)` of `class V(*T)`, `x : V(_)`, `x : V(Int32)` and
+  `x : V(X) forall X` are matched by the arguments written, the others unread.
+  The new compiler passed such an overload over without a word and ran the next one.
+- **`iyi doc` and `iyi mod context` answer for a module the compiler reads
+  twice.** The new compiler said it `does not compile alone: can't find module` of
+  the module asked about, and `doc --json` of a package that holds one failed;
+  14 files of iyi-web were such modules.
+- **`+` and `-` of an enum take an integer wider than its base again**, as
+  `Color::Red + 1` where `enum Color : UInt8`. The rule of two integer types had
+  refused `std/enum`'s own line. The answer and the panic are 0.22.0's, for
+  every base and every integer type.
+- **A program run with a standard stream closed finds it closed.** With
+  `iyi run x.iyi >&-`, the new compiler printed nothing, ended 0 and wrote what the
+  program printed into a file of its cache; `tool format -`,
+  `check --stdin-filename` and `iyi mcp` took a closed input for an empty one.
+- **A regular expression in a macro matches what 0.22.0 matched.** The new
+  compiler read a macro's pattern with `std/regex`, whose `\w`, `\d`, `\s` and
+  `\b` are ASCII's, whose `$` is the end alone and which steps past an empty
+  match elsewhere: `{{ "é" =~ /\w/ }}` was `false`. A macro's `upcase` of `ǅ`,
+  its `lines` of a text that ends with `\r` and a `Float32` floor division by a
+  `Float64` answer as 0.22.0 did again. A POSIX class (`[[:alpha:]]`) is now
+  read as one, which 0.22.0 did not do. None of these said a word.
+- **The variables of included modules stand in the order 0.22.0 has them.** A
+  class that included `N`, then `M`, listed `@type.instance_vars` (and so wrote
+  its JSON, `inspect` and layout) in another order than by the modules' names.
+  A module's `@x = expression` also ran once where several `include`s lead to
+  it; it runs once for each.
+- **A class variable is the one 0.22.0 reads.** A module included in a class
+  holds it ahead of the superclass, and a subclass's copy of an inherited one
+  takes its first value from the class that declares it: `@@b : Int32 = @@a + 100`
+  read the subclass's `@@a`. A generic class that includes a module with a class
+  variable, and a first value that names its own variable, stopped the build.
+- **A lazy constant or class variable that tasks read while it is being made is
+  made once, and they wait for it.** The new compiler panicked with `a constant's or a
+  class variable's first value needs that value itself` where a task of a group
+  read what the group's owner was making, and let such a task make another value
+  beside it. A task goes ahead only where the value cannot be made without it,
+  and two tasks that each need what the other is making panic with both names.
+  A task on the maker's own thread no longer hangs the program, and a read after
+  an initializer's panic panics, where both waited for good in 0.22.0 too.
+- **A module built from its artifact reads its names as from source.** A
+  generic, untyped or block method in it read a constant or a type of a module
+  its file does not import (a module's private `LIM` in place of the
+  program's), and a def a macro hook of a module taken in makes was there in
+  place of one written after it. Neither said a word.
+- A NaN's bits are 0.22.0's where the compiler folds: `0.0_f32 / 0.0_f32`
+  and a constant converted between `Float32`, `Float64` and the integers give
+  the same NaN as with a `Float64`. `Math.copysign` of such a NaN answered
+  the negative.
+- **A module whose path shares a name with a type it imports is the module its
+  path says.** With `import b/c::*` in `a/b.iyi` and a `pub struct A` in `b/c`,
+  the new compiler declared `a/b` inside that struct: `A::B.go(1)` answered from the
+  wrong place, or the import of `a/b` was refused. 0.22.0 did not have this.
+- **The overload written for a generic is taken whatever the argument is held
+  as.** With `Q < P`, `def f(x : H(P))` takes an `H(Q)`. It was passed over
+  without a word, for `def f(x : A)`, when the argument was held as a base class,
+  a module or a trait. 0.22.0 takes it.
+- **A class below a generic class below the one asked for is one of it.** With
+  `class R2(T) < R0(Char)` and `class R3 < R2(String)`, a subclass of `R3`, or
+  an instance of a generic one that is only named (`R4(Int32)`), made
+  `r.is_a?(R0)` false, `def f(x : R0)` was passed over and `case r` with
+  `when R0` stopped at run time; a method called inside the branch could be
+  another class's, or read a field as garbage. 0.22.0 takes them. Inside `if r.is_a?(C)`
+  for a generic `C`, `r.responds_to?` and `r.is_a?` of a class below it now
+  answer no, as in 0.22.0: a yes ran a branch that stopped with
+  `has no type`.
+- **A union restriction takes what its alternatives name, and no more.** Beside
+  an alternative that names what no value holds (`H(Value)`, `H(Int)`,
+  `{Int, String}`), `def f(x : B | H(Value))` took every class under the one `B`
+  and `H` come from, and a nested union (`B | H(Value)?`, `(B | _)?`), a
+  metaclass (`H(Int).class`), `Union(B, H(Int))` or a module written by an alias
+  took nothing, so another `f` ran without a word. Two defs that write an alias
+  of such a union are placed as in 0.22.0.
+- **A restriction by an alias of a union takes what 0.22.0 takes.** With
+  `alias X = M | C | Nil` a value held as the class above took `def f(x : X)` for
+  some subclasses and not for others; `alias X = C.class | Nil` took class
+  objects 0.22.0 does not give it, and `alias X = H(Value)?` passed over an
+  `H(Char)` held in a union. Each ran another `f` without a word. So did an
+  arrow (`X -> Nil`) written with such an alias.
+- **A method redefined beside one written with an alias of a union replaces it
+  as in 0.22.0.** With `alias U = Int32 | String`, a second `def m(x : Reference)`
+  stood behind `def m(x : U)` written between the two, and `m("s")` ran the `U`
+  one without a word. So did `g(x : K5.class)` beside an alias's `.class`, and a
+  def written before its alias.
+- **A restriction on a generic class nothing made takes no value and makes no
+  class.** With `class G(T) < A`, looking at `def m(x : G(String))` made
+  `G(String)`, a subclass of `A` that a value held as `A` then met: a module's
+  or the parent's `m` was passed over without a word. A `forall` name written
+  after a fixed one (`Vr(Char, X)`) is bound by the instance the fixed one fits.
+- **What a generic class extends is read at each instance's arguments.** With
+  `class K(T)` extending `C(T)` or `C(Int32)`, `K(Int32)` is a `C(Int32)` for
+  an alias of it, for `def f(x : C(Int32))` and for `is_a?`, as in 0.22.0:
+  without a word it took `def f(x)` or answered no.
+- **A name stays exported when a later declaration replaces its `pub` one.**
+  With `pub def h` and then `def h` of the same signature, or a macro in place
+  of either, `import e::*` and `import e::{h}` bring the declaration that
+  stands, as in 0.22.0. The call ran another `h` without a word, or the import
+  was refused, and two modules exporting the name were not ambiguous. Writing
+  an artifact (`--emit-iyimod`) for such a module is now refused: write `pub`
+  on the declaration that stands. A reopened `pub annotation` follows the same
+  rule.
+- **A generic module met only through a plain module no longer takes an
+  overload written for it.** With `module A` including `C(Int32)`, a class that
+  includes `A` is no `C(Int32)` for `def f(x : C(Int32))`, as in 0.22.0: it took
+  that def without a word, for `def f(x)`. A block or a proc whose result is such
+  a value is refused where 0.22.0 refuses it.
+- **A class made from a generic of its parent no longer stops the build.** With
+  `class K(T) < H(T)` in the program, a call that asks `H(_)` or `forall T` of a
+  value held as `H`'s base class ended in a compiler fault.
+  The same program could run one instance's method for every value narrowed by
+  `is_a?(G)` or `when G`, or end in that fault on a call after the narrowing.
+- **A macro's list is no longer given short where a generic is involved.** A
+  module's `includers` names the generic classes and modules that include it, as
+  in 0.22.0, and `type_vars` of a superclass such as `Holder(Item)` is `[Item]`,
+  not `[Item+]`. A list that would be missing an instance such as `G(Int32)`, a
+  class object's `subclasses`, and the class object above a class under an
+  instance are refused by name; 0.22.0 answers them.
+- **A macro at the top level reads a written union as 0.22.0 does.** An alias of
+  a union, and a union among a type's arguments, are the class above their
+  members where those are of one hierarchy (`alias Both = Side | Low` resolves
+  to `Root`), or the module one of them includes; a class with subclasses reached
+  so answers `false` to `class?`, and `.class` of an instance such as
+  `Array(Mid)` names the instance. Inside a def such an alias was refused as an
+  undefined constant. Where two subclasses of one generic instance would merge,
+  the union is refused by name. So is a list of subclasses when two defs of one
+  name write an instance such as `G(String)`, which 0.22.0 then lists and the
+  port left out without a word.
+- **A module read from its artifact alone keeps the order it was written in.**
+  With two modules giving a class a default for the same instance variable, the
+  program built without the module's source could take the wrong one, without
+  any message; `.subclasses`, `.includers` and `.methods` listed by name, and a
+  type the module exports lost what it extends. `--emit-iyimod` now refuses
+  what an artifact cannot hold: a default or an include added by reopening a
+  type, out of that order, a list of `.constants` that the module asks of one of
+  its types and would come back in another order, and a `macro finished` that
+  reads the program or writes a constant.
+- **An atomic operation no longer hangs a `--release` build on Apple silicon.**
+  The new compiler could keep a value in memory in the middle of an atomic's retry
+  loop, when a function had many values alive, and the loop then never ended.
+  0.22.0 did not have this.
+- **A test that opens or enters a directory (`Dir.new`, `Dir.open`, `Dir.cd`)
+  or asks `File.executable?` is no longer answered from a receipt.** The
+  directory could be removed, or the file lose its execute bit, and
+  `iyi test --cached` still reported the earlier pass.
 - **A call with no receiver finds the def 0.22.0 finds.** The scopes around it
   are asked in one order now: each module's own defs and then what its file
   imports, from the module the call is written in outwards, the program's last.

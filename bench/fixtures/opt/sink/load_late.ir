@@ -1,0 +1,27 @@
+; iyi-ir 1
+source_filename = "load_late"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Each field is read in the block that first compares it, its address with it: the way that the first compare leaves
+; reads no other.
+%P = type { i64, i64 }
+define external i1 @same(ptr %a, ptr %b) {
+entry:
+  %ax = getelementptr inbounds %P, ptr %a, i64 0, i32 0
+  %a0 = load i64, ptr %ax, align 8
+  %ay = getelementptr inbounds %P, ptr %a, i64 0, i32 1
+  %a1 = load i64, ptr %ay, align 8
+  %bx = getelementptr inbounds %P, ptr %b, i64 0, i32 0
+  %b0 = load i64, ptr %bx, align 8
+  %by = getelementptr inbounds %P, ptr %b, i64 0, i32 1
+  %b1 = load i64, ptr %by, align 8
+  %c0 = icmp eq i64 %a0, %b0
+  br i1 %c0, label %second, label %no
+second:
+  %c1 = icmp eq i64 %a1, %b1
+  br i1 %c1, label %yes, label %no
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}

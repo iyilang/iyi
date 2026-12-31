@@ -446,6 +446,12 @@ unroll_fixture_check inline loop_site_midsize inline
 unroll_fixture_check inline loop_site_deep inline
 # Larger callees have a sixth of the budget: two of three calls in a loop are copied.
 unroll_fixture_check inline loop_site_large inline
+# A call in a loop that hands a struct by value takes a callee by its fields over the loop limit, and the one caller in a loop
+# takes a callee it hands a struct at twice that size.
+unroll_fixture_check inline loop_site_handed inline
+unroll_fixture_check inline loop_site_moved inline
+# None of that in a function that leads back to itself or calls through a pointer, nor of a function that took such a copy.
+unroll_fixture_check inline loop_site_recursive inline
 # A function that only makes one call takes the callee in place of it.
 unroll_fixture_check inline wrapper inline
 # One that is the only caller of what leads back to it takes it, where it calls it on every run.
@@ -3666,6 +3672,91 @@ prove_mutation 'SK8: an access is given an address of its own' src/compiler/ir/o
   '        if arg.is_a?(Inst) && arg.as(Inst).op == Op::Gep && apart.has_key?(arg)' \
   -- mutation_check SK8 sink fields || fail 'SK8 was not caught'
 mutation_result SK8
+prove_mutation 'SK9: a load is made behind a write' src/compiler/ir/opt/sink.iyi \
+  '        written = true # load-late-written' \
+  '        nil # load-late-written' \
+  -- mutation_check SK9 sink load_late_keep || fail 'SK9 was not caught'
+mutation_result SK9
+prove_mutation 'SK10: an address that leaves its base is made behind a call' src/compiler/ir/opt/sink.iyi \
+  'inst.op == Op::Gep && (!written || !leaves_base?(inst))) && # load-late-held' \
+  'inst.op == Op::Gep) && # load-late-held' \
+  -- mutation_check SK10 sink load_late_keep || fail 'SK10 was not caught'
+mutation_result SK10
+prove_mutation 'SK11: a load is made on every turn of a loop' src/compiler/ir/opt/sink.iyi \
+  '        return false if p == to # load-late-round' \
+  '        nil # load-late-round' \
+  -- mutation_check SK11 sink load_late_keep || fail 'SK11 was not caught'
+mutation_result SK11
+prove_mutation 'SK12: a load passes a read that orders what follows' src/compiler/ir/opt/sink.iyi \
+  '    writes_memory?(inst) || ordered_memory?(inst) # load-late-ordered' \
+  '    writes_memory?(inst) # load-late-ordered' \
+  -- mutation_check SK12 sink load_late_keep || fail 'SK12 was not caught'
+mutation_result SK12
+prove_mutation 'SK13: a load passes a write on the way' src/compiler/ir/opt/sink.iyi \
+  'return false if seen.size == MOST_CROSSED || block_writes?(p) # load-late-crossed' \
+  'return false if seen.size == MOST_CROSSED # load-late-crossed' \
+  -- mutation_check SK13 sink load_late_keep || fail 'SK13 was not caught'
+mutation_result SK13
+prove_mutation 'SK18: a thread-local address is carried past a turn of a loop' src/compiler/ir/opt/sink.iyi \
+  '            !thread_address?(inst.args[0]) # load-late-thread' \
+  '            true # load-late-thread' \
+  -- mutation_check SK18 sink load_late_keep || fail 'SK18 was not caught'
+mutation_result SK18
+prove_mutation 'SK14: a load read besides the phi is joined' src/compiler/ir/opt/sink.iyi \
+  ' && @uses.use_count(load) == 1 # join-alone' \
+  ' # join-alone' \
+  -- mutation_check SK14 sink load_join_keep || fail 'SK14 was not caught'
+mutation_result SK14
+prove_mutation 'SK15: a load is joined past the write behind it' src/compiler/ir/opt/sink.iyi \
+  '        return false if writes_memory?(from[at]) || ordered_memory?(from[at]) # join-written' \
+  '        nil # join-written' \
+  -- mutation_check SK15 sink load_join_keep || fail 'SK15 was not caught'
+mutation_result SK15
+prove_mutation 'SK16: different fields are one field of a phi of bases' src/compiler/ir/opt/sink.iyi \
+  'same = false if number.nil? || number != int_value(first.args[k]) # join-numbers' \
+  'same = false if number.nil? # join-numbers' \
+  -- mutation_check SK16 sink load_join_fields || fail 'SK16 was not caught'
+mutation_result SK16
+prove_mutation 'SK17: the joined phi is named where it stood' src/compiler/ir/opt/sink.iyi \
+  '          inst.args[k] = @joined[inst.args[k]]? || inst.args[k] # join-renamed' \
+  '          nil # join-renamed' \
+  -- mutation_check SK17 sink load_join || fail 'SK17 was not caught'
+mutation_result SK17
+prove_mutation 'IN3: the fields handed by value take nothing off' src/compiler/ir/opt/inline.iyi \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (only_site && handed > 0 && cost <= 800) # loop-site-handed' \
+  -- mutation_check IN3 inline loop_site_handed inline || fail 'IN3 was not caught'
+mutation_result IN3
+prove_mutation 'IN4: a callee of one caller handed a struct stays a call in a loop' src/compiler/ir/opt/inline.iyi \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && cost <= 120 + 2 * handed # loop-site-handed' \
+  -- mutation_check IN4 inline loop_site_moved inline || fail 'IN4 was not caught'
+mutation_result IN4
+prove_mutation 'IN5: a call outside every loop takes the larger callee' src/compiler/ir/opt/inline.iyi \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
+  'return false unless cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800) # loop-site-handed' \
+  -- mutation_check IN5 inline loop_site_handed inline || fail 'IN5 was not caught'
+mutation_result IN5
+prove_mutation 'IN6: a callee of one caller handed numbers alone is moved as one handed a struct' src/compiler/ir/opt/inline.iyi \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && cost <= 800)) # loop-site-handed' \
+  -- mutation_check IN6 inline loop_site_moved inline || fail 'IN6 was not caught'
+mutation_result IN6
+prove_mutation 'IN7: a recursive function takes the larger callee' src/compiler/ir/opt/inline.iyi \
+  '    return false if may_recurse?(fn, graph) # loop-site-recursive' \
+  '    nil # loop-site-recursive' \
+  -- mutation_check IN7 inline loop_site_recursive inline || fail 'IN7 was not caught'
+mutation_result IN7
+prove_mutation 'IN8: a recursive function takes a callee that took one' src/compiler/ir/opt/inline.iyi \
+  '  return false if grown && may_recurse?(fn, graph) # loop-site-grown' \
+  '  nil # loop-site-grown' \
+  -- mutation_check IN8 inline loop_site_recursive inline || fail 'IN8 was not caught'
+mutation_result IN8
+prove_mutation 'IN9: a call through a pointer is no recursion' src/compiler/ir/opt/inline.iyi \
+  '  fn.blocks.any? { |block| block.insts.any? { |inst| through_pointer?(inst) } } # loop-site-pointer' \
+  '  false # loop-site-pointer' \
+  -- mutation_check IN9 inline loop_site_recursive inline || fail 'IN9 was not caught'
+mutation_result IN9
 prove_mutation 'TH15: a block inside a run is asked for the way into the run' src/compiler/ir/opt/thread.iyi \
   'inst.targets.index(n == 0 ? pred : run[n - 1])' \
   'inst.targets.index(pred)' \

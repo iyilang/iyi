@@ -1,0 +1,72 @@
+; iyi-ir 1
+source_filename = "load_join"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The element is read behind the join of its two indexes, each field from the phi of the two elements' addresses; the
+; second field is then read where the first compare leads.
+%P = type { i64, i64 }
+define external i64 @element(ptr %buf, i32 %i, i32 %n) {
+entry:
+  %fast = icmp ult i32 %i, %n
+  br i1 %fast, label %in, label %end
+in:
+  %w = sext i32 %i to i64
+  %e = getelementptr inbounds %P, ptr %buf, i64 %w
+  %xp = getelementptr inbounds %P, ptr %e, i64 0, i32 0
+  %x1 = load i64, ptr %xp, align 8
+  %yp = getelementptr inbounds %P, ptr %e, i64 0, i32 1
+  %y1 = load i64, ptr %yp, align 8
+  br label %join
+end:
+  %j = add i32 %i, %n
+  %w2 = sext i32 %j to i64
+  %e2 = getelementptr inbounds %P, ptr %buf, i64 %w2
+  %xp2 = getelementptr inbounds %P, ptr %e2, i64 0, i32 0
+  %x2 = load i64, ptr %xp2, align 8
+  %yp2 = getelementptr inbounds %P, ptr %e2, i64 0, i32 1
+  %y2 = load i64, ptr %yp2, align 8
+  br label %join
+join:
+  %x = phi i64 [ %x1, label %in ], [ %x2, label %end ]
+  %y = phi i64 [ %y1, label %in ], [ %y2, label %end ]
+  %c = icmp eq i64 %x, 0
+  br i1 %c, label %zero, label %other
+zero:
+  ret i64 0
+other:
+  ret i64 %y
+}
+
+; Two nodes of a list read by the two ways: the addresses are whole pointers.
+define external i64 @either(ptr %a, ptr %b, i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  %v1 = load i64, ptr %a, align 8
+  br label %join
+no:
+  %v2 = load i64, ptr %b, align 8
+  br label %join
+join:
+  %v = phi i64 [ %v1, label %yes ], [ %v2, label %no ]
+  ret i64 %v
+}
+
+; The last node names the next: the phi's own value is the latch's address.
+define external i64 @walk(ptr %head, i64 %n) {
+entry:
+  %first = load ptr, ptr %head, align 8
+  br label %loop
+loop:
+  %node = phi ptr [ %first, label %entry ], [ %next, label %body ]
+  %i = phi i64 [ 0, label %entry ], [ %more, label %body ]
+  %c = icmp slt i64 %i, %n
+  br i1 %c, label %body, label %done
+body:
+  %next = load ptr, ptr %node, align 8
+  %more = add i64 %i, 1
+  br label %loop
+done:
+  %last = ptrtoint ptr %node to i64
+  ret i64 %last
+}

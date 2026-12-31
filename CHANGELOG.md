@@ -1165,6 +1165,14 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   `Int64` took two elements a register, and now takes four: the loop in #462
   runs about a quarter faster on x86-64.
 
+- **`--release` programs that compare or pass structs run faster, in the
+  self-hosted compiler.** A field of a struct read from an array is read where it
+  is first compared or used, not every field ahead of the first, and a large
+  struct's `==`, or a method called from one place in a loop that is handed a
+  struct, is copied into its caller. A scroll of kilim's Markdown view, three
+  times as long as with 0.22.0 before, takes no longer than with it, and a
+  resize of 10,000 paragraphs 1.4 times as long where it took 2.2.
+
 - **A program of one thread collects sooner done on a machine of 8 to 15
   cores.** Its mark asks for every helper on 8 cores and for fewer the more
   there are up to 15, where it asked for two and one more for every 8 MiB

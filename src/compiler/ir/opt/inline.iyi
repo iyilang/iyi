@@ -1,6 +1,7 @@
 module compiler/ir/opt/inline
 
 import compiler/ir/opt/debug_copy::{DebugCopy}
+import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{DebugLoc, Op, Inst, Block, Attribute, CallAux, AsmAux, IntrinsicAux}
 import compiler/ir/function::{Function, Linkage}
@@ -38,6 +39,17 @@ pub class InlineBudget
     @eligible = Hash(Function, Int32).new
     @costs = Hash(Function, Int32).new
     @decided = Hash(Function, Array(Bool)).new
+    # The functions that hold a copy the usual limits would not have made.
+    @grown = Hash(Function, Bool).new
+  end
+
+  def grown?(fn : Function) : Bool
+    @grown.has_key?(fn)
+  end
+
+  def grew(fn : Function) : Nil
+    @grown[fn] = true
+    nil
   end
 
   # Functions can still change while their own pipeline is running. The
@@ -442,10 +454,20 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   match_helper = callee.name.includes?("~match<")
   return false if !match_helper && cost > 10 && dispatch_over_four?(block)
   # A call inside a loop runs more often than the function around it, so a callee a little over the usual size is
-  # still worth its copy there.
+  # still worth its copy there. A struct handed by value is read and placed a field at a time at each such call, and
+  # the copy reads where the struct lies, the fields it asks for alone: `was[i] == now[j]` mostly reads one of each.
+  # A callee handed a struct that nothing else calls, which a copy moves rather than doubles, is worth it twice as far.
+  # A function that may be on the stack many times over takes none of these, and none of a function that took one: the
+  # copy's slots are in every one of its frames, and the recursion it ran before would overflow.
+  grown = budget.grown?(callee)
+  return false if grown && may_recurse?(fn, graph) # loop-site-grown
   unless match_helper || cost <= 52 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit
-    return false
+    handed = handed_fields(call)
+    return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed
+    return false if may_recurse?(fn, graph) # loop-site-recursive
+    grown = true
   end
+  budget.grew(fn) if grown
   # Removing the call and adding the entry branch cancel; cloning preserves
   # the body's instruction count, plus a result phi for non-void calls.
   growth = instruction_count(callee) + (call.type.void? ? 0 : 1)
@@ -460,6 +482,38 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   end
   return false if budget.used - budget.large_used - budget.gone + growth > budget.limit
   true
+end
+
+# Whether the function may be entered again before it returns: it leads back to itself, or it calls through a pointer,
+# which the graph does not follow.
+def may_recurse?(fn : Function, graph : CallGraph) : Bool
+  return true if graph.recursive?(fn)
+  fn.blocks.any? { |block| block.insts.any? { |inst| through_pointer?(inst) } } # loop-site-pointer
+end
+
+def through_pointer?(inst : Inst) : Bool
+  return false unless inst.op == Op::Call && !inst.args.empty? && !inst.args[0].is_a?(Function)
+  target = inst.args[0]
+  !(target.is_a?(Inst) && target.as(Inst).aux.is_a?(AsmAux)) && !inst.aux.is_a?(AsmAux)
+end
+
+# The fields of the structs a call hands by value, those of the structs within them among them.
+def handed_fields(call : Inst) : Int32
+  count = 0
+  k = 1
+  while k < call.args.size
+    type = call.args[k].type
+    count = count + fields_of(type) if type.struct?
+    k = k + 1
+  end
+  count
+end
+
+def fields_of(type : IrType) : Int32
+  return 1 unless type.struct?
+  count = 0
+  type.struct_element_types.each { |field| count = count + fields_of(field) }
+  count
 end
 
 def mapped_value(value : Value, values : ValueMap(Value)) : Value

@@ -1,0 +1,102 @@
+; iyi-ir 1
+source_filename = "load_late_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A load stays where a write, a call or a read that orders what follows it stands between it and its reader, and where
+; making it at its reader would make it on every turn of a loop.
+@tls = external thread_local(localexec) global i64
+declare external void @touch()
+define external i64 @written(ptr %a, ptr %b, i1 %c) {
+entry:
+  %v = load i64, ptr %a, align 8
+  store i64 7, ptr %b, align 8
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 %v
+no:
+  ret i64 0
+}
+
+define external i64 @called(ptr %a, i1 %c) {
+entry:
+  %v = load i64, ptr %a, align 8
+  call void () @touch()
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 %v
+no:
+  ret i64 0
+}
+
+define external i64 @ordered(ptr %a, ptr %flag, i1 %c) {
+entry:
+  %v = load i64, ptr %a, align 8
+  %f = load i64, ptr %flag, align 8 atomic acquire
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 %v
+no:
+  ret i64 %f
+}
+
+define external i64 @written_on_the_way(ptr %a, i1 %c, i1 %d) {
+entry:
+  %v = load i64, ptr %a, align 8
+  br i1 %c, label %write, label %other
+write:
+  store i64 1, ptr %a, align 8
+  br label %join
+other:
+  br label %join
+join:
+  br i1 %d, label %yes, label %no
+yes:
+  ret i64 %v
+no:
+  ret i64 0
+}
+
+define external i64 @into_a_loop(ptr %a, i64 %n) {
+entry:
+  %v = load i64, ptr %a, align 8
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %next, label %body ]
+  %s = phi i64 [ 0, label %entry ], [ %sum, label %body ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %sum = add i64 %s, %v
+  %next = add i64 %i, 1
+  br label %loop
+done:
+  ret i64 %s
+}
+
+; A thread's own address is not carried past a turn of a loop.
+define external i64 @own(i64 %n) {
+entry:
+  %p = threadlocaladdr ptr @tls
+  %v = load i64, ptr %p, align 8
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %next, label %loop ]
+  %next = add i64 %i, 1
+  %more = icmp slt i64 %next, %n
+  br i1 %more, label %loop, label %done
+done:
+  ret i64 %v
+}
+
+; An address ahead of its base is held over the call itself, as the sink rule of a raise holds it.
+define external i64 @back(ptr %finish, ptr %a, i1 %c) {
+entry:
+  %last = getelementptr inbounds i64, ptr %finish, i64 -1
+  call void () @touch()
+  br i1 %c, label %yes, label %no
+yes:
+  %v = load i64, ptr %last, align 8
+  ret i64 %v
+no:
+  ret i64 0
+}

@@ -1,0 +1,62 @@
+; iyi-ir 1
+source_filename = "load_join"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%P = type { i64, i64 }
+define external i64 @element(ptr %buf, i32 %i, i32 %n) {
+entry:
+  %fast = icmp ult i32 %i, %n
+  br i1 %fast, label %in, label %end
+in:
+  %w = sext i32 %i to i64
+  %e = getelementptr inbounds %P, ptr %buf, i64 %w
+  br label %join
+end:
+  %j = add i32 %i, %n
+  %w2 = sext i32 %j to i64
+  %e2 = getelementptr inbounds %P, ptr %buf, i64 %w2
+  br label %join
+join:
+  %0 = phi ptr [ %e, label %in ], [ %e2, label %end ]
+  %1 = getelementptr inbounds %P, ptr %0, i64 0, i32 0
+  %2 = load i64, ptr %1, align 8
+  %c = icmp eq i64 %2, 0
+  br i1 %c, label %zero, label %other
+zero:
+  ret i64 0
+other:
+  %3 = getelementptr inbounds %P, ptr %0, i64 0, i32 1
+  %4 = load i64, ptr %3, align 8
+  ret i64 %4
+}
+
+define external i64 @either(ptr %a, ptr %b, i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %0 = phi ptr [ %a, label %yes ], [ %b, label %no ]
+  %1 = load i64, ptr %0, align 8
+  ret i64 %1
+}
+
+define external i64 @walk(ptr %head, i64 %n) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %more, label %body ]
+  %0 = phi ptr [ %head, label %entry ], [ %1, label %body ]
+  %1 = load ptr, ptr %0, align 8
+  %c = icmp slt i64 %i, %n
+  br i1 %c, label %body, label %done
+body:
+  %more = add i64 %i, 1
+  br label %loop
+done:
+  %last = ptrtoint ptr %1 to i64
+  ret i64 %last
+}
+

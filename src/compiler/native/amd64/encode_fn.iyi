@@ -231,7 +231,7 @@ pub class FnEncoder
         refuse("an immediate of #{inst.imm} does not fit a signed 32-bit field")
         return
       end
-      put(alu_imm_mem(inst.cond, 64, slot_mem(inst.uses[0]), inst.imm))
+      put(alu_imm_mem(inst.cond, inst.size == 32 ? 32 : 64, slot_mem(inst.uses[0]), inst.imm))
     elsif op == XOp::FrameUpdate
       put(with_mem(alu(inst.cond, 64, reg(inst.uses[0]), 0), slot_mem(inst.uses[1])))
     elsif op == XOp::FrameAlu
@@ -322,9 +322,9 @@ pub class FnEncoder
     elsif op == XOp::ShlImm
       put(shift_imm(4, width(inst), reg(inst.defs[0]), inst.imm)) # shift-width
     elsif op == XOp::ShrImm
-      put(shift_imm(5, 64, reg(inst.defs[0]), inst.imm))
+      put(shift_imm(5, width(inst), reg(inst.defs[0]), inst.imm)) # shift-right-width
     elsif op == XOp::SarImm
-      put(shift_imm(7, 64, reg(inst.defs[0]), inst.imm))
+      put(shift_imm(7, width(inst), reg(inst.defs[0]), inst.imm)) # shift-sign-width
     elsif op == XOp::RolImm
       put(shift_imm(0, width(inst), reg(inst.defs[0]), inst.imm))
     elsif op == XOp::Neg
@@ -380,7 +380,7 @@ pub class FnEncoder
     elsif op == XOp::TestImm
       put(test_mask(width(inst), reg(inst.uses[0]), inst.imm))
     elsif op == XOp::Test
-      put(test_rr(64, reg(inst.uses[1]), reg(inst.uses[0])))
+      put(test_rr(width(inst), reg(inst.uses[1]), reg(inst.uses[0]))) # test-size
     elsif op == XOp::Setcc
       put(setcc(inst.cond, reg(inst.defs[0])))
     elsif op == XOp::Cmov

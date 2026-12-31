@@ -594,11 +594,17 @@ class X64Isel
   end
 
   # Sets flags against zero, so that `ne` means the register is nonzero and `s` that it is negative.
-  def compare_zero(a : Int32) : Nil
+  def compare_zero(a : Int32, bits : Int32 = 64) : Nil
     c = xop(XOp::Test)
+    c.size = bits
     c.uses << vop(a)
     c.uses << vop(a)
     emit(c)
+  end
+
+  # Whether `v` is an i32 whose register nothing reads past its low half, which need not be canonical.
+  def low_half_only?(v : Value) : Bool
+    v.is_a?(Inst) && v.type.int? && v.type.bits == 32 && !@whole_reads.has_key?(v)
   end
 
   # dst <- cond ? a : b, on the flags the last compare set.
@@ -1607,6 +1613,7 @@ class X64Isel
   # A load. On x86_64 an aligned load of any ordering is a plain mov: the processor's ordering is stronger than
   # acquire.
   def lower_load(i : Inst) : Nil
+    zero = @zero_loads.has_key?(i) || low_half_only?(i) # low-half-load
     tls = @tls_addresses[i.args[0]]?
     unless tls.nil?
       regs = [] of Int32
@@ -1615,7 +1622,7 @@ class X64Isel
           fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
-        regs << load_leaf_tls(tls[0], tls[1] + l[0], l[1], @zero_loads.has_key?(i)) # tpoff-load-fold
+        regs << load_leaf_tls(tls[0], tls[1] + l[0], l[1], zero) # tpoff-load-fold
       end
       bind_result(i, regs)
       return
@@ -1630,7 +1637,7 @@ class X64Isel
           fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
-        regs << load_leaf_at(a, l[0], l[1], @zero_loads.has_key?(i))
+        regs << load_leaf_at(a, l[0], l[1], zero)
       end
       bind_result(i, regs)
       return
@@ -1645,9 +1652,9 @@ class X64Isel
         return
       end
       if place = direct
-        regs << load_leaf_sym(place[0], place[1] + l[0], l[1], @zero_loads.has_key?(i)) # rip-relative-load-fold
+        regs << load_leaf_sym(place[0], place[1] + l[0], l[1], zero) # rip-relative-load-fold
       else
-        regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
+        regs << load_leaf(base, l[0], l[1], zero)
       end
     end
     bind_result(i, regs)
@@ -2331,6 +2338,13 @@ class X64Isel
     end
     a = first_leaf(i.args[0])
     constant = int_const(i.args[1])
+    # A shift by a constant of an i32 that is read in its low half alone, on 32 bits: it reads the low half of its operand.
+    if (op == Op::Shl || op == Op::LShr || op == Op::AShr) && !constant.nil? && constant.as(Int64) >= 0_i64 && constant.as(Int64) < 32_i64 && low_half_only?(i) # low-half-shift
+      half_result(i)
+      kind = op == Op::Shl ? XOp::ShlImm : (op == Op::LShr ? XOp::ShrImm : XOp::SarImm)
+      bind_result(i, [tied_imm(kind, a, constant.as(Int64), 32)])
+      return
+    end
     if op == Op::Shl && !constant.nil? && constant.as(Int64) > 0_i64 && constant.as(Int64) < 32_i64 && half_result(i) == 32
       bind_result(i, [tied_imm(XOp::ShlImm, a, constant.as(Int64), 32)])
       return
@@ -2374,6 +2388,8 @@ class X64Isel
     # operands, already is the sign-extended narrow value.
     no_wrap = (op == Op::Add || op == Op::Sub || op == Op::Mul) && (i.aux_int & 2_i64) != 0_i64 && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon
     half = half_result(i)
+    # A bitwise operation on an i32 read in its low half alone is made on 32 bits, so that the test of it that may follow is its flags.
+    half = 32 if (op == Op::And || op == Op::Or || op == Op::Xor) && low_half_only?(i) # low-half-logic
     if !constant.nil? && op != Op::Mul
       value = constant.as(Int64)
       # A bitwise operation on canonical (sign-extended) values is canonical: the extension commutes with it.
@@ -2413,7 +2429,7 @@ class X64Isel
       kind = XOp::Xor
     end
     # Of 32 bits, so that it reads the number from memory itself.
-    if t.bits == 32 && !@whole_reads.has_key?(i) && op != Op::Mul && own_load?(i.args[1]) # half-from-memory
+    if low_half_only?(i) && op != Op::Mul && own_load?(i.args[1]) # half-from-memory
       bind_result(i, [tied(kind, a, b, 32)])
       return
     end
@@ -3056,7 +3072,7 @@ class X64Isel
       end
       # A test clears the carry flag, which is what `a < 0`, `a >= 0`, `a <= 0` and `a > 0` of an unsigned value read.
       if c == 0_i64
-        compare_zero(a)
+        compare_zero(a, bits == 32 && low_half_only?(lhs) ? 32 : 64) # low-half-test
       else
         compare_const(a, c, bits)
       end
@@ -3213,7 +3229,7 @@ class X64Isel
       return
     end
     if op == Op::Trunc
-      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || not_negative?(i) ? src : canon(src, t)]) # trunc-in-range
+      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || not_negative?(i) || low_half_only?(i) ? src : canon(src, t)]) # trunc-in-range
     elsif op == Op::ZExt && @zero_loads.has_key?(i.args[0])
       bind_result(i, [src]) # the load zero-extended it
     elsif op == Op::ZExt && flag_value?(i.args[0])
@@ -3564,8 +3580,7 @@ class X64Isel
     when Op::Store
       user.args[0] == arg && user.args[1] != arg && user.aux.as(MemAux).ordering == Ordering::NotAtomic
     when Op::ICmp
-      zero = const_int_value(user.args[0]) == 0_i64 || const_int_value(user.args[1]) == 0_i64
-      !zero # low-half-compare: a compare with zero is a test of the whole register
+      true # low-half-compare: a compare with zero is a test of the low half
     when Op::Intrinsic
       return false unless user.aux.is_a?(IntrinsicAux)
       form = overflow_form(user.aux.as(IntrinsicAux).id)
@@ -3584,6 +3599,10 @@ class X64Isel
       true
     when Op::Shl
       user.args[0] == arg && user.args[1] != arg # low-half-shifted
+    when Op::LShr, Op::AShr
+      # By a constant, on 32 bits where the result's own high half is not read (`low-half-shift`).
+      by = int_const(user.args[1])
+      user.args[0] == arg && !by.nil? && by.as(Int64) >= 0_i64 && by.as(Int64) < 32_i64 # low-half-shifted-down
     else
       false
     end

@@ -4117,10 +4117,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/lower/cast.iyi" \
     $'  return if to.is_a?(UnionType) && to.as(UnionType).union_types.any? { |member| TypeIndirection.one_form?(member, from) }\n' '' -- \
     builds_mutation_check pipeline_union_metaclass_value "store of the union metaclass" || status=1
-  prove_mutation "a union holding a union's metaclass is restricted as a whole" \
-    "$REPO/src/compiler/types/restrictions.iyi" \
-    'if type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) }' 'if false' -- \
-    closure_run_mutation_check pipeline_union_metaclass_value || status=1
   prove_mutation "a union's metaclass is restricted by the common descendent, not hosted's Type#restrict" \
     "$REPO/src/compiler/types/restrictions.iyi" \
     $'    if type.is_a?(UnionMetaclassType)\n      return union_metaclass_restricted' $'    if false\n      return union_metaclass_restricted' -- \

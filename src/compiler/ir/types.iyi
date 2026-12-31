@@ -269,6 +269,31 @@ pub class TypeTable
     made
   end
 
+  # A table for a thread that reads a module that is whole: every type this one has, the same object, and beside them the ones
+  # a pass makes of them, numbered after.
+  def aside_whole : TypeTable
+    made = TypeTable.new
+    made.take_types(@interned, @integers, @built, @by_name, @made, @void, @single, @double, @pointer)
+    made
+  end
+
+  protected def take_types(interned : Hash(String, IrType), integers : Hash(Int32, IrType), built : Hash(UInt64, Array(IrType)), by_name : Hash(String, IrType), made : Int32, void : IrType?, single : IrType?, double : IrType?, pointer : IrType?) : Nil
+    interned.each { |key, type| @interned[key] = type }
+    integers.each { |bits, type| @integers[bits] = type }
+    built.each do |shape, types|
+      row = Array(IrType).new(types.size)
+      types.each { |type| row << type }
+      @built[shape] = row
+    end
+    by_name.each { |name, type| @by_name[name] = type }
+    @made = made
+    @void = void
+    @single = single
+    @double = double
+    @pointer = pointer
+    nil
+  end
+
   protected def adopt(types : Array(IrType)) : Nil
     types.each do |type|
       @interned[type.key] = type

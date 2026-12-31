@@ -55,7 +55,7 @@ pub class ValueSet
   end
 
   def includes?(value : Value) : Bool
-    place = value.number - @base
+    place = @numbers.number_of(value) - @base
     word = place >> 6
     return false if place < 0 || word >= @bits.size
     @bits[word] & (1_u64 << (place & 63)) != 0_u64
@@ -79,7 +79,7 @@ pub class ValueSet
   end
 
   def delete(value : Value) : Nil
-    place = value.number - @base
+    place = @numbers.number_of(value) - @base
     word = place >> 6
     return nil if place < 0 || word >= @bits.size
     @bits[word] = @bits[word] & ((1_u64 << (place & 63)) ^ 18446744073709551615_u64)
@@ -101,7 +101,7 @@ pub class ValueInts
 
   # The value's number, -1 for none.
   def [](value : Value) : Int32
-    place = value.number - @base
+    place = @numbers.number_of(value) - @base
     return -1 if place < 0 || place >= @row.size
     @row[place]
   end
@@ -135,7 +135,7 @@ pub class ValueMap(T)
   end
 
   def []?(value : Value) : T?
-    place = value.number - @base
+    place = @numbers.number_of(value) - @base
     return nil if place < 0 || place >= @row.size
     @row[place]
   end
@@ -152,7 +152,7 @@ pub class ValueMap(T)
   end
 
   def delete(value : Value) : Nil
-    place = value.number - @base
+    place = @numbers.number_of(value) - @base
     @row[place] = nil if place >= 0 && place < @row.size
     nil
   end

@@ -363,13 +363,14 @@ pub class Inst < Value
     side.loop_mark = id if id != 0 || !@side.nil?
   end
 
-  # Each lazily created array belongs to this instruction, including when a caller mutates it.
+  # Each lazily created array belongs to this instruction, including when a caller mutates it. A constant of no operands keeps
+  # none: it is the operand of functions that several threads of the back end read, and reading its list writes nothing in it.
   def args : Array(Value)
     if words = @args
       return words
     end
     words = [] of Value
-    @args = words
+    @args = words if @op.value > Op::ConstZero.value # leaf-args
     words
   end
 

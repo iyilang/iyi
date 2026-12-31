@@ -63,6 +63,11 @@
 
 ### Changed
 
+- **A `--release` build runs the last part of the optimizer on the code
+  generator's threads, in the self-hosted compiler.** The passes after escape
+  analysis run on a copy of each function where its code is made, and a rebuild
+  takes an unchanged function's code from the last build without running them
+  (#476, @jwaldrip).
 - **The collector's marker keeps its live counts on its worker's own page,
   and reads an object's layout from an index.** Each object a mark blackens
   is counted in its arena. A worker kept one pending count and added it,

@@ -8,7 +8,8 @@ import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
 import compiler/ir/numbering::{Numbering, ValueSet, ValueMap}
-import compiler/ir/opt/analysis::{DefUse, local_value?, KeptTables}
+import compiler/ir/opt/analysis::{DefUse, KeptTables}
+import compiler/ir/numbers::{local_value?}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/between::{passing, outside, apart?, common, told_by}

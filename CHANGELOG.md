@@ -106,6 +106,10 @@ repaired (see Fixed).
   Against a `V(Int32, String)` of `class V(*T)`, `x : V(_)`, `x : V(Int32)` and
   `x : V(X) forall X` are matched by the arguments written, the others unread.
   0.23.0-rc1 passed such an overload over without a word and ran the next one.
+- **`iyi doc` and `iyi mod context` answer for a module the compiler reads
+  twice.** 0.23.0-rc1 said it `does not compile alone: can't find module` of
+  the module asked about, and `doc --json` of a package that holds one failed;
+  14 files of iyi-web were such modules.
 - **`+` and `-` of an enum take an integer wider than its base again**, as
   `Color::Red + 1` where `enum Color : UInt8`. The rule of two integer types had
   refused `std/enum`'s own line. The answer and the panic are 0.22.0's, for

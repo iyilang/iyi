@@ -4248,7 +4248,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_union_metaclass_holder "BUG: no metaclass for (Int32 | String)" || status=1
   prove_mutation "is_a?(Class) holds for a union's metaclass" \
     "$REPO/src/compiler/types/intersect.iyi" \
-    'if t1.is_a?(UnionMetaclassType) && TypeQueries.class_itself?(t2)' 'if false' -- \
+    'return t1 if t1 == t2 || t2 == union_class' 'return t1 if t1 == t2 || t2 == union_class || TypeQueries.class_itself?(t2)' -- \
     closure_run_mutation_check pipeline_typeof_union_isa || status=1
   prove_mutation "a type variable bound to a union has no metaclass" \
     "$REPO/src/compiler/semantic/type_nodes.iyi" \

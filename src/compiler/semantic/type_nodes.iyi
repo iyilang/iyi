@@ -562,6 +562,9 @@ pub def visit_cast(visitor : TypeNodeHost, node : Cast) : Bool
   end
   object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, true)
+  # Hosted Cast#update: a type no variable is held as (a generic without arguments) that the object is nothing of gives the
+  # cast no type, which an instance made further down does not change (`typeof(x.as(Box))`, then `Box(Char).new`).
+  return false if filtered.nil? && (bare_generic_trait?(to_type) || !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type))
   upcast = cast_is_upcast(visitor, object_type, filtered, to_type)
   node.upcast = upcast
   result = to_type

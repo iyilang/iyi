@@ -10,6 +10,16 @@ Crystal, which 0.22.0 was and this release no longer has.
 
 ## Its faults found and repaired before this release
 
+- **`typeof` names what 0.22.0 names in places where the new compiler named
+  another type, without a word (self-hosted compiler).** A proc over a local that
+  is assigned another type, written before a `while` with a `break`, kept the
+  type from before the write when the loop came behind it, and lost it when the
+  loop came first; `typeof`, an overload and `is_a?` follow. Behind
+  `x.is_a?(Box)` a class only named by a `when`, or by a restriction with an alias
+  declared further down, was among `x`'s types. A cast to a generic class that the
+  object is nothing of yet had the generic for its type once an instance was made
+  further down; it has none, and reaching it panics as in 0.22.0.
+
 - **Code a test leaves a variable no type in is built (self-hosted compiler).**
   Five shapes 0.22.0 builds were refused. A call in a loop such code stands in,
   typed once before the loop or a declaration widened, stopped the compiler ("no

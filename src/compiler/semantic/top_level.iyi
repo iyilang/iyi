@@ -1294,6 +1294,10 @@ pub abstract class ModuleType < NamedType
     while at < l.size
       if yields == DeclarationOrder.yields?(l[at])
         DeclarationOrder.compared_generics(a_def, l[at], self, @program.compared_generics)
+        unless @program.making_compared?
+          DeclarationOrder.note_unlooked(a_def, self)
+          DeclarationOrder.note_unlooked(l[at], self)
+        end
       end
       if yields == DeclarationOrder.yields?(l[at]) && DeclarationOrder.stricter?(a_def, l[at], self)
         break unless DeclarationOrder.stricter?(l[at], a_def, self)
@@ -2516,6 +2520,30 @@ pub class DeclarationOrder
     value.is_a?(NumberLiteral) && value.as(NumberLiteral) == number
   end
 
+  # Which generics *a_def*'s parameters write with a name nothing declares yet, now that it is compared with another def
+  # (SemanticProgram#unlooked_generics).
+  def self.note_unlooked(a_def : Def, owner : ModuleType) : Nil
+    a_def.args.each do |arg|
+      if restriction = arg.restriction
+        note_unlooked_written(restriction, owner)
+      end
+    end
+  end
+
+  private def self.note_unlooked_written(node : ASTNode, owner : ModuleType) : Nil
+    if node.is_a?(Union)
+      node.types.each { |member| note_unlooked_written(member, owner) }
+    elsif node.is_a?(Metaclass)
+      note_unlooked_written(node.name, owner)
+    elsif node.is_a?(Generic)
+      if writes_undeclared?(node, owner)
+        owner.program.unlooked_generics.add(node.object_id)
+      else
+        owner.program.unlooked_generics.delete(node.object_id)
+      end
+    end
+  end
+
   # Whether *node* writes a name nothing declares yet, which hosted's lookup_type? of a generic fails on: `Kid(AB)` with
   # `alias AB` further down is then ordered as the generic `Kid` is.
   def self.writes_undeclared?(node : ASTNode, owner : ModuleType) : Bool
@@ -2578,8 +2606,10 @@ pub class DeclarationOrder
 
   private def self.note_instance(written : ASTNode, owner : ModuleType, vars : Array(String)?) : Nil
     return if writes_underscore?(written)
-    # Placing the defs once instances can be made (ModuleType#compare_as_added) makes the one looked up.
-    make_written(written, owner, vars) if owner.program.making_compared?
+    # Placing the defs once instances can be made (ModuleType#compare_as_added) makes the one looked up. Not one that
+    # named something declared further down each time it was compared: hosted's lookup failed then and made nothing,
+    # though the name is there by now (`x : Kid(AB)` before `alias AB`).
+    make_written(written, owner, vars) if owner.program.making_compared? && !owner.program.unlooked_generics.includes?(written.object_id)
     params = owner.generic_type_vars
     if vars
       params = params ? vars + params : vars
@@ -6070,6 +6100,8 @@ pub class SemanticProgram < NonGenericModuleType
   # The generics the comparisons of overloads look up (DeclarationOrder.compared_generics), each with the type that
   # writes it, waiting for the type system when it is not installed yet.
   getter compared_generics : Array({ASTNode, ModuleType}) = [] of {ASTNode, ModuleType}
+  # The written generics (by node) that named something not declared yet when two defs were compared by them.
+  getter unlooked_generics : Set(UInt64) = Set(UInt64).new
 
   # Makes each of those that would hold itself, which the recursive struct check then refuses as hosted does.
   def look_up_compared_generics : Nil

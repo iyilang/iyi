@@ -1279,10 +1279,10 @@ pub abstract class ModuleType < NamedType
     l.insert(at, a_def)
   end
 
-  # A restriction that names an alias of a union (`alias AB = A | B`), directly or through aliases of it
-  # (`alias AB2 = AB`), alone or inside another (`AB.class`, `AB | Nil`, `Array(AB)`). Hosted resolves the alias merged,
-  # `A | B` under one parent being that parent's virtual type (type_lookup.cr:222-234); before the type system is
-  # installed the declaration pass can only join the members, so the def is placed again once it is (place_again).
+  # A parameter restricted by an alias of a union (`alias AB = A | B`), directly or through aliases of it
+  # (`alias AB2 = AB`), or by the class object of one (`AB.class`). Hosted resolves the alias merged, `A | B` under one
+  # parent being that parent's virtual type (type_lookup.cr:222-234); before the type system is installed the declaration
+  # pass can only join the members, so the def is placed again once it is (place_again).
   def names_union_alias?(a_def : Def) : Bool
     # Hosted resolves a def's restrictions with lookup_type?, which answers nil for a path to a private item (no refusal
     # at the def): the lookups below ask that question.
@@ -1295,8 +1295,6 @@ pub abstract class ModuleType < NamedType
 
   private def union_alias_in?(written : ASTNode?) : Bool
     return union_alias_in?(written.name) if written.is_a?(Metaclass)
-    return written.types.any? { |member| union_alias_in?(member) } if written.is_a?(Union)
-    return written.type_vars.any? { |argument| union_alias_in?(argument) } if written.is_a?(Generic)
     return false unless written.is_a?(Path)
     found = @program.lookup_type_path?(written.as(Path), self)
     seen = 0

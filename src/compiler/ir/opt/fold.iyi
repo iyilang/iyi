@@ -36,7 +36,7 @@ pub def unsigned_value(bits : Int32, value : Int64) : UInt64
 end
 
 # The number of a double's or a single's constant, a single widened: a NaN keeps its sign and payload.
-def float_value(v : Value) : Float64?
+pub def float_value(v : Value) : Float64?
   return nil unless v.is_a?(Inst) && (v.type.double? || v.type.float32?)
   inst = v.as(Inst)
   return nil unless inst.op == Op::ConstFloat

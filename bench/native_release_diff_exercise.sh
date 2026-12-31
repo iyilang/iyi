@@ -77,7 +77,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -246,7 +246,14 @@ mutation 'isel: a narrow asm input keeps its sign in the bits above it' "$ISEL" 
 [ "$HOST_ARCH" != arm64 ] || mutation 'an unsigned constant of an asm is written without the sign its bits have' src/compiler/native/aarch64/isel.iyi \
   '(v.as(Inst).aux_int << above) >> above # asm-signed-constant' 'v.as(Inst).aux_int' default asm_live
 X86_PRESSURE=1 NOT_WINDOWS="these programs reach it only with the System V register set" mutation 'regalloc: a spilled float goes into a register an asm names through a scratch register that holds another' "$RA" \
-  '    if copy && inst.fp && fprs.all? { |r| (blocked & (1_u64 << r)) != 0_u64 }' '    if false' release asm_live
+  $'    if copy && inst.fp\n      d = inst.defs[0]' $'    if false\n      d = inst.defs[0]' release asm_live
+X86_PRESSURE=1 mutation 'regalloc: a spilled float copied into a register is never read' "$RA" \
+  'acc << reload_inst(fn, s.reg, to) # spilled-float-read' 'nil # spilled-float-read' release float_args
+mutation 'isel: a parameter read behind the first block is left where it arrives' src/compiler/native/lower.iyi \
+  'if arg.is_a?(Param) # read-in-any-block' 'if arg.is_a?(Param) && block == fn.blocks[0] # read-in-any-block' release float_args
+mutation 'simplify: a Float32 is compared with a number no Float32 holds' src/compiler/ir/opt/simplify.iyi \
+  'wide.to_f32.to_f64 == wide ? @builder.const_float(single, wide) : nil # narrow-compare-exact' \
+  '@builder.const_float(single, wide) # narrow-compare-exact' release float_args
 X86_PRESSURE=1 mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' 'true # copy-same-slot' release spill_rotate coalesce_spill memory_ops
 mutation 'isel: a call does not name the registers of its arguments' "$ISEL" \

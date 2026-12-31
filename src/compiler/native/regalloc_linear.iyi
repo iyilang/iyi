@@ -654,15 +654,21 @@ def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32), gprs : A
         next
       end
     end
-    # A fixed vector register and a spilled value do the same where an asm statement's operands hold every scratch register.
-    if copy && inst.fp && fprs.all? { |r| (blocked & (1_u64 << r)) != 0_u64 }
+    # A vector register, fixed or a value's home, is loaded from a spilled value's slot itself where no scratch register
+    # holds the value: a float argument or a float taken up in a loop is one load, not a load and a move.
+    if copy && inst.fp
       d = inst.defs[0]
       s = inst.uses[0]
-      if d.kind == OperandKind::Physical && s.kind == OperandKind::Virtual && fn.vreg_home[s.reg] < 0 && fn.vreg_classes[s.reg] == RegClass::Fpr
-        acc << reload_inst(fn, s.reg, d.reg) # fixed-vector-reload
-        next
+      if s.kind == OperandKind::Virtual && fn.vreg_home[s.reg] < 0 && fn.vreg_classes[s.reg] == RegClass::Fpr && !fprs.any? { |r| cache[r] == s.reg && (blocked & (1_u64 << r)) == 0_u64 } # fixed-vector-reload
+        to = d.kind == OperandKind::Physical ? d.reg : (d.kind == OperandKind::Virtual && fn.vreg_classes[d.reg] == RegClass::Fpr ? fn.vreg_home[d.reg] : -1)
+        if to >= 0
+          acc << reload_inst(fn, s.reg, to) # spilled-float-read
+          next
+        end
       end
-      if s.kind == OperandKind::Physical && d.kind == OperandKind::Virtual && fn.vreg_home[d.reg] < 0 && fn.vreg_classes[d.reg] == RegClass::Fpr && !fn.vreg_rematerializable[d.reg]
+      # The other way only where an asm statement's operands hold every scratch register: elsewhere the scratch register
+      # keeps the value for the next reader.
+      if s.kind == OperandKind::Physical && d.kind == OperandKind::Virtual && fn.vreg_home[d.reg] < 0 && fn.vreg_classes[d.reg] == RegClass::Fpr && !fn.vreg_rematerializable[d.reg] && fprs.all? { |r| (blocked & (1_u64 << r)) != 0_u64 }
         fprs.each { |r| cache[r] = -1 if cache[r] == d.reg }
         acc << slot_access(fn, false, s.reg, d.reg)
         next

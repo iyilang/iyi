@@ -181,7 +181,7 @@ module SelfhostFrontCacheProbe
     found = prog.current_imports["ProbeMarker"]?
     failed += 1 unless check("import table of probe/./scope.iyi", found ? found.to_s : "missing", "Int32")
 
-    declare(prog, "module ProbeLeft\n  def pick(x : Int32) : Int32\n    x\n  end\n\n  def scale(x : String) : String\n    x\n  end\nend\n\nmodule ProbeRight\n  def pick(x : Int32) : String\n    \"r\"\n  end\n\n  def scale(x : Int32) : Bool\n    true\n  end\nend\n", "import_units.iyi")
+    declare(prog, "module ProbeLeft\n  extend self\n\n  def pick(x : Int32) : Int32\n    x\n  end\n\n  def scale(x : String) : String\n    x\n  end\nend\n\nmodule ProbeRight\n  extend self\n\n  def pick(x : Int32) : String\n    \"r\"\n  end\n\n  def scale(x : Int32) : Bool\n    true\n  end\nend\n", "import_units.iyi")
     from_left = Hash(String, Array(Def)).new
     from_left["pick"] = defs_of(prog, "ProbeLeft", "pick")
     from_left["scale"] = defs_of(prog, "ProbeLeft", "scale")

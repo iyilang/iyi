@@ -45,9 +45,23 @@ def loop_first(c : Bool) : Nil
   puts typeof(pr)
 end
 
+# The write is in the loop's own body: hosted ties the loop's variables once the body is typed, the write included.
+def written_inside : Nil
+  x = nil
+  pr = -> { x }
+  j = 0
+  while j < 1
+    j &+= 1
+    x = 2
+    break if j > 5
+  end
+  puts typeof(pr)
+end
+
 written_first(false)
 loop_in_block(false)
 loop_first(false)
+written_inside
 
 # An instance that only a `when` below names: nothing is made of it, and the test above does not name it.
 class Top(T)

@@ -3717,7 +3717,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped typeof_rows "$REPO/bench/fixtures/compile_typeof_rows" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_typeof_rows.txt")" = "$(printf 'Proc((Int32 | Nil))\n2\n(Proc((Int32 | Nil)) | Proc(Nil))\n(Proc((Int32 | Nil)) | Proc(Nil))\n(Proc((Int32 | Nil)) | Proc(Nil) | Nil)\n(Proc((Int32 | Nil)) | Proc(Nil))\nSub(Char)\nother\nother\nLeaf(Char)\npanicked\nWide(Char)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_typeof_rows.txt")" = "$(printf 'Proc((Int32 | Nil))\n2\n(Proc((Int32 | Nil)) | Proc(Nil))\n(Proc((Int32 | Nil)) | Proc(Nil))\n(Proc((Int32 | Nil)) | Proc(Nil) | Nil)\n(Proc((Int32 | Nil)) | Proc(Nil))\nProc((Int32 | Nil))\nSub(Char)\nother\nother\nLeaf(Char)\npanicked\nWide(Char)')" ] \
    && typeof_rows_port; then
   echo "  compile_typeof_rows: identical stdout ($(tr -d '\r' < "$WORK/out_cr_typeof_rows.txt" | tr '\n' ' '))"
 else
@@ -7939,7 +7939,7 @@ mutate_compiler_source "a generic written with a name declared further down is o
   -- check_port_fn union_class_and_chain_order_port
 mutate_compiler_source "a loop keeps what it learned from a read narrower than the closed-over variable" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    @loop_hints[id] = settled unless stale' \
+  '    @loop_hints[id] = settled unless @closured_lists > 0 && ClosuredHints.active.widened_since?(@closured_list_mark)' \
   '    @loop_hints[id] = settled' \
   -- check_port_fn typeof_rows_port
 mutate_compiler_source "the passes of a list with closed-over variables keep no loop hint" \

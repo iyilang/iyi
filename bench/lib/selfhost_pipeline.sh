@@ -7828,7 +7828,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      return [meta.nil? ? t.program.types["Class"] : meta.as(Type)] of Type' '      return [] of Type' \
     -- prelude_mutation pipeline_class_metaclass || status=1
   # A generic class's including types keep its unbound instances: the match numbers GB(T) before Class.
-  prove_mutation "a generic class's including types leave its unbound instances out" "$REPO/src/compiler/types/indirection.iyi" \
+  prove_mutation "a generic class's including types leave its unbound instances out" "$REPO/src/compiler/types/intersect.iyi" \
     '    generic.instantiated_types.each { |instance| members << instance }' \
     '    generic.instantiated_types.each { |instance| members << instance unless TypeQueries.unbound?(instance) }' \
     -- prelude_mutation pipeline_generic_match || status=1

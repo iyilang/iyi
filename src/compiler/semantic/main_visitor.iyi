@@ -6756,7 +6756,7 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, meta.devirtualize)
     elsif bound.is_a?(TypeParameterType)
       # The `T` of `Box(T)`, the superclass of a generic class: `x.is_a?(Box)` calls Box's defs for that one too, which no
-      # object is of (TypeIndirection.add_generic_class_including_types).
+      # object is of (TypeIntersect.add_generic_class_including_types).
       set_type(node, bound.as(TypeParameterType).metaclass)
     elsif strict
       return refuse(node, "expected a type with a metaclass, not #{bound.to_s}")

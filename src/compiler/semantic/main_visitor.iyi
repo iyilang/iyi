@@ -1712,6 +1712,10 @@ pub class MainVisitor < TypeNodeHost
   # The calls whose lookup hosted never repeated for a type made after them, which an arm of the call on a virtual owner covers
   # (generic_notice_missed): the lowering leaves their dispatch as typed.
   property missed_notice_calls : Set(UInt64) = Set(UInt64).new
+  # The calls one of whose lookups left out a restriction on a generic class that was not made, with the type clock then.
+  # Nothing types such a call again for an instance made later (the receiver's subclasses are watched, not an argument's),
+  # so the lowering reads the restrictions at that time (arms_as_typed).
+  @unmade_calls : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
   # The dispatched calls whose arms were found without converting a number argument (receiver_dispatch_arms).
   property unconverted_calls : Set(UInt64) = Set(UInt64).new
   # Set while a call's receivers are looked up a second time, with the literals (receiver_dispatch_arms).
@@ -10750,6 +10754,7 @@ pub class MainVisitor < TypeNodeHost
   def lookup_call_arms(lookup_in : Type, owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, infer_class_vars : Bool = false, scope_fallback : Bool = true, autocast : Bool = true) : Matches
     asked = @asked_types
     asked.clear
+    met = type_node_system(@program).instances.unmade_met
     args.each do |arg|
       found = child_type(arg)
       return Matches.new([] of Match, false, "argument has no analysed type (`#{arg}` of the call `#{name}` at #{call_node.location})") if found.nil?
@@ -10759,7 +10764,9 @@ pub class MainVisitor < TypeNodeHost
     indexer = CallRecalculation.check_tuple_indexer(lookup_in, name, args, type_node_system(@program), @current_type)
     # A pass over the literals (@literal_pass) notes every def that would cast one, exact match or not.
     unless indexer.nil? && call_node.named_args.nil? && @self_restrictions.empty? && @lookup_self.nil? && !@literal_pass
-      return look_up_arms(lookup_in, owner, name, args, asked.dup, indexer, call_node, walk, infer_class_vars, scope_fallback, autocast)
+      found = look_up_arms(lookup_in, owner, name, args, asked.dup, indexer, call_node, walk, infer_class_vars, scope_fallback, autocast)
+      note_unmade(call_node, met)
+      return found
     end
     # A call with no receiver also reads the scope it is written in: the lexical types, the imports and the file's own defs.
     scope : ModuleType? = nil
@@ -10781,11 +10788,27 @@ pub class MainVisitor < TypeNodeHost
     arg_types = asked.dup
     clock = @program.type_clock
     answer = look_up_arms(lookup_in, owner, name, args, arg_types, nil, call_node, walk, infer_class_vars, scope_fallback, autocast)
+    note_unmade(call_node, met)
     if answer.settled
       answer.matches[0].shared = true
       @call_memo.keep(@program.shape_epoch, clock, mix, lookup_in, owner, name, flags, arg_types, scope, imports, file, answer)
     end
     answer
+  end
+
+  private def note_unmade(call_node : Call, met : Int32) : Nil
+    instances = type_node_system(@program).instances
+    @unmade_calls[call_node.object_id] = @program.type_clock if instances.unmade_met != met && instances.made_until == 2147483647
+    nil
+  end
+
+  # lookup_call_arms for the lowering, which asks a level what it had for *node* when the typing dispatched it.
+  def arms_as_typed(lookup_in : Type, owner : Type, node : Call, walk : ArmWalk, converts : Bool) : Matches
+    instances = type_node_system(@program).instances
+    instances.made_until = @unmade_calls[node.object_id]? || 2147483647
+    found = lookup_call_arms(lookup_in, owner, node.name, node.args, node, walk, false, false, converts)
+    instances.made_until = 2147483647
+    found
   end
 
   # The lookup itself, for argument types in a list of its own; *indexer* is what check_tuple_indexer said of the call.

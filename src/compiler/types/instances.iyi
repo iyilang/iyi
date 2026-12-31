@@ -17,12 +17,28 @@ pub class TypeInstances
   getter program : SemanticProgram
   @generic_cache : Hash(String, GenericInstanceType)
 
+  # How many times a restriction named a generic class that was not made (ArgRestriction.made_part): a call knows by it that
+  # one of its lookups did.
+  property unmade_met : Int32 = 0
+  # The type clock restrictions are read at: an instance made after it was not made yet (MainVisitor#arms_as_typed).
+  property made_until : Int32 = 2147483647
+
   def initialize(@program : SemanticProgram)
     @generic_cache = Hash(String, GenericInstanceType).new
   end
 
+  # Whether the program has made the instance of *generic_type* at *type_args*, by the clock `made_until`.
+  def made?(generic_type : GenericClassType, type_args : Array(Type)) : Bool
+    found = @generic_cache[instance_key(generic_type, type_args)]?
+    !found.nil? && found.as(GenericClassInstanceType).made_at <= @made_until
+  end
+
+  private def instance_key(generic_type : GenericClassType, type_args : Array(Type)) : String
+    "#{generic_type.full_name}(#{type_args.map { |arg| TypeQueries.cache_name(arg) }.join(", ")})"
+  end
+
   def instantiate_generic(generic_type : GenericClassType, type_args : Array(Type)) : GenericClassInstanceType
-    key = "#{generic_type.full_name}(#{type_args.map { |arg| TypeQueries.cache_name(arg) }.join(", ")})"
+    key = instance_key(generic_type, type_args)
     if cached = @generic_cache[key]?
       return cached.as(GenericClassInstanceType)
     end

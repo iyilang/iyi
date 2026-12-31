@@ -1481,8 +1481,8 @@ prove_mutation "a partial mismatch is not named before a whole one" "$MAIN_VISIT
   '    first_extra = nil.as(Int32?)' -- call_refusal_mutant_at_expected \
   bodies_call_partial_second "$CALL_SECOND_LINE" || status=1
 prove_mutation "an alias of an alias of a union is not followed to the union" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      while found.is_a?(AliasType) && seen < 64' \
-  '      while false && found.is_a?(AliasType)' -- call_refusal_mutant_at_expected \
+  '    while found.is_a?(AliasType) && seen < 64' \
+  '    while false && found.is_a?(AliasType)' -- call_refusal_mutant_at_expected \
   bodies_call_alias_chain "$CALL_CHAIN_LINE" || status=1
 prove_mutation "an alias of a hierarchy union is compared as its members' union" "$REPO/src/compiler/semantic/top_level.iyi" \
   '        if first_found.virtual?' \

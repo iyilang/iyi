@@ -1,0 +1,135 @@
+module main
+
+# Overloads that write an alias of a union, redefined: the alias is what hosted merges it to (`Bb | A` is `A+`), so which
+# def replaces which, and where it stands, is decided by that and not by the alias's members. The def of one signature
+# written last stands where the replaced one stood.
+class A
+end
+
+class Bb < A
+end
+
+class C < A
+end
+
+class K0
+end
+
+class K1 < K0
+end
+
+class K3 < K1
+end
+
+class K5 < K0
+end
+
+def m(x : Reference)
+  "old"
+end
+
+alias U = Int32 | String
+
+def m(x : U)
+  "U"
+end
+
+def m(x : Reference)
+  "Ref"
+end
+
+alias B1 = K5 | K3
+
+# K5.class replaces B1.class: K0+ and K5 are each a restriction of the other.
+def g(x : B1.class)
+  "B1"
+end
+
+def g(x : K5.class)
+  "K5"
+end
+
+def g(x)
+  "-"
+end
+
+alias V = Bb | A
+alias W = Bb | C
+
+def v(x : V)
+  "v0"
+end
+
+def v(x : V)
+  "v1"
+end
+
+def v(x : Bb)
+  "v2"
+end
+
+def v(x : V)
+  "v3"
+end
+
+def v(x : V)
+  "v4"
+end
+
+def v(x)
+  "v5"
+end
+
+def w(x : W)
+  "w0"
+end
+
+def w(x : W)
+  "w1"
+end
+
+def w(x : A)
+  "w2"
+end
+
+def w(x)
+  "w3"
+end
+
+def w(x : W)
+  "w4"
+end
+
+def w(x : W)
+  "w5"
+end
+
+# Written before its alias: the next def of the name finds it.
+def late(x : Later)
+  "l0"
+end
+
+alias Later = Bb | C
+
+def late(x : A)
+  "l1"
+end
+
+def late(x)
+  "l2"
+end
+
+def late(x : A)
+  "l3"
+end
+
+puts m("s")
+puts g(K1)
+puts g(K5)
+puts v(1)
+puts v(Bb.new)
+puts w(C.new)
+puts w(Bb.new)
+puts w(nil)
+puts late(C.new)
+puts late(1)

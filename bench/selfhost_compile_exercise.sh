@@ -1974,7 +1974,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="dead_capture macro_listings macro_written_merge generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again"
+TYPING_FIXTURES="dead_capture macro_listings macro_written_merge generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -12120,8 +12120,8 @@ mutate_compiler_source "a macro writes a splat generic with no parentheses aroun
 # `AB.class` of an alias of a hierarchy is placed again once the alias resolves, as `AB` is.
 mutate_compiler_source "a metaclass of an alias of a hierarchy is not placed again" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      written = written.as(Metaclass).name if written.is_a?(Metaclass)' \
-  '' \
+  '    return union_alias_in?(written.name) if written.is_a?(Metaclass)' \
+  '    return false if written.is_a?(Metaclass)' \
   -- check_port_fn typing_port alias_metaclass_again
 mutate_compiler_source "self in a def of the program is an error" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -12148,6 +12148,41 @@ mutate_compiler_source "an alias of a metaclass is the class's alone" \
   '      elsif @value.is_a?(Metaclass) && (hook = @program.merge_hook)' \
   '      elsif false && (hook = @program.merge_hook)' \
   -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "a restriction on a generic class nothing made makes none" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    ts.instances.unmade_met += 1\n    true\n' \
+  $'    false\n' \
+  -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "an instance nothing made is met by the walk of the argument" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'ArgRestriction.never_made?(ts, scope, node, owner, free, bound, self_type)\n      return ArgRestriction.restrict_generic_parents(ts, scope, node.as(Generic), arg_type, owner, free, bound, self_type)' \
+  $'ArgRestriction.never_made?(ts, scope, node, owner, free, bound, self_type)\n      return RestrictResult.no_match' \
+  -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "comparing overloads makes the instances it looks up" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        @program.compare_generics(self, a_def.name)' \
+  '        nil' \
+  -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "an instance made after a call gives it no missed arm" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    instances.made_until = @unmade_calls[node.object_id]? || 2147483647' \
+  '    instances.made_until = 2147483647' \
+  -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "a free name is bound by the instance what is written out fits" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'        return false if taken.nil?\n        next if taken.flow_name == given.flow_name' \
+  $'        next if taken.nil?\n        next if taken.flow_name == given.flow_name' \
+  -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "a def placed again replaces what it replaced" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    all = added_defs(list)\n    all.each do |d|' \
+  $'    all = @program.in_added_order(list)\n    all.each do |d|' \
+  -- check_port_fn typing_port alias_redefinitions
+mutate_compiler_source "a def written before its alias is placed again by the next" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'l.any? { |d| names_union_alias?(d) }' \
+  'names_union_alias?(a_def)' \
+  -- check_port_fn typing_port alias_redefinitions
 mutate_compiler_source "an alias of a class replaces one of its subclasses" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '          if !second_found.virtual? && !second_found.is_a?(UnionType) && path_lookup(other, owner).is_a?(AliasType)' \
@@ -12251,8 +12286,8 @@ mutate_compiler_source "a name another file imported is every file's" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_required_import_refused.iyi" --prelude
 mutate_compiler_source "the elements of a restricted splat bind no free variable" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '          if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
-  '          if false && FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
+  '          if walked || FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
+  '          if walked || false && FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
   -- check_port_fn typing_port written_restrictions
 mutate_compiler_source "a pass thrown away takes back the writes of an instance it keeps" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

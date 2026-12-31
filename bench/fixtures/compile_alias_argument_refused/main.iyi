@@ -1,0 +1,18 @@
+# A tuple an alias names cannot take an unbound generic as an argument, which hosted finds where it compares the
+# two overloads.
+class Box(T)
+end
+
+alias Unbound = Box
+
+alias Held = Tuple(Unbound, Int32)
+
+def take(x : Held)
+  "held"
+end
+
+def take(x : Reference)
+  "reference"
+end
+
+puts take("s")

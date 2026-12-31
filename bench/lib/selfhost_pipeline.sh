@@ -6713,7 +6713,7 @@ if [ "$decl_baseline" -eq 1 ]; then
   # specific than the bare generic (restrictions.cr, Path against Path through lookup_path); taking it as the bare
   # generic, as the alias reads before the type system is installed, lets the later def replace the earlier.
   prove_mutation "an alias of a generic instance restricts as the bare generic" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      return RestrictionResolver.new(owner.program).alias_reaches_generic?(found.as(AliasType))' '      return false' \
+    '      return path_lookup(path, owner).is_a?(AliasType)' '      return false' \
     -- decl_mutation lower_alias_generic_overload 188 || status=1
   # Path#restriction_of?(Union) is true when the path is a restriction of any member (restrictions.cr:580-585): `BI`
   # comes before `BI?`, in both def orders.

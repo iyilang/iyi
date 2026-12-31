@@ -110,6 +110,13 @@ repaired (see Fixed).
   other's place as in 0.22.0.** With `alias AB = A | B` where `B < A`,
   `x : AB.class` and `x : B.class` are one overload, the one written later.
   0.23.0-rc1 kept both and could run another than 0.22.0 did, without a word.
+- **Overloads restricted through an alias are ordered as in 0.22.0, wherever
+  the alias is written.** With `alias AB = B | C` under one superclass,
+  `x : Box(AB)` written after `x : Box(B)` takes its place; 0.23.0-rc1 kept both
+  and ran the earlier one without a word (also with `.class`, nested, in a tuple
+  and on a splat). With names, `NamedTuple(a: B)` stays in front of
+  `NamedTuple(a: AB)` and of `NamedTuple(a: B | C)`, which 0.23.0-rc1 could
+  answer with the wider one.
 - **A restriction that writes no `*` takes a splat generic as 0.22.0 did.**
   Against a `V(Int32, String)` of `class V(*T)`, `x : V(_)`, `x : V(Int32)` and
   `x : V(X) forall X` are matched by the arguments written, the others unread.

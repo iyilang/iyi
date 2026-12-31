@@ -1480,17 +1480,9 @@ prove_mutation "a partial mismatch is not named before a whole one" "$MAIN_VISIT
   '    first_extra = e_extra.index { |extra| extra }' \
   '    first_extra = nil.as(Int32?)' -- call_refusal_mutant_at_expected \
   bodies_call_partial_second "$CALL_SECOND_LINE" || status=1
-prove_mutation "an alias of an alias of a union is not followed to the union" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    while found.is_a?(AliasType) && seen < 64' \
-  '    while false && found.is_a?(AliasType)' -- call_refusal_mutant_at_expected \
-  bodies_call_alias_chain "$CALL_CHAIN_LINE" || status=1
-prove_mutation "an alias of a hierarchy union is compared as its members' union" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        if first_found.virtual?' \
-  '        if false' -- call_refusal_mutant_at_expected \
-  bodies_call_alias_redefine "$CALL_ALIAS_LINE" || status=1
-prove_mutation "a def restricted by an alias of a union keeps its declaration-pass place" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }' \
-  '    nil' -- call_refusal_mutant_at_expected \
+prove_mutation "a restriction naming an alias is compared as the plain type it names" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return path_lookup(path, owner).is_a?(AliasType)' \
+  '      return false' -- call_refusal_mutant_at_expected \
   bodies_call_alias_redefine "$CALL_ALIAS_LINE" || status=1
 # An abstract Base+'s undefined method names Base's first concrete subtype in hosted subtypes order, which leaves the
 # generic class out (types.cr collect_subtypes): OwnerGen is declared first, OwnerA is named.

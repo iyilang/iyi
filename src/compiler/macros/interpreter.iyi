@@ -2149,11 +2149,11 @@ pub class MacroInterpreter
   end
 
   # A union holds no type twice. Where its members say one does, the port has not told the instances apart (generic
-  # instances nested through aliases at the top level), and the macro fails.
+  # instances nested through aliases), and the macro fails.
   private def told_apart?(node : ASTNode, at : ASTNode) : Bool
     return true unless node.is_a?(TypeNode) && (facts = node.facts) && (members = facts.union_members)
     return true if members.map { |member| member.name }.uniq.size == members.size
-    fail_at(at, "the union `#{node.name}` of generic instances written through aliases is not ported to macros: ask in a method")
+    fail_at(at, "the union `#{node.name}` of generic instances written through aliases is not ported to macros")
     false
   end
 

@@ -88,9 +88,10 @@ src/compiler/command/source_tools.iyi 33
 src/compiler/command/surface.iyi 31
 src/compiler/command/surface_build.iyi 12
 src/compiler/command/table.iyi 14
-src/compiler/command/test_runner.iyi 77
+src/compiler/command/test_list.iyi 15
+src/compiler/command/test_runner.iyi 80
 src/compiler/command/tool_commands.iyi 7
-src/compiler/command/unreachable.iyi 39
+src/compiler/command/unreachable.iyi 41
 src/compiler/command/using_rewrite.iyi 37
 # file shrank: the file holds 80 declarations and every one agrees; this row was 84 while the file held more
 src/compiler/compiler.iyi 136

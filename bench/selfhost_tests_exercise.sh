@@ -108,6 +108,9 @@ fi
 [ -x "$STAGE1" ] || fail 'stage-one executable is missing'
 echo "  built .build/iyi-stage1-tests$EXE"
 
+echo '== 3b. Reaching tests'
+"$PY" bench/selfhost_test_reaching.py "$(native_path "$STAGE1")" "$(native_path "$REPO/.build/iyi$EXE")" || fail 'test reaching'
+
 echo '== 4. Port identity'
 rc=0
 run_port migrate test > "$WORK/refusal.out" 2>&1 || rc=$?

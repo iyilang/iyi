@@ -1,6 +1,7 @@
 module compiler/command/test_runner
 
 import compiler/command/driver::{CommandDriver}
+import compiler/command/test_list::{TestList}
 import compiler/command/endings::{Endings}
 import compiler/command/imports::{SourceImports}
 import compiler/command/receipts::{TestReceipts, TestRecord}
@@ -24,6 +25,9 @@ pub class TestOptions
   property only : String? = nil
   property timeout : Float64 = 60.0
   property json : Bool = false
+  property list : Bool = false
+  property reaching : String? = nil
+  property config_path : String? = nil
   property verbose : Bool = false
   # How many tests are built and run at once.
   property parallel : Int32 = 1
@@ -122,6 +126,9 @@ pub class TestRunner
       return 1
     end
     files = selected
+    if @options.list
+      return TestList.run(files, @options.reaching, @options.json, @skipped, @options.build_flags, @options.config_path)
+    end
     if @options.shards > 0
       dealt = [] of String
       files.each_with_index { |file, at| dealt << file if at % @options.shards == @options.shard - 1 }

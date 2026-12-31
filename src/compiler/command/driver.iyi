@@ -382,12 +382,20 @@ pub class CommandDriver
                                         [--release] [-D FLAG]...
                                         [--affected FILE]... [--cached | --fresh] [--explain] [--shard K/N]
                                         [--chaos[=SEED]] [--chaos-runs N] [paths]
+           #{CommandDriver.program_name} test --list [--reaching NAME] [--json] [--affected FILE]... [paths]
 
     Runs every `*_test.iyi` under the given paths (default: `.`), but not
     under `lib`, a dot directory or another module's directory. A test is
     a plain iyi program: exit 0 is a pass, anything else is a failure that
     prints its own evidence. `--json` reports the run as data, each named
     case (`test "name" { }`) with its verdict.
+
+    `--list` prints the tests a run would run and runs none. With
+    `--reaching NAME`, only those whose program reaches NAME, written
+    `Type#method`, `Type.method` or `module/path::name` (a bare method name
+    when one definition has it). Each candidate is type-checked and nothing
+    is built. Code after a call that never returns still counts, so the list
+    can hold a test that would not run it, never miss one that would.
 
     `-p N` (`--parallel N`) builds and runs N tests at once, receipts included;
     half as many as the machine has cores unless given. The report is in file order.
@@ -1335,6 +1343,8 @@ pub class CommandDriver
     cached = false
     fresh = false
     explain = false
+    list = false
+    reaching : String? = nil
     shard : String? = nil
     chaos = false
     chaos_seed : UInt64? = nil
@@ -1381,6 +1391,15 @@ pub class CommandDriver
           return
         end
         affected << value
+      when option == "--list"
+        list = true
+      when option == "--reaching"
+        value = @options.shift?
+        if value.nil? || value.empty?
+          abort "--reaching takes a definition: Type#method, Type.method or module/path::name", Exit::USAGE_ERROR
+          return
+        end
+        reaching = value
       when option == "--cached"
         cached = true
       when option == "--fresh"
@@ -1496,6 +1515,17 @@ pub class CommandDriver
                elsif shard
                  "--shard"
                end
+    if reaching && !list
+      abort "--reaching lists tests: pass --list with it", Exit::USAGE_ERROR
+      return
+    end
+    if list
+      refused = receipts || (chaos ? "--chaos" : nil) || (only ? "--run" : nil) || (@test_seed ? "--seed" : nil) || (verbose ? "-v" : nil)
+      if refused
+        abort "--list runs no test, so it does not take #{refused}", Exit::USAGE_ERROR
+        return
+      end
+    end
     if receipts
       if only
         abort "cannot pass both --run and #{receipts}: a receipt is for a test's every named case", Exit::USAGE_ERROR
@@ -1549,6 +1579,8 @@ pub class CommandDriver
     @test_files = files
 
     @subcommand_options["json"] = as_json.to_s
+    @subcommand_options["list"] = list.to_s
+    @subcommand_options["reaching"] = reaching if reaching
     @subcommand_options["timeout"] = timeout.to_s
     @subcommand_options["affected"] = affected.join("\n") unless affected.empty?
     @subcommand_options["cached"] = cached.to_s

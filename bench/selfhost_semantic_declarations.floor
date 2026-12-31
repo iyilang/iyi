@@ -30,13 +30,13 @@ samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 2
 samples/iyi/workers.iyi 10
 # file shrank: the file holds 135 declarations and every one agrees; this row was 136 while the file held more
-src/compiler/artifact/collect.iyi 164
+src/compiler/artifact/collect.iyi 166
 src/compiler/artifact/declarations.iyi 51
 # file shrank: the file holds 469 declarations and every one agrees; this row was 471 while the file held more
 src/compiler/artifact/iyimod.iyi 479
 src/compiler/artifact/shelf.iyi 26
 src/compiler/artifact/travel.iyi 30
-src/compiler/artifact/travelling_text.iyi 26
+src/compiler/artifact/travelling_text.iyi 39
 src/compiler/artifact/write.iyi 31
 src/compiler/artifact/written.iyi 21
 # file shrank: the file holds 7 declarations and every one agrees; this row was 19 while the file held more
@@ -193,7 +193,7 @@ src/compiler/lower/c_proc.iyi 5
 # t18-prv: lib_number_value and numeric_literal_autocast? moved from call.iyi to helpers.iyi: call 81 -> 79, helpers 59 -> 61, the pair 140 = 140; every declaration still agrees
 # file shrank: the file holds 98 declarations and every one agrees; this row was 101 while the file held more
 src/compiler/lower/call.iyi 102
-src/compiler/lower/cast.iyi 55
+src/compiler/lower/cast.iyi 56
 # file shrank: the file holds 40 declarations and every one agrees; this row was 42 while the file held more
 src/compiler/lower/class_var.iyi 40
 src/compiler/lower/closure.iyi 5
@@ -228,7 +228,7 @@ src/compiler/lower/preempt.iyi 62
 src/compiler/lower/primitives.iyi 112
 # file shrank: the file holds 16 declarations and every one agrees; this row was 17 while the file held more
 src/compiler/lower/proc.iyi 17
-src/compiler/lower/proc_cast.iyi 7
+src/compiler/lower/proc_cast.iyi 8
 src/compiler/lower/program.iyi 82
 src/compiler/lower/run_effects.iyi 18
 src/compiler/lower/survey.iyi 15

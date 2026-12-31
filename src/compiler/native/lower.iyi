@@ -12,12 +12,26 @@ module compiler/native/lower
 #     with the register lists, the aggregate size limit and the variadic rule read from the description
 
 import compiler/ir/types::{IrType, TypeKind}
-import compiler/ir/values::{Value}
+import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, Ordering}
 import compiler/ir/function::{Function}
 import compiler/ir/layout::{DataLayout, TypeLeaves}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/native/target::{TargetDesc}
+
+# Which parameters an instruction reads. One that none reads takes nothing from where it arrives: a struct handed by value
+# is a parameter for each field, and a callee that wants two of them loaded the rest from the stack on every call.
+pub def read_params(fn : Function) : Array(Bool)
+  read = Array(Bool).new(fn.params.size, false)
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.args.each do |arg|
+        read[arg.as(Param).index] = true if arg.is_a?(Param) # read-in-any-block
+      end
+    end
+  end
+  read
+end
 
 # ---- reachability ------------------------------------------------------------------------------------------
 

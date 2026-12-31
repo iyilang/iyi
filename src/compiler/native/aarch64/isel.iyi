@@ -33,7 +33,7 @@ import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, cond_invert, reg_name, callee_saved_gprs, xzr_reg}
 import compiler/native/target::{TargetDesc, TlsForm, undecided_routine}
 import compiler/native/aarch64/abi::{aarch64_target}
-import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, c_signature?, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
+import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, c_signature?, iyi_result_indirect?, reachable_blocks, read_params, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
 import compiler/native/held_addresses::{HeldAddresses}
 import compiler/ir/opt/effects::{leaves_base?}
 import compiler/ir/opt/fold::{high_word_zero?}
@@ -1353,8 +1353,14 @@ class Isel
     call = assignment.as(CallAssignment)
     @incoming_bytes = call.stack_bytes
     note_arrivals(call.args) if @mf.debug_optimized
+    # A debugger is shown every argument, read or not.
+    read = @mf.debug_optimized ? nil : read_params(@fn)
     i = 0
     while i < @fn.params.size
+      if read && !read[i] && !(sret_first && i == 0) # unread-param
+        i = i + 1
+        next
+      end
       regs = lookup(@fn.params[i]).as(Array(Int32))
       locs = call.args[i]
       k = 0

@@ -13,7 +13,7 @@ import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/cse::{gep_delta}
 import compiler/ir/opt/between::{passing, outside, apart?, common, told_by}
-import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_float_cast, fold_overflow, value_bound, unsigned_value, swap_pred}
+import compiler/ir/opt/fold::{int_value, float_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_float_cast, fold_overflow, value_bound, unsigned_value, swap_pred}
 
 # Constants are not interned: equal incoming constants can be separate objects.
 def same_value?(a : Value, b : Value) : Bool
@@ -259,6 +259,34 @@ class Simplifier
     compared = new_inst(Op::ICmp, inst.type, [inst.args[1], inst.args[0]] of Value, swap_pred(inst.aux_int))
     insert_before(inst, compared)
     compared
+  end
+
+  # A Float32 compared as the Float64 it widens to is compared as it is: `x < 0` on a Float32 is written so, and widening
+  # changes no value and no answer. The other side is a widened Float32 too, or a number a Float32 holds exactly.
+  def narrow_compare(inst : Inst) : Value?
+    x = widened_single(inst.args[0])
+    y = widened_single(inst.args[1])
+    return nil if x.nil? && y.nil?
+    x = exact_single(inst.args[0], y.as(Value).type) if x.nil?
+    return nil if x.nil?
+    y = exact_single(inst.args[1], x.as(Value).type) if y.nil?
+    return nil if y.nil?
+    compared = new_inst(Op::FCmp, inst.type, [x.as(Value), y.as(Value)] of Value, inst.aux_int)
+    insert_before(inst, compared)
+    compared
+  end
+
+  def widened_single(value : Value) : Value?
+    return nil unless value.is_a?(Inst) && value.type.double?
+    wide = value.as(Inst)
+    wide.op == Op::FPExt && wide.args[0].type.float32? ? wide.args[0] : nil
+  end
+
+  def exact_single(value : Value, single : IrType) : Value?
+    number = float_value(value)
+    return nil if number.nil?
+    wide = number.as(Float64)
+    wide.to_f32.to_f64 == wide ? @builder.const_float(single, wide) : nil # narrow-compare-exact
   end
 
   # A compare with a number of one of two numbers that a truth value picks: that truth value, its opposite, or known.
@@ -853,6 +881,10 @@ class Simplifier
       end
     when Op::FNeg
       if value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[0], inst.aux_int)
+        replace(inst, value)
+      end
+    when Op::FCmp
+      if value = narrow_compare(inst)
         replace(inst, value)
       end
     when Op::ICmp

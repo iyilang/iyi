@@ -1,0 +1,103 @@
+module release_diff/float_args
+
+# What --release does to floats handed about: a parameter no instruction reads is not fetched from where it arrives, a float
+# kept in a slot across a call is read from it into the register that wants it, and a Float32 compared with a number is
+# compared as a Float32 only where the number is one.
+import std/float
+
+# More fields than the registers carry, of which a callee reads a few, some of them only behind a branch.
+struct Wide
+  getter a : Int32
+  getter b : Float32
+  getter c : Int32
+  getter d : Float64
+  getter e : Int32
+  getter f : Float32
+  getter g : Int32
+  getter h : Float32
+  getter i : Int32
+  getter j : Float32
+
+  def initialize(@a : Int32, @b : Float32, @c : Int32, @d : Float64, @e : Int32, @f : Float32, @g : Int32, @h : Float32, @i : Int32, @j : Float32)
+  end
+end
+
+@[NoInline]
+def pick(w : Wide, unread : Float32, n : Int32, x : Float32, late : Float64) : Float64
+  return w.b.to_f64 if n == 0
+  return w.d + w.j.to_f64 + late + x.to_f64 if n == 1
+  w.h.to_f64 + w.i.to_f64 + w.e.to_f64
+end
+
+@[NoInline]
+def grow(x : Float32, k : Int32) : Float32
+  k == 0 ? x : grow(x + 0.25_f32, k - 1)
+end
+
+@[NoInline]
+def mix(a : Float32, b : Float32, c : Float32, d : Float32, e : Float32, f : Float32, g : Float32, h : Float32) : Float32
+  a * 2.0_f32 - b + c * 3.0_f32 - d + e * 5.0_f32 - f + g * 7.0_f32 - h
+end
+
+# Twelve floats live across calls, handed on in another order after each.
+@[NoInline]
+def churn(n : Int32) : Nil
+  a = 1.0_f32
+  b = 2.0_f32
+  c = 3.0_f32
+  d = 4.0_f32
+  e = 5.0_f32
+  f = 6.0_f32
+  g = 7.0_f32
+  h = 8.0_f32
+  i = 9.0_f32
+  j = 10.0_f32
+  k = 11.0_f32
+  l = 12.0_f32
+  n.times do |turn|
+    a = grow(a, turn & 3)
+    m = mix(l, k, j, i, h, g, f, e)
+    b = mix(a, c, e, g, i, k, b, d) * 0.125_f32 - m * 0.0625_f32
+    c, d, e, f = d, e, f, c
+    g = grow(h, 1)
+    h, i, j, k, l = i, j, k, l, g
+  end
+  puts a
+  puts b
+  puts c + d * 2.0_f32 + e * 4.0_f32 + f * 8.0_f32
+  puts g + h * 2.0_f32 + i * 4.0_f32 + j * 8.0_f32 + k * 16.0_f32 + l * 32.0_f32
+end
+
+# Every order against a number a Float32 holds and against numbers it does not.
+@[NoInline]
+def orders(x : Float32, y : Float32) : Int32
+  bits = 0
+  bits |= 1 if x < 0
+  bits |= 2 if x <= 0.5
+  bits |= 4 if x > 0.1
+  bits |= 8 if x >= 0.1
+  bits |= 16 if x == 0.1
+  bits |= 32 if x != 0.1
+  bits |= 64 if x < 16777217
+  bits |= 128 if x == 16777217
+  bits |= 256 if x > 1.0e39
+  bits |= 512 if 0.1 < x
+  bits |= 1024 if x == y
+  bits |= 2048 if x < y
+  bits |= 4096 if x != x
+  bits
+end
+
+def main : Nil
+  w = Wide.new(1, 2.5_f32, 3, 4.25, 5, 6.5_f32, 7, 8.5_f32, 9, 10.5_f32)
+  (0..2).each { |n| puts pick(w, 1.0_f32, n, 0.75_f32, 100.0) }
+  churn(9)
+  huge = 1.0e30_f32
+  infinite = huge * huge
+  values = [0.0_f32, -0.0_f32, 0.1_f32, 0.5_f32, 16777216.0_f32, -3.0_f32, infinite, infinite - infinite]
+  values.each do |x|
+    values.each { |y| puts orders(x, y) }
+  end
+end
+
+main

@@ -1,5 +1,4 @@
 # selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/lib/selfhost_pipeline.sh.
 hello 1024 1024 832 832
-parse 8771 8771 7634 7634
-# compile_native 73179 to 73166 (64369 to 64356) in 0.23.0-rc1: the proof mends deleted code the typer reached; no refusals.
-compile_native 73166 73166 64356 64356
+parse 8884 8884 7711 7711
+compile_native 73365 73365 64504 64504

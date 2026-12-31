@@ -819,6 +819,9 @@ pub class MacroMethods
             return ArrayLiteral.new([tn] of ASTNode)
           end
           if union == true && (members = known.union_members)
+            if members.map { |member| member.name }.uniq.size < members.size
+              return refuse("TypeNode#union_types on #{tn.name}: the port does not tell these generic instances apart")
+            end
             nodes = [] of ASTNode
             members.each do |member|
               nodes << member_node(member)
@@ -990,7 +993,8 @@ pub class MacroMethods
         unless generic_args
           if known = tn.facts
             if bare = known.bare_name
-              return MacroId.new(bare)
+              # A union's own name marks a member that has heirs with `+`, which stands in no text.
+              return MacroId.new(bare.includes?("+") ? bare.split('+').join("") : bare)
             end
           end
           if name.includes?("(")

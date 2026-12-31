@@ -5241,6 +5241,8 @@ pub class MacroTypeLinks
   # has no def, no annotation and no table of its own (hosted types.cr VirtualType, which leaves Type#defs and #parents nil).
   def self.virtual(base : Type, facts : MacroTypeFacts) : Nil
     facts.hierarchy = true
+    # `A+` is no private type to hosted, whatever A is.
+    facts.is_private = false
     facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) { [] of Def }
     facts.methods_lookup = ->(top_site : Bool) : Array(Def) { [] of Def }
     facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { add_inherited_methods(base, [] of Def, top_site) }
@@ -9016,17 +9018,22 @@ pub class SemanticProgram < NonGenericModuleType
     found.full_name
   end
 
-  # The type *written* names to a macro: a union keeps the classes it is written with, also those of one hierarchy.
+  # The type *written* names to a macro: a union keeps the classes it is written with, also those of one hierarchy. A
+  # member that is an alias is the type it names before the members are merged: `S | K2` is `K2` where `alias S = K2`.
   private def written_macro_type?(written : ASTNode, scope : ModuleType) : Type?
+    return lookup_type_node?(written, scope) unless written.is_a?(Union)
     hook = @merge_hook
-    return lookup_type_node?(written, scope) unless hook && written.is_a?(Union)
     members = [] of Type
     written.types.each do |type|
       member = lookup_type_node?(type, scope)
       return nil if member.nil?
-      members << member.devirtualize
+      unless recursive_alias_now?(member)
+        member = remove_alias?(member)
+        return nil if member.nil?
+      end
+      members << (hook ? member.devirtualize : member)
     end
-    hook.union_of(members)
+    hook ? hook.union_of(members) : type_merge(members)
   end
 
   # The type *written* is as another type's argument; nil while the program makes no instances.

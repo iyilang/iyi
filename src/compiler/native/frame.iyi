@@ -111,7 +111,7 @@ end
 def merge_record(fn : MFunction) : Nil
   f = fn.frame
   return unless fn.isa == isa_aarch64 && !fn.no_frame_record && f.outgoing_bytes == 0_i64 # merged-record-no-outgoing
-  return unless f.frame_size > 0_i64 && f.frame_size + 16_i64 <= 504_i64                 # merged-record-reach
+  return unless f.frame_size > 0_i64 && f.frame_size + 16_i64 <= 504_i64                  # merged-record-reach
   fp = frame_record_regs(fn.isa)[0]
   fn.blocks.each do |block|
     block.insts.each do |inst|

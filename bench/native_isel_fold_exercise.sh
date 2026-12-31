@@ -673,7 +673,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "n1 sign branch: test bit 31" src/compiler/native/aarch64/isel.iyi '            bc.imm = 63_i64 # n1-sign-bit' '            bc.imm = 31_i64 # n1-sign-bit' n1_sign_branch
   prove_fold_mutation "n1 sign branch: accept i1" src/compiler/native/aarch64/isel.iyi 'cmp.args[0].type.bits > 1 # n1-sign-width' 'cmp.args[0].type.bits > 0 # n1-sign-width' n1_sign_branch_i1
   prove_fold_mutation "leaf: discard a required slot frame" src/compiler/native/frame.iyi '  return false unless f.slots.empty? # frameless-no-slots' '  return false unless true # frameless-no-slots' leaf
-  prove_fold_mutation "leaf: pop a record past the pair's reach" src/compiler/native/frame.iyi '  return unless f.frame_size > 0_i64 && f.frame_size + 16_i64 <= 504_i64                 # merged-record-reach' '  return unless f.frame_size > 0_i64' leaf
+  prove_fold_mutation "leaf: pop a record past the pair's reach" src/compiler/native/frame.iyi '  return unless f.frame_size > 0_i64 && f.frame_size + 16_i64 <= 504_i64                  # merged-record-reach' '  return unless f.frame_size > 0_i64' leaf
   prove_fold_mutation "leaf: move the record under a stack argument" src/compiler/native/frame.iyi '        return if op.kind == OperandKind::Physical && op.reg == fp # merged-record-stack-arguments' '        op' leaf
 else
   host_limited "runtime selector mutation proofs (macOS arm64)"

@@ -57,14 +57,25 @@ def parted(q : Int32) : Int32
   z
 end
 
-# A tuple that would hold what never comes back is never made, and nothing is read from it.
+# A tuple that would hold what never comes back is never made, and nothing is read from it: neither the element that
+# has no value nor the one beside it.
 def held(c : Bool) : String
   s = "held"
   t = {(return s), c && c}
   t[0]
 end
 
-puts held(true)
+def kept(c : Bool) : Int32
+  t = {(return 16), c && c}
+  x = t[0]
+  x
+end
+
+def beside(c : Bool) : Int32
+  {(return 10), c ? 1 : 2}[1]
+end
+
+puts held(true), kept(true), beside(true)
 puts returned(3)
 puts parted(2)
 i = 0

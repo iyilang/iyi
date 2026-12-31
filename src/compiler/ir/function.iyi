@@ -57,6 +57,8 @@ pub class Function < Value
   property subprogram : DebugSubprogram?
   # Its variables, for a debugger (`--debug`); nil in any other build.
   property debug : DebugBody? = nil
+  # Set once something is lowered behind a jump in it (lower/lower.iyi `resume_after_jump`).
+  property behind_jump : Bool = false
   getter params : Array(Param)
   getter blocks : Array(Block)
   # The optimizer passes known to change nothing in the function as it stands, a bit each (ir/opt/pipeline.iyi).
@@ -275,7 +277,7 @@ pub class Function < Value
   # Drops what a lowering wrote into a block nothing enters (lower/lower.iyi `resume_after_jump`, the blocks named
   # `dead`), with what only such a block reaches: the hosted builder writes nothing behind a jump.
   def drop_dead_blocks : Nil
-    return unless @blocks.any? { |b| b.name.starts_with?("dead") }
+    return unless @behind_jump
     relink
     roots = [0]
     @blocks.each_with_index { |b, k| roots << k if b.preds.empty? && !b.name.starts_with?("dead") }

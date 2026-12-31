@@ -2887,7 +2887,7 @@ pub class CommandDriver
     if cpu = opts.mcpu
       triple = opts.target_triple || CommandDriver.default_target
       unless cpu.empty? || cpu == "native" || CpuNames.for(triple).includes?(cpu)
-        abort "--mcpu #{cpu} is not a CPU LLVM knows for #{triple}; `--mcpu help` lists the ones it does", Exit::USAGE_ERROR
+        abort "--mcpu #{cpu} is not a CPU of #{triple}; `--mcpu help` lists them", Exit::USAGE_ERROR
         return opts
       end
     end

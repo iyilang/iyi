@@ -375,16 +375,16 @@ refuses "an unknown flag" "Invalid option" -- "$IYI" build --nonesuch good.iyi
 # `--mcpu` was handed to LLVM unchecked: an unknown name was warned about
 # once per codegen thread, the lines running into each other, and the
 # build died in LLVM's `abort()` - "64-bit code requested on a subtarget
-# that doesn't support it!", exit 0xC0000409 on Windows. A name it knows
-# is still taken.
-refuses "an --mcpu LLVM does not know" "is not a CPU LLVM knows" -- \
+# that doesn't support it!", exit 0xC0000409 on Windows. A name of the
+# target's is still taken.
+refuses "an --mcpu that is no CPU" "is not a CPU of" -- \
   "$IYI" build --mcpu nonesuch -o "$WORK/mcpu_bad" good.iyi
 case "$(uname -m)" in
   x86_64 | amd64)
     if "$IYI" build --mcpu x86-64 -o mcpu_ok good.iyi > mcpu.log 2>&1 && [ "$(./mcpu_ok | tr -d '\r')" = "ok" ]; then
-      echo "  an --mcpu LLVM knows: builds and runs"
+      echo "  an --mcpu of the target's: builds and runs"
     else
-      echo "  an --mcpu LLVM knows did not build:"; sed -n '1,3p' mcpu.log; status=1
+      echo "  an --mcpu of the target's did not build:"; sed -n '1,3p' mcpu.log; status=1
     fi
     ;;
 esac

@@ -2335,6 +2335,7 @@ pub class MainVisitor < TypeNodeHost
     @call_arguments = outer ? outer.call_arguments : NodeMap(Array(ASTNode)).new
     @block_owners = outer ? outer.block_owners : NodeMap(BlockOwner).new
     @parted_blocks = outer ? outer.parted_blocks : NodeMap(Bool).new
+    @dead_captured = outer ? outer.dead_captured : NodeMap(Def).new
     # A call in a closure typed again takes instances that leave a block's `break`s in the list they know (start_breaks).
     @block_breaks = outer ? outer.block_breaks : NodeMap(Array(Type?)).new
     @ruled_out = outer ? outer.ruled_out : NodeMap(Bool).new
@@ -12085,6 +12086,11 @@ pub class MainVisitor < TypeNodeHost
   # The blocks of calls that reach a def that keeps its block and one that yields to it (part_block).
   getter parted_blocks : NodeMap(Bool)
 
+  # The captured blocks in code that never runs whose body came to no type: they have no literal to lower, but they close
+  # over the variables they name all the same (ClosureWalk; hosted types their proc literal and marks them there), so a
+  # read of one later has every value assigned to it.
+  getter dead_captured : NodeMap(Def)
+
   # A call that reaches a def that keeps its block and one that yields to it types one block for both: the proc the first is
   # given has a body of its own, and the block's types, jumps and calls are what the yields make of them.
   private def part_block(blk : Block, arms : Array(Match)) : Nil
@@ -13403,6 +13409,7 @@ pub class MainVisitor < TypeNodeHost
                 end
                 # Hosted call.cr 1472-1481: with a free or a `_` output such a block has no type to give.
                 refuse_untyped_block(call_node || blk) if block_type.nil? && (captured_leaf || @dead_depth > 0)
+                @dead_captured[blk] = literal_def if block_type.nil? && @dead_depth > 0 # dead-capture
                 # What a pass refused in the block is told when the passes end, and not what the callee makes of an output nothing
                 # gives.
                 return nil if block_type.nil? && @speculation.depth > 0 && @refusals.size > captured_refusals

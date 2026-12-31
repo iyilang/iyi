@@ -1124,6 +1124,19 @@ pub class ArgRestriction
     !named.nil? && named.any? { |argument| ArgRestriction.read_as_written?(argument.value) }
   end
 
+  # Whether a restriction writes a proc type: `-> T` or `Proc(T)`, alone or among the alternatives or arguments of another.
+  def self.arrow_written?(written : ASTNode) : Bool
+    case written
+    when ProcNotation then true
+    when Union        then written.types.any? { |type| ArgRestriction.arrow_written?(type) }
+    when Generic
+      name = written.name
+      return true if name.is_a?(Path) && name.names.size == 1 && name.names[0] == "Proc"
+      written.type_vars.any? { |type| ArgRestriction.arrow_written?(type) }
+    else false
+    end
+  end
+
   def self.read_as_written?(argument : ASTNode) : Bool
     return true if argument.is_a?(Union) || argument.is_a?(ProcNotation)
     return false unless argument.is_a?(Generic)

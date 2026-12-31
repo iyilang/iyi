@@ -103,6 +103,10 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A block that yields a proc meets a written proc type as in 0.22.0.**
+  `def f(& : -> (-> Int32?))` takes `{ -> { nil } }`, which a build refused
+  ("expected block to return"), and `-> (-> Nil)` refuses `{ -> { 1 } }`, which
+  a build took.
 - **A splat call on a class with a subclass that overloads the name with another
   number of parameters builds** (`x.n(*{1, 2})`), where a build refused it
   ("targets miss its subclass").

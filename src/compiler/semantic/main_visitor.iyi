@@ -10420,7 +10420,14 @@ pub class MainVisitor < TypeNodeHost
                   # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
                   outer_written = @program.written_restriction?
                   @program.written_restriction = !out_node.is_a?(Path)
-                  fits = expected_ret.nil_type? || expected_ret.is_a?(VoidType) || (bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret))
+                  fits = expected_ret.nil_type? || expected_ret.is_a?(VoidType)
+                  unless fits
+                    fits = if !bt.is_a?(NoReturnType) && ArgRestriction.arrow_written?(out_node)
+                             arrow_output_takes?(out_node, bt, cd, scope_self)
+                           else
+                             bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret)
+                           end
+                  end
                   @program.written_restriction = outer_written
                   unless fits
                     return refuse_yielding_call(node, "expected block to return #{told_output(out_node, expected_ret)}, not #{bt.to_s}")
@@ -10433,6 +10440,18 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     false
+  end
+
+  # Hosted call.cr 1932-1956 restricts a yielding block's type by the output written, and the type has to implement what
+  # that leaves. A proc restricted by an arrow keeps itself where each part of it restricts to itself, so `-> { nil }` is
+  # taken by `-> (-> Int32?)`, which it is no subtype of, and `-> { 1 }` is not taken by `-> (-> Nil)`, which it is.
+  private def arrow_output_takes?(output : ASTNode, block_type : Type, definition : Def, owner : Type?) : Bool
+    writer = (@program.written_owner(definition) || @current_type).as(ModuleType)
+    free = definition.free_vars || [] of String
+    held = @def_free_types[definition]?
+    bound = held ? held.dup : Hash(String, Type).new
+    taken = ArgRestriction.restrict_argument(type_node_system(@program), writer, output, block_type, owner, free, bound).type
+    !taken.nil? && block_type.subtype_of?(taken.as(Type))
   end
 
   # Hosted call.cr 1491-1500 names a block's expected output by the type a free variable or type parameter is
@@ -14986,7 +15005,15 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     expected = block_output_type(output, rec_type, target_def)
-    unless expected.nil_type? || expected.is_a?(VoidType) || block_type.subtype_of?(expected)
+    fits = expected.nil_type? || expected.is_a?(VoidType)
+    unless fits
+      fits = if !block_type.is_a?(NoReturnType) && ArgRestriction.arrow_written?(output)
+               arrow_output_takes?(output, block_type, target_def, rec_type)
+             else
+               block_type.subtype_of?(expected)
+             end
+    end
+    unless fits
       refuse(anchor, "expected block to return #{told_output(output, expected)}, not #{block_type.to_s}")
       return false
     end

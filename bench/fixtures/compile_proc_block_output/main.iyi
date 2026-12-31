@@ -1,0 +1,54 @@
+# A yielding block's result meets a written proc type by restriction: a proc keeps its own type where each of its parts
+# restricts to itself, so `-> { nil }` answers `-> Int32?`, which it is no subtype of.
+def nothing(& : -> (-> Int32?))
+  value = yield
+  puts typeof(value)
+  value.call
+end
+
+def written(& : -> Proc(Int32 | String))
+  yield.call
+end
+
+def either(& : -> (-> Int32?)?)
+  yield
+end
+
+def taking(& : Int32 -> (-> Int32?))
+  yield(1).call
+end
+
+def nested(& : -> (-> (-> Int32?)))
+  yield.call.call
+end
+
+def held(& : -> Array(-> Int32?))
+  yield.size
+end
+
+def paired(& : -> Tuple(T, -> Int32?)) forall T
+  yield[0]
+end
+
+def bound(x : T, & : -> (T -> T?)) forall T
+  yield.call(x)
+end
+
+class Box(T)
+  def answer(& : -> (-> T?))
+    yield.call
+  end
+end
+
+puts nothing { -> { nil } }.inspect
+puts nothing { -> { 1 } }.inspect
+puts nothing { true ? -> { nil } : -> { 2 } }.inspect
+puts written { -> { "s" } }.inspect
+puts either { -> { nil } }.nil?
+puts taking { |a| -> { nil } }.inspect
+puts nested { -> { -> { 3 } } }.inspect
+puts held { [-> { nil }] }
+puts paired { {4, -> { nil }} }
+puts bound(5) { ->(a : Int32) { a } }.inspect
+puts Box(Int32).new.answer { -> { nil } }.inspect
+puts Box(Int32).new.answer { -> { 6 } }.inspect

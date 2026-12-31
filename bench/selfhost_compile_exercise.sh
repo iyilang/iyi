@@ -2025,12 +2025,16 @@ free_union_virtual_port() {
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends; what is asked of a jump that typing gives
 # a type.
-TYPING_FIXTURES="dead_capture macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls splat_dispatch alias_argument_again arrow_parts macro_union_merged"
+TYPING_FIXTURES="dead_capture macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output splat_dispatch alias_argument_again arrow_parts macro_union_merged"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
+}
+# `-> Nil` takes no proc of another result, by the shipped compiler's words (compile_proc_block_output).
+proc_output_refused_port() {
+  refusal_port proc_output_refused "$REPO/bench/fixtures/compile_proc_block_output" refused.iyi prelude
 }
 # A list hosted answers with an instance of a generic the port has not made is refused, never given short
 # (compile_macro_listings): macro_listing_refused FILE WORDS.
@@ -4756,6 +4760,14 @@ for typing in $TYPING_FIXTURES $FRONT_FIXTURES; do
     status=1
   fi
 done
+rm -f "$WORK/why"
+if refusal_shipped proc_output_refused "$REPO/bench/fixtures/compile_proc_block_output" refused.iyi prelude \
+   && proc_output_refused_port; then
+  echo "  a proc result no written arrow takes: refused"
+else
+  echo "  FAIL: compile_proc_block_output/refused.iyi is not refused: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
 # When a call reads its arguments and its receiver (SPEC III.14). The language's answers are in the fixture's expected files and
 # not the shipped compiler's, whose own are kept beside them: a shipped compiler that answers otherwise is told here.
 rm -f "$WORK/why"
@@ -11128,6 +11140,26 @@ mutate_compiler_source "a macro's generic instance is private where its generic 
   '      facts.is_private = false unless facts.is_private.nil?' \
   '      facts.is_private = facts.is_private' \
   -- check_port_fn typing_port macro_alias_union
+mutate_compiler_source "a yielded proc is asked to be a subtype of the written arrow" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                    fits = if !bt.is_a?(NoReturnType) && ArgRestriction.arrow_written?(out_node)' \
+  '                    fits = if bt.is_a?(NoReturnType) && ArgRestriction.arrow_written?(out_node)' \
+  -- check_port_fn typing_port proc_block_output
+mutate_compiler_source "a proc of another result is taken for a written \`-> Nil\`" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                    fits = if !bt.is_a?(NoReturnType) && ArgRestriction.arrow_written?(out_node)' \
+  '                    fits = if bt.is_a?(NoReturnType) && ArgRestriction.arrow_written?(out_node)' \
+  -- check_port_fn proc_output_refused_port
+mutate_compiler_source "a block typed before its callee's body keeps the subtype rule for an arrow" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      fits = if !block_type.is_a?(NoReturnType) && ArgRestriction.arrow_written?(output)' \
+  '      fits = if block_type.is_a?(NoReturnType) && ArgRestriction.arrow_written?(output)' \
+  -- check_port_fn typing_port proc_block_output
+mutate_compiler_source "a written \`Proc(T)\` output is no arrow" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return true if name.is_a?(Path) && name.names.size == 1 && name.names[0] == "Proc"' \
+  '      return true if name.is_a?(Path) && name.names.size == 0 && name.names[0] == "Proc"' \
+  -- check_port_fn typing_port proc_block_output
 mutate_compiler_source "a splat call's subclasses are asked by the splat as one argument" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if spread = @spread_calls[node]?' \
@@ -11135,8 +11167,8 @@ mutate_compiler_source "a splat call's subclasses are asked by the splat as one 
   -- check_port_fn typing_port splat_dispatch
 mutate_compiler_source "a yielded block's result is not walked to the written output" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'expected_ret.is_a?(VoidType) || (bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret))' \
-  'expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)' \
+  '                             bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret)' \
+  '                             bt.subtype_of?(expected_ret)' \
   -- check_port_fn generic_module_walk_refusals_port
 mutate_compiler_source "a forwarded proc's result is not walked to the written output" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

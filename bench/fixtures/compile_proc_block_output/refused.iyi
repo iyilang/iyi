@@ -1,0 +1,6 @@
+# `-> Nil` takes no proc of another result, which implements the type it names all the same.
+def nothing(& : -> (-> Nil))
+  yield.call
+end
+
+puts nothing { -> { 1 } }.inspect

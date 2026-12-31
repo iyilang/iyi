@@ -124,6 +124,8 @@ puts shelf.fits(6_i64, 2.5, true, 'K') + shelf.fits(1_i64, 1.0, false, 'A')
 puts counted(3, 5) + counted(1, 2)
 puts Tally.made
 puts widened(5.0, 4_i64)
+# Another caller's values, so neither argument is a constant inside it.
+puts widened(6.0, 7_i64)
 puts summed(5.0, 4.0)
 puts gathered([] of Int64, 40_i64, 1_i64, 2_i64, 3_i64, 4_i64)
 puts gathered([] of Int64, 9_i64, 5_i64, 6_i64, 7_i64, 8_i64)

@@ -1,7 +1,7 @@
 # lowering own-source floors: <repo-relative file> <identical types>.
 # A count may only rise; a row above what its file now declares, every type identical, is written down to the file and noted (file shrank). Raise with: LOWER_TYPES_RAISE=1 bash bench/selfhost_lower_types_exercise.sh
 src/compiler/artifact/collect.iyi 9
-src/compiler/artifact/declarations.iyi 4
+src/compiler/artifact/declarations.iyi 5
 # file shrank: the file declares 29 types and every one is identical; this row was 30 while the file declared more
 src/compiler/artifact/iyimod.iyi 29
 src/compiler/artifact/shelf.iyi 3
@@ -65,7 +65,8 @@ src/compiler/foundation/entry_source.iyi 4
 src/compiler/foundation/enums.iyi 4
 src/compiler/foundation/error_text.iyi 6
 src/compiler/foundation/errors.iyi 3
-src/compiler/foundation/location.iyi 10
+# file shrank: the file declares 8 types and every one is identical; this row was 10 while the file declared more
+src/compiler/foundation/location.iyi 8
 src/compiler/foundation/named_key.iyi 3
 src/compiler/foundation/output_files.iyi 4
 src/compiler/foundation/panics.iyi 3
@@ -126,6 +127,7 @@ src/compiler/ir/opt/sink.iyi 2
 src/compiler/ir/opt/sroa.iyi 5
 src/compiler/ir/opt/stack_share.iyi 5
 src/compiler/ir/opt/switch.iyi 3
+src/compiler/ir/opt/tailrec.iyi 4
 src/compiler/ir/opt/thread.iyi 2
 src/compiler/ir/parser.iyi 8
 src/compiler/ir/printer.iyi 2
@@ -377,7 +379,7 @@ src/compiler/semantic/local_flow.iyi 6
 src/compiler/semantic/local_table.iyi 3
 src/compiler/semantic/macro_bindings.iyi 3
 # file shrank: the file declares 45 types and every one is identical; this row was 46 while the file declared more
-src/compiler/semantic/main_visitor.iyi 68
+src/compiler/semantic/main_visitor.iyi 71
 src/compiler/semantic/match.iyi 10
 src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4
@@ -397,7 +399,7 @@ src/compiler/semantic/spawn_placement.iyi 19
 # file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
 src/compiler/semantic/std_hints.iyi 3
 src/compiler/semantic/thread_locals.iyi 2
-src/compiler/semantic/top_level.iyi 84
+src/compiler/semantic/top_level.iyi 85
 src/compiler/semantic/type_node_host.iyi 2
 src/compiler/semantic/type_nodes.iyi 1
 src/compiler/semantic/typed.iyi 4
@@ -452,3 +454,4 @@ src/compiler/types/to_restriction.iyi 2
 src/compiler/types/type_system.iyi 2
 src/compiler/types/types.iyi 32
 src/compiler/types/unification.iyi 2
+src/std/zip.iyi 10

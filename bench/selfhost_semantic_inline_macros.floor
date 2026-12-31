@@ -30,10 +30,10 @@ samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 0
 samples/iyi/workers.iyi 8
 # file shrank: the file holds 117 declarations and every one agrees; this row was 118 while the file held more
-src/compiler/artifact/collect.iyi 143
-src/compiler/artifact/declarations.iyi 37
+src/compiler/artifact/collect.iyi 144
+src/compiler/artifact/declarations.iyi 42
 # file shrank: the file holds 609 declarations and every one agrees; this row was 611 while the file held more
-src/compiler/artifact/iyimod.iyi 618
+src/compiler/artifact/iyimod.iyi 620
 src/compiler/artifact/shelf.iyi 22
 src/compiler/artifact/travel.iyi 24
 src/compiler/artifact/travelling_text.iyi 24
@@ -97,7 +97,7 @@ src/compiler/command/tool_commands.iyi 7
 src/compiler/command/unreachable.iyi 32
 src/compiler/command/using_rewrite.iyi 32
 # file shrank: the file holds 130 declarations and every one agrees; this row was 132 while the file held more
-src/compiler/compiler.iyi 164
+src/compiler/compiler.iyi 167
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/call_marks.iyi 7
 src/compiler/foundation/compile_stop.iyi 7
@@ -105,7 +105,7 @@ src/compiler/foundation/entry_source.iyi 12
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/error_text.iyi 68
 src/compiler/foundation/errors.iyi 28
-src/compiler/foundation/location.iyi 85
+src/compiler/foundation/location.iyi 95
 src/compiler/foundation/named_key.iyi 5
 src/compiler/foundation/output_files.iyi 15
 src/compiler/foundation/panics.iyi 4
@@ -120,7 +120,7 @@ src/compiler/foundation/text_scan.iyi 6
 src/compiler/foundation/working_dir.iyi 16
 src/compiler/ir/builder.iyi 130
 src/compiler/ir/debug.iyi 86
-src/compiler/ir/function.iyi 111
+src/compiler/ir/function.iyi 113
 src/compiler/ir/inst.iyi 251
 src/compiler/ir/intrinsics.iyi 75
 src/compiler/ir/layout.iyi 39
@@ -155,7 +155,7 @@ src/compiler/ir/opt/layout.iyi 22
 src/compiler/ir/opt/licm.iyi 39
 src/compiler/ir/opt/mem2reg.iyi 30
 src/compiler/ir/opt/pack.iyi 54
-src/compiler/ir/opt/pipeline.iyi 60
+src/compiler/ir/opt/pipeline.iyi 64
 src/compiler/ir/opt/pool.iyi 6
 src/compiler/ir/opt/prove.iyi 93
 src/compiler/ir/opt/reduce.iyi 25
@@ -165,6 +165,7 @@ src/compiler/ir/opt/sink.iyi 21
 src/compiler/ir/opt/sroa.iyi 80
 src/compiler/ir/opt/stack_share.iyi 51
 src/compiler/ir/opt/switch.iyi 28
+src/compiler/ir/opt/tailrec.iyi 60
 src/compiler/ir/opt/thread.iyi 24
 src/compiler/ir/parser.iyi 142
 src/compiler/ir/printer.iyi 50
@@ -182,7 +183,7 @@ src/compiler/llvm/module.iyi 0
 src/compiler/llvm/pass_manager.iyi 0
 src/compiler/llvm/target.iyi 0
 src/compiler/llvm/values.iyi 0
-src/compiler/loader.iyi 246
+src/compiler/loader.iyi 261
 src/compiler/lower/argument_order.iyi 40
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 15
@@ -262,8 +263,8 @@ src/compiler/macros/collections.iyi 17
 src/compiler/macros/confinement.iyi 31
 src/compiler/macros/coverage.iyi 19
 # file shrank: the file holds 60 declarations and every one agrees; this row was 61 while the file held more
-src/compiler/macros/engine.iyi 60
-src/compiler/macros/interpreter.iyi 191
+src/compiler/macros/engine.iyi 62
+src/compiler/macros/interpreter.iyi 196
 src/compiler/macros/interpreter.iyi@windows 189
 # file shrank: the file holds 50 declarations and every one agrees; this row was 54 while the file held more
 src/compiler/macros/methods.iyi 55
@@ -299,7 +300,7 @@ src/compiler/native/aarch64/asm_vector.iyi 35
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
 src/compiler/native/aarch64/encode.iyi 52
 src/compiler/native/aarch64/fold.iyi 15
-src/compiler/native/aarch64/isel.iyi 229
+src/compiler/native/aarch64/isel.iyi 231
 src/compiler/native/aarch64/narrow.iyi 12
 src/compiler/native/aarch64/opcodes.iyi 7
 src/compiler/native/aarch64/peephole.iyi 3
@@ -310,8 +311,8 @@ src/compiler/native/amd64/asm.iyi 122
 src/compiler/native/amd64/asm_table.iyi 36
 src/compiler/native/amd64/encode.iyi 157
 src/compiler/native/amd64/encode_fn.iyi 43
-src/compiler/native/amd64/isel.iyi 314
-src/compiler/native/amd64/opcodes.iyi 146
+src/compiler/native/amd64/isel.iyi 319
+src/compiler/native/amd64/opcodes.iyi 147
 src/compiler/native/amd64/peephole.iyi 54
 src/compiler/native/amd64/regs.iyi 40
 # file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more
@@ -348,7 +349,7 @@ src/compiler/native/link/pkg_config.iyi 4
 src/compiler/native/link/wasi_link.iyi 12
 src/compiler/native/lower.iyi 47
 src/compiler/native/mir.iyi 367
-src/compiler/native/mir.iyi@darwin 395
+src/compiler/native/mir.iyi@darwin 398
 src/compiler/native/mir.iyi@linux 385
 src/compiler/native/mir.iyi@windows 385
 src/compiler/native/mir_clean.iyi 6
@@ -438,7 +439,7 @@ src/compiler/semantic/local_flow.iyi 104
 src/compiler/semantic/local_table.iyi 56
 # file shrank: the file holds 33 declarations and every one agrees; this row was 34 while the file held more
 src/compiler/semantic/macro_bindings.iyi 33
-src/compiler/semantic/main_visitor.iyi 1645
+src/compiler/semantic/main_visitor.iyi 1707
 # file shrank: the file holds 122 declarations and every one agrees; this row was 123 while the file held more
 src/compiler/semantic/match.iyi 123
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -452,7 +453,7 @@ src/compiler/semantic/owner_trace.iyi 39
 src/compiler/semantic/reach_proof.iyi 327
 src/compiler/semantic/recursive_struct_checker.iyi 15
 # file shrank: the file holds 74 declarations and every one agrees; this row was 75 while the file held more
-src/compiler/semantic/restrictions.iyi 88
+src/compiler/semantic/restrictions.iyi 91
 # file shrank: the file holds 51 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/semantic/share.iyi 108
 src/compiler/semantic/share_boundary.iyi 22
@@ -464,7 +465,7 @@ src/compiler/semantic/spawn_placement.iyi 272
 # file shrank: the file holds 24 declarations and every one agrees; this row was 25 while the file held more
 src/compiler/semantic/std_hints.iyi 24
 src/compiler/semantic/thread_locals.iyi 10
-src/compiler/semantic/top_level.iyi 1677
+src/compiler/semantic/top_level.iyi 1707
 # file shrank: the file holds 19 declarations and every one agrees; this row was 20 while the file held more
 src/compiler/semantic/type_node_host.iyi 20
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
@@ -475,7 +476,7 @@ src/compiler/semantic/unsafe_check.iyi 96
 src/compiler/stage1.iyi 2
 src/compiler/syntax/ast.iyi 1755
 # file shrank: the file holds 207 declarations and every one agrees; this row was 210 while the file held more
-src/compiler/syntax/lexer.iyi 216
+src/compiler/syntax/lexer.iyi 220
 # file shrank: the file holds 450 declarations and every one agrees; this row was 470 while the file held more
 src/compiler/syntax/parser.iyi 481
 src/compiler/syntax/token.iyi 305
@@ -515,7 +516,7 @@ src/compiler/types/filtering.iyi 8
 src/compiler/types/filters.iyi 22
 src/compiler/types/indirection.iyi 12
 src/compiler/types/instances.iyi 24
-src/compiler/types/intersect.iyi 21
+src/compiler/types/intersect.iyi 22
 # file shrank: the file holds 51 declarations and every one agrees; this row was 52 while the file held more
 src/compiler/types/lookup.iyi 52
 src/compiler/types/merge.iyi 24

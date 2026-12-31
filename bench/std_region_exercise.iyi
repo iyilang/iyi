@@ -5,7 +5,8 @@
 #     allocation overlaps, for sizes from none to past a whole chunk;
 #   * what is written there stays through collections;
 #   * an object only the region points at is kept;
-#   * `free` hands the same chunks back, zeroed again;
+#   * `free` zeroes the chunks it keeps and hands the same ones back, and
+#     gives an oversized request's chunk back to the collector;
 #   * `release` gives the spares to the collector and the region still works.
 #
 #     ./bin/iyi run bench/std_region_exercise.iyi
@@ -47,6 +48,11 @@ def size_for(i : Int32) : Int32
     else        4000
     end
   end
+end
+
+# Past half a chunk: the request has a chunk to itself.
+def oversized?(i : Int32) : Bool
+  size_for(i) > 32768
 end
 
 def mark(i : Int32) : UInt8
@@ -128,33 +134,81 @@ def table(region : Region, count : Int32) : UInt64
   address
 end
 
+# How many of the table's objects are no longer what was made.
+def lost(address : UInt64, count : Int32) : Int32
+  slots = Pointer(Thing).new(address)
+  wrong = 0
+  i = 0
+  while i < count
+    wrong = wrong + 1 unless slots[i].tag == Thing.tag_for(i)
+    i = i + 1
+  end
+  wrong
+end
+
 puts "== an object only the region points at"
-slots = Pointer(Thing).new(table(region, 10000))
+# One table in a chunk shared with others, one in an oversized chunk.
+small = table(region, 500)
+large = table(region, 10000)
 3.times { GC.collect }
 churn(200000)
-lost = 0
-i = 0
-while i < 10000
-  lost = lost + 1 unless slots[i].tag == Thing.tag_for(i)
-  i = i + 1
-end
-check(lost == 0, "every object the region points at is intact (#{lost} were not)")
-puts "  10000 objects kept by the region alone, intact"
+gone = lost(small, 500) + lost(large, 10000)
+check(gone == 0, "every object the region points at is intact (#{gone} were not)")
+puts "  10500 objects kept by the region alone, intact"
 
-puts "== free reuses the chunks, zeroed"
+puts "== free zeroes what it keeps, and gives oversized chunks back"
 region = Region.new
 first = [] of UInt64
 fill(region, 2000, first)
-seen = {} of UInt64 => Bool
-first.each { |address| seen[address] = true }
+GC.collect
+GC.disable
+held = 0
+i = 0
+while i < 2000
+  held = held + 1 if oversized?(i) && GC.is_heap_ptr(Pointer(Void).new(first[i]))
+  i = i + 1
+end
+check(held == 40, "an oversized chunk is live until free (#{held} of 40 were)")
 region.free
+dirty = 0
+held = 0
+i = 0
+while i < 2000
+  if oversized?(i)
+    held = held + 1 if GC.is_heap_ptr(Pointer(Void).new(first[i]))
+  else
+    bytes = Pointer(UInt8).new(first[i])
+    k = 0
+    while k < size_for(i)
+      dirty = dirty + 1 if bytes[k] != 0_u8
+      k = k + 1
+    end
+  end
+  i = i + 1
+end
+GC.enable
+check(dirty == 0, "free leaves a spare chunk zeroed (#{dirty} bytes were not)")
+check(held == 0, "free gives an oversized chunk back to the collector (#{held} of 40 were kept)")
+puts "  the chunks kept are zeroed, and the 40 oversized ones are gone"
+
+puts "== free reuses the chunks"
 second = [] of UInt64
 fill(region, 2000, second)
+seen = {} of UInt64 => Bool
+i = 0
+while i < 2000
+  seen[first[i]] = true unless oversized?(i)
+  i = i + 1
+end
 reused = 0
-second.each { |address| reused = reused + 1 if seen.has_key?(address) }
-check(reused == 2000, "the same requests land in the same chunks (#{reused} of 2000 did)")
+i = 0
+while i < 2000
+  reused = reused + 1 if !oversized?(i) && seen.has_key?(second[i])
+  i = i + 1
+end
+check(reused == 1960, "the same requests land in the same chunks (#{reused} of 1960 did)")
 check(intact(second) == 0, "the reused allocations are apart")
-puts "  2000 allocations after free land in the chunks before it, zeroed"
+puts "  1960 allocations after free land in the chunks before it, zeroed"
 
 puts "== release"
 region.free

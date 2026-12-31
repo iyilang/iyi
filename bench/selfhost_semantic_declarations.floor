@@ -519,9 +519,9 @@ src/compiler/tools/typed_dump.iyi 28
 src/compiler/types.iyi 1
 src/compiler/types/filtering.iyi 8
 src/compiler/types/filters.iyi 27
-src/compiler/types/indirection.iyi 12
+src/compiler/types/indirection.iyi 11
 src/compiler/types/instances.iyi 24
-src/compiler/types/intersect.iyi 22
+src/compiler/types/intersect.iyi 24
 # file shrank: the file holds 54 declarations and every one agrees; this row was 55 while the file held more
 src/compiler/types/lookup.iyi 56
 src/compiler/types/merge.iyi 24

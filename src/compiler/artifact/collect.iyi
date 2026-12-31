@@ -6,7 +6,7 @@ module compiler/artifact/collect
 
 import compiler/artifact/iyimod::{ClassVarDecl, Exports, ImplRecord, IyiMod, Signature, SourcePosition, TypeDecl}
 import compiler/artifact/travel::{Travel}
-import compiler/artifact/travelling_text::{TravellingText}
+import compiler/artifact/travelling_text::{ModuleInitialiser, TravellingText}
 import compiler/artifact/written::{WrittenIndex}
 import compiler/foundation/location::{Location}
 import compiler/semantic/definition_typing::{WITNESS_PREFIX}
@@ -15,7 +15,7 @@ import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/top_level::{hosted_ivar_table}
-import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, InstanceVarInitializer, LibFun, LibType, MacroTypeLinks, MetaclassType, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
+import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, InstanceVarInitializer, LibFun, LibType, MacroTypeLinks, MetaclassType, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, UnionType, TopLevelVisitor}
 import compiler/syntax/ast::{Annotation, Arg, ASTNode, Assign, Call, ClassDef, ClassVar, Def, EnumDef, Expressions, ImplDef, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVerbatim, ModuleDef, NilLiteral, Path, Primitive, TraitDef, TypeDeclaration, Visibility, VisibilityModifier}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/parser::{Parser}
@@ -296,7 +296,6 @@ pub class ModuleCollector
         check_finished_hooks
       end
       class_vars = class_vars_of(unit)
-      keep_initializer_order(unit, types, class_vars) if @held
       # What the module itself includes, whose macros and defs a body that travels names.
       if @held && !(modules = included_modules(unit)).empty?
         @held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)] = modules.join("\n")
@@ -335,15 +334,39 @@ pub class ModuleCollector
     end
   end
 
-  # A reader has one block a type, and runs the initialisers of instance variables, and of class variables, in the order
-  # its declarations give their values. Where the source has another (a type reopened, a variable written twice), each
-  # value of that kind is said again behind the types, in the source's order, and its declaration gives none.
-  private def keep_initializer_order(unit : ModuleType, types : Array(TypeDecl), class_vars : Array(ClassVarDecl)) : Nil
+  # The text of *initialiser* as it travels in a build's artifact. A reader has one block a type, and runs the initialisers
+  # of instance variables, and of class variables, in the order its declarations give their values, and the statements of
+  # the file, its constants among them, behind them all. Where the source has another (a type reopened, a variable written
+  # twice), each value of that kind is said again behind the types, in the source's order, and its declaration gives none.
+  # A class variable's value that runs behind a statement is said among the statements, where it runs.
+  def keep_initializer_order(exports : Exports, reopened : Array(TypeDecl), initialiser : ModuleInitialiser?) : TravellingText?
+    unit = @unit
+    return initialiser ? initialiser.written : nil unless @held && unit
     spots = {} of String => InitializerSpot
     fields = [] of String
     cvars = [] of String
-    class_vars.each { |one| note_class_var(spots, cvars, [] of TypeDecl, "", one) }
-    note_spots(types, "", [] of TypeDecl, spots, fields, cvars)
+    exports.class_vars.each { |one| note_class_var(spots, cvars, [] of TypeDecl, "", one) }
+    note_spots(exports.types, "", [] of TypeDecl, spots, fields, cvars)
+    reopened.each do |declaration|
+      next unless declaration.kind.ends_with?("class") || declaration.kind.ends_with?("struct") || declaration.kind.ends_with?("module")
+      declaration.class_vars.each { |one| note_class_var(spots, cvars, [declaration], declaration.name, one) }
+    end
+    # The class variables whose value runs behind a statement, by their keys, each with the statements before it. A
+    # variable written twice runs once, at the last.
+    late = {} of String => Int32
+    between = [] of {Int32, String}
+    if initialiser
+      initialiser.writes.each do |write|
+        key = IyiMod.claim_key(write.path, write.name)
+        late.delete(key)
+        late[key] = write.index if !write.quiet && write.index > initialiser.first_loud && spots.has_key?(key)
+      end
+      late.each do |key, index|
+        spot = spots[key]
+        between << {index, String.build { |io| say_value(io, spot, spot.value) }}
+      end
+      cvars = cvars.reject { |key| late.has_key?(key) }
+    end
     # A hook's values are written when a reader runs it, where its type's block includes or inherits: before what is said
     # behind the types, and behind what the block itself gives.
     written = [] of {String, String}
@@ -361,9 +384,10 @@ pub class ModuleCollector
     end
     text = String::Builder.new
     check_hook_order(spots) if say_behind(text, spots, fields, written, behind_hook) && !hooked.empty?
-    say_behind(text, spots, cvars, class_var_writes(unit, spots).map { |key| {key, spots[key].value} }, false)
+    say_behind(text, spots, cvars, class_var_writes(unit, spots).reject { |key| late.has_key?(key) }.map { |key| {key, spots[key].value} }, false)
     behind = text.to_s
     @held_claims[IyiMod.claim_key("", IyiMod::REORDERED)] = behind unless behind.empty?
+    initialiser ? initialiser.written(between) : nil
   end
 
   # What is said behind the types runs after every hook's value: refused where the source runs one of those before a
@@ -471,19 +495,21 @@ pub class ModuleCollector
       index += 1
     end
     return false if !moved && same && index == written.size
-    written.each do |one|
-      spot = spots[one[0]]
-      @held_claims[IyiMod.claim_key(spot.path, "#{IyiMod::MOVED}#{spot.name}")] = "1"
-      spot.chain.each do |declaration|
-        visibility = declaration.visibility.empty? ? "" : "#{declaration.visibility} "
-        text << visibility << IyiMod.render_type_header(declaration) << "\n"
-        declaration.usings.each { |directive| text << IyiMod.scoped_import(directive) << "\n" }
-      end
-      spot.above.each { |line| text << line << "\n" }
-      text << spot.name << " : " << spot.type << " = " << one[1] << "\n"
-      spot.chain.size.times { text << "end\n" }
-    end
+    written.each { |one| say_value(text, spots[one[0]], one[1]) }
     true
+  end
+
+  # *value* given to the variable of *spot* in a block of its type, and its declaration gives none.
+  private def say_value(text : String::Builder, spot : InitializerSpot, value : String) : Nil
+    @held_claims[IyiMod.claim_key(spot.path, "#{IyiMod::MOVED}#{spot.name}")] = "1"
+    spot.chain.each do |declaration|
+      visibility = declaration.visibility.empty? ? "" : "#{declaration.visibility} "
+      text << visibility << IyiMod.render_type_header(declaration) << "\n"
+      declaration.usings.each { |directive| text << IyiMod.scoped_import(directive) << "\n" }
+    end
+    spot.above.each { |line| text << line << "\n" }
+    text << spot.name << " : " << spot.type << " = " << value << "\n"
+    spot.chain.size.times { text << "end\n" }
   end
 
   # The order add_type writes the types in, which is that of their fields.
@@ -758,6 +784,16 @@ pub class ModuleCollector
         next
       end
       next unless type.is_a?(ModuleType)
+      # A lib's struct or union is declared with its lib.
+      next if type.as(ModuleType).namespace.is_a?(LibType)
+      if type.is_a?(LibType)
+        # A build's artifact declares what the file wrote there; `iyi doc` of a source file lists its functions instead
+        # (rooted_libs).
+        if @held && (declaration = reopened_lib(type.as(LibType), container))
+          declarations << declaration
+        end
+        next
+      end
       holder = type.as(ModuleType)
       # A def that uses `{{@type}}` is copied onto each subclass a call reaches and keeps its location: only a type the file
       # writes down keeps one here.
@@ -795,8 +831,17 @@ pub class ModuleCollector
     @held ? declarations : declarations.sorted { |a, b| a.name <=> b.name }
   end
 
+  # What the file wrote in a lib outside the module: nil where it wrote nothing that is declared.
+  private def reopened_lib(type : LibType, name : String) : TypeDecl?
+    declaration = lib_declaration(type, name, name)
+    declaration.types = declaration.types.select { |one| declared_here?(type.types[one.name]) }
+    declaration.members = declaration.members.select { |member| declared_here?(type.types[member[0]]) }
+    return nil if declaration.funs.empty? && declaration.types.empty? && declaration.members.empty?
+    declaration
+  end
+
   # The libs outside the module that this file declares or adds to (`lib ::X`), each `fun` written here under its
-  # comment. `iyi doc` lists them; the artifact's bytes do not hold them, for what reads them would declare them again.
+  # comment, for `iyi doc` of a source file.
   def rooted_libs : Array(TypeDecl)
     declarations = [] of TypeDecl
     unit = @unit
@@ -903,6 +948,9 @@ pub class ModuleCollector
         declarations << enum_declaration(declared.as(EnumType), name, hidden, container)
       elsif declared.is_a?(LibType)
         declarations << lib_declaration(declared.as(LibType), name, container)
+      elsif declared.is_a?(TypeDefType)
+        declarations << TypeDecl.new(name: name, kind: "type", visibility: "",
+          value: type_name(declared.as(TypeDefType).typedef, type), doc: declared.doc || "")
       elsif declared.is_a?(TraitType)
         declarations << carried_trait(declared.as(TraitType), name, container)
       elsif declared.is_a?(NonGenericModuleType) || declared.is_a?(GenericModuleType)
@@ -1367,6 +1415,9 @@ pub class ModuleCollector
       # A value that reads class variables is typed where it is declared: declared again on the copy, it would read the
       # copy's. The copy is made of the holder's, as from source.
       next if value && !type.class_vars.has_key?(name) && value.to_s.includes?("@@")
+      # From source a copy's first value runs where the copy is first read, a declaration's where it is written: a build's
+      # artifact declares no copy whose value can be seen to run, and the reader makes it.
+      next if @held && value && !type.class_vars.has_key?(name) && !ModuleInitialiser.quiet?(value)
       resolved = variable.type?
       annotations = variable.thread_local ? ["@[ThreadLocal]"] : [] of String
       found << ClassVarDecl.new(name, resolved ? type_name(resolved, type) : "?", value ? value.to_s : "", annotations)

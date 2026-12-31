@@ -146,7 +146,10 @@ pub class ModuleSurface
     end
     # What the module added to types it does not own, and the libs outside it, by name.
     outside = artifact.reopened
-    outside = (outside + artifact.rooted_libs).sorted { |a, b| a.name <=> b.name } unless artifact.rooted_libs.empty?
+    unless artifact.rooted_libs.empty?
+      # A source file's libs, listed with their comments; an artifact read from disk has them among the reopened.
+      outside = (outside.reject { |declaration| declaration.kind == "lib" } + artifact.rooted_libs).sorted { |a, b| a.name <=> b.name }
+    end
     outside.each do |declaration|
       io << "\n" << IyiMod.render_type_header(declaration) << "\n"
       declaration.funs.each do |source|

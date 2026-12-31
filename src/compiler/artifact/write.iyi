@@ -143,15 +143,16 @@ pub class ArtifactWriter
     exports = collector.exports
     reopened = collector.reopened
     initialiser = prog.module_initialisers[file]?
+    text = collector.keep_initializer_order(exports, reopened, initialiser)
     artifact = Artifact.new(
       module_name: name, source_path: HostNames.of(file), compiler_version: @build.compiler_version, target_triple: @build.target,
       flags: @build.flags, imports: imports, usings: prog.import_names[key]? || [] of String, exports: exports,
       has_initialiser: initialiser ? initialiser.uncarried : false, mono_bodies: collector.bodies, macro_bodies: collector.macros,
       declarations_only: true, reopened: reopened, package_name: @build.packages[name]? || "", unsafe: unsafe_reason(file),
       body_positions: collector.body_positions, doc: ArtifactWriter.overview(source))
-    if initialiser
-      artifact.initialiser = initialiser.written.text
-      artifact.initialiser_positions = initialiser.written.positions
+    if text
+      artifact.initialiser = text.text
+      artifact.initialiser_positions = text.positions
     end
     artifact.type_ids = collector.type_ids
     artifact.rooted_libs = collector.rooted_libs

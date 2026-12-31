@@ -1,0 +1,116 @@
+# What a file runs as the program starts is a constant, a statement or a class variable's first value, in the order
+# written, and an artifact keeps the types apart from the rest. The libs it writes outside itself are declared again.
+@[Unsafe("calls abs through libs of its own")]
+module app/starts
+
+lib ::LibStarted
+  SEVEN = 7
+  type Handle = Void*
+
+  struct Pair
+    a : Int32
+    b : Int32
+  end
+
+  fun abs(n : Int32) : Int32
+  fun free(handle : Handle)
+end
+
+lib Own
+  LETTER = 97
+
+  fun upper = toupper(c : Int32) : Int32
+end
+
+def told(word : String) : Int32
+  print "#{word} "
+  1
+end
+
+QUIET = 3
+EARLY = told("early")
+LAZY  = Late.peek &+ EARLY
+
+module Mixed
+  @@mix : Int32 = told("mix")
+
+  def mix : Int32
+    @@mix
+  end
+end
+
+class Held
+  include Mixed
+end
+
+class Late
+  @@late : Int32 = told("late")
+
+  def self.peek : Int32
+    @@late
+  end
+end
+
+class Sub < Late
+  def up : Int32
+    @@late &+ 1
+  end
+end
+
+private class Hidden
+  @@h : Int32 = told("hidden")
+
+  def h : Int32
+    @@h
+  end
+end
+
+class Wrap
+  class Deep
+    @@deep : Int32 = told("deep")
+
+    def self.deep : Int32
+      @@deep
+    end
+  end
+
+  @@wrap : Array(Int32) = [told("wrap")]
+
+  def all : Int32
+    Deep.deep &+ @@wrap.size &+ Held.new.mix &+ Hidden.new.h
+  end
+end
+
+class ::String
+  @@shared : Int32 = begin
+    print "string "
+    1
+  end
+
+  def shared : Int32
+    @@shared
+  end
+end
+
+@@own : Int32 = told("own")
+
+print "mid "
+
+class Last
+  @@z : Int32 = told("last")
+  @@literal : Int32 = 7
+
+  def z : Int32
+    @@z &+ @@literal
+  end
+end
+
+def pair : Int32
+  held = LibStarted::Pair.new(a: -3, b: LibStarted::SEVEN)
+  LibStarted.free(Pointer(Void).new(0_u64).as(LibStarted::Handle))
+  LibStarted.abs(held.a) &+ held.b &+ Own.upper(Own::LETTER)
+end
+
+pub def sum(extra : T) : Int32 forall T
+  LAZY &+ Wrap.new.all &+ Sub.new.up &+ "".shared &+ @@own &+ Last.new.z &+ QUIET &+ pair &+ extra
+end

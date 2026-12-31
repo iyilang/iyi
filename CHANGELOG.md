@@ -241,6 +241,15 @@ repaired (see Fixed).
   variable a value twice, or a class declared again a variable of a module it
   includes, the values of instance and class variables ran in the order of the
   artifact's types, and of two values of one variable only the last ran.
+- **A build against a module's artifact starts a class variable where the
+  source writes it.** Class variables' first values ran before every constant
+  and statement of their module (`p;KB` where the source gives `KB;p`), and the
+  variable a class takes from a module or a class above ran when the program
+  started, not where it was first read. 0.22.0's artifact is refused for such a
+  program or answers in another order.
+- **A module's `lib ::X` can be used from its artifact.** The artifact did not
+  hold it ("undefined constant"), nor a lib's `type`, and a lib with a constant
+  was refused when read. 0.22.0 cannot read such a module back either.
 - **A variable a hook declares is initialised once in a build against a
   module's artifact.** The artifact gave the value beside the declaration and
   the hook (`included`, `inherited`, `extended`) ran again, so it ran twice.

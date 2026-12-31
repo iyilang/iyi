@@ -140,7 +140,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$FIXTURE/app/numbered.iyi" "$FIXTURE/app/declared.iyi" "$FIXTURE/app/inited.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$FIXTURE/app/numbered.iyi" "$FIXTURE/app/declared.iyi" "$FIXTURE/app/inited.iyi" "$FIXTURE/app/started.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -386,6 +386,16 @@ inits_alone() {
   grep -qF 'takes its value before a hook gives one' "$WORK/refused"
 }
 if inits_alone "$PORT"; then echo "  and initialisers run in the order the source writes them"; else fail "a build from an artifact whose types are written in two places"; fi
+# started_alone TOOL: what runs as the program starts, statements, constants and class variables' first values, in the order
+# from source, and the libs a module writes outside itself, from TOOL's artifacts.
+started_alone() {
+  local ran='early late mix hidden deep wrap string own mid last main mix late 96'
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/starting" -o "$WORK/first" app/started.iyi) || return 1
+  "$WORK/first" 2>&1 | diff <(printf '%s\n' "$ran") - || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/starting" -o "$WORK/second" app/started.iyi) || return 1
+  "$WORK/second" 2>&1 | diff <(printf '%s\n' "$ran") -
+}
+if started_alone "$PORT"; then echo "  and class variables start where the source writes them, and a module's libs outside it are read with it"; else fail "a build from an artifact whose module starts class variables between its statements"; fi
 # guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
 # what std marked in its modules counts. A lib whose functions a macro writes, and a field named by a word of the language, are read back.
 guards_alone() {
@@ -578,6 +588,11 @@ inits_again() {
   mutant || return 2
   inits_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
+# started_again: what runs as the program starts.
+started_again() {
+  mutant || return 2
+  started_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
 # guards_again: what a marked module vouches for.
 guards_again() {
   mutant || return 2
@@ -728,8 +743,28 @@ prove "a trait a module keeps to itself is written with a word no trait takes" "
   'methods: carried_methods(container, type), visibility: ""' 'methods: carried_methods(container, type), visibility: "private"' \
   -- keeps_alone
 prove "the initialisers of an artifact's types run in the order of its blocks" "$SOURCE/artifact/collect.iyi" \
-  '      keep_initializer_order(unit, types, class_vars) if @held' '      nil' \
+  '    return initialiser ? initialiser.written : nil unless @held && unit' '    return initialiser ? initialiser.written : nil' \
   -- inits_again
+prove "a class variable's value runs before the statements written above it" "$SOURCE/artifact/collect.iyi" \
+  '        late[key] = write.index if !write.quiet && write.index > initialiser.first_loud && spots.has_key?(key)' '        nil' \
+  -- started_again
+prove "a private class's variables are not placed among the statements" "$SOURCE/artifact/travelling_text.iyi" \
+  '        collect(node.as(VisibilityModifier).exp, statements, writes)' '        nil' \
+  -- started_again
+prove "a copy of a class variable is declared with its value" "$SOURCE/artifact/collect.iyi" \
+  '      next if @held && value && !type.class_vars.has_key?(name) && !ModuleInitialiser.quiet?(value)' '      nil' \
+  -- started_again
+prove "a lib outside the module stays behind" "$SOURCE/artifact/collect.iyi" \
+  '        if @held && (declaration = reopened_lib(type.as(LibType), container))' '        if false && (declaration = reopened_lib(type.as(LibType), container))' \
+  -- started_again
+prove "a lib's type is not declared" "$SOURCE/artifact/collect.iyi" \
+  '      elsif declared.is_a?(TypeDefType)' '      elsif false && declared.is_a?(TypeDefType)' \
+  -- started_again
+prove "a lib's constant is taken for code that has to run" "$SOURCE/artifact/travelling_text.iyi" \
+  '    elsif node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)
+      false' '    elsif false
+      false' \
+  -- started_again
 prove "a value said behind the types leaves its annotations behind" "$SOURCE/artifact/collect.iyi" \
   '          note_above(spots, path, field[0], [] of String)' '          nil' \
   -- inits_again

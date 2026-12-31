@@ -109,7 +109,7 @@ check_arms_impl() {
   printf '%s\n' 'arms=0 cover=false' 'error=undefined constant MissingType' > "$WORK/expected"
   cmp -s "$WORK/unresolved-partial" "$WORK/expected" || return 1
   oracle_result sem_arms_unresolved_partial "$WORK/unresolved-partial-oracle" refuse 'undefined constant MissingType' || return $?
-  # Named outside the sem_arms_ family, which the typed-bodies gate floors file by file. A missing name in a generic's argument is
+  # Named outside the sem_arms_ family, which the typed-bodies gate floors file by file. A missing name in a generic's argument, or a named tuple's, is
   # never read for a value that is no instance of the generic: the arm does not match, and the call names the arm that is left.
   arm_probe arg_arms_unresolved_soft consume > "$WORK/unresolved-soft" || return $?
   printf '%s\n' 'arms=1 cover=false' 'main#consume:Int32' > "$WORK/expected"

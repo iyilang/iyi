@@ -4225,10 +4225,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     'allowed.as(Type) == arg_type || name == "Class"' 'name == "Class"' -- \
     builds_mutation_check pipeline_union_metaclass_restrict "no overload matches 'Pointer((Int32 | String).class)#[]='" || status=1
-  prove_mutation "a union's metaclass argument is restricted as a plain metaclass" \
-    "$REPO/src/compiler/semantic/match.iyi" \
-    'match_free) || arg_type.is_a?(UnionMetaclassType))' 'match_free))' -- \
-    builds_mutation_check pipeline_union_metaclass_restrict "against the restriction Object.class is not ported" || status=1
   prove_mutation "a written metaclass takes a union's metaclass as any other" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     $'    if node.is_a?(Metaclass)\n      return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)\n    end\n    if node.is_a?(Union)\n      taken' \

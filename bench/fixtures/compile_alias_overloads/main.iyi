@@ -152,3 +152,28 @@ def twig(x : Array(Twig)?) : String
 end
 
 puts twig(1), twig("s"), twig([1] of Twig), twig([1]), twig(nil)
+
+# An alias's value may give a generic of no listed kind an abstract argument, under a class object or a union
+# as alone (hosted type_lookup.cr 370-374).
+class Shell(T)
+end
+
+alias ShellMeta = Shell(Float).class
+alias ShellOr = Shell(Object).class | Int32
+# One given a generic itself is a type no value and no object is of: nothing is laid out for it.
+alias ShellOfAny = Shell(Enumerable)
+alias Listed = Array(Enumerable)
+
+def shell(x : ShellMeta) : String
+  "meta"
+end
+
+def shell(x : ShellOr) : String
+  "or"
+end
+
+def shell(x) : String
+  "other #{x}"
+end
+
+puts shell(Shell(Int32)), shell(1), shell("s"), Shell(Int32).new.class

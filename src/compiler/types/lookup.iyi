@@ -370,7 +370,10 @@ pub class TypeLookup
     if endless = program.endless_alias_in(alias_type.value, scope)
       resolved = LookupError.new("infinite recursive definition of alias #{endless.to_s}")
     else
+      reading = program.reading_alias_value
+      program.reading_alias_value = true
       resolved = lookup(scope, alias_type.value)
+      program.reading_alias_value = reading
     end
     program.current_imports = saved
     resolved
@@ -557,7 +560,10 @@ pub class TypeLookup
       return lookup_static_array(scope, node)
     end
 
-    args = lookup_type_args(scope, node)
+    # In an alias's value hosted's lookup asks an argument of these five generics alone whether a type may hold it
+    # (type_lookup.cr 370-374): `alias U = G(Float).class` is a type, `alias U = Pointer(Float)` none.
+    free_form = program.reading_alias_value && !argument_checked?(base_type)
+    args = lookup_type_args(scope, node, free_form)
     return args if args.is_a?(LookupError)
     type_args = args.as(Array(Type))
 
@@ -566,6 +572,12 @@ pub class TypeLookup
     end
 
     instantiate(base_type, type_args)
+  end
+
+  private def argument_checked?(base_type : Type) : Bool
+    return false unless base_type.is_a?(GenericClassType)
+    name = base_type.full_name
+    name == "Union" || name == "Pointer" || name == "StaticArray" || name == "Tuple" || name == "Proc"
   end
 
   # The instance of *base_type* with its type arguments resolved: the tail of lookup_generic. The type
@@ -698,7 +710,7 @@ pub class TypeLookup
 
   # The type arguments of a generic written in *scope*. A splat of a tuple
   # spreads its types; a splat of a type parameter stays a splat.
-  def lookup_type_args(scope : ModuleType, node : Generic) : Array(Type) | LookupError
+  def lookup_type_args(scope : ModuleType, node : Generic, free_form : Bool = false) : Array(Type) | LookupError
     args = [] of Type
     i = 0
     while i < node.type_vars.size
@@ -725,7 +737,7 @@ pub class TypeLookup
         named = type_argument(type_var, found.as(Type))
         return named if named.is_a?(LookupError)
         found_type = named.as(Type)
-        unless can_be_stored?(found_type)
+        unless free_form || can_be_stored?(found_type)
           return LookupError.new(ErrorSites.looked_up(type_var, "can't use #{shown(found_type)} as a generic type argument yet, use a more specific type"))
         end
         args << TypeQueries.virtual_type(found_type)

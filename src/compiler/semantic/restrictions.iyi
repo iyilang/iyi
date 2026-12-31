@@ -890,10 +890,10 @@ pub class ArgRestriction
       end
       return taken ? RestrictResult.matched(arg_type) : RestrictResult.no_match
     end
-    if node.is_a?(Path)
-      names = node.as(Path).names
-      if names.size == 1 && FreeBindings.free?(names[0], free)
-        return ArgRestriction.bind_free_name(ts, names[0], arg_type, bound)
+    # `self` names a type as a path does (restrictions.cr Type#restrict(Self)).
+    if node.is_a?(Path) || node.is_a?(Self)
+      if node.is_a?(Path) && node.names.size == 1 && FreeBindings.free?(node.names[0], free)
+        return ArgRestriction.bind_free_name(ts, node.names[0], arg_type, bound)
       end
       found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
       return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError)
@@ -1668,7 +1668,12 @@ pub class FreeBindings
       return FreeBindings.bind_written_union(union, arg_type, free, bound, ts, scope, owner, self_type)
     end
     if node.is_a?(Metaclass)
-      # `H.class` binds H to the metaclass argument's instance (`algorithm : H.class` given SHA384).
+      # `H.class` binds H to the metaclass argument's instance (`algorithm : H.class` given SHA384). A value that may
+      # be a union's class object or another is one argument, restricted member by member with one context: its first
+      # member fixes the name.
+      if arg_type.is_a?(UnionType) && arg_type.union_types.any? { |member| member.is_a?(UnionMetaclassType) }
+        return FreeBindings.bind(node, arg_type.union_types[0], free, bound, ts, scope, owner, self_type)
+      end
       return true unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
       return FreeBindings.bind(node.as(Metaclass).name, TypeQueries.instance_type(arg_type), free, bound, ts, scope, owner, self_type)
     end

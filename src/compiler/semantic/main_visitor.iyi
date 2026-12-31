@@ -10401,7 +10401,11 @@ pub class MainVisitor < TypeNodeHost
             if pn = block_notation(cd, @scope || @program)
               if out_node = pn.output
                 # `& : T -> _` leaves the block's result free (hosted: an Underscore output matches any type).
-                unless out_node.is_a?(Underscore)
+                if wildcard_output?(out_node, cd)
+                  unless out_node.is_a?(Underscore) || bt.is_a?(NoReturnType) || arrow_output_takes?(out_node, bt, cd, scope_self)
+                    return refuse_yielding_call(node, "expected block to return #{out_node}, not #{bt.to_s}")
+                  end
+                else
                   # Hosted call.cr 1489-1493 restricts the block's result in the
                   # callee's match context. bind_yield_block_output bound an output
                   # variable before the body where it could; each yield is checked
@@ -10443,6 +10447,15 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     false
+  end
+
+  # An output that writes `_` in a proc type, a type argument or a union (`-> (-> _)`, `Array(_) | Nil`) names no type:
+  # hosted restricts the block's type by it (call.cr 1424-1434, 1932-1956) as by a bare `_`. One that also writes a
+  # free variable is left to the binding.
+  private def wildcard_output?(output : ASTNode, definition : Def) : Bool
+    return false unless writes_underscore?(output)
+    free = definition.free_vars
+    free.nil? || !FreeBindings.mentions?(output, free)
   end
 
   # Hosted call.cr 1932-1956 restricts a yielding block's type by the output written, and the type has to implement what
@@ -11396,17 +11409,6 @@ pub class MainVisitor < TypeNodeHost
     casting = !signature.autocast_nodes.nil?
     considered = [] of Match
     first_error : String? = nil
-    levels.each do |level|
-      declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
-      next unless declaring.is_a?(ModuleType)
-      if defs = MethodLookup.own_defs(declaring.as(ModuleType), name)
-        defs.as(Array(Def)).each do |definition|
-          if refusal = CallMatch.union_metaclass_prescan(signature.arg_types, definition)
-            return Matches.new(matches, false, refusal)
-          end
-        end
-      end
-    end
     levels.each do |level|
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
       next unless declaring.is_a?(ModuleType)
@@ -13543,7 +13545,7 @@ pub class MainVisitor < TypeNodeHost
                       end
                     end
                     if output = notation.output
-                      unless output.is_a?(Underscore)
+                      unless wildcard_output?(output, target_def)
                         expected = block_output_type(output, self_type, target_def)
                         unless return_fits?(proc_type.return_type, expected) && ArgRestriction.walks_to?(output, proc_type.return_type, expected)
                           refuse(call_node || blk, "expected block to return #{output}, not #{proc_type.return_type.to_s}")
@@ -13758,7 +13760,7 @@ pub class MainVisitor < TypeNodeHost
                 captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(block_body)
                 if block_type.nil? && (@dead_depth > 0 || captured_leaf)
                   block_type = @program.nil_type if notation.output.nil?
-                  if (output = notation.output) && !output.is_a?(Underscore)
+                  if (output = notation.output) && !wildcard_output?(output, target_def)
                     free_names = target_def.free_vars
                     unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
                       block_type = block_output_type(output, self_type, target_def)
@@ -13775,13 +13777,13 @@ pub class MainVisitor < TypeNodeHost
                 # Hosted call.cr 1345-1356: an output that names a free variable no argument bound yet (`R?` forall R)
                 # does not resolve (lookup_node_type? is nil), so the block's type binds it, as a bare free output does.
                 unbound_output = false
-                if (output = notation.output) && !output.is_a?(Underscore)
+                if (output = notation.output) && !wildcard_output?(output, target_def)
                   if free_names = target_def.free_vars
                     unbound_output = FreeBindings.unbound?(output, free_names, @def_free_types[target_def]? || Hash(String, Type).new)
                   end
                 end
                 # Hosted call.cr 1423-1434: a typed body its declared, non-free output does not fit is an error.
-                if (bt = block_type) && (output = notation.output) && !output.is_a?(Underscore) && !bt.is_a?(NoReturnType) && !unbound_output
+                if (bt = block_type) && (output = notation.output) && !wildcard_output?(output, target_def) && !bt.is_a?(NoReturnType) && !unbound_output
                   free_names = target_def.free_vars
                   unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
                     expected = block_output_type(output, self_type, target_def)
@@ -13797,7 +13799,7 @@ pub class MainVisitor < TypeNodeHost
                 surface_dead_refusals(captured_refusal_mark) if @dead_depth > 0
                 if bt = block_type
                   resolved_output : Type? = nil
-                  if (output = notation.output) && !output.is_a?(Underscore)
+                  if (output = notation.output) && !wildcard_output?(output, target_def)
                     free_output = unbound_output
                     if output.is_a?(Path)
                       if free_names = target_def.free_vars
@@ -13845,6 +13847,9 @@ pub class MainVisitor < TypeNodeHost
                     # wildcard; with no output written it returns nil (force_nil, call.cr:1420).
                     type_kept_block(blk, @program.no_return_type)
                     resolved_output = @program.nil_type if notation.output.nil?
+                    if (output = notation.output) && !output.is_a?(Underscore) && !bt.is_a?(NoReturnType) && !arrow_output_takes?(output, bt, target_def, self_type)
+                      refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}")
+                    end
                   end
                   # A class is any of its hierarchy in what the block gives, as in a proc literal (visit(ProcLiteral)).
                   result_type = resolved_output || TypeQueries.virtual_type(bt)

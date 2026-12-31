@@ -140,3 +140,131 @@ puts box_of(Box(Int32)), box_of(Box(String))
 puts either_kid(A), either_kid(B), either_kid([A, B][0]), either_kid([A, B][1])
 puts aliased(A), aliased(B), aliased([A, B][1]), aliased(C)
 puts root(Class), root(Int32), free(Class), free(B)
+
+# A value that may be a union's class object or a class's (`(Int32 | Twig).class | Twig+.class`) is one argument, restricted
+# member by member: by the class it is that class's metaclass, by `T.class` T is what the first member stands for.
+class Twig
+end
+
+class Bud < Twig
+end
+
+alias Held = Twig | Int32
+
+def held(x : Twig.class) : String
+  "twig"
+end
+
+def held(x) : String
+  "other"
+end
+
+def held_union(x : Held.class) : String
+  "union"
+end
+
+def held_union(x : Twig.class) : String
+  "twig"
+end
+
+def held_either(x : Bud.class | Int32.class) : String
+  "either"
+end
+
+def held_either(x) : String
+  "other"
+end
+
+def held_object(x : Union.class) : String
+  "a union"
+end
+
+def held_object(x : Object.class) : String
+  "an object"
+end
+
+def held_object(x) : String
+  "other"
+end
+
+def held_free(x : T.class) : String forall T
+  T.to_s
+end
+
+def held_splat(*x : Twig.class) : String
+  "twigs"
+end
+
+def held_splat(*x) : String
+  "others"
+end
+
+def held_named(*, of : Twig.class) : String
+  "twig"
+end
+
+def held_named(*, of) : String
+  "other"
+end
+
+held_at = 0
+while held_at < 3
+  one = [Held, Twig, Bud][held_at]
+  puts held(one), held_union(one), held_either(one), held_object(one), held_free(one), held_splat(one), held_named(of: one)
+  held_at += 1
+end
+
+# `self` names a type as a path does.
+class Selfish
+  def take(x : self) : String
+    "self"
+  end
+
+  def take(x) : String
+    "other"
+  end
+end
+
+mixed = 1 > 0 ? 1 : "a"
+puts Selfish.new.take(typeof(mixed)), Selfish.new.take([Held, Twig, Bud][1]), Selfish.new.take(Selfish.new)
+
+# A union's metaclass written through an alias is compared with what else a parameter writes: `Enumerable(Pair.class)`.
+class Left
+end
+
+class Right
+end
+
+alias Sides = Left | Right
+
+alias Numbers = Array(Int32)
+
+def sides(x : Numbers) : String
+  "numbers"
+end
+
+def sides(x : Enumerable(Sides.class)) : String
+  "sides"
+end
+
+def sides(x : Enumerable(Left.class)) : String
+  "left"
+end
+
+def sides(x) : String
+  "other"
+end
+
+def side(x : Object.class) : String
+  "object"
+end
+
+def side(x : Sides.class) : String
+  "sides"
+end
+
+def side(x) : String
+  "other"
+end
+
+puts sides([Left]), sides([Right]), sides([1]), sides(["1"]), side(Sides), side(Left), side(1)

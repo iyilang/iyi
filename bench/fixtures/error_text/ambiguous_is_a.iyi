@@ -1,0 +1,7 @@
+module ambiguous_is_a
+
+import ambiguous/left::*
+import ambiguous/right::*
+
+number = 1
+puts number.is_a?(Box)

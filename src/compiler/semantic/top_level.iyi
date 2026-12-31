@@ -8143,6 +8143,7 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   def lookup_path(path : Path) : Type?
+    @named_path = path
     lookup_path_names(path.names, self)
   end
 
@@ -8299,6 +8300,7 @@ pub class SemanticProgram < NonGenericModuleType
     # of the file being declared are its unit's. `module a/b` importing an `A` is `A::B` at the root, not inside it.
     @reopen_imports = headerless_imports if base.is_a?(SemanticProgram)
     @reading_at = prefix.location
+    @named_path = prefix
     curr : Type = base
     i = 0
     while i < prefix.names.size
@@ -9103,6 +9105,7 @@ pub class SemanticProgram < NonGenericModuleType
   # header live in its unit module, which a global path does not reach; a path written in such a file that finds a name
   # here meets the import wall as any other does (import_wall_error?).
   def lookup_global_first(name : String, written : Path) : Type?
+    @named_path = written
     if found = type_read_at(name, nil)
       return found
     end
@@ -9271,6 +9274,10 @@ pub class SemanticProgram < NonGenericModuleType
     "`#{unit.to_s}` is not imported here \u{2014} it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)"
   end
 
+  # The path whose first name is being looked up: a refusal of the name is told at it, with the calls around it (hosted
+  # raises at the path's location).
+  property named_path : Path? = nil
+
   def imported_type_in(table : Hash(String, Type), name : String) : Type?
     found = table[name]?
     # The key is spelled only once some import was ambiguous (noted where it is written): a lookup that found its
@@ -9278,7 +9285,11 @@ pub class SemanticProgram < NonGenericModuleType
     if found
       if @ambiguous_type_imports > 0
         if other = table["#{name}:ambiguous"]?
-          raise "'#{name}' is ambiguous here: it is exported by both #{import_unit_name(found)} and #{import_unit_name(other)}. Qualify it, or narrow one of the imports' name lists."
+          message = "'#{name}' is ambiguous here: it is exported by both #{import_unit_name(found)} and #{import_unit_name(other)}. Qualify it, or narrow one of the imports' name lists."
+          if path = @named_path
+            raise(ErrorSites.at(path, message, nil, name.size))
+          end
+          raise(message)
         end
       end
     end
@@ -9533,6 +9544,7 @@ pub class SemanticProgram < NonGenericModuleType
     end
 
     first_name = path.names.first
+    @named_path = path
     # Hosted Type#lookup_path_item (path_lookup.cr 118-176), the scope that is the type and then each namespace around
     # it: the scope's own types, (the type itself only) its own name, its ancestors through their own, the names its
     # imports supply, and then the scope's own namespace. The imports of a file live in the scope that wrote them,

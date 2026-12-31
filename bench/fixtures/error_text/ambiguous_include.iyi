@@ -1,0 +1,10 @@
+module ambiguous_include
+
+import ambiguous/left::*
+import ambiguous/right::*
+
+class Kept
+  include Named
+end
+
+puts 1

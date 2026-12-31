@@ -208,6 +208,7 @@ pub class TypeLookup
       root = program
       curr = program.lookup_global_first(path.names[0], path)
     else
+      program.named_path = path
       curr = find_first(root, path.names[0], path.location)
       curr = program.headerless_import?(path.names[0]) if curr.nil?
     end

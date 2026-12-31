@@ -111,6 +111,11 @@ repaired (see Fixed).
   (`alias Val = Int32 | Lst` with `alias Lst = Array(Val)`), where the compiler
   reported a fault of its own. As in 0.22.0, such a pair is refused where the
   alias that names the other only in a type argument comes first.
+- **A name two imports export is refused where it is written.** `puts LIMIT`,
+  `Box.new` or `class Crate < Box` of such a name was refused by 0.23.0-rc1 with
+  no line, or with the column of the expression around the name; the refusal now
+  stands at the name, as in 0.22.0. A module that changed since its `.iyimod`
+  was written is named by its whole path, as in 0.22.0.
 - **An `import` a macro writes in a `module` file counts.** With
   `import e::{h}` in `macro imp`, the call `imp` in a `module` file was refused
   by 0.23.0-rc1, as naming a module the file does not reach. 0.22.0 did not

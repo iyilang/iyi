@@ -153,6 +153,15 @@ for written in hosted port; do
   grep -q "whose artifact recorded it" "$WORK/said.port" || fail "$racing is not refused for what the artifact recorded"
   late_told "$PORT" "$WORK/$written.tallied" || fail "a constant declared late, against the $written compiler's artifacts: $(cat "$WORK/said.late")"
 done
+# A module whose source changed since its artifact was written is named by its file's whole path.
+mkdir -p "$WORK/moved"
+printf '%s\n' 'module dep' 'pub def one : Int32' '  1' 'end' >"$WORK/moved/dep.iyi"
+printf '%s\n' 'module main' 'import dep::{one}' 'puts one' >"$WORK/moved/main.iyi"
+(cd "$WORK/moved" && emit "$PORT" "$WORK/moved.mods" main.iyi) || fail "the module that is to change was not described"
+printf '%s\n' 'module dep' 'pub def one : Int32' '  2' 'end' >"$WORK/moved/dep.iyi"
+cd "$WORK/moved" || exit 1
+alike "a module changed since its artifact was written" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/moved.mods" main.iyi
+cd "$WORK/alone" || exit 1
 # Hosted refuses its own here: the cleanup of a `defer` it reads back takes a variable's type from it.
 "$PORT" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/hosted.left" app/leaves.iyi || fail "a body with a \`defer\` against the hosted compiler's artifacts"
 
@@ -604,6 +613,13 @@ refuses_stale() {
   cp "$WORK/shapes" "$shapes"
   return $refused
 }
+# moved_again: how a module changed since its artifact was written is named.
+moved_again() {
+  mutant || return 2
+  (cd "$WORK/moved" && "$HOSTED" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/moved.mods" main.iyi) >"$WORK/said.hosted" 2>&1
+  (cd "$WORK/moved" && "$WORK/mutant" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/moved.mods" main.iyi) >"$WORK/said.port" 2>&1
+  cmp -s "$WORK/said.hosted" "$WORK/said.port"
+}
 SOURCE="$REPO/src/compiler"
 prove() {
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -847,6 +863,9 @@ prove "what is Share in an artifact is Share whatever the program adds" "$SOURCE
 prove "an artifact is read whatever its module's source says" "$SOURCE/artifact/shelf.iyi" \
   'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \
   -- refuses_stale
+prove "a module changed since its artifact was written is named as the import finds it" "$SOURCE/artifact/shelf.iyi" \
+  'HostNames.native(here)} has changed' 'HostNames.native(source)} has changed' \
+  -- moved_again
 prove "a module whose source is here is read from its artifact" "$SOURCE/loader.iyi" \
   'return ImportTarget.new(path, kept, kept, kept) if source.nil? || path.starts_with?("std/")' 'return ImportTarget.new(path, kept, kept, kept)' \
   -- noted_again

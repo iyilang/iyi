@@ -1,0 +1,6 @@
+module ambiguous_type_name
+
+import ambiguous/left::*
+import ambiguous/right::*
+
+puts Box.new

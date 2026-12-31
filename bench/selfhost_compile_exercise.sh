@@ -3951,7 +3951,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped generic_superclass "$REPO/bench/fixtures/compile_generic_superclass" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt")" = "$(printf 'plate Int32\nInt32\ntrue\nplate String\nString\nfalse\ncup Int32\nArray(Int32)\nfalse\na dish\na pot')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt")" = "$(printf 'plate Int32\nInt32\ntrue\nplate String\nString\nfalse\ncup Int32\nArray(Int32)\nfalse\na dish\na pot\na box')" ] \
    && generic_superclass_port; then
   echo "  compile_generic_superclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt" | tr '\n' ' '))"
 else
@@ -5075,6 +5075,7 @@ refusal_parity "an instance variable in a proc of a class method" bench/fixtures
 refusal_parity "too many type arguments in a restriction" bench/fixtures/compile_argument_count_refused.iyi
 refusal_parity "a name only a file a module requires imported" bench/fixtures/compile_required_import_refused.iyi
 refusal_parity "a module's class object stored as that of a module it includes" bench/fixtures/compile_module_object_refused.iyi
+refusal_parity "a G(M) that would hold itself, compared with another overload" bench/fixtures/compile_unsized_overload_refused.iyi
 refusal_parity "a super of an initialize the superclass's module writes" bench/fixtures/compile_super_initialize_refused.iyi
 refusal_parity "an instance variable assigned a parameter the initialize assigned" bench/fixtures/compile_param_reassigned_refused.iyi
 refusal_parity "a new on a class value whose subclass a module gives its initialize" bench/fixtures/compile_module_initialize_refused.iyi
@@ -5598,6 +5599,12 @@ check_refusal() {
     compile_required_import_refused.iyi)
       expected="\`CompileRequiredImportRefused::Inventory\` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with \`pub import\` (SPEC.md R-1)"
       ;;
+    compile_unsized_overload_refused.iyi)
+      expected="recursive struct G(M) detected"
+      ;;
+    compile_typed_generic_pointer_refused.iyi)
+      expected="a proc pointer on this receiver is not ported yet: new"
+      ;;
     compile_root_variable_refused.iyi)
       expected="can't use Object as the type of a variable yet, use a more specific type"
       ;;
@@ -5974,6 +5981,8 @@ clean_must_pass "too many type arguments in a restriction refusal" check_refusal
 clean_must_pass "a super of an initialize the superclass's module writes refusal" check_refusal "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
 clean_must_pass "a name only a file a module requires imported refusal" check_refusal "$REPO/bench/fixtures/compile_required_import_refused.iyi" --prelude
 clean_must_pass "a module's class object refusal" check_refusal "$REPO/bench/fixtures/compile_module_object_refused.iyi" --prelude
+clean_must_pass "overloads that compare a G(M) with no size refusal" check_refusal "$REPO/bench/fixtures/compile_unsized_overload_refused.iyi" --prelude
+clean_must_pass "a generic's proc pointer with parameter types refusal" check_refusal "$REPO/bench/fixtures/compile_typed_generic_pointer_refused.iyi" --prelude
 clean_must_pass "a new on a class value whose subclass a module gives its initialize refusal" check_refusal "$REPO/bench/fixtures/compile_module_initialize_refused.iyi" --prelude
 clean_must_pass "a variable of a root type refusal" check_refusal "$REPO/bench/fixtures/compile_root_variable_refused.iyi" --prelude
 clean_must_pass "a splat's member of another number type refusal" check_refusal "$REPO/bench/fixtures/compile_splat_literal_refused.iyi" --prelude
@@ -7557,8 +7566,8 @@ mutate_compiler_source "a captured block keeps the type of the pass that found i
   -- check_port_fn recursive_block_port
 mutate_compiler_source "a captured block's output of a generic with subclasses is the bare generic" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, self_type, target_def))' \
-  '                      resolved_output = lookup_def_return(output, self_type, target_def)' \
+  '                      resolved_output = TypeQueries.virtual_type(block_output_type(output, self_type, target_def))' \
+  '                      resolved_output = block_output_type(output, self_type, target_def)' \
   -- check_port_fn recursive_block_port
 # Hosted main_visitor.cr 1307-1312 (handle_unpacked_block_argument): the names are the block's own.
 mutate_compiler_source "a name in a block's destructured parameter is the variable around it" \
@@ -7729,8 +7738,8 @@ mutate_compiler_source "a def whose parameter holds Number is typed on its own" 
 # Hosted restricts each member by the written one.
 mutate_compiler_source "a tuple that holds Number takes no tuple" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '      if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type,' \
-  '      if false && (by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type,' \
+  '      by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) if restriction.error' \
+  '      by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) if false' \
   -- check_port_fn abstract_arguments_port
 # Hosted lowers the value as a def of its own, with its vars analysed.
 mutate_compiler_source "an initializer's proc literals have no closure facts" \
@@ -10538,7 +10547,7 @@ mutate_compiler_source "a written type asks no import of a module around the fil
   -- check_port_fn outer_names_port
 mutate_compiler_source "a name written alone meets no import wall" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      if path.names.size == 1 && !@total_mode && !@private_paths_unresolved && reach_known?(path.location) && (message = import_wall_error?(path, found, current_type, true))' \
+  '      if path.names.size == 1 && !@walls_lifted && !@total_mode && !@private_paths_unresolved && reach_known?(path.location) && (message = import_wall_error?(path, found, current_type, true))' \
   '      if false && (message = import_wall_error?(path, found, current_type, true))' \
   -- check_port_fn outer_names_port
 mutate_compiler_source "a template's name meets the wall of the file that holds the macro" \
@@ -11076,7 +11085,7 @@ mutate_compiler_source "an instance made records no include for what its generic
   -- check_port_fn typing_port generic_extend
 mutate_compiler_source "an instance made before the extend was resolved records no include for it" \
   "$REPO/src/compiler/types/instances.iyi" \
-  $'      record_extending(cached.as(GenericClassInstanceType)) if cached.is_a?(GenericClassInstanceType)\n' \
+  $'      record_extending(cached.as(GenericClassInstanceType))\n' \
   $'\n' \
   -- check_port_fn typing_port generic_extend
 mutate_compiler_source "a parameter that restricts its argument by a written G(M) looks it up as a type first" \
@@ -11129,6 +11138,111 @@ mutate_compiler_source "a type test value of a narrowed generic is read at run t
   '  if obj_t.as(Type).is_a?(GenericClassType) && static_is_a(low, node) == false' \
   '  if false' \
   -- check_port_fn typing_port generic_extend
+mutate_compiler_source "a generic's proc pointer with parameter types is expanded" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || (obj.is_a?(Generic) && node.args.empty?)' \
+  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Generic)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typed_generic_pointer_refused.iyi" --prelude
+mutate_compiler_source "overloads are compared without the G(M) that would hold itself being made" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        DeclarationOrder.compared_generics(a_def, l[at], self, @program.compared_generics)' \
+  '        DeclarationOrder.compared_generics(a_def, a_def, self, @program.compared_generics)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_unsized_overload_refused.iyi" --prelude
+mutate_compiler_source "every alternative of a union is looked up as overloads are compared" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        break unless restriction_of?(member, second, owner, first_vars, second_vars)' \
+  '        break if owner.nil?' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a proc pointer on a generic is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || (obj.is_a?(Generic) && node.args.empty?)' \
+  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
+  -- check_port_fn typing_port module_generics
+mutate_compiler_source "a parameter's union looks a G(M) with no size up whole" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '      by_parts = ArgRestriction.writes_unsized?(ts, defining, written, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) : nil' \
+  '      by_parts = ArgRestriction.writes_unsized?(ts, defining, nil, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) : nil' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a named argument's union looks a G(M) with no size up whole" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        by_parts = ArgRestriction.writes_unsized?(ts, defining, written_param, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written_param, named_arg.type, owner, match_free, bound, self_type) : nil' \
+  '        by_parts = ArgRestriction.writes_unsized?(ts, defining, nil, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written_param, named_arg.type, owner, match_free, bound, self_type) : nil' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a default left to a parameter makes the G(M) its union writes" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        if ArgRestriction.writes_unsized?(ts, defining, written, owner, self_type)' \
+  '        if ArgRestriction.writes_unsized?(ts, defining, nil, owner, self_type)' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a union's alternative that writes a G(M) with no size is looked up" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      found = unmade || ArgRestriction.writes_unsized?(ts, scope, alternative, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)' \
+  '      found = unmade || ArgRestriction.writes_unsized?(ts, scope, nil, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a metaclass of a G(M) with no size is looked up" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return ArgRestriction.writes_unsized?(ts, scope, node.name, owner, self_type) if node.is_a?(Metaclass)' \
+  '    return false if node.is_a?(Metaclass)' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a proc type over a G(M) with no size is looked up" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return true if (node.inputs || [] of ASTNode).any? { |input| ArgRestriction.writes_unsized?(ts, scope, input, owner, self_type) }' \
+  '      return false if owner.nil?' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a block's output union asks the import wall" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return lookup_def_return(node, owner, definition) if written.is_a?(Path)' \
+  '    return lookup_def_return(node, owner, definition) if written.is_a?(ASTNode)' \
+  -- check_port_fn typing_port required_imports
+mutate_compiler_source "a yield's output union asks the import wall" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  @program.walls_lifted = !out_node.is_a?(Path)' \
+  '                  @program.walls_lifted = false' \
+  -- check_port_fn typing_port required_imports
+mutate_compiler_source "an instance made as a superclass is no includer of what its generic includes" \
+  "$REPO/src/compiler/types/instances.iyi" \
+  '      cached.as(GenericClassInstanceType).included_modules' \
+  '      cached.as(GenericClassInstanceType)' \
+  -- check_port_fn typing_port generic_module_walk
+mutate_compiler_source "a call on a module nothing includes is typed" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return false if TypeIndirection.nothing_includes?(rec_type) && leaf_call_untyped?(node, rec_type)' \
+  '      return false if rec_type.nil?' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a def that ends in a call left untyped has no type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    body_ret = @program.no_return_type if body_ret.nil? && ends_valueless?(instantiated_def) && !pending_recursion?(instantiated_def)' \
+  '    body_ret = @program.no_return_type if body_ret.nil? && pending_recursion?(instantiated_def) && !pending_recursion?(instantiated_def)' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a dispatched arm that ends in a call left untyped types no call" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    ret_t = @program.no_return_type if ret_t.nil? && (pending_recursion?(instantiated_def) || ends_valueless?(instantiated_def))' \
+  '    ret_t = @program.no_return_type if ret_t.nil? && pending_recursion?(instantiated_def)' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a literal that holds a call left untyped is read" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call_below?(obj)' \
+  '        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a block parameter given a call left untyped is read before assignment" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    binds = !(yielded.any? { |value| value.nil? } && (@dead_depth > 0 || (node.is_a?(Yield) && leaf_call_below?(node))))' \
+  '    binds = !(yielded.any? { |value| value.nil? } && @dead_depth > 0)' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a yield of a call left untyped skips the def it is in" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if @dead_depth == 0 && yielded.any? { |given| given.nil? } && leaf_call_below?(node)' \
+  '      if @dead_depth == 0 && yielded.size < 0 && leaf_call_below?(node)' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a type parameter's class object has no class methods" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType) || inst.is_a?(TypeDefType) || inst.is_a?(TypeParameterType)' \
+  '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType) || inst.is_a?(TypeDefType)' \
+  -- check_port_fn generic_superclass_port
+mutate_compiler_source "a large element of a narrowed tuple is not copied" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '    store_indirect_value(low, value, to_type, pointer, true)' \
+  '    store_aligned(low, low.builder.const_zero(low.typer.llvm_type(to_type)), pointer)' \
+  -- check_port_fn typing_port narrowed_values
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

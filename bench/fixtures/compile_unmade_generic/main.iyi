@@ -98,3 +98,73 @@ def only(x : G(M) = G.new(A.new))
 end
 
 puts only(G(A).new(A.new))
+
+# A union that writes `G(M)` is met part by part, and so are a proc type, a metaclass and a default that write one.
+def or_text(x : G(M) | String)
+  "G(M) | String"
+end
+
+def or_text(x)
+  "-"
+end
+
+puts or_text(1), or_text("a"), or_text(G(Int32).new(1))
+
+def or_nil(x : G(M)?)
+  "G(M)?"
+end
+
+def or_nil(x)
+  "-"
+end
+
+puts or_nil(1), or_nil(nil), or_nil(G(Int32).new(1))
+
+def keyed(*, x : G(M) | String)
+  "keyed"
+end
+
+def keyed(*, x)
+  "-"
+end
+
+puts keyed(x: 1), keyed(x: "a")
+
+def taking(x : G(M) ->)
+  "taking"
+end
+
+def taking(x)
+  "-"
+end
+
+def classed(x : G(M).class)
+  "classed"
+end
+
+def classed(x)
+  "-"
+end
+
+puts taking(1), classed(1), classed(Int32)
+
+def left(x : G(M)? = nil)
+  "left out"
+end
+
+def text_left(x : G(M) | String = "s")
+  "text left out"
+end
+
+puts left, text_left
+
+# A union's alternatives are compared in turn: nothing after the one that settles it is looked up.
+def kept(x : G(M))
+  "G(M)"
+end
+
+def kept(x : G(Int32) | String)
+  "G(Int32) | String"
+end
+
+puts kept(G(Int32).new(1)), kept("a")

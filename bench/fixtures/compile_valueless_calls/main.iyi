@@ -109,3 +109,70 @@ all.each do |x|
     puts d(x)
   end
 end
+
+# A call on a module nothing includes is never made: what reads it says nothing, and a def whose value is such a call
+# is read the same way.
+module Unheld
+  def word : String
+    "a"
+  end
+
+  def missing
+    nowhere
+  end
+end
+
+def plus(x : Unheld)
+  y = x.word
+  puts y + 1
+  puts x.word + 2
+end
+
+([] of Unheld).each { |x| plus(x) }
+
+class Keeping
+  @x : Unheld? = nil
+
+  def x
+    @x
+  end
+
+  def show
+    @x.as(Unheld).word
+  end
+end
+
+kept = Keeping.new
+if m = kept.x
+  m.missing
+  puts m.word.size
+end
+kept.show if Program.args.size > 100
+puts "kept"
+
+class Counting
+  def show
+    "counting"
+  end
+end
+
+# One arm of a dispatched call ends in such a call: the others answer.
+puts [Counting.new, Keeping.new][Program.args.size % 2].show
+
+# What reads such a call through a literal, or is given it by a `yield`, is left unread as well.
+class Keeping
+  def listed
+    puts [@x.as(Unheld).word].join
+  end
+
+  # The def is run up to the yield.
+  def handed(&)
+    puts "handed"
+    exit 0 if Program.args.size < 100
+    yield @x.as(Unheld).word
+  end
+end
+
+kept.listed if Program.args.size > 100
+puts "done"
+kept.handed { |w| puts w.size }

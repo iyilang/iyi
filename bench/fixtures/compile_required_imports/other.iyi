@@ -1,5 +1,7 @@
 module other
 
+require "./plain"
+
 pub def answer : Int32
   42
 end

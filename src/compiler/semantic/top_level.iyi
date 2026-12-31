@@ -1266,6 +1266,9 @@ pub abstract class ModuleType < NamedType
     # Nothing is declared while the def finds its place, so a path in a restriction names one type throughout.
     @program.placing_paths = l.empty? ? nil : Hash(UInt64, Type?).new
     while at < l.size
+      if yields == DeclarationOrder.yields?(l[at])
+        DeclarationOrder.compared_generics(a_def, l[at], self, @program.compared_generics)
+      end
       if yields == DeclarationOrder.yields?(l[at]) && DeclarationOrder.stricter?(a_def, l[at], self)
         break unless DeclarationOrder.stricter?(l[at], a_def, self)
         @program.placing_paths = nil
@@ -1273,12 +1276,14 @@ pub abstract class ModuleType < NamedType
         a_def.previous = old
         old.next = a_def
         l[at] = a_def
+        @program.look_up_compared_generics if @program.merge_hook
         return
       end
       at += 1
     end
     @program.placing_paths = nil
     l.insert(at, a_def)
+    @program.look_up_compared_generics if @program.merge_hook
   end
 
   # A parameter restricted by an alias of a union (`alias AB = A | B`), directly or through aliases of it
@@ -1999,6 +2004,133 @@ pub class DeclarationOrder
       i += 1
     end
     names.sorted_by(&.external_name)
+  end
+
+  # The written generics hosted looks up, and so makes, as it compares two overloads of a name: a `G(M)` against a
+  # name or against the same generic at other arguments. One that would hold itself ends the program there, whether or
+  # not either def is called (`def f(x : W(M))` beside `def f(x : Int32)`). The parameters are walked as
+  # compare_strictness walks them (types.cr), each while either def may still be the stricter.
+  def self.compared_generics(first : Def, second : Def, owner : ModuleType, found : Array({ASTNode, ModuleType})) : Nil
+    return unless writes_struct_generic?(first, owner) || writes_struct_generic?(second, owner)
+    return if min_size(first) > max_size(second) || min_size(second) > max_size(first)
+    first_splat = first.splat_index
+    second_splat = second.splat_index
+    return if first_splat.nil? != second_splat.nil? || first.double_splat.nil? != second.double_splat.nil?
+
+    limit = if first_splat
+              min_size(first) < min_size(second) ? min_size(first) : min_size(second)
+            else
+              max_size(first) < max_size(second) ? max_size(first) : max_size(second)
+            end
+    mine = true
+    theirs = true
+    i = 0
+    while i < limit && (mine || theirs)
+      a = first.args[i].restriction
+      b = second.args[i].restriction
+      if a && b
+        compared_pair(a, b, owner, first.free_vars, second.free_vars, found)
+        compared_pair(b, a, owner, second.free_vars, first.free_vars, found)
+        mine = false if mine && !restriction_of?(a, b, owner, first.free_vars, second.free_vars)
+        theirs = false if theirs && !restriction_of?(b, a, owner, second.free_vars, first.free_vars)
+      elsif a.nil? && b
+        mine = false
+      elsif b.nil? && a
+        theirs = false
+      end
+      i += 1
+    end
+    return unless mine || theirs
+
+    if first_splat && first_splat == second_splat
+      a = first.args[first_splat].restriction
+      b = second.args[first_splat].restriction
+      if a && b
+        compared_pair(a, b, owner, first.free_vars, second.free_vars, found)
+        compared_pair(b, a, owner, second.free_vars, first.free_vars, found)
+      end
+    end
+    first_named = named_args(first)
+    second_named = named_args(second)
+    return unless first_named && second_named && first_named.size == second_named.size
+    first_named.each_with_index do |arg, index|
+      other = second_named[index]
+      a = arg.restriction
+      b = other.restriction
+      if arg.external_name == other.external_name && a && b
+        compared_pair(a, b, owner, first.free_vars, second.free_vars, found)
+        compared_pair(b, a, owner, second.free_vars, first.free_vars, found)
+      end
+    end
+  end
+
+  # What hosted looks up as it asks whether *first* is a restriction of *second*. It asks a union's alternatives in
+  # turn, no further than its answer needs.
+  private def self.compared_pair(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?, found : Array({ASTNode, ModuleType})) : Nil
+    if first.is_a?(Union)
+      first.types.each do |member|
+        compared_pair(member, second, owner, first_vars, second_vars, found)
+        break unless restriction_of?(member, second, owner, first_vars, second_vars)
+      end
+    elsif first.is_a?(Path)
+      if second.is_a?(Generic)
+        found << {second, owner}
+      elsif second.is_a?(Union)
+        second.types.each do |member|
+          found << {member, owner} if member.is_a?(Generic)
+          break if restriction_of?(first, member, owner, first_vars, second_vars)
+        end
+      end
+    elsif first.is_a?(Generic)
+      if second.is_a?(Path)
+        found << {first, owner}
+      elsif second.is_a?(Generic) && first.name.to_s == second.name.to_s && first.to_s != second.to_s
+        found << {first, owner} if first.type_vars.any? { |arg| arg.is_a?(Path) }
+        first.type_vars.each_with_index do |arg, index|
+          next unless index < second.type_vars.size
+          compared_pair(arg, second.type_vars[index], owner, first_vars, second_vars, found)
+          compared_pair(second.type_vars[index], arg, owner, second_vars, first_vars, found)
+        end
+      end
+    elsif first.is_a?(Metaclass) && second.is_a?(Metaclass)
+      compared_pair(first.name, second.name, owner, first_vars, second_vars, found)
+    end
+  end
+
+  private def self.writes_struct_generic?(definition : Def, owner : ModuleType) : Bool
+    definition.args.any? do |arg|
+      restriction = arg.restriction
+      !restriction.nil? && writes_struct_generic?(restriction, owner)
+    end
+  end
+
+  # Whether *node* writes, at any depth, a generic struct.
+  private def self.writes_struct_generic?(node : ASTNode, owner : ModuleType) : Bool
+    return node.types.any? { |member| writes_struct_generic?(member, owner) } if node.is_a?(Union)
+    return writes_struct_generic?(node.name, owner) if node.is_a?(Metaclass)
+    return false unless node.is_a?(Generic)
+    return true if node.type_vars.any? { |arg| writes_struct_generic?(arg, owner) }
+    name = node.name
+    return false unless name.is_a?(Path)
+    base = path_type(name, owner)
+    base.is_a?(GenericClassType) && base.struct?
+  end
+
+  # Whether *node* writes, at any depth, a generic struct at a module it includes: a value that would hold itself.
+  def self.holds_itself?(node : ASTNode, owner : ModuleType) : Bool
+    return node.types.any? { |member| holds_itself?(member, owner) } if node.is_a?(Union)
+    return holds_itself?(node.name, owner) if node.is_a?(Metaclass)
+    return false unless node.is_a?(Generic)
+    return true if node.type_vars.any? { |arg| holds_itself?(arg, owner) }
+    name = node.name
+    return false unless name.is_a?(Path)
+    base = path_type(name, owner)
+    return false unless base.is_a?(GenericClassType) && base.struct?
+    node.type_vars.any? do |arg|
+      next false unless arg.is_a?(Path)
+      found = path_type(arg, owner)
+      !found.nil? && found.is_a?(NonGenericModuleType) && base.implements?(found)
+    end
   end
 
   def self.stricter?(first : Def, second : Def, owner : ModuleType) : Bool
@@ -5946,6 +6078,18 @@ pub class SemanticProgram < NonGenericModuleType
   getter shape_epoch : Int64 = 0_i64
   # What the paths compared while one def takes its place among its overloads name (ModuleType#place_by_strictness).
   property placing_paths : Hash(UInt64, Type?)? = nil
+
+  # The generics the comparisons of overloads look up (DeclarationOrder.compared_generics), each with the type that
+  # writes it, waiting for the type system when it is not installed yet.
+  getter compared_generics : Array({ASTNode, ModuleType}) = [] of {ASTNode, ModuleType}
+
+  # Makes each of those that would hold itself, which the recursive struct check then refuses as hosted does.
+  def look_up_compared_generics : Nil
+    while pair = @compared_generics.pop?
+      lookup_type_node?(pair[0], pair[1]) if DeclarationOrder.holds_itself?(pair[0], pair[1])
+    end
+  end
+
   property new_methods_epoch : Int64 = -1_i64
   # Ticks as generic class instances are made (TypeInstances#instantiate_generic), so a call typed on a generic class
   # can tell which of its including types hosted's lookup saw (MainVisitor#generic_notice_missed).
@@ -9267,6 +9411,9 @@ pub class SemanticProgram < NonGenericModuleType
   # Set while a yield's result or an arrow's return type is asked of the restriction written for it, which hosted answers
   # with `restrict` (by the instance types) and not `implements?`. An alias written there names a type and is not one.
   property? written_restriction : Bool = false
+  # Set while the output a block parameter writes is looked up, when it is not a name alone (`& : -> Item?`): hosted
+  # asks the import wall of `-> Item` there, and of no name inside a union, a generic or a proc type.
+  property walls_lifted : Bool = false
 
   # The type a written *path* names. Hosted lookup_path (path_lookup.cr:53-58) does not find an item after the first
   # that is private, and every type position then refuses the path (Path#raise_undefined_constant,
@@ -9283,7 +9430,7 @@ pub class SemanticProgram < NonGenericModuleType
     end
     found = find_type_path?(path, current_type, walled)
     # Most paths are looked up once. A type parameter is made anew by each lookup of it (GenericClassType#lookup_type), and stays so.
-    if path.answer != 0 && found && !found.is_a?(TypeParameterType) && walled && !@total_mode && !@private_paths_unresolved
+    if path.answer != 0 && found && !found.is_a?(TypeParameterType) && walled && !@walls_lifted && !@total_mode && !@private_paths_unresolved
       made = PathAnswer.new(path, found, current_type, imports, imports.size, @shape_epoch)
       if known
         @path_answers[path.answer - 1] = made
@@ -9298,6 +9445,7 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   private def find_type_path?(path : Path, current_type : ModuleType, walled : Bool) : Type?
+    walled = false if @walls_lifted
     found = lookup_type_path_any?(path, current_type)
     return nil if found.nil?
     return nil if file_private_elsewhere?(found, path, current_type)
@@ -9473,7 +9621,7 @@ pub class SemanticProgram < NonGenericModuleType
   # Both lookups follow the same path; only the treatment of a miss differs.
   def lookup_type_path(path : Path, current_type : ModuleType) : Type
     if found = lookup_type_path?(path, current_type)
-      if path.names.size == 1 && !@total_mode && !@private_paths_unresolved && reach_known?(path.location) && (message = import_wall_error?(path, found, current_type, true))
+      if path.names.size == 1 && !@walls_lifted && !@total_mode && !@private_paths_unresolved && reach_known?(path.location) && (message = import_wall_error?(path, found, current_type, true))
         raise_at path, message
       end
       return found

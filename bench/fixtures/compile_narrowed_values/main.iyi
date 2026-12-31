@@ -67,3 +67,40 @@ def emptied : String
 end
 
 puts emptied
+
+# An element of a narrowed tuple that is passed indirectly, a struct of more than 128 bytes, is copied.
+struct Wide
+  def initialize(@f0 : Int64, @f1 : Int64, @f2 : Int64, @f3 : Int64, @f4 : Int64, @f5 : Int64, @f6 : Int64, @f7 : Int64, @f8 : Int64, @f9 : Int64, @f10 : Int64, @f11 : Int64, @f12 : Int64, @f13 : Int64, @f14 : Int64, @f15 : Int64, @f16 : Int64)
+  end
+
+  def total
+    @f0 &+ @f7 &+ @f16
+  end
+end
+
+def wide(k : Int64)
+  Wide.new(k, 1_i64, 2_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64, 8_i64, 9_i64, 10_i64, 11_i64, 12_i64, 13_i64, 14_i64, 15_i64, 16_i64)
+end
+
+struct Holds(T)
+  def initialize(@held : T)
+  end
+
+  def held
+    @held
+  end
+end
+
+pair = {Holds(Nil).new(nil), 1}
+puts pair[0].held.nil?
+pair = {Holds(Wide | Int32).new(wide(100_i64)), 2}
+first = pair[0]
+pair = {Holds(Wide | Int32).new(wide(200_i64)), 3}
+puts first.as(Holds(Wide | Int32)).held.as(Wide).total
+puts pair[0].as(Holds(Wide | Int32)).held.as(Wide).total, pair[1]
+named = {a: nil, b: 1}
+puts named[:a].nil?
+named = {a: wide(5_i64), b: 2}
+kept = named[:a]
+named = {a: wide(6_i64), b: 3}
+puts kept.as(Wide).total, named[:a].as(Wide).total, named[:b]

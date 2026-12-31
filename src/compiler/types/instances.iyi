@@ -171,7 +171,11 @@ pub class TypeInstances
   def register_module_includers : Nil
     @generic_cache.values.each do |cached|
       register_module_includer(cached.as(GenericModuleInstanceType)) if cached.is_a?(GenericModuleInstanceType)
-      record_extending(cached.as(GenericClassInstanceType)) if cached.is_a?(GenericClassInstanceType)
+      next unless cached.is_a?(GenericClassInstanceType)
+      # A superclass's instance (`class X8 < X6(Int32)`) is made before the generic's `include C(T)` is resolved, and
+      # nothing may read its modules again before a call through `C(Int32)` is typed over its includers.
+      cached.as(GenericClassInstanceType).included_modules
+      record_extending(cached.as(GenericClassInstanceType))
     end
     nil
   end

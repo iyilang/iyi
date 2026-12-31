@@ -9910,6 +9910,12 @@ pub class MainVisitor < TypeNodeHost
           @untyped_reasons[node] = LEAF_CALL_REASON
         end
       end
+      # A yield of a call left untyped never comes back: the def is run up to it, as hosted runs it.
+      if @dead_depth == 0 && yielded.any? { |given| given.nil? } && leaf_call_below?(node)
+        @untyped_reasons.delete(node)
+        set_type(node, @program.no_return_type)
+        @unreachable = true
+      end
     else
       set_type(node, @program.nil_type)
     end
@@ -9951,8 +9957,9 @@ pub class MainVisitor < TypeNodeHost
     unpacked.each { |name| blk_vars.delete(name) }
 
     # Hosted gather_yield_block_arg_types (bindings.cr) returns at a yield's first untyped value: a yield in unreachable
-    # code that yields a value with no type binds none of its values, typed or not, to the block's parameters.
-    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })
+    # code, or of a call left untyped (leaf_call_untyped?), that yields a value with no type binds none of its values,
+    # typed or not, to the block's parameters.
+    binds = !(yielded.any? { |value| value.nil? } && (@dead_depth > 0 || (node.is_a?(Yield) && leaf_call_below?(node))))
     i = 0
     while binds && i < blk.args.size
       b_arg = blk.args[i]
@@ -10062,7 +10069,8 @@ pub class MainVisitor < TypeNodeHost
     end
     # A value the unreachable code yields has no type (it reads a narrowed-out variable): hosted binds nothing to the
     # parameter, so what reads it is left untyped, not refused as read before assignment. A parameter a live yield of
-    # the same block already typed keeps that type: the dead yield adds nothing to it.
+    # the same block already typed keeps that type: the dead yield adds nothing to it. So is what is read of a value a
+    # call left untyped yields.
     unless binds
       blk.args.each do |arg|
         if bound = type_of?(arg)
@@ -10070,7 +10078,7 @@ pub class MainVisitor < TypeNodeHost
           next
         end
         @untyped_locals = @untyped_locals.dup
-        @untyped_locals[arg.name] = narrowed_out_reason(arg.name)
+        @untyped_locals[arg.name] = @dead_depth > 0 ? narrowed_out_reason(arg.name) : LEAF_CALL_REASON
         @vars.delete(arg.name)
       end
     end
@@ -10369,7 +10377,10 @@ pub class MainVisitor < TypeNodeHost
                       @def_free_types[cd] = bound
                     end
                   end
+                  lifted = @program.walls_lifted
+                  @program.walls_lifted = !out_node.is_a?(Path)
                   expected_ret = lookup_under(out_node, scope_self)
+                  @program.walls_lifted = lifted
                   # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
                   outer_written = @program.written_restriction?
                   @program.written_restriction = !out_node.is_a?(Path)
@@ -10445,7 +10456,7 @@ pub class MainVisitor < TypeNodeHost
     type_block_inputs(blk, inputs)
     return nil if restriction.is_a?(ProcNotation)
     if (bt = type_of?(blk)) && (written = notation.output)
-      output = lookup_def_return(written, rec_type, target_def)
+      output = block_output_type(written, rec_type, target_def)
       unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
         refuse(blk, "expected block to return #{told_output(written, output)}, not #{bt.to_s}")
       end
@@ -13267,6 +13278,17 @@ pub class MainVisitor < TypeNodeHost
     result
   end
 
+  # The type of a block parameter's written output, or of *node*, one of its alternatives. Hosted asks the import wall
+  # of an output that is a name alone, and of no other (SemanticProgram#walls_lifted).
+  def block_output_type(node : ASTNode, owner : Type?, definition : Def, written : ASTNode = node) : Type
+    return lookup_def_return(node, owner, definition) if written.is_a?(Path)
+    lifted = @program.walls_lifted
+    @program.walls_lifted = true
+    result = lookup_def_return(node, owner, definition)
+    @program.walls_lifted = lifted
+    result
+  end
+
   # Hosted return annotations remove aliases and read Void as Nil (call.cr 840-843).
   # Install the type system before resolving an alias of a generic.
   def return_contract(node : ASTNode, owner : Type?, definition : Def) : Type
@@ -13453,7 +13475,7 @@ pub class MainVisitor < TypeNodeHost
                     end
                     if output = notation.output
                       unless output.is_a?(Underscore)
-                        expected = lookup_def_return(output, self_type, target_def)
+                        expected = block_output_type(output, self_type, target_def)
                         unless return_fits?(proc_type.return_type, expected) && ArgRestriction.walks_to?(output, proc_type.return_type, expected)
                           refuse(call_node || blk, "expected block to return #{output}, not #{proc_type.return_type.to_s}")
                           return nil
@@ -13670,7 +13692,7 @@ pub class MainVisitor < TypeNodeHost
                   if (output = notation.output) && !output.is_a?(Underscore)
                     free_names = target_def.free_vars
                     unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
-                      block_type = lookup_def_return(output, self_type, target_def)
+                      block_type = block_output_type(output, self_type, target_def)
                     end
                   end
                 end
@@ -13693,7 +13715,7 @@ pub class MainVisitor < TypeNodeHost
                 if (bt = block_type) && (output = notation.output) && !output.is_a?(Underscore) && !bt.is_a?(NoReturnType) && !unbound_output
                   free_names = target_def.free_vars
                   unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
-                    expected = lookup_def_return(output, self_type, target_def)
+                    expected = block_output_type(output, self_type, target_def)
                     unless expected.is_a?(VoidType) || return_fits?(bt, expected)
                       # Hosted says it once the program is typed, of the type and at the start of the call (cleanup_transformer.cr 737-743).
                       shown = expected.is_a?(VirtualType) ? expected.as(VirtualType).base_type : expected
@@ -13721,7 +13743,7 @@ pub class MainVisitor < TypeNodeHost
                       type_kept_block(blk, @program.no_return_type)
                     else
                       # A generic with subclasses is any of them here as in the inputs (`-> Step(T)`).
-                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, self_type, target_def))
+                      resolved_output = TypeQueries.virtual_type(block_output_type(output, self_type, target_def))
                       type_kept_block(blk, resolved_output.as(Type))
                     end
                     if free_names = target_def.free_vars
@@ -14917,7 +14939,7 @@ pub class MainVisitor < TypeNodeHost
       refuse(anchor, "expected block to return #{output}, not #{block_type.to_s}")
       return false
     end
-    expected = lookup_def_return(output, rec_type, target_def)
+    expected = block_output_type(output, rec_type, target_def)
     unless expected.nil_type? || expected.is_a?(VoidType) || block_type.subtype_of?(expected)
       refuse(anchor, "expected block to return #{told_output(output, expected)}, not #{block_type.to_s}")
       return false
@@ -14933,7 +14955,7 @@ pub class MainVisitor < TypeNodeHost
     members = block_type.is_a?(UnionType) ? block_type.as(UnionType).union_types : [block_type]
     alternatives.each do |alternative|
       next if FreeBindings.unbound?(alternative, free, bound)
-      allowed = lookup_def_return(alternative, rec_type, target_def)
+      allowed = block_output_type(alternative, rec_type, target_def, output)
       return true if members.any? { |member| member.subtype_of?(allowed) }
     end
     false
@@ -16768,7 +16790,7 @@ pub class MainVisitor < TypeNodeHost
             end
           end
         end
-        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)
+        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call_below?(obj)
         # A pass that was typed again can have typed the call: a kept type would have it lowered on a receiver
         # that has none.
         @node_types.delete(node)
@@ -16953,6 +16975,10 @@ pub class MainVisitor < TypeNodeHost
         rec_type = concrete
         trait_receiver = true
       end
+      # A module nothing includes has no value, so hosted looks the call up over no type and types no def of the
+      # module's for it (its `super` has no class as its self, what the def names may not exist, and `puts x.f + 1` says
+      # nothing). An includer made later types the call again.
+      return false if TypeIndirection.nothing_includes?(rec_type) && leaf_call_untyped?(node, rec_type)
       # A value narrowed to a generic class (`o.is_a?(GB)` on a `Base+`) is typed GB itself (hosted
       # type_intersect.cr 196: GB.virtual_type), alone or in a union (`o.is_a?(GB) || o.is_a?(Kid)`). Hosted call.cr
       # lookup_matches_in(GenericType) looks it up over GB#including_types, its instances and subclasses, so the call
@@ -18091,7 +18117,7 @@ pub class MainVisitor < TypeNodeHost
       ret_t = type_method_body(instantiated_def, union_instance_owner, arguments, node.block, node, dkey, node)
       instantiated_def = @call_target_defs[node]? || instantiated_def
     end
-    ret_t = @program.no_return_type if ret_t.nil? && pending_recursion?(instantiated_def)
+    ret_t = @program.no_return_type if ret_t.nil? && (pending_recursion?(instantiated_def) || ends_valueless?(instantiated_def))
     if ret_t.nil?
       @matched_call_args.delete(node)
       return nil
@@ -18924,6 +18950,7 @@ pub class MainVisitor < TypeNodeHost
       body_ret = type_method_body(instantiated_def, instance_owner, arguments, node.block, nil, dkey, node)
       instantiated_def = @call_target_defs[node]? || instantiated_def
     end
+    body_ret = @program.no_return_type if body_ret.nil? && ends_valueless?(instantiated_def) && !pending_recursion?(instantiated_def)
     if trait_receiver && body_ret
       @call_dispatch_targets[node] = [DispatchTarget.new(rec_type, instantiated_def, body_ret)] of DispatchTarget
     end
@@ -18936,6 +18963,12 @@ pub class MainVisitor < TypeNodeHost
     end
     @type_filters = nil
     false
+  end
+
+  # Whether *definition*, whose body got no type, ends in a call left untyped (leaf_call_untyped?): `def show;
+  # @x.as(M).hi; end`, M a module nothing includes. It is called, as hosted calls it, and does not come back.
+  private def ends_valueless?(definition : Def) : Bool
+    leaf_call_below?(definition.body)
   end
 
   # The scope the call being visited is written in (CallerScope).
@@ -19342,9 +19375,11 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # A proc pointer, typed as the hosted MainVisitor#visit(ProcPointer) decides (main_visitor.cr 1462-1499): a
-  # receiver-less pointer, a pointer on a variable (kept in a temporary the closure holds) and a pointer on a path that
-  # is not a lib are expanded into a proc literal that calls the target, and the pointer takes the expansion's type. A
-  # lib's fun is pointed to itself. One that names a macro is refused. Refused by name, not ported: any other receiver.
+  # receiver-less pointer, a pointer on a variable or on a generic (`->Box(Int32).new`, both kept in a temporary the
+  # closure holds) and a pointer on a path that is not a lib are expanded into a proc literal that calls the target, and
+  # the pointer takes the expansion's type. A lib's fun is pointed to itself. One that names a macro is refused. Refused
+  # by name, not ported: any other receiver, and a generic's pointer with parameter types, which hosted takes for
+  # values (`->Box(Int32).new(Int32)` passes `Int32` itself to `new`).
   def visit(node : ProcPointer) : Bool
     obj = node.obj
     if obj
@@ -19353,7 +19388,7 @@ pub class MainVisitor < TypeNodeHost
     if message = macro_pointer(node)
       return refuse(node, message)
     end
-    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
+    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || (obj.is_a?(Generic) && node.args.empty?)
       return proc_pointer_expansion(node)
     end
     if obj.is_a?(Path)

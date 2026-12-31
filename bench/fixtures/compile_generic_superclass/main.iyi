@@ -67,3 +67,24 @@ def lift(pot : Pot) : Nil
 end
 
 lift(Pot.new)
+
+# A superclass's own def, typed where no instance of it exists, names its parameter's class.
+class Box
+end
+
+class Tray(T) < Box
+  def told : String
+    "tray #{T} #{T.to_s}"
+  end
+end
+
+class Lid(T) < Tray(T)
+end
+
+boxed = [Box.new, 1][Program.args.size]
+case boxed
+when Tray
+  puts boxed.told
+else
+  puts "a box"
+end

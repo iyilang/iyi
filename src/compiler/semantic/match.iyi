@@ -739,8 +739,11 @@ pub class CallMatch
         i += 1
         next
       end
-      restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type)
-      if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type))
+      # A union that writes a `G(M)` with no size is met part by part: looked up whole it would make one.
+      by_parts = ArgRestriction.writes_unsized?(ts, defining, written, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) : nil
+      restriction = by_parts.nil? ? ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type) : ArgRestriction.none
+      by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) if restriction.error
+      if by_parts
         return MatchAttempt.none if by_parts.type.nil?
         taken = by_parts.type.as(Type)
         matched << taken
@@ -959,8 +962,11 @@ pub class CallMatch
           named_i += 1
           next
         end
-        restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
-        if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, definition.args[index].restriction, named_arg.type, owner, match_free, bound, self_type))
+        written_param = definition.args[index].restriction
+        by_parts = ArgRestriction.writes_unsized?(ts, defining, written_param, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written_param, named_arg.type, owner, match_free, bound, self_type) : nil
+        restriction = by_parts.nil? ? ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type) : ArgRestriction.none
+        by_parts = CallMatch.restrict_by_parts(ts, defining, written_param, named_arg.type, owner, match_free, bound, self_type) if restriction.error
+        if by_parts
           return MatchAttempt.none if by_parts.type.nil?
           exact = false unless CallMatch.covers?(named_arg.type, by_parts.type.as(Type))
           named_matched << NamedArgumentType.new(named_arg.name, by_parts.type.as(Type))
@@ -1029,9 +1035,20 @@ pub class CallMatch
     k = 0
     while k < count
       if !mandatory[k] && !(splat && k == splat.as(Int32)) && definition.args[k].default_value && definition.args[k].restriction
-        defaulted = ArgRestriction.of_bound(ts, defining, definition.args[k], owner, bound, self_type)
-        if (message = defaulted.error) && CallMatch.private_path_message?(message.to_s)
-          return MatchAttempt.hard(message.to_s)
+        written = definition.args[k].restriction.as(ASTNode)
+        if ArgRestriction.writes_unsized?(ts, defining, written, owner, self_type)
+          # The alternatives one at a time, but for the `G(M)` itself: looked up whole, the union would make it.
+          alternatives = written.is_a?(Union) ? written.as(Union).types : [written]
+          alternatives.each do |alternative|
+            next if ArgRestriction.writes_unsized?(ts, defining, alternative, owner, self_type)
+            found = ArgRestriction.lookup_free(ts, defining, alternative, owner, bound, self_type)
+            return MatchAttempt.hard(found.message) if found.is_a?(LookupError) && CallMatch.private_path_message?(found.message)
+          end
+        else
+          defaulted = ArgRestriction.of_bound(ts, defining, definition.args[k], owner, bound, self_type)
+          if (message = defaulted.error) && CallMatch.private_path_message?(message.to_s)
+            return MatchAttempt.hard(message.to_s)
+          end
         end
       end
       k += 1

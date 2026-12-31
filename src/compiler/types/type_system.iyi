@@ -31,6 +31,7 @@ pub class TypeSystem < TypeHook
     @program.resolve_pending_generic_includes
     @instances.register_module_includers
     @program.resolve_declared_types
+    @program.look_up_compared_generics
   end
 
   def merge_members(types : Array(Type)) : Type

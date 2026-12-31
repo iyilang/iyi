@@ -42,7 +42,7 @@ body_prove prove_mutation "a splat call is not resolved by the calls lookup" "$R
   "    splat = definition.splat_index
     return MatchAttempt.none unless splat.nil?" -- bodies_at_floor || status=1
 body_prove prove_mutation "a union restriction is not instantiated from its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "      found = unmade ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)" \
+  "      found = unmade || ArgRestriction.writes_unsized?(ts, scope, alternative, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)" \
   "      found = LookupError.new(\"unbound union\").as(Type | LookupError)" -- bodies_at_floor || status=1
 body_prove prove_mutation "pointer_set types the assigned value" "$MAIN_VISITOR" \
   "set_type(node, pst)" \
@@ -124,7 +124,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
             end
           end
         end
-        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)
+        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call_below?(obj)
         # A pass that was typed again can have typed the call: a kept type would have it lowered on a receiver
         # that has none.
         @node_types.delete(node)
@@ -194,7 +194,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
             end
           end
         end
-        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)
+        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call_below?(obj)
         # A pass that was typed again can have typed the call: a kept type would have it lowered on a receiver
         # that has none.
         @node_types.delete(node)

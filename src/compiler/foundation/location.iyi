@@ -73,15 +73,31 @@ pub class MacroText
 
   # Yields where each `__temp_` name of the text starts and ends.
   private def each_temp(&) : Nil
-    from = @source.byte_index("__temp_")
+    from = temp_from(0)
     while start = from
       finish = start + 7
       while finish < @source.bytesize && MacroText.name_byte?(@source.byte_at(finish))
         finish += 1
       end
       yield start, finish unless start > 0 && MacroText.name_byte?(@source.byte_at(start - 1))
-      from = @source.byte_index("__temp_", finish)
+      from = temp_from(finish)
     end
+  end
+
+  # Where the first `__temp_` at or after byte *from* starts. Looked for by its last byte: `String#byte_index` tries
+  # every byte as a start, and an expansion's text may be hundreds of kilobytes.
+  private def temp_from(from : Int32) : Int32?
+    bytes = @source.to_unsafe
+    size = @source.bytesize
+    at = from + 6
+    while at < size
+      if bytes[at] == 95_u8 && bytes[at - 1] == 112_u8 && bytes[at - 2] == 109_u8 && bytes[at - 3] == 101_u8 &&
+         bytes[at - 4] == 116_u8 && bytes[at - 5] == 95_u8 && bytes[at - 6] == 95_u8
+        return at - 6
+      end
+      at += 1
+    end
+    nil
   end
 
   def self.name_byte?(byte : UInt8) : Bool

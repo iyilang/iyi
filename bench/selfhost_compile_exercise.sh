@@ -8452,8 +8452,8 @@ mutate_compiler_source "a written union holds hierarchies to a macro" \
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a bound union keeps its parentheses among a type arguments" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  'base != "Proc" && text.starts_with?("(")' \
-  'node.is_a?(Union) && text.starts_with?("(")' \
+  'base != "Proc" && !spread && text.starts_with?("(")' \
+  'node.is_a?(Union) && !spread && text.starts_with?("(")' \
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a macro does not know what a generic module includes" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \

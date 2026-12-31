@@ -935,6 +935,11 @@ recursive_alias_union_port() {
     refusal_port "recursive_alias_endless_$file" "$REPO/bench/fixtures/compile_recursive_alias_endless" "$file.iyi" prelude || return 1
   done
 }
+# A value typed as a recursive alias (`a[0]` of an Array(Nest)): its methods, members, size and restrictions.
+recursive_alias_value_port() {
+  prelude_port recursive_alias_value "$REPO/bench/fixtures/compile_recursive_alias_value" main.iyi \
+    && refusal_port recursive_alias_value_refused "$REPO/bench/fixtures/compile_recursive_alias_value_refused" main.iyi prelude
+}
 # A struct that holds itself through a trait, an abstract struct, a tuple or an alias has no size; through an array it has.
 RS_DIR="$REPO/bench/fixtures/compile_recursive_struct"
 recursive_struct_port() {
@@ -3421,6 +3426,16 @@ if prelude_shipped recursive_alias_union "$REPO/bench/fixtures/compile_recursive
   echo "  compile_recursive_alias_union: identical stdout, the three endless aliases refused in hosted's words"
 else
   echo "  FAIL: compile_recursive_alias_union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if refusal_shipped recursive_alias_value_refused "$REPO/bench/fixtures/compile_recursive_alias_value_refused" main.iyi prelude \
+   && prelude_shipped recursive_alias_value "$REPO/bench/fixtures/compile_recursive_alias_value" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_alias_value.txt")" = "$(printf '0\ntrue\nArray(Nest)\n[]\ntrue\ntrue\nNest\n[[[]]]\n[1]\n0\ntrue\nArray(Nest)\nArray(Other)\n{1, []}\n1\n0\n2\n1\n[]\nNamedTuple(n: Int32, kids: Array(Row))\n2\n0\n{"a" => {"b" => {}}}\n1\n["b"]\n1\n5\n1\n1\n64\n8\n16\ntrue\ntrue\ntrue\n(Proc((Call | Nil), Nil) | Nil)\nProc((Proc((Call | Nil), Nil) | Nil), Nil)')" ] \
+   && recursive_alias_value_port; then
+  echo "  compile_recursive_alias_value: identical stdout, the missing method refused in hosted's words"
+else
+  echo "  FAIL: compile_recursive_alias_value diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7640,6 +7655,31 @@ mutate_compiler_source "a class object of a recursive alias is no argument for t
   '    if instance.is_a?(AliasType) && node.name.is_a?(Path)' \
   '    if false' \
   -- check_port_fn recursive_alias_union_port
+mutate_compiler_source "a method's self is typed as the recursive alias" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  owner = TypeIndirection.remove_indirection(owner) if owner.is_a?(GenericClassType) || owner.is_a?(AliasType)' \
+  '  owner = TypeIndirection.remove_indirection(owner) if owner.is_a?(GenericClassType)' \
+  -- check_port_fn recursive_alias_value_port
+mutate_compiler_source "a tuple of a recursive alias is indexed as the alias" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  t.is_a?(AliasType) ? TypeIndirection.remove_indirection(t.as(Type)) : t.as(Type)' \
+  '  t.as(Type)' \
+  -- check_port_fn recursive_alias_value_port
+mutate_compiler_source "a recursive alias has no instance layout" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  type = TypeIndirection.remove_indirection(type) if type.is_a?(AliasType)' \
+  '' \
+  -- check_port_fn recursive_alias_value_port
+mutate_compiler_source "a restriction reads a recursive alias's value again" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      found = TypeLookup.new(ts.instances).alias_target(current.as(AliasType))' \
+  '      found = TypeLookup.new(ts.instances).alias_value(current.as(AliasType))' \
+  -- check_port_fn recursive_alias_value_port
+mutate_compiler_source "a missing method on a recursive alias does not name it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if obj_t.is_a?(UnionType) || (obj_t.is_a?(AliasType) && obj_t.to_s != owner.to_s)' \
+  '    if obj_t.is_a?(UnionType)' \
+  -- check_port_fn recursive_alias_value_port
 # Hosted recursive_struct_checker.cr walks a module's includers and a virtual type's subtypes.
 mutate_compiler_source "a struct that holds itself through a trait has a size" \
   "$REPO/src/compiler/semantic/recursive_struct_checker.iyi" \

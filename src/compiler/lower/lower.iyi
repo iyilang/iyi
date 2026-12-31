@@ -32,7 +32,7 @@ import compiler/syntax/ast::{ModuleHeader, UsingDecl}
 import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf, OffsetOf}
 import compiler/types/types::{GenericClassInstanceType, TupleInstanceType}
 import compiler/semantic/constant_cycles::{ConstantCycles}
-import compiler/semantic/top_level::{GenericClassType, NonGenericClassType}
+import compiler/semantic/top_level::{AliasType, GenericClassType, NonGenericClassType}
 import compiler/lower/helpers::{build_string_constant, reads_untyped_local?}
 import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
 import compiler/lower/type_id::{LowerTypeIds}
@@ -513,6 +513,8 @@ def codegen_instance_size_or_align_of(low : Lowerer, exp : ASTNode, kind : Strin
   measured = low.analysed.type_of?(exp)
   raise "BUG: the analysed program has no type for the operand of #{kind} (hosted main_visitor.cr: visit(#{kind}))" if measured.nil?
   type = measured.as(Type)
+  # A recursive alias is measured as what it stands for (hosted llvm_struct_type(AliasType)).
+  type = TypeIndirection.remove_indirection(type) if type.is_a?(AliasType)
   unless folded_instance_layout_of?(low, exp) || (exp.is_a?(TypeOf) && type.devirtualize.class? && !TypeQueries.metaclass?(type) && !type.struct?)
     pending_visit_node("#{kind} of #{type.full_name}, which hosted typing leaves unfolded (hosted codegen.cr: visit(#{kind}))")
   end

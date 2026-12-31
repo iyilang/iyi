@@ -135,6 +135,7 @@ pub def folded_instance_layout_of?(low : Lowerer, exp : ASTNode) : Bool
   measured = low.analysed.type_of?(exp)
   return false if measured.nil?
   type = measured.as(Type)
+  type = TypeIndirection.remove_indirection(type) if type.is_a?(AliasType)
   type.devirtualize.class? && !TypeQueries.metaclass?(type) && !type.struct? && !exp.is_a?(TypeOf)
 end
 
@@ -1385,7 +1386,9 @@ pub def receiver_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type
   raise "BUG: the analysed program has no type for the receiver of #{node.name} (hosted call.cr: prepare_call_args)" if t.nil?
   owner = t.as(Type)
   # A value narrowed to a generic class (`shape.is_a?(Tile)`) is one of its instances: the only one, as the call has one target.
-  owner = TypeIndirection.remove_indirection(owner) if owner.is_a?(GenericClassType)
+  # A value typed as a recursive alias (`a[0]` of an Array(A) in `alias A = Array(A)`) is one of what the alias stands for
+  # (hosted types a def of it over that, target_def.owner).
+  owner = TypeIndirection.remove_indirection(owner) if owner.is_a?(GenericClassType) || owner.is_a?(AliasType)
   if owner.is_a?(MetaclassType)
     return checked_metaclass_receiver(low, node, owner.as(MetaclassType), low.analysed.target_def?(node))
   end

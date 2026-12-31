@@ -56,7 +56,7 @@ import compiler/lower/helpers::{build_string_constant, host_location_text, lib_n
 import compiler/lower/pending::{pending_visit_node}
 import compiler/semantic/match::{LiteralCast}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, TypeDefType, UnionType}
+import compiler/semantic/top_level::{AliasType, ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, TypeDefType, UnionType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
@@ -1161,7 +1161,8 @@ end
 pub def receiver_type(low : Lowerer, obj : ASTNode) : Type
   t = low.analysed.type_of?(obj)
   raise "BUG: the analysed program has no type for a primitive receiver (hosted call.cr: codegen_primitive)" if t.nil?
-  t.as(Type)
+  # A value typed as a recursive alias is one of what the alias stands for.
+  t.is_a?(AliasType) ? TypeIndirection.remove_indirection(t.as(Type)) : t.as(Type)
 end
 
 # The hosted `codegen_primitive_binary`: `binary` names an operator on the receiver (`t1`)

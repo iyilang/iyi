@@ -1,0 +1,73 @@
+# A value typed as a recursive alias is one of what the alias stands for wherever it is used.
+alias Nest = Array(Nest)
+alias Other = Array(Other)
+
+a = [] of Nest
+a << ([] of Nest)
+x = a[0]
+puts x.size, a[0].empty?, x.class, x, x == a[0], x.hash == a[0].hash, typeof(x)
+a[0] << ([] of Nest)
+puts a, a.map(&.size), a[0][0].size
+
+# Two aliases of one shape: the arrays are compared element by element.
+b = [] of Other
+b << ([] of Other)
+b[0] << ([] of Other)
+puts a == b, typeof(a), typeof(b)
+
+alias Pair = Tuple(Int32, Array(Pair))
+pairs = [] of Pair
+pairs << {1, [] of Pair}
+pair = pairs[0]
+puts pair, pair[0], pair[1].size, pair.size
+
+n, rest = pairs[0]
+puts n, rest
+
+alias Row = NamedTuple(n: Int32, kids: Array(Row))
+rows = [] of Row
+rows << {n: 2, kids: [] of Row}
+row = rows[0]
+puts row, row[:n], row["kids"].size
+
+alias Table = Hash(String, Table)
+table = {} of String => Table
+table["a"] = {} of String => Table
+inner = table["a"]
+inner["b"] = {} of String => Table
+puts table, inner.size, inner.keys
+
+alias Fn = Proc(Array(Fn), Int32)
+fns = [] of Fn
+fns << ->(all : Array(Fn)) { all.size }
+puts fns[0].call(fns)
+
+struct Box(T)
+  property n : Int32 = 1
+  getter items = [] of T
+end
+
+alias Held = Box(Held)
+held = [] of Held
+held << Box(Held).new
+one = held[0]
+one.n += 4
+one.items << one
+puts one.n, held[0].n, one.items[0].items.size
+
+puts instance_sizeof(Table), sizeof(Table), sizeof(Pair)
+
+# `Call?` written outside the alias names what the alias was resolved to.
+alias Call = Proc(Call?, Nil)
+
+def run(f : Call?)
+  puts f.nil?
+end
+
+calls = [] of Call?
+y : Call? = nil
+run(calls.first?)
+run(y)
+h = ->(f : Call?) { run(f) }
+h.call(nil)
+puts typeof(calls.first?), h.class

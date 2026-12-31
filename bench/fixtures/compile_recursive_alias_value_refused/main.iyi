@@ -1,0 +1,6 @@
+# The refusal names the alias, as it is what the value is typed.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+puts a[0] < a[0]

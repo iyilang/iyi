@@ -211,6 +211,11 @@ repaired (see Fixed).
   objects 0.22.0 does not give it, and `alias X = H(Value)?` passed over an
   `H(Char)` held in a union. Each ran another `f` without a word. So did an
   arrow (`X -> Nil`) written with such an alias.
+- **A method redefined beside one written with an alias of a union replaces it
+  as in 0.22.0.** With `alias U = Int32 | String`, a second `def m(x : Reference)`
+  stood behind `def m(x : U)` written between the two, and `m("s")` ran the `U`
+  one without a word. So did `g(x : K5.class)` beside an alias's `.class`, and a
+  def written before its alias.
 - **What a generic class extends is read at each instance's arguments.** With
   `class K(T)` extending `C(T)` or `C(Int32)`, `K(Int32)` is a `C(Int32)` for
   an alias of it, for `def f(x : C(Int32))` and for `is_a?`, as in 0.22.0:

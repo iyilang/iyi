@@ -1235,7 +1235,8 @@ pub abstract class ModuleType < NamedType
       end
       unless replaced
         place_by_strictness(l, a_def)
-        @program.note_alias_restricted(self, a_def.name) if @program.merge_hook.nil? && names_union_alias?(a_def)
+        # One written before its alias was declared is found by the next one of the name.
+        @program.note_alias_restricted(self, a_def.name) if @program.merge_hook.nil? && l.any? { |d| names_union_alias?(d) }
       end
     end
   end
@@ -1275,42 +1276,68 @@ pub abstract class ModuleType < NamedType
     l.insert(at, a_def)
   end
 
-  # A parameter restricted by an alias of a union (`alias AB = A | B`), directly or through aliases of it
-  # (`alias AB2 = AB`). Hosted resolves the alias merged, `A | B` under one parent being that parent's virtual type
-  # (type_lookup.cr:222-234); before the type system is installed the declaration pass can only join the members,
-  # so the def is placed again once it is (place_again).
+  # A restriction that names an alias of a union (`alias AB = A | B`), directly or through aliases of it
+  # (`alias AB2 = AB`), alone or inside another (`AB.class`, `AB | Nil`, `Array(AB)`). Hosted resolves the alias merged,
+  # `A | B` under one parent being that parent's virtual type (type_lookup.cr:222-234); before the type system is
+  # installed the declaration pass can only join the members, so the def is placed again once it is (place_again).
   def names_union_alias?(a_def : Def) : Bool
     # Hosted resolves a def's restrictions with lookup_type?, which answers nil for a path to a private item (no refusal
     # at the def): the lookups below ask that question.
     saved_private = @program.private_paths_unresolved
     @program.private_paths_unresolved = true
-    answer = a_def.args.any? do |arg|
-      written = arg.restriction
-      # `AB.class` is compared by the names the two metaclasses hold (hosted Metaclass#restriction_of?).
-      written = written.as(Metaclass).name if written.is_a?(Metaclass)
-      found = written.is_a?(Path) ? @program.lookup_type_path?(written.as(Path), self) : nil
-      seen = 0
-      while found.is_a?(AliasType) && seen < 64
-        alias_type = found.as(AliasType)
-        value = alias_type.value
-        break if value.is_a?(Union)
-        scope = alias_type.namespace || @program
-        found = value.is_a?(Path) ? @program.lookup_type_path?(value.as(Path), scope.as(ModuleType)) : nil
-        seen += 1
-      end
-      found.is_a?(AliasType) && found.as(AliasType).value.is_a?(Union)
-    end
+    answer = a_def.args.any? { |arg| union_alias_in?(arg.restriction) }
     @program.private_paths_unresolved = saved_private
     answer
   end
 
-  # Places the defs of a name again, in the order they were added, now that restrictions resolve as hosted's do.
+  private def union_alias_in?(written : ASTNode?) : Bool
+    return union_alias_in?(written.name) if written.is_a?(Metaclass)
+    return written.types.any? { |member| union_alias_in?(member) } if written.is_a?(Union)
+    return written.type_vars.any? { |argument| union_alias_in?(argument) } if written.is_a?(Generic)
+    return false unless written.is_a?(Path)
+    found = @program.lookup_type_path?(written.as(Path), self)
+    seen = 0
+    while found.is_a?(AliasType) && seen < 64
+      alias_type = found.as(AliasType)
+      value = alias_type.value
+      break if value.is_a?(Union)
+      scope = alias_type.namespace || @program
+      found = value.is_a?(Path) ? @program.lookup_type_path?(value.as(Path), scope.as(ModuleType)) : nil
+      seen += 1
+    end
+    found.is_a?(AliasType) && found.as(AliasType).value.is_a?(Union)
+  end
+
+  # Places the defs of a name again, in the order they were added, now that restrictions resolve as hosted's do. One
+  # that was replaced is added again too (the chain of `previous`): where it stood, and what it replaces, hosted decides by
+  # the resolved types, which the declaration pass had not.
   def place_again(name : String) : Nil
     list = @defs[name]?
     return if list.nil?
-    survivors = list.dup
+    all = added_defs(list)
+    all.each do |d|
+      if (older = d.previous) && (held = @program.def_owner(older)) && held.object_id == object_id
+        d.previous = nil
+      end
+    end
     list.clear
-    @program.in_added_order(survivors).each { |d| place_by_strictness(list, d) }
+    all.each { |d| place_by_strictness(list, d) }
+  end
+
+  # The defs of a name in the order they were added, those since replaced too (the chain of `previous`).
+  private def added_defs(list : Array(Def)) : Array(Def)
+    all = [] of Def
+    list.each do |d|
+      current : Def? = d
+      while node = current
+        all << node
+        current = nil
+        if older = node.previous
+          current = older if (held = @program.def_owner(older)) && held.object_id == object_id
+        end
+      end
+    end
+    @program.in_added_order(all)
   end
 
   def same_def_signature?(a : Def, b : Def) : Bool

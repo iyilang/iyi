@@ -667,6 +667,13 @@ prove_mutation "a name two imports export is refused at no place of its own" "$S
   '            raise(ErrorSites.at(path, message, nil, name.size))' \
   '            raise(message)' \
   -- told_the_same ambiguous_name || status=1
+prove_mutation "the not-reopening check reads a name two imports export at no path of its own" "$SEMANTIC/top_level.iyi" \
+  '    @named_path = path
+    defer @named_path = outer
+    i = 0' \
+  '    defer @named_path = outer
+    i = 0' \
+  -- told_the_same ambiguous_reopen || status=1
 prove_mutation "a class that hides a library's of its name is not told" "$SEMANTIC/error_report.iyi" \
   '    return nil unless shadow.as(ModuleType).all_instance_vars.empty?' \
   '    return nil' \

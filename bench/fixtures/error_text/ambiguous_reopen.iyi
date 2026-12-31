@@ -1,0 +1,10 @@
+module ambiguous_reopen
+
+import ambiguous/left::*
+import ambiguous/right::*
+
+class Held < Reference
+end
+
+module Box::Inner
+end

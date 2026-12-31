@@ -8143,7 +8143,9 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   def lookup_path(path : Path) : Type?
+    outer = @named_path
     @named_path = path
+    defer @named_path = outer
     lookup_path_names(path.names, self)
   end
 
@@ -8244,6 +8246,9 @@ pub class SemanticProgram < NonGenericModuleType
     names = path.names
     curr : Type = start
     @reading_at = path.location
+    outer = @named_path
+    @named_path = path
+    defer @named_path = outer
     i = 0
     while i < names.size
       item = i == 0 ? lookup_reopen_first(curr, names[0]) : lookup_type_def_path_item(curr, names[i], false, false, false)
@@ -8300,7 +8305,9 @@ pub class SemanticProgram < NonGenericModuleType
     # of the file being declared are its unit's. `module a/b` importing an `A` is `A::B` at the root, not inside it.
     @reopen_imports = headerless_imports if base.is_a?(SemanticProgram)
     @reading_at = prefix.location
+    outer = @named_path
     @named_path = prefix
+    defer @named_path = outer
     curr : Type = base
     i = 0
     while i < prefix.names.size
@@ -8500,6 +8507,9 @@ pub class SemanticProgram < NonGenericModuleType
     end
     owner = owner.naming_type
     names = argument.as(Path).names
+    outer = @named_path
+    @named_path = argument.as(Path)
+    defer @named_path = outer
     first = names[0]
     start : Type? = nil
     vars = owner.generic_type_vars
@@ -9105,7 +9115,9 @@ pub class SemanticProgram < NonGenericModuleType
   # header live in its unit module, which a global path does not reach; a path written in such a file that finds a name
   # here meets the import wall as any other does (import_wall_error?).
   def lookup_global_first(name : String, written : Path) : Type?
+    outer = @named_path
     @named_path = written
+    defer @named_path = outer
     if found = type_read_at(name, nil)
       return found
     end
@@ -9274,8 +9286,8 @@ pub class SemanticProgram < NonGenericModuleType
     "`#{unit.to_s}` is not imported here \u{2014} it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)"
   end
 
-  # The path whose first name is being looked up: a refusal of the name is told at it, with the calls around it (hosted
-  # raises at the path's location).
+  # The path the lookup under way reads, set and put back by each lookup of one: a refusal of a name it reads is told at
+  # it, with the calls around it (hosted raises at the path's location).
   property named_path : Path? = nil
 
   def imported_type_in(table : Hash(String, Type), name : String) : Type?
@@ -9537,6 +9549,9 @@ pub class SemanticProgram < NonGenericModuleType
         return lookup_type_path_any?(path, instance.as(ModuleType))
       end
     end
+    outer = @named_path
+    @named_path = path
+    defer @named_path = outer
     if path.global
       first = lookup_global_first(path.names[0], path)
       return first if first.nil? || path.names.size == 1
@@ -9544,7 +9559,6 @@ pub class SemanticProgram < NonGenericModuleType
     end
 
     first_name = path.names.first
-    @named_path = path
     # Hosted Type#lookup_path_item (path_lookup.cr 118-176), the scope that is the type and then each namespace around
     # it: the scope's own types, (the type itself only) its own name, its ancestors through their own, the names its
     # imports supply, and then the scope's own namespace. The imports of a file live in the scope that wrote them,
@@ -11083,6 +11097,9 @@ pub class TopLevelVisitor < Visitor
 
     if target.nil?
       imports = @program.declaration_scope_imports?(prefix, base_type)
+      outer = @program.named_path
+      @program.named_path = prefix
+      defer @program.named_path = outer
       next_type : Type = base_type
       i = 0
       while i < names.size

@@ -120,7 +120,9 @@ mine=" $(echo "$dealt" | awk -v k="$shard" '$1 == k { printf "%s ", $3 }')"
 # Each sibling has SIBLING_MINUTES (35: std/http's, the slowest, takes 25
 # on Linux) and is stopped past them, failing by name. A hang left to the
 # job's own limit cancelled the job, and a cancelled job keeps no log: a
-# Windows shard ran 65 minutes and said nothing of where it stopped.
+# Windows shard ran 65 minutes and said nothing of where it stopped. The
+# Windows shards give each sibling 65 and the darwin shards 60, where
+# std/tls takes 17 to 30 minutes on macos-15 (.github/workflows/iyi.yml).
 limit=$(( ${SIBLING_MINUTES:-35} * 60 ))
 bounded=""
 command -v timeout >/dev/null 2>&1 && bounded="timeout -k 30 $limit"

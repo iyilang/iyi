@@ -1,0 +1,121 @@
+# Holds `std/mldsa` to Project Wycheproof's ML-DSA-44, -65 and -87 vectors.
+#
+#     ./bin/iyi run bench/mldsa_wycheproof.iyi -- [DIR]
+#
+# DIR holds mldsa{44,65,87}_verify.tsv and mldsa{44,65,87}_sign.tsv, as
+# bench/mldsa_wycheproof_vectors.py writes them from Wycheproof's JSON.
+# Without one it is the subset vendored in bench/std_mldsa_fixture, which
+# bench/std_mldsa_exercise.sh and the Windows run of every bench program
+# check; on the whole set every case of every level is checked. Each signing
+# case that carries a message is signed from it, and
+# each that carries mu is signed from mu (FIPS 204's external mu) and the
+# signature verified from it.
+module bench/mldsa_wycheproof
+
+import std/mldsa::{MlDsaParams, MlDsaPrivateKey, MlDsaPublicKey, MlDsaError}
+import std/file::{File}
+
+def b(hex : String) : Array(UInt8)
+  n = hex.bytesize // 2
+  obuf = Array(UInt8).new(n, 0_u8)
+  i = 0
+  while i < n
+    hi = hex.byte_at(i * 2)
+    lo = hex.byte_at(i * 2 + 1)
+    hi = hi >= 97 ? hi - 87 : (hi >= 65 ? hi - 55 : hi - 48)
+    lo = lo >= 97 ? lo - 87 : (lo >= 65 ? lo - 55 : lo - 48)
+    obuf[i] = ((hi << 4) | lo).to_u8
+    i = i + 1
+  end
+  obuf
+end
+
+def params(lv : Int32) : MlDsaParams
+  return MlDsaParams.ml_dsa_65 if lv == 65
+  return MlDsaParams.ml_dsa_87 if lv == 87
+  MlDsaParams.ml_dsa_44
+end
+
+# Whether *sig* is what the case expects: its signature where it is valid,
+# an error where it is not.
+def expected(sig : Array(UInt8) | MlDsaError, want : Array(UInt8), result : String) : Bool
+  return result == "invalid" if sig.is_a?(MlDsaError)
+  result != "invalid" && sig == want
+end
+
+def run_level(lv : Int32, dir : String) : {Int32, Int32, Int32, Int32, Int32}
+  vok = 0
+  vbad = 0
+  File.read(dir + "/mldsa#{lv}_verify.tsv").split('\n').each do |row|
+    next if row.bytesize == 0
+    p = row.split('\t')
+    next if p.size < 6
+    key = MlDsaPublicKey.from_bytes(params(lv), b(p[1]))
+    got = false
+    if key.is_a?(MlDsaPublicKey)
+      got = key.verify(b(p[2]), b(p[3]), b(p[4]))
+    end
+    if p[5] == "acceptable" || got == (p[5] == "valid")
+      vok = vok + 1
+    else
+      vbad = vbad + 1
+      puts "ML-DSA-#{lv} VERIFY MISMATCH id=#{p[0]} exp=#{p[5]} got=#{got}"
+    end
+  end
+  sok = 0
+  sbad = 0
+  mus = 0
+  File.read(dir + "/mldsa#{lv}_sign.tsv").split('\n').each do |row|
+    next if row.bytesize == 0
+    p = row.split('\t')
+    next if p.size < 10
+    seed = b(p[1])
+    msg = b(p[3])
+    ctx = b(p[4])
+    rnd = p[5].bytesize == 0 ? Array(UInt8).new(32, 0_u8) : b(p[5])
+    mu = b(p[6])
+    want = b(p[7])
+    result = p[8]
+    signed_message = p[9] == "1"
+    key = MlDsaPrivateKey.from_seed(params(lv), seed)
+    good = true
+    if key.is_a?(MlDsaError)
+      good = result == "invalid"
+    else
+      good = key.public_key.bytes == b(p[2]) if result == "valid"
+      if signed_message
+        good = false unless expected(key.sign(msg, ctx, rnd), want, result)
+      end
+      if mu.size > 0
+        mus = mus + 1
+        good = false unless expected(key.sign_mu(mu, rnd), want, result)
+        good = false if result == "valid" && !key.public_key.verify_mu(mu, want)
+      end
+    end
+    if good
+      sok = sok + 1
+    else
+      sbad = sbad + 1
+      puts "ML-DSA-#{lv} SIGN MISMATCH id=#{p[0]} res=#{result}"
+    end
+  end
+  puts "ML-DSA-#{lv} verify ok=#{vok} bad=#{vbad} sign ok=#{sok} bad=#{sbad} mu=#{mus}"
+  {vok, vbad, sok, sbad, mus}
+end
+
+dir = Program.args.size > 0 ? Program.args[0] : __DIR__ + "/std_mldsa_fixture"
+tv = 0
+tvb = 0
+ts = 0
+tsb = 0
+tm = 0
+[44, 65, 87].each do |lv|
+  r = run_level(lv, dir)
+  tv = tv + r[0]
+  tvb = tvb + r[1]
+  ts = ts + r[2]
+  tsb = tsb + r[3]
+  tm = tm + r[4]
+end
+puts "total verify ok=#{tv} bad=#{tvb} sign ok=#{ts} bad=#{tsb} mu=#{tm}"
+raise "wycheproof failed" unless tvb == 0 && tsb == 0 && tv > 0 && ts > 0 && tm > 0

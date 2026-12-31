@@ -46,6 +46,8 @@ import std/file::{File}
 import std/env::{ENV}
 import std/hpke::{HpkeSuite, HpkeKem, HpkeKdf, HpkeAead, HpkeSender}
 import std/curve25519::{X25519}
+import std/p256::{P256PrivateKey}
+import std/p384::{P384PrivateKey}
 import std/mlkem::{MlKem768PrivateKey}
 import std/random::{Random}
 
@@ -86,6 +88,11 @@ SCENARIOS = [
   {"ok", true, ""}, {"rsa", true, ""}, {"p384", true, ""}, {"ed25519", true, ""}, {"aes256", true, "TLS_AES_256_GCM_SHA384"},
   {"chacha", true, "TLS_CHACHA20_POLY1305_SHA256"}, {"ccs", true, ""}, {"fragmented", true, ""},
   {"certreq", true, ""}, {"certreq-ed25519", true, ""}, {"alpn", true, "http/1.1"}, {"hrr-cookie", true, ""}, {"hrr-p256", true, ""}, {"hrr-p384", true, ""}, {"keyupdate", true, ""}, {"slow-echo", true, ""}, {"client-rekey", true, ""},
+  {"mldsa", true, ""},
+  {"mldsa-bad-cv", false, "CertificateVerify is not its key's signature (decrypt_error)"},
+  {"mldsa-context", false, "CertificateVerify is not its key's signature (decrypt_error)"},
+  {"mldsa-mismatch", false, "scheme 0x906 for a key that is not ML-DSA-87 (illegal_parameter)"},
+  {"mldsa-p256", false, "scheme 0x905 for a key that is not ML-DSA-65 (illegal_parameter)"},
   {"big", true, ""}, {"ticket", true, ""},
   {"bad-finished", false, "Finished does not match the handshake (decrypt_error)"},
   {"bad-cv", false, "CertificateVerify is not its key's signature (decrypt_error)"},
@@ -757,8 +764,13 @@ if args.size > 0 && args[0] == "scenarios"
   refused = 0
   skipped = 0
   SCENARIOS.each do |s|
+    next if args.size > 2 && s[0] != args[2]
     # A hybrid handshake needs ML-KEM at the scripted server too.
     if s[0] == "hybrid" && !File.file?(args[1] + "/mlkem")
+      skipped = skipped + 1
+      next
+    end
+    if s[0].starts_with?("mldsa") && !File.file?(args[1] + "/mldsa")
       skipped = skipped + 1
       next
     end
@@ -829,6 +841,7 @@ if args.size > 0 && args[0] == "scenarios"
     end
   end
   puts "  #{held} handshakes held and echoed, #{refused} refused, each for its reason"
+  exit 0 if args.size > 2
   puts "  the hybrid handshake not asked: the scripted server's cryptography has no ML-KEM (it has from 48, on an OpenSSL with it)" if skipped > 0
   # A refusal with the server's records past its Finished still coming:
   # untrusted-late's server writes its flight and three full records of
@@ -943,6 +956,9 @@ if args.size > 0 && args[0] == "get"
   config.identity = TlsIdentity.from_pem(File.read(args[5]), File.read(args[6])).or_panic if args.size > 6
   config.min_version = TlsVersion::TLS12 if ENV["TLS_MIN_VERSION"]? == "1.2"
   config.post_quantum = false if ENV["TLS_POST_QUANTUM"]? == "0"
+  if groups = ENV["TLS_GROUPS"]?
+    config.groups = groups.split(':')
+  end
   config.require_staple = true if ENV["TLS_REQUIRE_STAPLE"]? == "1"
   socket = IyiSocket.connect("127.0.0.1", args[1].to_i)
   unless socket.is_a?(IyiSocket)
@@ -1230,6 +1246,9 @@ if args.size > 0 && args[0] == "serve"
   config = TlsServerConfig.from_pem(File.read(args[1] + "/chain.pem"), File.read(args[1] + "/key.pem")).or_panic
   config.alpn = ["h2", "http/1.1"]
   config.min_version = TlsVersion::TLS12 if ENV["TLS_MIN_VERSION"]? == "1.2"
+  if groups = ENV["TLS_GROUPS"]?
+    config.groups = groups.split(':')
+  end
   # Early data taken, up to 16 KiB, unless DIR/no-early says not.
   config.max_early_data = 16384 unless File.file?(args[1] + "/no-early")
   # A second identity, for other.test, shown to a client that asks for it.
@@ -1845,6 +1864,45 @@ choosy.groups = ["secp384r1"]
 said, served, _ = ech_pair(choosy, ech_client(list))
 check said == "ech=true alpn=h2 group=secp384r1 resumed=false early=Unused got=echo:hello" && served.starts_with?("ech=true name=inner.test outer=public.test"),
   "a server taking secp384r1 alone asks again, and ECH is taken through the HelloRetryRequest at both ends: #{said}"
+["X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"].each do |name|
+  direct = ech_client(nil)
+  direct.groups = [name]
+  server = ech_server([] of TlsEchKey)
+  server.groups = [name]
+  said, _, _ = ech_pair(server, direct)
+  check said.includes?("group=#{name} ") && said.ends_with?("got=echo:hello"), "#{name} as the only offered group: #{said}"
+  retrying = ech_client(nil)
+  retrying.groups = ["X25519", name]
+  said, _, _ = ech_pair(server, retrying)
+  check said.includes?("group=#{name} ") && said.ends_with?("got=echo:hello"), "#{name} requested after an X25519 share: #{said}"
+end
+preferred = ech_server([key])
+preferred.groups = ["SecP384r1MLKEM1024", "SecP256r1MLKEM768"]
+offering = ech_client(list)
+offering.groups = ["SecP256r1MLKEM768", "SecP384r1MLKEM1024"]
+said, _, _ = ech_pair(preferred, offering)
+check said.starts_with?("ech=true alpn=h2 group=SecP384r1MLKEM1024 ") && said.ends_with?("got=echo:hello"),
+  "the server's preferred hybrid is requested despite the other hybrid's share, with ECH: #{said}"
+selected = ech_client(nil)
+selected.groups = ["X25519", "SecP384r1MLKEM1024"]
+wire = captured(selected, "inner.test")
+check extension_of(wire, 10) == [0_u8, 4_u8, 0_u8, 0x1d_u8, 0x11_u8, 0xed_u8],
+  "an explicit group list is sent exactly and in order"
+wire_share = extension_of(wire, 51) || [] of UInt8
+check wire_share.size == 38 && wire_share[0, 6] == [0_u8, 36_u8, 0_u8, 0x1d_u8, 0_u8, 32_u8],
+  "only the first explicit group has a share"
+cloned = selected.dup
+check cloned.groups == selected.groups, "a copied client config retains its groups"
+cloned.groups = ["SecP256r1MLKEM768"]
+check selected.groups == ["X25519", "SecP384r1MLKEM1024"], "a copied client config does not change its source"
+selected.groups = [] of String
+check selected.group_codes.is_a?(TlsError), "an empty client group list is refused"
+selected.groups = ["X25519", "X25519"]
+check selected.group_codes.is_a?(TlsError), "a duplicate client group is refused"
+bad_groups = ech_client(nil)
+bad_groups.groups = ["X448"]
+said, _, _ = ech_pair(ech_server([] of TlsEchKey), bad_groups)
+check said.includes?("unknown or duplicate key exchange group X448"), "an unknown client group is refused: #{said}"
 choosy.groups = ["X448"]
 said, served, _ = ech_pair(choosy, ech_client(list))
 check served == "refused: tls: this server takes no key exchange group: its groups name none this module has (handshake_failure)", "a server whose groups name none it has refuses: #{served}"
@@ -1959,6 +2017,26 @@ puts "  resumed by the inner's ticket, held to its name, port and configuration,
 # ClientHellos written here from the RFC's text, to the server.
 x_share = bytes_of(X25519.public_key(Random::Secure.random_bytes(32)))
 common = shared_extensions([0x1d], [{0x1d, x_share}])
+point256 = P256PrivateKey.from_bytes(Array(UInt8).new(31, 0_u8) + [1_u8]).or_panic.public_point
+point384 = P384PrivateKey.from_bytes(Array(UInt8).new(47, 0_u8) + [1_u8]).or_panic.public_point
+[
+  {0x11eb, point256, 1184, "SecP256r1MLKEM768"},
+  {0x11ed, point384, 1568, "SecP384r1MLKEM1024"},
+].each do |code, point, kem_size, name|
+  malformed = point + Array(UInt8).new(kem_size, 0xff_u8)
+  [malformed[0, malformed.size - 1], malformed + [0_u8]].each do |share|
+    extensions = shared_extensions([code], [{code, share}])
+    answers, said = crafted(ech_server([] of TlsEchKey), [message(1, hello_body(Random::Secure.random_bytes(32), [] of UInt8, extensions))])
+    check answered(answers[0]) == "alert 47" && said.includes?("#{name} share of"), "#{name}: wrong share size: #{said}"
+  end
+  extensions = shared_extensions([code], [{code, malformed}])
+  answers, said = crafted(ech_server([] of TlsEchKey), [message(1, hello_body(Random::Secure.random_bytes(32), [] of UInt8, extensions))])
+  check answered(answers[0]) == "alert 47" && said.includes?("modulus check"), "#{name}: invalid encapsulation key: #{said}"
+  bad_point = [4_u8] + Array(UInt8).new(point.size - 1 + kem_size, 0_u8)
+  extensions = shared_extensions([code], [{code, bad_point}])
+  answers, said = crafted(ech_server([] of TlsEchKey), [message(1, hello_body(Random::Secure.random_bytes(32), [] of UInt8, extensions))])
+  check answered(answers[0]) == "alert 47" && said.includes?("point"), "#{name}: invalid curve point: #{said}"
+end
 before = public_name + common
 marker = ext(0xfe0d, [1_u8])
 refs = outer_refs([10, 13, 43, 51])
@@ -2029,5 +2107,231 @@ answers, _ = crafted(crafting, [sealed_outer(stale_sender, 7, stale_sender.enc, 
 noise = extension_of(answers[0][1], 0xfe0d)
 check answered(answers[0]) == "HelloRetryRequest" && !noise.nil? && noise.size == 8, "a HelloRetryRequest to an encrypted ClientHello no key opens: eight bytes in the confirmation's place (section 7.1)"
 puts "  a HelloRetryRequest: both confirmations, the second ClientHelloOuter's refusals"
+
+# A mutual session whose client shows ML-DSA-44 certificates, a leaf of
+# 3,920 bytes and the root that issued it, made by OpenSSL 4.1 (the key in
+# RFC 9881's seed form). The ticket carries both, about 8 KB, and the
+# ClientHello that offers it, with the GREASE encrypted_client_hello sized
+# from it, is past the 2^14 bytes one record holds.
+MLDSA44_ROOT_PEM = "-----BEGIN CERTIFICATE-----\n" \
+                   "MIIPgDCCBfagAwIBAgIUOtc5JQlRmWEDej2CFjivAae5200wCwYJYIZIAWUDBAMR\n" \
+                   "MBcxFTATBgNVBAMMDG1sZHNhNDQgcm9vdDAgFw0yNTAxMDEwMDAwMDBaGA8yMDk1\n" \
+                   "MDEwMTAwMDAwMFowFzEVMBMGA1UEAwwMbWxkc2E0NCByb290MIIFMjALBglghkgB\n" \
+                   "ZQMEAxEDggUhAGdM8+J33gD6tLNOI8gbo0mBI18OKGUerRkrCixUzYWLKzAigomW\n" \
+                   "53vun5BSOb25M+eF7HJfeP/KYRZeGKMkGdEDICXcNnCQK+MkuK/bFGLQ1jL3BiAW\n" \
+                   "jmTDYR5uHPcjl/nIaKoc5zZhuH6r7K25/EfZDRTw5PjFiSSMLJI0+EwrUXdFKbue\n" \
+                   "i5BAZH/f5ECc9F9rhDU3MQxbBu9IugpiED5b5n2LWtMZq7FGa3Uthaz3wsC35NZk\n" \
+                   "9jokvnniKDFcZZZQpa6HYsWr5Vq7H0eiXi0kqqFWisI3yHw/lblYb+T7CkKuJJ35\n" \
+                   "12yX66fhIxGEY23BiRQn21wtZ+JRtJ2007dWwSl9Iu9S+kspnuVHIjeleG1UgmCg\n" \
+                   "eb101Tr2ZSCBKHoIDC10JrB+MRHCEUpIpUH4wJirOC5cF2Cu5sfr+o+7qDiYXFM3\n" \
+                   "IzZhdFNbJJjyyOTHE08JdRHZZx14eTw890WhzASKfOYMpn1xaOPLUiA2O4t+dcQi\n" \
+                   "rUa+V/9+W7LAR8eCsaVxqoWp+dlxO0BgDc5zCRXXLSxMEnOQAmIYjao3OFtN9Ay7\n" \
+                   "YITrfkSmvLTDYtBJ8PD4E2YC2nLdWtGh5b5BJgplyavJpWblUkASu1aY+BYmdLNZ\n" \
+                   "le1PBJmvUVsjhl3+77tLxBr9FmoVqnTAg5+3L8zStqJ1CBZxWXNOZwQemkFLYCUa\n" \
+                   "fXlSd12fGAAnHYjjMXlrwLFTl8l/nxS29wFjIZYmVluLABQs8OleedByKUDm7GKq\n" \
+                   "8vOzudWX+x1wQ6qcC4o1ls4RZpd4e5UgCdAc+ZCzpQa/v4jJGSVkaE6x1WMi3vzT\n" \
+                   "eoXmQAc7WYE2aJX/qM9AJA+SXbhEcTVoIbuQSXcvaB05Ea8RLxfCcDiU5l1cyeiA\n" \
+                   "56p0/BAQ5M/uFyM0B0GWONZ0cDeYSMA8o9df+rWXMm04i/Wb7GEQt/ur6vlQL8xn\n" \
+                   "wWzIqGGKHnX7Z6rg3+FktLRyR1OOEhJJrRSH2pZkxHsKIMoxRxqAiUpvVHQ+GTLs\n" \
+                   "AscUHPWThIwb/J7gTSZpY7bzFWSRElMzguPozbdfgRnXRgpIe1Oh8p1ZsgWXa59n\n" \
+                   "cKAbKsY0VchfNygtBD2R/HWZWdZKk5YSfhhq1Wg3FFOMDAeNQsHqenoRf+8q7OOb\n" \
+                   "yG/uN4r7bvn7EfbqWO0JulduIwGx9BbgmWBvIFVyqPIk6z6haZEOzNFnlUZk1ubs\n" \
+                   "iG/PTM+tTl64jOCTVAcjrLns+LFNoVR6SLMpeyilnlwGvl5i7q/vObUOURr7zil8\n" \
+                   "7ula/NKSJQeMtskKMGVyHxWfrFyfVmKPvVooIcNRmBE+VdCBpLCtmEdlR0CylhFP\n" \
+                   "gjlzoq6JEo280W7F6Hx+35laveeINZMtq6vBPjRG7H7q5Ro+LRh5jV0l0jrmxOUQ\n" \
+                   "L3NQnH8KZ+0HulHXGqnxXJFuaLjzz/97lt7Sdneq2MRHAte/4YU9+0Pueqdr98f0\n" \
+                   "rAZCZ43IjkbIfpxqgzjPV+VNfOhY/cdb+D/6oeCnCGaP5dEoCkBdFtVd4PnDMYR7\n" \
+                   "iG5Thc4Ms5+zJ3s637k8B1nnvBNfVAzUay7X+zn6inNZkBN2zDXkTNhQThf7Tg8i\n" \
+                   "OJxQmAPvT+kXcelicsTzbEsuTpnPVx1xu2n6PTN3qANVZdZ5wax7wE3w3bKtvqJU\n" \
+                   "TZe+Re/WMCvamXGbPicUhlJkQsID8Zen97Pnmys3rgd7vbi3R/Qy6i2Za6Z9bXIM\n" \
+                   "D5XbZTA43pdLTsVzrrNHREzrFu6NP13z1c+jQjBAMB0GA1UdDgQWBBQpXFewvEoF\n" \
+                   "jIlahuZDDED46SNPbjAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwICBDAL\n" \
+                   "BglghkgBZQMEAxEDggl1ACO3NdQZpVRmTdnr81emkBjbC+5Fg4cws5X7TX01uCan\n" \
+                   "takFj2LX7qWcwdqFDG+RQ6qTjWTDVepduCvp+KnBw+dP17pzbquZRb8NKhAJN93N\n" \
+                   "mRl1+Ym01lkgbFQA3f9AWZNe9gISWihIpWI3hZWdYyf35rz2jmdnsY2GPGIkuP5B\n" \
+                   "+N+86BM18sEFjA9CY5mN0g2IHathfnTM7297eZr7RsiG5xLZLaT9M1T3LWibAH6N\n" \
+                   "2yVPYd8lTpaufKhTVSHn1M+e3PYY/zToCwrD9Q0hxReaVvZTdQeSW0CYdspncLdo\n" \
+                   "/8AH7DfEw3t+kjpj1lZrbU6qdyx4XiPilb1NO/Qd7509GBAVXoG2LDGYFrE9/dCp\n" \
+                   "Mr0j9OLgIQyGPi9ROURLmFz0NNeIs00ZDZV2A3RR8fswj4ehvBg9AyOB0YCIsUJL\n" \
+                   "Q3ZSeauYNq/+WcD5mVe087f46duXWYeijRIdlyECxw6x6YllUN+KTfcAfBllg3OX\n" \
+                   "sctpHu5fhiceq5wRfXN+sMVkqX4wInpw7xifUuwZbCz7NtlYGAMDLbIeIAqoBsEX\n" \
+                   "gxJAeW2vGuoNVGmM/ol4gyI6Rj+VSz3fw5Kqd3y30gvmD+GkqpVVr9wEntPycs0o\n" \
+                   "S6ZxcToWc09B8JGr7waLLu7+TdedylOxe4K8NWdvPqVjiJfq1c/0QhFGe11sNT3F\n" \
+                   "6cUSIJ83KoB3mhoEOl4FJ3Ps2NddzUZYe0hLaWP8Ig8+b8QbsIpibvI+dFdi71AU\n" \
+                   "E5fYNeUa8XDYVbEzdyf5Eit8bF+lWhMPZvrF7/3GM7QgzPwj9l6NPmVSadmG6fnx\n" \
+                   "So0l/8uKKRhxEyIf3Z/LBxEeFVE2HN8HfHlb/LxFim0BsELkayZnyjxlRZQeiseu\n" \
+                   "t6crdfadBMpENGZc63QMpg9iXBeBrjZp8DZUehvO67lxL5AZfJGd6fX2qA8h7zdp\n" \
+                   "czzbz14hqdu7J4Q9dvDUK5gl7V0xBtT23FU+TWT7l5eV94uEoQxQYSuqBRe5DtXl\n" \
+                   "7Xnn5xqrUlDUPgygTFOVUGk8FBIBXuFD0Lt1hTPKfQ3rULjL8CDMdBG6ux9S6Zn6\n" \
+                   "R699b1XGZF+XlCzBjqgKcCk2pUFxsKZZ+W2nzgTRyGgHegn3KaH80T00f2Dsq8Gp\n" \
+                   "R6UsYNGRS5g3CNEzInBtXpOO3S7m+sfeHGT0WNJdRNXsliwyJJz5jgkcFyZyURD4\n" \
+                   "HVcllYPK0DS1/pFTISgUav9+9I3aWoNZLtP69ZD8HbSWD5pWpZS4dQNmTgKA0i2W\n" \
+                   "o1KC1xfQ0rEnrtOAJrMDpj3MCYZIAv8GGpmiWCPrwP4xVEL8u3qOAzmM4siwq5hA\n" \
+                   "2UoDd8tRzu1MMcyuIfcByOMXdfCRSIhYSTrr+Cp1mm+J2kARQXFj9jP8VxMsQOIv\n" \
+                   "pj0/8/P0ltUHHlvMSJcjPxNHZGLvR9G9pK9LJbBnMQM9iJBsbfGGRpAEYf3CK7B6\n" \
+                   "60uHOk0ndyYUidRAwWVPs0IMNA7jQSMhFWwxbkJEEpGjJUr3nltJvmoWuHWxfKMU\n" \
+                   "kZOqX3NK76rmFqWjZUK/ILcxy0hx+b3XrWApvzJIGzx8cSqBdqczQPfXO9XjTDOR\n" \
+                   "RGTTof1TcJhxRwW1CIwUI4IsKrdrNRTT2VfufsJlp+f3bNszc6XIj1CZPN/jB8EX\n" \
+                   "uQ84HC02RXvVWIBwEwbHyPH9mvCy3Ih9RAgjQdm7KKl2MBiFvYwEmJYMrM4hLbW8\n" \
+                   "XioYhdpjo9R53uE7EPnjomvVC62Cz2qAXrD6H2T8+Qyj3fwU6WG8PiUSykdKc1jf\n" \
+                   "MCDU5SkM+lGcNFk9h6vaGbc/2FBE4RnSzQZLfOEGVtxY78xTW8SJHC/GM3etn3Y0\n" \
+                   "7VD0Zhvan0SzxQfukWFvlRCdjn3/ews5e+I7U6s20Kd61mAo39lqMEjygvz5wpR3\n" \
+                   "CqREeOpm1PzuHautiMZSHF5+H4P4UDi2NxHJJYpl0XS3Ta5jvNP/rEH+TeGk63hm\n" \
+                   "pAucPej4xTOIh3Vr3ck8bLVNqMFQ34UiD/iH9BW+6x34bdRzOEjHgmcKyW+c8IF4\n" \
+                   "iliax3Vo4R2KnGDPlvsOZDWIZSDIKwEvKieMp24sPeMnoQKSTLIQYF4Xf4MO4o+Y\n" \
+                   "krF77djX8pBy0MVCmL4K/ZoO3uPtaVE/tHvhl304HeIOFu0zgjFdM6ZlcPrezvWS\n" \
+                   "IM07hlOtSNQGaM9IFEsATMTtF32BJc3+81to5lLYs8sITfiKXCqZZO6DWY/J1S23\n" \
+                   "TmNaImvIiTJ6J63mU8KoukHpaSci2kjKmhKNeUjwdvYVDI7Vt1drC7JLXIcyCmbp\n" \
+                   "oEr77cyps1VtCydBNu3z1w693GNsqZmJ3ERsQPOisPBUqNSzsF56O2W4fjGBXIW9\n" \
+                   "+SrVv7w7vkM2Dpv2iYhbf2xczO6PabX1s+g4gRR2WAHWsTjeXxCtCK38ZRRe5q89\n" \
+                   "MNUx3SS9WyCSLcJOHtqxE9oXKUZ7hcLZQ5RA+EEwb4PV3S4TTT5klwkM6VtvkkOF\n" \
+                   "K8DcbMeNAOUSh8DW9lkpQlYajMjGFAQHnsL1CgI+Gw6dGKo14zJx6yM4c/POd2oT\n" \
+                   "gXW8Sm1smWizGOAtUURg6q+ZgZd74ukxWxDdrJ1PZeuILRV05mothCXelvB1RPzK\n" \
+                   "EdaPyTujrxaF0FYCd/2OlHXNPRhzYvmTeCUXeBUZ/BAO7YmFD2NhYfeClFaVkVxB\n" \
+                   "q1XiLT3YxrNenUVaOvZ5DYKh72ygPKd9OV/kr5NPYhne6MtEXEBxeKyBrW7jlmG1\n" \
+                   "JvHXr8eiCzBdUo63dK22z3fIwEJW/BJ2EF9AN8UgV8DfNyAJAO7V0yNi0ropGXys\n" \
+                   "1FGxIZUq2amYAeXnIx+7j0alFQF2Yb1shuCwwbwlyMxEFGlnEIo2CHhkDxB92ybB\n" \
+                   "dfT1YpQamtziekvs/HVse9m9f/vjtD76P8WeaN5Ra54MyUI5UnwVQBP0lCQTPt5N\n" \
+                   "6uKtTRNRhPSFJcD8eBxN8MafZy80MHCNJG9KWbHpwlsK2VodzUa8NLr4JUFWFjIc\n" \
+                   "EW8V1/I7mHvQkkleaKI0J4IkWBLKFnkVVwhst8ZzgAsw2W4S4R2qOLC49wV9iikf\n" \
+                   "+4X2ZEHfZX9r2vfcfakI3kYVmk4kiHfPgnJj2HNqmP/E4HWxz/RjhCcW/H7gpk2d\n" \
+                   "BhI7RF1tjJm8xs/V6usDFzc6ZmttbpWmvsztAAgREywxNVJbarO83/gGEhgnLzA8\n" \
+                   "S2aEkpmqx8zv/gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOGyk6\n" \
+                   "-----END CERTIFICATE-----\n"
+MLDSA44_CLIENT_PEM = "-----BEGIN CERTIFICATE-----\n" \
+                     "MIIPTDCCBcKgAwIBAgIBAjALBglghkgBZQMEAxEwFzEVMBMGA1UEAwwMbWxkc2E0\n" \
+                     "NCByb290MCAXDTI1MDEwMTAwMDAwMFoYDzIwOTUwMTAxMDAwMDAwWjARMQ8wDQYD\n" \
+                     "VQQDDAZjbGllbnQwggUyMAsGCWCGSAFlAwQDEQOCBSEAn3RrUuUU/ZnUWpFUIyjj\n" \
+                     "vwFcWysQFBkFyBf48aqVpSlZYizyr0M5GVjTo4ARIS+I4G3tgtQKbOjT+xCfyCVM\n" \
+                     "w9uyXp+oyfmx6u55FdZbxXOvZOTV/Y+HdtUyKosPH+VwzP69tIwz0MXks7gvLNTX\n" \
+                     "Wn7UoDTUfccMI3b2uy0PvM5hQE00GQKkyVMjOprEwHTFxdSWwaghihYeecwCrKTl\n" \
+                     "qwBZXAdk6oftcJJd6DdCYBSiHoyDVEuYqb4aEMuyLb9WSP+UwmyZWxaArbWLIQhV\n" \
+                     "HUs96yUeD/h0DVdpcOFXpPmCyXUcoqfQnqBWTfjsVXRRh0t2xN4OEBelC6XZ5tvS\n" \
+                     "Zi+yKzqiw0gFVdgd3PXEbryt4Ue9g8kgkGrNs2V6NgZVw1Rqxj3iObaG3GqkjnFy\n" \
+                     "FPCUDCERJq7eNlmhDFKD9JlAGD4IwPS+VWEnEvBfiCJB5XA9ABGwZsZTJVwovjls\n" \
+                     "kkWnbzKxlxLwtSroHr4BU4iurw/ZkaZ4qGT0tEcZq5Yirh4i5OKm/ffDNePs/uWa\n" \
+                     "xSWe87F9wtNFxSgkh0XWAwM3J3yBNHT1KB5NnfyqS6EVaM1Hv1pwsN7RqyJJtWRJ\n" \
+                     "S2Gh+Po+t1aB/iTMxprCVzeNWr8wi6WZby+4gmNfGKUqdr8RhnRFw9D/Ig/N1Y8n\n" \
+                     "YtVtrY4pi8+Vjl4WxUOn1NB9Jdsb54w6igj80lAPz3lwIxZjw6DqM0/YZvkKyJTX\n" \
+                     "N7M/ddpHnphNrMUEi3Z7Lj6+QEM2E+hU8YGDrkdeUNQTmco0WWmIOMOm1Hszwu9U\n" \
+                     "okKgVlmiqk2+GSDSMzFGgLVdpvhwfh58IkMxcuvmgQ/Kk8Wl9PuZ1JWhP3esKU+C\n" \
+                     "Udtp1GLivHvu3Yj/g8aEnLEsuIAbHyjU0gA/2OJs9IAPqHUIbMkaKom0DK6yoHrx\n" \
+                     "6Q+9tAMO8c1c0NF9F+1S7wlFOA3TR022klgHxfqh83pbzgJzPNq8xd6ffnpy5sX+\n" \
+                     "Ciz3TwGQJZUjBlekKtYkWTyoWQSdPUQtDGWpYbGyyHftLCuEvKjC2W091JDI8vOk\n" \
+                     "WSmFrRA7POii/EmrEtBzzt9AzE34kxhikSx1tbPT2tYkdcIdzDR5yGarXKHox+RA\n" \
+                     "NGhnEmiO/vARw8o2cr0zK3eWHx/vA7H47Ru7Tbg6UdtBNmJ/3xYsu5nSFwA9yRoN\n" \
+                     "/c66lmH/UCo5ZfRAJbUzrRScYjHMzNeizcJ+HDwC4l37SPQ1C5eFNCMk+DUePpxx\n" \
+                     "B/UIdLRwKLjpyzTYsOAH51RZlaRvO1lnjUxj/nw4WbM7lpTWcTgUTnlzzS+Ao/lz\n" \
+                     "cRFtwg41/bBgmc4e8oe9RdtV7TemGHplEidP3dTmOaD3Bktx+N9yIjno4Kd2BfFq\n" \
+                     "D2ElcL9S6OsK6RsQNCHIK0uXcVU3KAeQFRYfr1iExpzckmpAXxCRhsIAGP8Fruq1\n" \
+                     "jYM7xYf0dnDUirKschY6n9MKmI7zr2LL2BKwRVaSsJFcMk5oitJQejRKiQc+8onj\n" \
+                     "TqKys7kv3KpLYv+Rm/+RNqtRDSE0qDyabo1JxoFMX863WV/0JlWdzYnzbuC3doLu\n" \
+                     "Z6XnhUGysDIvbfLpWBOd0Wcd7Hmgwgoqidce7Zw8fQNhEmW+NGoZto0f6zE6rIZi\n" \
+                     "IOXOfrxxNjmOPyCW7gFh8w9dF3cbi2dVPLksyWtlCMtiimVzQc9i+y+YaZUg4VBa\n" \
+                     "tIFGi3wUUT1rzczVrwu2OS1Q86mKooHsnckTIigtmgbW7fYyWbpg/V9YhEffGVPz\n" \
+                     "1KMnMCUwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMCMAsGCWCG\n" \
+                     "SAFlAwQDEQOCCXUAVklPPc+qlrW4ssTk1G/Vz1sVRyNJSSNe9/tsYJBtrOFSAZJI\n" \
+                     "DM+8jgIFSM+l7zygMMTawM65A6V4fRn5H1tnnwS9rtbkgm6g2mqMG+InAvICdXoB\n" \
+                     "vjbiXx4kB0Io3CedOBmkHWYA8pp5Zd4P66770bKEjMd3J5daXTHKz/xtUtraz14u\n" \
+                     "oLwu7Rlfds8ztsQ9ju2jpk26LcpoKxR8NOmVOBzBWeMl4AX5pFQ1HT+bKP5+bJLe\n" \
+                     "rfjBy8VEGBcw+XR7IcJqQIWOxpnOPaXRuPAa0mxuY01zTi/aEVu5nHyHdYe82sLg\n" \
+                     "d8r+Q940SC9k68WRI3ZnViM7olYbiEO7E5mhbgxV7mZJ5QFjc6W0n03YDAyXg64v\n" \
+                     "BnaBIQSBDojdKL5Q++8JLVGXEmf0qomeMtd4A4QRmLDBpreihaQtxqfjNd25BEpt\n" \
+                     "xMHB0CBmPREvPJp38CrpRg+/UqPTxlwIDXLftrJKDSoVCWNTIa/REPsj+88vT8L9\n" \
+                     "O+zuferv54IkTOOkgPgfjbgOoolU/R5/Rny/XDvPXZcJbW4BByJlTYb/mBGpXxKD\n" \
+                     "2ZSilHryhiXum81ZqaJL2dFNhD1VVC1oQgqjcW4SgqfEDDb0oTRnYlPYmS2MPjXA\n" \
+                     "Ij+FfVPslJM/vDwe0U+YxSZrOI2MGO5WdNHsSheHZrpVaSbMx99sZ0FEZd1+/Ts/\n" \
+                     "Mc04045+pOjUA7LA7n6qvi/D+FOiKr0iKq88lm+rbxJPZw6nKMsh42RZmM3iCA59\n" \
+                     "U4OyD39HzbN0ZjCT9hyawkWSPn83p5UtuudaOkmxCUbMcWVD87Z1ennMx3cvUtCw\n" \
+                     "TZ9ND5DNZ1Rpt7vgvOfErYh6osbra4CK6+xt6H+sSsIZ3MdFIEa8XLSmUJUhmKHH\n" \
+                     "E5Ikm8BSDx20VEtgf0z3UkfOgWWaFpe1VfcTCbFm2tBPwKAQBI5HPHwSOYtr4qxB\n" \
+                     "G5Njlv3HNTRVoLQZjg9h5/fmE5VX2HU0WzZDhVAvZgfpUd8wSI43+vbSDiP43dl8\n" \
+                     "+THQI4k34fkegLJLYPq+650u/8jC0bV4958hBdnPC23wFajODfjbkkZGr1hUplnn\n" \
+                     "T5SK/cjXSMF4vCJpoqY4YS3rMwvUXshWjwRgq9et6ZP4nLpy94Wq4RC9uAyogR7+\n" \
+                     "y+muzvKKHvN/dHFyiOsuCWsPC5wTy6WkikI/82yDvxQFp+v2+vCEh4g1uvCedPKu\n" \
+                     "nN8FWng5NVFlbFIYXKmdVLUzA794/jo1stoXdNewcSdFaLV6BoeE4qX9lltYSPLA\n" \
+                     "OJuKMwpceXYBn3GwZjah7yb899p4CPY4g5eYVqHMU4pOqwdCQ7Tx3ccqdRWyDqtj\n" \
+                     "mX8Cdn0Zh1mj1gZLYFPKiXJpXBjOwJ2xAapWq4j/sIyYV3sd0CoW8JpM2aiDLw3+\n" \
+                     "3IySaqWz4f1UMCrHFb3jC1tC4pznTBkvCOW768MeVYNqiUWLZHrE9/EnkCmMxh3l\n" \
+                     "FtxWu33ndg/ZRtkl2EM0RHWGwPUaeOUtj8v59rw6OvZMG0qg0ZIPKhlptd9suS05\n" \
+                     "VM8pjrbVNcynFuCGzFMorC9H5UJyIHmiE4A5CckcJIrkc2rMMdnNFVYGHIbGxl+y\n" \
+                     "KiVwRXQ4FhCWoX2Xqhgg6W5tfPmf6zG/1A5PswgmusvyjDFaLx9D1HYonQ/qKhhv\n" \
+                     "1II2zpAkpfBqHWPuoyhcVp6mQA2A7VtbzRtvCN4bkZIDY74bz1m4/DXq7TR8MOAd\n" \
+                     "80Jc25N2tlQ3nQWZHJEryTZ0sIwV485R0VwtRSE7Pr0e8OG7oUJLipney7U8EOa6\n" \
+                     "/fweHJ1d8Ui7XOcVbudbSIWwf4H6TIlyTBSZR2atPA/Dh7Dmy2i3rbbZ2JYnpu/r\n" \
+                     "4bBP4WjD7mmLMcUn6mVh7s/1nJnIfFnF41ezXqzfkw78jB1He1RF2zDR60Yf7jV3\n" \
+                     "Q2M4+okoLElBkfsnOnsqFgc2Cw94PBbyTroj9Mo+BuJ4fZgeF6Yx55ZvIuc/P8pA\n" \
+                     "fpP2At5qcfuchqXtBr5tVyPzM/NCCPQHXmkDqkSRHxwIwolzKAAoP1BevRTyddor\n" \
+                     "xHCraHsXU1LWyFORhtf4zrRJgqMGEFaIoPbZ49X2q3xh+BT/mN5M+Oxg+OHBNAvP\n" \
+                     "UTIlb+vuhFfzWZSc0/oE6Ow2YBgkJ5K7f6oQDmhtG4jQxbNv886CBkIxsMzhRdUz\n" \
+                     "ZHgcoka/omrRrkhA/+FCAjVnHpz8HpJDmPmwVcYfWpkDWIx9aH3seWkQrfcFk74N\n" \
+                     "p6zq4MkU3yb42T1cjQaVctPhhi0nYdcO2NiqSNZ/7zSS/Akw8wvEqWABer0sltTJ\n" \
+                     "7cl06UoPQoDsteYLyT6V80Qu6AoWFP1hEzWRvJ5rWX0Vmdiad8K2IhNfnC/6cpdc\n" \
+                     "pIc4x0WaFsH/+ecSiQwzHpNO6QbGkbfDTO/N5eY+ox9Z32mP6Z+hqqiYKd47HkVX\n" \
+                     "wDlaF0LOLOZ2UEdleni4kK9mPTMFA5ZmHNGWiHX6Jl49igwahcLmse43QI8dI/MG\n" \
+                     "PWy+ypYOR99aaaTv9T0lp3tDUeWL2mOsFT5aHW6hQmoB2q2jR8lVesM+gy7wS1Q+\n" \
+                     "p8K2vEGkIg68EjFUForJgg2dL9dkIUHhp+WRpXcE0S02f+EfsagXJgEBzGpKcSmm\n" \
+                     "uTRsWM90ybJ31WOVOOLUqYQgW2+zhWPwZAEK28nHvrmnLmQp6ugeRvnqYXV/vTJO\n" \
+                     "2n2fQRo8HZNJlb35MXzOcbHp75PQuPEv9GTYmEmOjTUgwsJBeP8rRxTRzqUtIF9+\n" \
+                     "Jqzr7JMJGAOcFdjx+YIfrPxMeZBBMXVAaJkIUCaAz0jNjYwIHeLk8j6Bryi1Hk5Q\n" \
+                     "wHPv1Dyde/KGGOlXCPZkQVLr8tM/uKAgxkbXpmwPZ+i7qmauF4T/ub6RipiF9Yl0\n" \
+                     "daTedcmgfjfTS9Iqb4fz76vxWbxy4u8PfGdPUjFVG5W2IkYS32gKLk72rRL9yKqw\n" \
+                     "u5dtrpjIdmcjTXge5YYpTLRAuiNPEjoB7o0oQbHInM5y1H7XccRZWDNM6Bdbn0H2\n" \
+                     "75t2Sv8xMcj5T4y3LaQe325LF2sAWpHr3Z/lWZZgX4q/h2WHIovXe6S1mIX1QL5l\n" \
+                     "oVRlm/uMtLB9SnmEJkkgoR5w9FLBZIQSvLigCkN8x2JeVyTk7eW8VKBDR28TSFFW\n" \
+                     "XnGAi5abs7nF09Xn6O36/QsPEBgnPkRrj6vQ3e3w+UZ8qauwt7zC5OUOERsjJ01g\n" \
+                     "eoGxtsD5+gAAAAAAAAAAAAAAAAAAAAAAAAAAABQjLTs=\n" \
+                     "-----END CERTIFICATE-----\n"
+MLDSA44_CLIENT_KEY_PEM = "-----BEGIN PRIVATE KEY-----\n" \
+                         "MDQCAQAwCwYJYIZIAWUDBAMRBCKAIPUdzM2Cf6uIt6YxqmN37BGC880dx/+yUcSp\n" \
+                         "yjHCoEeh\n" \
+                         "-----END PRIVATE KEY-----\n"
+
+puts "== a mutual ML-DSA-44 session, resumed"
+mutual = TlsServerConfig.from_der([b(BINDING_LEAF), b(BINDING_ROOT)], b(BINDING_SEED)).or_panic
+mutual.client_roots = Certificate.from_pem(MLDSA44_ROOT_PEM).or_panic
+presenting = binding_config
+presenting.identity = TlsIdentity.from_pem(MLDSA44_CLIENT_PEM + MLDSA44_ROOT_PEM, MLDSA44_CLIENT_KEY_PEM).or_panic
+mutual_listener = IyiSocket.listen("127.0.0.1", 0)
+kept = TlsSession.new
+opening = binding_round(mutual_listener, mutual, "fuzz.test", presenting, kept)
+check opening == FULL, "mutual ML-DSA-44: the first connection is a full handshake: #{opening}"
+4.times do |i|
+  said = binding_round(mutual_listener, mutual, "fuzz.test", presenting, kept)
+  check said == RESUMED, "mutual ML-DSA-44: connection #{i + 2} resumes: #{said}"
+end
+offered = captured(presenting, "fuzz.test", kept, on: mutual_listener)
+mutual_listener.close
+check offered.size == 16384, "mutual ML-DSA-44: the ClientHello offering the ticket is in more than one record, the first of 2^14 bytes, not one of #{offered.size}"
+puts "  five connections, the last four resumed, each ClientHello past one record"
+
+puts "== trust anchor IDs the server does not support"
+
+# draft-ietf-tls-trust-anchor-ids-08 section 8: a ClientHello's IDs may hold
+# components of any size, and the ones not supported are discarded. An ID
+# past TrustAnchorID<1..32> is passed over too. A server with no MTC
+# identity reads the extension as well.
+def anchored_hello(ids : Array(Array(UInt8)), share : Array(UInt8)) : Array(UInt8)
+  list = [] of UInt8
+  ids.each { |id| list.concat([id.size.to_u8] + id) }
+  message(1, hello_body(Random::Secure.random_bytes(32), [] of UInt8,
+    server_name_ext("inner.test") + shared_extensions([0x1d], [{0x1d, share}]) + ext(51764, u16b(list.size) + list)))
+end
+
+anchored = ech_server([] of TlsEchKey, false)
+# 32473.1; 32473 and 2^64, in 13 bytes; 33 components of 1.
+known = b("81fd5901")
+huge = b("81fd5982808080808080808000")
+long = Array(UInt8).new(33, 1_u8)
+[{"a component of 2^64", [huge, known]}, {"an ID of 33 bytes", [long, known]}, {"none it supports", [huge, long]}].each do |accepted|
+  answers, said = crafted(anchored, [anchored_hello(accepted[1], x_share)])
+  check answered(answers[0]) == "ServerHello", "a ClientHello's trust anchor IDs, #{accepted[0]}, are accepted: #{answered(answers[0])}, #{said}"
+end
+[{"empty", [] of UInt8}, {"noncanonical", b("8001")}, {"unterminated", b("81")}, {"unterminated after 2^64", b("8280808080808080800081")}].each do |refused|
+  answers, said = crafted(anchored, [anchored_hello([refused[1]], x_share)])
+  check answered(answers[0]) == "alert 50" && said.includes?("a malformed trust anchor ID"),
+    "a ClientHello's trust anchor ID that is #{refused[0]} is refused: #{answered(answers[0])}, #{said}"
+end
+puts "  IDs with a component past UInt64 or past 32 bytes passed over, malformed ones refused"
 
 puts "\nALL CHECKS PASSED"

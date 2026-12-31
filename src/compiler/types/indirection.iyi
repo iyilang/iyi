@@ -111,7 +111,9 @@ pub class TypeIndirection
     ot = remove_indirection(object)
     filtered = TypeIntersect.common_descendent(program, ot, remove_indirection(tested))
     decided : Bool? = nil
-    if filtered.nil?
+    # A value narrowed by a generic keeps the generic's name, and hosted asks that class alone: a test nothing of it
+    # answers is false though a class below would at run time, and the typing has given such a branch no types.
+    if filtered.nil? || (object.is_a?(GenericClassType) && TypeIntersect.common_descendent(program, object, tested).nil?)
       decided = false
     elsif filtered.as(Type).flow_name == ot.flow_name
       decided = true

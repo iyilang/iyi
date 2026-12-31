@@ -32,7 +32,7 @@ import compiler/syntax/ast::{ModuleHeader, UsingDecl}
 import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf, OffsetOf}
 import compiler/types/types::{GenericClassInstanceType, TupleInstanceType}
 import compiler/semantic/constant_cycles::{ConstantCycles}
-import compiler/semantic/top_level::{NonGenericClassType}
+import compiler/semantic/top_level::{GenericClassType, NonGenericClassType}
 import compiler/lower/helpers::{build_string_constant, reads_untyped_local?}
 import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
 import compiler/lower/type_id::{LowerTypeIds}
@@ -2281,6 +2281,11 @@ pub def codegen_is_a(low : Lowerer, node : IsA) : Nil
   val_opt = eval_cast_operand(low, node.obj, ot)
   return if val_opt.nil?
   if !wants
+    return
+  end
+  # A narrowed generic answers as hosted's cleanup folds it (TypeIndirection.decided_test).
+  if obj_t.as(Type).is_a?(GenericClassType) && static_is_a(low, node) == false
+    low.last = int1(low, 0_i64)
     return
   end
   obj_val = val_opt.as(Value)

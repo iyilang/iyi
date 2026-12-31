@@ -10858,6 +10858,26 @@ mutate_compiler_source "an instance made before the extend was resolved records 
   $'      record_extending(cached.as(GenericClassInstanceType)) if cached.is_a?(GenericClassInstanceType)\n' \
   $'\n' \
   -- check_port_fn typing_port generic_extend
+mutate_compiler_source "an instance is no generic that a class above its own is an instance of" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return true if @generic_type == other' \
+  '      return @generic_type == other' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "responds_to? of a narrowed generic counts the classes below it" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  $'  return TypeFiltering.has_def?(written, name) if written.is_a?(GenericClassType)\n' \
+  '' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "a type test of a narrowed generic is decided over its instances" \
+  "$REPO/src/compiler/types/indirection.iyi" \
+  '    if filtered.nil? || (object.is_a?(GenericClassType) && TypeIntersect.common_descendent(program, object, tested).nil?)' \
+  '    if filtered.nil?' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "a type test value of a narrowed generic is read at run time" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  if obj_t.as(Type).is_a?(GenericClassType) && static_is_a(low, node) == false' \
+  '  if false' \
+  -- check_port_fn typing_port generic_extend
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

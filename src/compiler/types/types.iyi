@@ -531,7 +531,10 @@ pub class GenericClassInstanceType < GenericInstanceType
         end
       end
     elsif other.is_a?(GenericClassType)
-      return @generic_type == other
+      # Its own generic, or one a class above it is an instance of: `R2(String)` is an `R0` where `R2(T) < R0(Char)`
+      # (hosted GenericInstanceType#implements?, whose `super` walks the parents). A class below `R2(String)` that
+      # is virtual (`R3+`) is asked through here, and `r.is_a?(R0)` answered false.
+      return true if @generic_type == other
     end
     included_modules.each do |inc|
       return true if inc.subtype_of?(other)

@@ -161,3 +161,182 @@ class Included
 end
 
 puts [Mid, Included, nil][0].is_a?(C(Int32))
+
+# A generic class between a class and the generic asked for: `Low < Between(String)` where `Between(T) < Top(Char)`.
+# A class below Low (a subclass, or an instance of a generic one that is only named) makes Low virtual.
+class Top(T)
+  def top
+    T.to_s
+  end
+end
+
+class Between(T) < Top(Char)
+end
+
+class Low < Between(String)
+end
+
+class Lower(T) < Low
+end
+
+class Pinned < Between(Int32)
+end
+
+class Pinneder < Pinned
+end
+
+def over(x : Top)
+  "a Top"
+end
+
+def over(x)
+  "no Top"
+end
+
+named = Lower(Int32 | String)
+[Low.new, Top(String).new].each do |one|
+  puts one.is_a?(Top)
+  puts over(one)
+  case one
+  when Top
+    puts one.top
+  else
+    puts "else"
+  end
+end
+
+pinned = [Pinned.new, Pinneder.new][0]
+puts pinned.is_a?(Top)
+puts over(pinned)
+case pinned
+when Top
+  puts pinned.top
+else
+  puts "else"
+end
+
+# The value read through the narrowed type, two classes below the generic instance. A method only a class below the
+# generic has is no answer of the narrowed value.
+class Keeper(T)
+  def initialize(@kept : T)
+  end
+
+  def kept : T
+    @kept
+  end
+end
+
+class Kept(T) < Keeper(T)
+end
+
+class KeptString < Kept(String)
+  def label
+    "labelled"
+  end
+end
+
+class KeptBelow < KeptString
+end
+
+[KeptString.new("s"), KeptBelow.new("t"), Kept(Int32).new(1)].each do |holder|
+  if holder.is_a?(Keeper)
+    puts holder.kept
+  end
+  if holder.is_a?(Kept)
+    puts holder.responds_to?(:label)
+    puts holder.label if holder.responds_to?(:label)
+  end
+end
+
+# A generic that itself extends what the value is held as: `r` inside `if one.is_a?(Rack)` is `Rack(T)`, and only a
+# class below has the method, so the shipped compiler answers no.
+class Shelf(T)
+end
+
+class Rack(T) < Shelf(Int32)
+end
+
+class Bin < Rack(Int32)
+  def label
+    "bin"
+  end
+end
+
+[Bin.new, Shelf(Int32).new].each do |one|
+  if one.is_a?(Rack)
+    puts one.responds_to?(:label)
+    puts one.label if one.responds_to?(:label)
+    puts one.is_a?(Bin) && one.responds_to?(:label)
+  end
+end
+
+# Only a class below makes the plain class under an instance virtual, and the generic asked for is above the instance's.
+class Wide(T)
+end
+
+class Level(T) < Wide(T)
+end
+
+class Side(T) < Level(T)
+  def side
+    1
+  end
+end
+
+class Solo < Level(String)
+  def side
+    "solo"
+  end
+end
+
+class SoloBelow < Solo
+end
+
+[Side(Int32).new, Solo.new].each do |x|
+  if x.is_a?(Wide)
+    puts x.side
+  end
+end
+
+class Roof(T)
+end
+
+class Flat(T) < Roof(Int32)
+end
+
+class Roofed(T) < Roof(T)
+end
+
+class Under < Roofed(String)
+end
+
+class Underneath < Under
+end
+
+[Flat(Int32).new, Roof(Int32).new, Under.new].each do |x|
+  puts x.is_a?(Roof)
+end
+
+abstract class Frame(T)
+end
+
+class Framed(T) < Frame(String)
+end
+
+class Pane < Framed(Int32)
+end
+
+class PaneBelow < Pane
+end
+
+def framed(x : Frame)
+  "a Frame"
+end
+
+def framed(x)
+  "no Frame"
+end
+
+[Pane.new, Pane.new].each do |x|
+  puts framed(x)
+end

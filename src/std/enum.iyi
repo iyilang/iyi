@@ -133,14 +133,42 @@ struct ::Enum
 
   # The sum and the difference of the two exact values, in the base type, for
   # every width of *other*: `value + other` is refused where *other* is the
-  # wider (SPEC.md, "0.1.0", item 3). A 128-bit base is never the narrower
-  # one; the others are summed in `Int128`, which holds whatever fits them.
+  # wider (SPEC.md, "0.1.0", item 3). The bases under 128 bits are summed in
+  # `Int128`, which holds whatever fits them. A 128-bit base has no wider type,
+  # so *other* is taken by its size: up for one side of zero, down for the
+  # other. The hosted compiler builds this too, and refuses any two types.
   private def __iyi_add(base : Int128 | UInt128, other : Int)
-    base + other
+    other < 0 ? __iyi_down(base, __iyi_size(other)) : __iyi_up(base, other.to_u128)
   end
 
   private def __iyi_sub(base : Int128 | UInt128, other : Int)
-    base - other
+    other < 0 ? __iyi_up(base, __iyi_size(other)) : __iyi_down(base, other.to_u128)
+  end
+
+  # How far under zero *value*, a negative integer, stands.
+  private def __iyi_size(value : Int) : UInt128
+    (0 - (value + 1)).to_u128 + 1
+  end
+
+  private def __iyi_up(base : UInt128, by : UInt128) : UInt128
+    base + by
+  end
+
+  private def __iyi_down(base : UInt128, by : UInt128) : UInt128
+    base - by
+  end
+
+  # A *by* past `Int128` leaves an answer in it only from the other side of
+  # zero, so it is worked out in `UInt128`.
+  private def __iyi_up(base : Int128, by : UInt128) : Int128
+    return base + by.to_i128 if by <= 170141183460469231731687303715884105727_u128
+    (base < 0 ? by - __iyi_size(base) : by + base.to_u128).to_i128
+  end
+
+  private def __iyi_down(base : Int128, by : UInt128) : Int128
+    return base - by.to_i128 if by <= 170141183460469231731687303715884105727_u128
+    under = base < 0 ? by + __iyi_size(base) : by - base.to_u128
+    0 - (under - 1).to_i128 - 1
   end
 
   {% for pair in [{"Int8", "to_i8"}, {"Int16", "to_i16"}, {"Int32", "to_i32"}, {"Int64", "to_i64"},

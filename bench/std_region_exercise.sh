@@ -15,8 +15,10 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 # A native compiler cannot resolve this shell's own path mapping.
+WINDOWS=""
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
+    WINDOWS=1
     REPO="$(cygpath -m "$REPO")"
     WORK="$(cygpath -m "$WORK")"
     PSEP=';'
@@ -160,7 +162,9 @@ prove_fails "free dropping its oversized list last" held_large "ASSERTION FAILED
 # A link stored without the write barrier is lost only to a mark running at
 # that moment, which no run can be made to meet. The built program is read
 # instead: each of Region's four link writers stores through the `Void*`
-# setter, and the setter calls the barrier.
+# setter, and the setter calls the barrier. The module's code is the same on
+# every system, so Linux and macOS, whose programs name their functions,
+# answer for it.
 link_stores() { # link_stores <program>
   objdump -d "$1" | awk '
     /^[0-9a-f]+ <.*>:$/ {
@@ -181,8 +185,8 @@ link_stores() { # link_stores <program>
 echo
 echo "== every chunk link is stored through the write barrier"
 WANTED="alloc=1 link=1 take_spare=1 free=1 barriered=1"
-if [ -z "$PY" ] || ! command -v objdump >/dev/null 2>&1; then
-  echo "  skipped, no working python3 or no objdump"
+if [ -n "$WINDOWS" ] || [ -z "$PY" ] || ! command -v objdump >/dev/null 2>&1; then
+  echo "  skipped: it needs python3, objdump and a program that names its functions"
 else
   found="$(link_stores "$WORK/region-plain")"
   if [ "$found" = "$WANTED" ]; then

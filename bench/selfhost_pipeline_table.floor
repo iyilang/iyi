@@ -1,4 +1,4 @@
 # selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/lib/selfhost_pipeline.sh.
 hello 1055 1055 863 863
-parse 8896 8896 7726 7726
-compile_native 73630 73630 64766 64766
+parse 8921 8921 7743 7743
+compile_native 73857 73857 64977 64977

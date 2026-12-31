@@ -448,6 +448,8 @@ unroll_fixture_check inline loop_site_large inline
 # takes a callee it hands a struct at twice that size.
 unroll_fixture_check inline loop_site_handed inline
 unroll_fixture_check inline loop_site_moved inline
+# None of that in a function that leads back to itself or calls through a pointer, nor of a function that took such a copy.
+unroll_fixture_check inline loop_site_recursive inline
 # A function that only makes one call takes the callee in place of it.
 unroll_fixture_check inline wrapper inline
 # One that is the only caller of what leads back to it takes it, where it calls it on every run.
@@ -3728,6 +3730,21 @@ prove_mutation 'IN6: a callee of one caller handed numbers alone is moved as one
   'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && cost <= 800)) # loop-site-handed' \
   -- mutation_check IN6 inline loop_site_moved inline || fail 'IN6 was not caught'
 mutation_result IN6
+prove_mutation 'IN7: a recursive function takes the larger callee' src/compiler/ir/opt/inline.iyi \
+  '    return false if may_recurse?(fn, graph) # loop-site-recursive' \
+  '    nil # loop-site-recursive' \
+  -- mutation_check IN7 inline loop_site_recursive inline || fail 'IN7 was not caught'
+mutation_result IN7
+prove_mutation 'IN8: a recursive function takes a callee that took one' src/compiler/ir/opt/inline.iyi \
+  '  return false if grown && may_recurse?(fn, graph) # loop-site-grown' \
+  '  nil # loop-site-grown' \
+  -- mutation_check IN8 inline loop_site_recursive inline || fail 'IN8 was not caught'
+mutation_result IN8
+prove_mutation 'IN9: a call through a pointer is no recursion' src/compiler/ir/opt/inline.iyi \
+  '  fn.blocks.any? { |block| block.insts.any? { |inst| through_pointer?(inst) } } # loop-site-pointer' \
+  '  false # loop-site-pointer' \
+  -- mutation_check IN9 inline loop_site_recursive inline || fail 'IN9 was not caught'
+mutation_result IN9
 prove_mutation 'TH15: a block inside a run is asked for the way into the run' src/compiler/ir/opt/thread.iyi \
   'inst.targets.index(n == 0 ? pred : run[n - 1])' \
   'inst.targets.index(pred)' \

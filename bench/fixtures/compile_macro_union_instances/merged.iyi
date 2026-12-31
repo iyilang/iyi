@@ -1,0 +1,8 @@
+# Instances of a generic below a class are that class to a union, which the port does not tell before it makes them.
+class Base
+end
+
+class H(T) < Base
+end
+
+{% puts Union(H(Int32), H(String)) %}

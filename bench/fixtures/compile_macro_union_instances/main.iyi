@@ -1,0 +1,40 @@
+# A union a macro writes of one generic's instances, before and after the program makes them.
+class G(T)
+end
+
+struct S(T)
+end
+
+module M(T)
+end
+
+class B
+end
+
+class C < B
+end
+
+macro read(type)
+  {% begin %}
+    {% u = type.resolve %}
+    {% puts u, u.union?, u.union_types, u.union_types.map(&.name), u.type_vars, u.superclass, u.ancestors %}
+    {% puts u.class?, u.struct?, u.module?, u.abstract?, u.nilable?, u <= G, u <= B, u == u, u.stringify, u.class %}
+  {% end %}
+end
+
+{% puts Union(G(B), G(C)), Union(G(C), G(B), G(G(B))).union_types, Union(S(B), S(C)), Union(M(B), M(C)) %}
+{% puts Union(Array(B), Array(C)).union_types, Union(Pointer(B), Pointer(C)), Union(G(B), G(B)) %}
+{% puts G(B) <= G, G(B) < G, G <= G, G(B) <= G(C), G(B) <= B %}
+{% puts Union(G(B), G(C), Nil), Union(G(B), G(C), Nil).union_types, Union(G(C), G(B), String).union_types %}
+alias Both = G(B) | G(C)
+read(Both)
+
+def made
+  {% puts Union(G(B), G(C)), Union(G(B), G(C)).union_types %}
+  {% puts Union(G(B), G(C), Nil).union_types, Union(G(B), G(C), String).union_types %}
+end
+
+G(B).new
+G(C).new
+made
+puts 1

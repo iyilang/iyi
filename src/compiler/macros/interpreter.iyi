@@ -1,7 +1,7 @@
 @[Unsafe("Win32 file errors use a bounded UTF-16 buffer passed to FormatMessageW")]
 module compiler/macros/interpreter
 
-import compiler/syntax/ast::{ASTNode, AlignOf, Metaclass, ProcNotation, SizeOf, Union, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, string_literal_text, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/ast::{ASTNode, AlignOf, Annotation, Metaclass, ProcNotation, SizeOf, Union, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, string_literal_text, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/transformer::{SourceTransformer}
 import compiler/syntax/token::{NumberKind}
@@ -2180,23 +2180,49 @@ pub class MacroInterpreter
     end
     return node if facts.nil? || made.empty?
     members = facts.union_members
+    # Instances of one generic class below another are that class to a union (hosted type_merge.cr), which the generic
+    # does not tell; instances of one directly below `Reference` or `Struct`, or of a module, stand beside each other.
+    merging = made.any? { |instance| made.any? { |other| other.name != instance.name && same_generic?(other.name, instance.name) } && !stands_beside?(instance) }
     if members.nil?
       return made[0] if made.size == 1
+      # Before the program makes instances it holds a union of one generic's alone as the generic.
+      if !merging && written.all? { |type| type.is_a?(Generic) } && made.all? { |instance| same_generic?(instance.name, made[0].name) }
+        return instance_union(made)
+      end
+      fail_at(given[0], "a union of #{made.map { |instance| instance.name }.sorted.join(" and ")} alone is not ported to macros")
+      return node
+    end
+    # Members the program did not merge itself would be listed where 0.22.0 has the class above them.
+    if merging && members.any? { |member| made.any? { |instance| same_generic?(member.name, instance.name) } }
       fail_at(given[0], "a union of #{made.map { |instance| instance.name }.sorted.join(" and ")} alone is not ported to macros")
       return node
     end
     named = [] of MacroMemberNode
+    replaced = false
     members.each do |member|
-      shown = made.select { |instance| member.name.starts_with?("#{instance.name[0, instance.name.index('(') || 0]}(") }
-      named << member if shown.empty?
-      # The member the program holds is the generic's: what `instance` and `type_vars` answer is the written instance's.
-      shown.sorted_by { |instance| instance.name }.each do |instance|
-        hierarchy_instance(instance)
-        named << MacroMemberNode.new(instance.name, instance.type_args, instance.sized, instance.facts || member.facts, instance.member_facts)
+      # A member the program made itself stands for itself; one it holds as the generic, for the instances written.
+      own = made.select { |instance| instance.name == member.name }
+      shown = own.empty? ? made.select { |instance| same_generic?(member.name, instance.name) } : own
+      if shown.empty?
+        named << member
+      else
+        replaced = true if own.empty?
+        # The member the program holds is the generic's: what `instance` and `type_vars` answer is the written instance's.
+        shown.sorted_by { |instance| instance.name }.each do |instance|
+          hierarchy_instance(instance)
+          named << MacroMemberNode.new(instance.name, instance.type_args, instance.sized, instance.facts || member.facts, instance.member_facts)
+        end
       end
     end
+    nilable = named.any? { |member| member.name == "Nil" }
+    # Hosted lists a union's members by name with Nil last, save a NilableType's two, which keep the program's order.
+    if replaced && (named.size > 2 || !nilable)
+      sorted = named.reject { |member| member.name == "Nil" }.sorted_by { |member| member.name }
+      named.each { |member| sorted << member if member.name == "Nil" }
+      named = sorted
+    end
     facts.union_members = named
-    renamed = TypeNode.new("(#{named.map { |member| member.name }.sorted.reject { |name| name == "Nil" }.join(" | ")}#{named.any? { |member| member.name == "Nil" } ? " | Nil" : ""})")
+    renamed = TypeNode.new("(#{named.map { |member| member.name }.sorted.reject { |name| name == "Nil" }.join(" | ")}#{nilable ? " | Nil" : ""})")
     facts.bare_name = renamed.name
     renamed.facts = facts
     renamed.name_class_object
@@ -2219,6 +2245,64 @@ pub class MacroInterpreter
     facts.type_var_members = below ? [] of MacroMemberNode : nil
     facts.type_var_lookup = nil
     facts.type_params = nil
+  end
+
+  # Whether *name* and *other* print two instances, or the generic itself, of one generic.
+  private def same_generic?(name : String, other : String) : Bool
+    open = name.index("(")
+    !open.nil? && other.starts_with?(name[0, open + 1])
+  end
+
+  # Whether a union keeps *instance* beside another of its generic: a module's, or a type's directly below `Reference` or
+  # `Struct`. Tuples merge element by element.
+  private def stands_beside?(instance : TypeNode) : Bool
+    facts = instance.facts
+    return false if facts.nil? || instance.name.starts_with?("Tuple(") || instance.name.starts_with?("NamedTuple(")
+    return true if facts.is_module == true
+    lookup = facts.superclass_of
+    return false if lookup.nil?
+    above = lookup.call
+    above.is_a?(TypeNode) && (above.name == "Reference" || above.name == "Struct")
+  end
+
+  # The union of *made*, instances of one generic that the program holds no union of: what hosted answers of any union, and
+  # of its members what each instance answers. What is not set here is refused by name.
+  private def instance_union(made : Array(TypeNode)) : TypeNode
+    members = made.sorted_by { |instance| instance.name }.map do |instance|
+      MacroMemberNode.new(instance.name, instance.type_args, instance.sized, instance.facts.as(MacroTypeFacts), instance.member_facts)
+    end
+    union = TypeNode.new("(#{members.map { |member| member.name }.join(" | ")})")
+    facts = MacroTypeFacts.new
+    facts.union_members = members
+    facts.bare_name = union.name
+    facts.is_union = true
+    facts.is_class = false
+    facts.is_struct = false
+    facts.is_module = false
+    facts.abstract = false
+    facts.nilable = false
+    facts.is_private = false
+    facts.type_var_members = [] of MacroMemberNode
+    facts.methods_lookup = ->(top_site : Bool) : Array(Def) { [] of Def }
+    facts.subclasses_of = ->(all : Bool) : Array(ASTNode)? { [] of ASTNode }
+    facts.includers_of = -> : Array(ASTNode)? { [] of ASTNode }
+    facts.all_annotations_of = -> : Array(Annotation) { [] of Annotation }
+    if lookup = @path_lookup
+      facts.superclass_of = -> : ASTNode? { lookup.call(Path.global("Value")) }
+      facts.ancestors_of = -> : Array(ASTNode)? do
+        above = [] of ASTNode
+        ["Value", "Object"].each do |name|
+          if found = lookup.call(Path.global(name))
+            above << found
+          end
+        end
+        above
+      end
+    end
+    union.facts = facts
+    facts.instance_of = -> : ASTNode? { union }
+    union.name_class_object
+    union
   end
 
   # Adds the members *type* writes: those of a union, and the instance an alias or an arrow stands for.

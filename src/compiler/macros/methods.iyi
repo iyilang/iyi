@@ -483,6 +483,10 @@ pub class MacroMethods
     mine = a.facts
     theirs = b.facts
     return nil if mine.nil? || theirs.nil?
+    # An instance implements the generic it is one of, which the generic's facts do not tell before the instance is made.
+    if b.type_args.empty? && theirs.type_params && (open = b.name.index("("))
+      return true if a.name.starts_with?(b.name[0, open + 1])
+    end
     if mine.is_union == true
       return nil unless members = mine.union_members
       answers = members.map { |member| type_implements?(member_type_node(member), b) }

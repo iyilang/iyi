@@ -2025,7 +2025,7 @@ free_union_virtual_port() {
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends; what is asked of a jump that typing gives
 # a type.
-TYPING_FIXTURES="dead_capture macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output splat_dispatch alias_argument_again arrow_parts macro_union_merged macro_body_defer"
+TYPING_FIXTURES="dead_capture macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output macro_union_instances splat_dispatch alias_argument_again arrow_parts macro_union_merged macro_body_defer"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -2035,6 +2035,16 @@ typing_port() {
 # `-> Nil` takes no proc of another result, by the shipped compiler's words (compile_proc_block_output).
 proc_output_refused_port() {
   refusal_port proc_output_refused "$REPO/bench/fixtures/compile_proc_block_output" refused.iyi prelude
+}
+# Instances of a generic below a class, which the shipped compiler merges into that class, are refused, never listed beside
+# each other (compile_macro_union_instances).
+macro_union_merged_refused() {
+  local rc=0
+  rm -f "$WORK/iyi_union_merged$EXE"
+  (cd "$REPO/bench/fixtures/compile_macro_union_instances" && "$COMPILE" merged.iyi -o "$WORK_NATIVE/iyi_union_merged$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_union_merged.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_union_merged$EXE" ] && grep -qF -- 'alone is not ported to macros' "$WORK/iyi_union_merged.log" && return 0
+  printf '%s\n' "merged.iyi is not refused (rc=$rc): $(port_message "$WORK/iyi_union_merged.log")" > "$WORK/why"
+  return 1
 }
 # A list hosted answers with an instance of a generic the port has not made is refused, never given short
 # (compile_macro_listings): macro_listing_refused FILE WORDS.
@@ -4762,10 +4772,10 @@ for typing in $TYPING_FIXTURES $FRONT_FIXTURES; do
 done
 rm -f "$WORK/why"
 if refusal_shipped proc_output_refused "$REPO/bench/fixtures/compile_proc_block_output" refused.iyi prelude \
-   && proc_output_refused_port; then
-  echo "  a proc result no written arrow takes: refused"
+   && proc_output_refused_port && macro_union_merged_refused; then
+  echo "  a proc result no written arrow takes and a union a generic's instances merge in: refused"
 else
-  echo "  FAIL: compile_proc_block_output/refused.iyi is not refused: $(cat "$WORK/why" 2>/dev/null)"
+  echo "  FAIL: compile_proc_block_output or compile_macro_union_instances is not refused: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 # When a call reads its arguments and its receiver (SPEC III.14). The language's answers are in the fixture's expected files and
@@ -11160,6 +11170,31 @@ mutate_compiler_source "a written \`Proc(T)\` output is no arrow" \
   '      return true if name.is_a?(Path) && name.names.size == 1 && name.names[0] == "Proc"' \
   '      return true if name.is_a?(Path) && name.names.size == 0 && name.names[0] == "Proc"' \
   -- check_port_fn typing_port proc_block_output
+mutate_compiler_source "a macro's union of one generic's instances is one of them" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        return instance_union(made)' \
+  '        return made[0]' \
+  -- check_port_fn typing_port macro_union_instances
+mutate_compiler_source "a macro's union member the program made stands for every instance" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      shown = own.empty? ? made.select { |instance| same_generic?(member.name, instance.name) } : own' \
+  '      shown = made.select { |instance| same_generic?(member.name, instance.name) }' \
+  -- check_port_fn typing_port macro_union_instances
+mutate_compiler_source "a macro's union with the instances written keeps the generic's order" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    if replaced && (named.size > 2 || !nilable)' \
+  '    if replaced && named.size < 0' \
+  -- check_port_fn typing_port macro_union_instances
+mutate_compiler_source "a macro lists instances beside each other that a union merges" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    above.is_a?(TypeNode) && (above.name == "Reference" || above.name == "Struct")' \
+  '    above.is_a?(TypeNode)' \
+  -- check_port_fn macro_union_merged_refused
+mutate_compiler_source "an instance a macro writes is not one of its generic" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '      return true if a.name.starts_with?(b.name[0, open + 1])' \
+  '      return false if a.name.starts_with?(b.name[0, open + 1])' \
+  -- check_port_fn typing_port macro_union_instances
 mutate_compiler_source "a split body's lone \`defer\` is kept out of a list" \
   "$REPO/src/compiler/compiler.iyi" \
   '    body.size == 1 && body[0].is_a?(Defer) ? Expressions.new(body) : Expressions.from(body)' \

@@ -14,6 +14,7 @@
 # the prelude here: the compile gate holds the same programs to hosted's sentence with it.
 # Four rows for the refusal fixtures new in train21, and one whose phase moved, measured on linux-x86_64 at f44de3273.
 # Fifteen rows for the refusal fixtures new in train22, the same line on linux-x86_64 and windows-x86_64 at 66937e5bc5 (CI).
+# A module's class object stored as that of a module it includes is refused since aa711e1af5 (t23).
 cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
 cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
 cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
@@ -85,6 +86,7 @@ compile_macro_number_overflow_refused iyi-compile-native: bodies: macro control 
 compile_macro_number_zero_refused iyi-compile-native: bodies: macro control expansion: Division by 0
 compile_missing_import Error: can't find module 'nonexistent/missing_mod'. A module's path is its file's path, so this one is `nonexistent/missing_mod.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
 compile_module_initialize_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Base.class).class
+compile_module_object_refused iyi-compile-native: bodies: type must be CompileModuleObjectRefused::Two(Int32).class, not CompileModuleObjectRefused::One(Int32).class
 compile_module_self_refused iyi-compile-native: bodies: no overload matches 'Left#same' with type Right
 compile_named_free_refused iyi-compile-native: bodies: expected argument 'second' to 'pair' to be Int32, not String
 compile_named_member_refused iyi-compile-native: bodies: undefined method 'puts' for top-level

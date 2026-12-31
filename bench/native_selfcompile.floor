@@ -78,6 +78,7 @@ src/compiler/foundation/parallel.iyi verify
 src/compiler/foundation/port_warnings.iyi verify
 src/compiler/foundation/seen_ids.iyi verify
 src/compiler/foundation/stage_clock.iyi declarations
+src/compiler/foundation/standard_streams.iyi verify
 src/compiler/foundation/string_pool.iyi verify
 src/compiler/foundation/suggestions.iyi declarations
 src/compiler/foundation/text_scan.iyi verify
@@ -212,6 +213,7 @@ src/compiler/macros/methods.iyi verify
 src/compiler/macros/nodes.iyi verify
 src/compiler/macros/numbers.iyi verify
 src/compiler/macros/runner.iyi verify
+src/compiler/macros/rx.iyi verify
 src/compiler/macros/site_scan.iyi verify
 src/compiler/macros/strings.iyi verify
 src/compiler/macros/target_flags.iyi declarations

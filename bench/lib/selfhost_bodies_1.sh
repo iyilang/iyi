@@ -1757,9 +1757,13 @@ body_prove prove_mutation "an assignment on a branch the argument types leave de
   "      elsif node.target.is_a?(InstanceVar) && initialize_scope?" \
   "      elsif false && node.target.is_a?(InstanceVar) && initialize_scope?" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "the variables a return leaves unset are listed in the order of the flow" "$MAIN_VISITOR" \
-  "    all.each do |name, ivar|" \
+  "    all.each do |name, ivar|
+      next if body_gives_ivar_value?(scope_type, name)
+      if flow = @vars[name]?" \
   "    all.keys.reversed.each do |name|
-      ivar = all[name]" -- ivarinit_at_expected || status=1
+      ivar = all[name]
+      next if body_gives_ivar_value?(scope_type, name)
+      if flow = @vars[name]?" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a variable assigned on every path is refused" "$MAIN_VISITOR" \
   "    @vars[name] = ivar.type
     note_rebind(name)

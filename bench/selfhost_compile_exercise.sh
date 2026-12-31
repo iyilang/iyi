@@ -1060,11 +1060,6 @@ macro_type_links_port() {
 defer_left_port() {
   prelude_port defer_left "$REPO/bench/fixtures/compile_defer_left" main.iyi
 }
-# A name only a `defer` cleanup introduces in a type body is behind it only when the cleanup assigns it before it types an
-# `if`, ends a loop or types a `typeof`, as hosted has it.
-defer_scope_port() {
-  prelude_port defer_scope "$REPO/bench/fixtures/compile_defer_scope" main.iyi
-}
 # What a name first set on the right of an `&&` holds. Hosted reads nil there as another type, so the port is held to what the
 # program says.
 and_names_port() {
@@ -3656,15 +3651,6 @@ if defer_left_port; then
   echo "  compile_defer_left: what each cleanup left ($(tr -d '\r' < "$WORK/out_iyi_defer_left.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_defer_left diverged: $(cat "$WORK/why" 2>/dev/null)"
-  status=1
-fi
-rm -f "$WORK/why"
-if prelude_shipped defer_scope "$REPO/bench/fixtures/compile_defer_scope" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_defer_scope.txt")" = "$(printf 'nil\nnil\nnil\n6\n6\nnil\n6\nnil\nnil\n6\nnil\n6\n6\n6\nnil\nnil\n6\n6\n6\n6\n6')" ] \
-   && defer_scope_port; then
-  echo "  compile_defer_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_defer_scope.txt" | tr '\n' ' '))"
-else
-  echo "  FAIL: compile_defer_scope diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7775,46 +7761,6 @@ mutate_compiler_source "what a block in a defer's cleanup wrote is lost to the c
   $'        if flow = @vars[name]?\n          @vars[name] = @program.type_merge(flow, type)' \
   $'        if flow = @vars[name]?\n          nil' \
   -- check_port_fn defer_left_port
-mutate_compiler_source "a name a defer's cleanup keeps to itself is behind it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        writes.delete(name)\n' \
-  $'' \
-  -- check_port_fn defer_scope_port
-mutate_compiler_source "a while in a defer's cleanup puts no other table in place" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'stays in it.\n    note_cleanup_swap' \
-  $'stays in it.\n' \
-  -- check_port_fn defer_scope_port
-mutate_compiler_source "a defer's cleanup keeps no name it introduces" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      swap.assigned.add(name)' \
-  '      nil' \
-  -- check_port_fn defer_scope_port
-mutate_compiler_source "a defer in a cleanup hands no name to the cleanup around it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'outer.assigned.add(name) unless assigned.has_key?(name)' \
-  'nil' \
-  -- check_port_fn defer_scope_port
-mutate_compiler_source "a loop in a defer's cleanup carries no block's own name past it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        lost = lost.select { |name| !own.includes?(name) }' \
-  '        nil' \
-  -- check_port_fn defer_scope_port
-mutate_compiler_source "a block's declaration with a value is no name of its own past a defer" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        @names.add(var.as(Var).name)' \
-  '        nil' \
-  -- check_port_fn defer_scope_port
-mutate_compiler_source "a loop in a defer within a cleanup gives the cleanup no new entries" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'outer.renewal = true if swap.renewal' \
-  'nil' \
-  -- check_port_fn defer_scope_port
-mutate_compiler_source "a typeof in a defer's cleanup puts the other table in place before what it assigns" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    @typeof_nest = @typeof_nest + 1\n    result = visit_type_of(self, node)' \
-  $'    note_cleanup_swap\n    @typeof_nest = @typeof_nest + 1\n    result = visit_type_of(self, node)' \
-  -- check_port_fn defer_scope_port
 mutate_compiler_source "a pointer to a local is to its class alone" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'    whole = hierarchy_of(held)\n' \

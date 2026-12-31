@@ -738,44 +738,6 @@ end
 
 # What the body of a block or a proc literal writes, for the locals an earlier branch set (MainVisitor#hold_unset). A macro call in
 # it may write any.
-# The names the blocks of a tree assign, their own among them, not the procs, defs and types written in it (hosted gives
-# the handler around a block every assignment the block types).
-class BlockAssigns < Visitor
-  getter names : Set(String) = Set(String).new
-  @inside : Int32 = 0
-
-  def initialize(@visitor : MainVisitor, tree : ASTNode)
-    tree.accept(self)
-  end
-
-  def visit_any(node : ASTNode) : Bool
-    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef) || node.is_a?(ProcLiteral)
-    if expanded = @visitor.expansions[node]?
-      expanded.accept(self)
-      return false
-    end
-    # What a macro wrote.
-    if node.is_a?(Call) && (expanded = node.as(Call).expanded)
-      expanded.accept(self)
-      return false
-    end
-    if node.is_a?(Block)
-      @inside += 1
-      node.body.accept(self)
-      @inside -= 1
-      return false
-    end
-    if @inside > 0
-      if node.is_a?(Assign) && (target = node.as(Assign).target).is_a?(Var) && @visitor.type_of?(target)
-        @names.add(target.as(Var).name)
-      elsif node.is_a?(TypeDeclaration) && node.as(TypeDeclaration).value && (var = node.as(TypeDeclaration).var).is_a?(Var)
-        @names.add(var.as(Var).name)
-      end
-    end
-    true
-  end
-end
-
 class BranchWrites < DeclaredWrites
   def initialize(@visitor : MainVisitor)
   end
@@ -2167,8 +2129,8 @@ pub class MainVisitor < TypeNodeHost
     refuse(node, "`#{keyword}` can't leave a `defer`\n\nA `defer` runs while its scope is already being left — by a return, by `!`, by a panic — so its cleanup has no answer of its own to give and nowhere to jump to. Let it run to its end, and answer from the scope. See SPEC.md III.1.4.")
   end
 
-  # An `if` (and so a `case`, `&&`, `||`, a ternary), the end of a `while` or an `until` and a `typeof` (and so an array or
-  # hash literal with elements and no `of`) in a cleanup end what note_cleanup_renewal notes of it.
+  # An `if` (and so a `case`, `&&`, `||`, a ternary), an `until` and a `typeof` (and so an array or hash literal with elements
+  # and no `of`) in a cleanup end what note_cleanup_renewal notes of it.
   def note_cleanup_swap : Nil
     if (writes = @handler_writes.last?) && (swap = @cleanup_swaps[writes.object_id]?)
       swap.replaced = true
@@ -2180,7 +2142,6 @@ pub class MainVisitor < TypeNodeHost
   # as an assignment there does: the flow after the handler has the variables as the cleanup saw them, with every type the body assigned.
   def note_cleanup_renewal : Nil
     if swap = open_cleanup
-      swap.renewal = true
       @vars.each { |name, _| swap.renewed.add(name) }
     end
     nil
@@ -2195,9 +2156,6 @@ pub class MainVisitor < TypeNodeHost
 
   def handler_assign(name : String, type : Type) : Nil
     @handler_writes.each { |writes| writes.add(name) }
-    if swap = open_cleanup
-      swap.assigned.add(name)
-    end
     unless @handler_vars.empty?
       give_type(@handler_vars.last, name, type)
     end
@@ -8012,26 +7970,6 @@ pub class MainVisitor < TypeNodeHost
       @cleanup_swaps.delete(writes.object_id)
       after_cleanup = @vars
       @vars = after_body
-      # A name the cleanup introduces stays after the handler when it was assigned before anything put another flow in
-      # place of the variables, and is the cleanup's own otherwise (hosted merges the table the cleanup began with).
-      lost = [] of String
-      writes.each do |name|
-        lost << name unless swap.assigned.includes?(name) || assigned.has_key?(name) || before_untyped.has_key?(name) || after_body.has_key?(name)
-      end
-      # A loop or a call with a block gives every entry of that table anew, and hosted's table also has the names the body's
-      # blocks assigned as their own: those stay with it.
-      if swap.renewal && !lost.empty?
-        own = BlockAssigns.new(self, node.body).names
-        lost = lost.select { |name| !own.includes?(name) }
-      end
-      lost.each do |name|
-        writes.delete(name)
-        swap.block_writes.delete(name)
-      end
-      if outer = open_cleanup
-        outer.renewal = true if swap.renewal
-        writes.each { |name| outer.assigned.add(name) unless assigned.has_key?(name) }
-      end
       swap.renewed.each do |name|
         if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
           # What the body left stays: Nil where a path of it leaves the variable unset.
@@ -9213,8 +9151,6 @@ pub class MainVisitor < TypeNodeHost
     keep_condition_locals(node.cond, before_cond_vars_copy, before_cond_untyped, after_cond_vars, body_vars, next_states) unless endless_while
 
     renew_cleanup_entries
-    # Hosted merge_while_vars puts another flow in place of the variables: what a cleanup assigns after a loop stays in it.
-    note_cleanup_swap
     if break_vars_list.empty?
       if endless_while
         set_type(node, @program.no_return_type)
@@ -9244,6 +9180,7 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : Until) : Bool
     note_cleanup_renewal
+    note_cleanup_swap
     note_rebind_all
     node.cond.accept(self)
     # As in a while: a `break` or `next` in the loop is not the block's.
@@ -9254,7 +9191,6 @@ pub class MainVisitor < TypeNodeHost
     node.body.accept(self)
     @break_types = old_break_types
     @next_types = old_next_types
-    note_cleanup_swap
     set_type(node, @program.nil_type)
     false
   end
@@ -19196,14 +19132,13 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : TypeOf) : Bool
+    note_cleanup_swap
     # What it assigns or reads leaves the locals after it as they were, typed or not.
     saved_untyped = @untyped_locals
     @untyped_locals = saved_untyped.dup unless saved_untyped.empty?
     @typeof_nest = @typeof_nest + 1
     result = visit_type_of(self, node)
     @typeof_nest = @typeof_nest - 1
-    # Hosted puts the variables from before it back as another table at its end: what it assigns is in the first one.
-    note_cleanup_swap
     @untyped_locals = saved_untyped
     result
   end
@@ -19972,10 +19907,6 @@ end
 class CleanupSwap
   # Whether something in it has put another flow in place of its variables (MainVisitor#note_cleanup_swap).
   property replaced : Bool = false
-  # The variables assigned before that.
-  getter assigned : Set(String) = Set(String).new
-  # Whether a loop or a call with a block gave every variable a new entry before that (note_cleanup_renewal).
-  property renewal : Bool = false
   # What the blocks the cleanup runs wrote to the variables of the scope.
   getter block_writes : LocalTable = LocalTable.new
   # The variables a call with a block gave new entries before that (MainVisitor#note_cleanup_renewal).

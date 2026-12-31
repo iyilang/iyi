@@ -11068,6 +11068,36 @@ mutate_compiler_source "an instance made as a superclass is no includer of what 
   '      cached.as(GenericClassInstanceType).included_modules' \
   '      cached.as(GenericClassInstanceType)' \
   -- check_port_fn typing_port generic_module_walk
+mutate_compiler_source "a call on a module nothing includes is typed" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return false if TypeIndirection.nothing_includes?(rec_type) && leaf_call_untyped?(node, rec_type)' \
+  '      return false if rec_type.nil?' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a def that ends in a call left untyped has no type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    body_ret = @program.no_return_type if body_ret.nil? && ends_valueless?(instantiated_def) && !pending_recursion?(instantiated_def)' \
+  '    body_ret = @program.no_return_type if body_ret.nil? && pending_recursion?(instantiated_def) && !pending_recursion?(instantiated_def)' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a dispatched arm that ends in a call left untyped types no call" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    ret_t = @program.no_return_type if ret_t.nil? && (pending_recursion?(instantiated_def) || ends_valueless?(instantiated_def))' \
+  '    ret_t = @program.no_return_type if ret_t.nil? && pending_recursion?(instantiated_def)' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a literal that holds a call left untyped is read" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call_below?(obj)' \
+  '        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a block parameter given a call left untyped is read before assignment" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    binds = !(yielded.any? { |value| value.nil? } && (@dead_depth > 0 || (node.is_a?(Yield) && leaf_call_below?(node))))' \
+  '    binds = !(yielded.any? { |value| value.nil? } && @dead_depth > 0)' \
+  -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a yield of a call left untyped skips the def it is in" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if @dead_depth == 0 && yielded.any? { |given| given.nil? } && leaf_call_below?(node)' \
+  '      if @dead_depth == 0 && yielded.size < 0 && leaf_call_below?(node)' \
+  -- check_port_fn typing_port valueless_calls
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

@@ -124,7 +124,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
             end
           end
         end
-        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)
+        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call_below?(obj)
         # A pass that was typed again can have typed the call: a kept type would have it lowered on a receiver
         # that has none.
         @node_types.delete(node)
@@ -194,7 +194,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
             end
           end
         end
-        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)
+        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call_below?(obj)
         # A pass that was typed again can have typed the call: a kept type would have it lowered on a receiver
         # that has none.
         @node_types.delete(node)

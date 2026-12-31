@@ -9948,6 +9948,12 @@ pub class MainVisitor < TypeNodeHost
           @untyped_reasons[node] = LEAF_CALL_REASON
         end
       end
+      # A yield of a call left untyped never comes back: the def is run up to it, as hosted runs it.
+      if @dead_depth == 0 && yielded.any? { |given| given.nil? } && leaf_call_below?(node)
+        @untyped_reasons.delete(node)
+        set_type(node, @program.no_return_type)
+        @unreachable = true
+      end
     else
       set_type(node, @program.nil_type)
     end
@@ -9989,8 +9995,9 @@ pub class MainVisitor < TypeNodeHost
     unpacked.each { |name| blk_vars.delete(name) }
 
     # Hosted gather_yield_block_arg_types (bindings.cr) returns at a yield's first untyped value: a yield in unreachable
-    # code that yields a value with no type binds none of its values, typed or not, to the block's parameters.
-    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })
+    # code, or of a call left untyped (leaf_call_untyped?), that yields a value with no type binds none of its values,
+    # typed or not, to the block's parameters.
+    binds = !(yielded.any? { |value| value.nil? } && (@dead_depth > 0 || (node.is_a?(Yield) && leaf_call_below?(node))))
     i = 0
     while binds && i < blk.args.size
       b_arg = blk.args[i]
@@ -10100,7 +10107,8 @@ pub class MainVisitor < TypeNodeHost
     end
     # A value the unreachable code yields has no type (it reads a narrowed-out variable): hosted binds nothing to the
     # parameter, so what reads it is left untyped, not refused as read before assignment. A parameter a live yield of
-    # the same block already typed keeps that type: the dead yield adds nothing to it.
+    # the same block already typed keeps that type: the dead yield adds nothing to it. So is what is read of a value a
+    # call left untyped yields.
     unless binds
       blk.args.each do |arg|
         if bound = type_of?(arg)
@@ -10108,7 +10116,7 @@ pub class MainVisitor < TypeNodeHost
           next
         end
         @untyped_locals = @untyped_locals.dup
-        @untyped_locals[arg.name] = narrowed_out_reason(arg.name)
+        @untyped_locals[arg.name] = @dead_depth > 0 ? narrowed_out_reason(arg.name) : LEAF_CALL_REASON
         @vars.delete(arg.name)
       end
     end
@@ -16791,7 +16799,7 @@ pub class MainVisitor < TypeNodeHost
             end
           end
         end
-        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)
+        @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call_below?(obj)
         # A pass that was typed again can have typed the call: a kept type would have it lowered on a receiver
         # that has none.
         @node_types.delete(node)
@@ -16976,6 +16984,10 @@ pub class MainVisitor < TypeNodeHost
         rec_type = concrete
         trait_receiver = true
       end
+      # A module nothing includes has no value, so hosted looks the call up over no type and types no def of the
+      # module's for it (its `super` has no class as its self, what the def names may not exist, and `puts x.f + 1` says
+      # nothing). An includer made later types the call again.
+      return false if TypeIndirection.nothing_includes?(rec_type) && leaf_call_untyped?(node, rec_type)
       # A value narrowed to a generic class (`o.is_a?(GB)` on a `Base+`) is typed GB itself (hosted
       # type_intersect.cr 196: GB.virtual_type), alone or in a union (`o.is_a?(GB) || o.is_a?(Kid)`). Hosted call.cr
       # lookup_matches_in(GenericType) looks it up over GB#including_types, its instances and subclasses, so the call
@@ -18114,7 +18126,7 @@ pub class MainVisitor < TypeNodeHost
       ret_t = type_method_body(instantiated_def, union_instance_owner, arguments, node.block, node, dkey, node)
       instantiated_def = @call_target_defs[node]? || instantiated_def
     end
-    ret_t = @program.no_return_type if ret_t.nil? && pending_recursion?(instantiated_def)
+    ret_t = @program.no_return_type if ret_t.nil? && (pending_recursion?(instantiated_def) || ends_valueless?(instantiated_def))
     if ret_t.nil?
       @matched_call_args.delete(node)
       return nil
@@ -18947,6 +18959,7 @@ pub class MainVisitor < TypeNodeHost
       body_ret = type_method_body(instantiated_def, instance_owner, arguments, node.block, nil, dkey, node)
       instantiated_def = @call_target_defs[node]? || instantiated_def
     end
+    body_ret = @program.no_return_type if body_ret.nil? && ends_valueless?(instantiated_def) && !pending_recursion?(instantiated_def)
     if trait_receiver && body_ret
       @call_dispatch_targets[node] = [DispatchTarget.new(rec_type, instantiated_def, body_ret)] of DispatchTarget
     end
@@ -18959,6 +18972,12 @@ pub class MainVisitor < TypeNodeHost
     end
     @type_filters = nil
     false
+  end
+
+  # Whether *definition*, whose body got no type, ends in a call left untyped (leaf_call_untyped?): `def show;
+  # @x.as(M).hi; end`, M a module nothing includes. It is called, as hosted calls it, and does not come back.
+  private def ends_valueless?(definition : Def) : Bool
+    leaf_call_below?(definition.body)
   end
 
   # The scope the call being visited is written in (CallerScope).

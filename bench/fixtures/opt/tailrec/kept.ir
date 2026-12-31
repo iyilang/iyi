@@ -190,3 +190,55 @@ done:
   ret i64 0
 }
 
+
+define internal iyicc i1 @either(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i1 (i64) @either(i64 %n1)
+  br i1 %r, label %yes, label %no
+yes:
+  %p = icmp sgt i64 %n, 3
+  ret i1 %p
+no:
+  %q = icmp slt i64 %n, 9
+  ret i1 %q
+done:
+  ret i1 true
+}
+
+define internal iyicc i1 @unless_it(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i1 (i64) @unless_it(i64 %n1)
+  br i1 %r, label %yes, label %no
+yes:
+  ret i1 false
+no:
+  %q = icmp slt i64 %n, 9
+  ret i1 %q
+done:
+  ret i1 false
+}
+
+define internal iyicc i1 @looked_at(ptr %p, i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i1 (ptr, i64) @looked_at(ptr %p, i64 %n1)
+  br i1 %r, label %yes, label %no
+yes:
+  %f = load i1, ptr %p, align 1
+  ret i1 %f
+no:
+  ret i1 false
+done:
+  ret i1 true
+}

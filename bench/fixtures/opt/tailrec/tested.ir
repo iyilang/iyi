@@ -1,0 +1,69 @@
+; iyi-ir 1
+source_filename = "tested"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define internal iyicc i1 @and_then(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i1 (i64) @and_then(i64 %n1)
+  br i1 %r, label %yes, label %no
+yes:
+  %p = icmp sgt i64 %n, 0
+  br label %exit
+no:
+  br label %exit
+exit:
+  %v = phi i1 [ %p, label %yes ], [ false, label %no ]
+  ret i1 %v
+done:
+  ret i1 true
+}
+
+define internal iyicc i1 @or_else(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i1 (i64) @or_else(i64 %n1)
+  br i1 %r, label %yes, label %no
+yes:
+  br label %exit
+no:
+  %p = icmp slt i64 %n, 0
+  br label %exit
+exit:
+  %v = phi i1 [ true, label %yes ], [ %p, label %no ]
+  ret i1 %v
+done:
+  ret i1 false
+}
+
+define internal iyicc i1 @two_tests(i64 %n, i64 %m) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %m1 = add i64 %m, 1
+  %r = call iyicc i1 (i64, i64) @two_tests(i64 %n1, i64 %m1)
+  br i1 %r, label %first, label %not
+first:
+  %p = icmp sgt i64 %n, 0
+  br i1 %p, label %second, label %none
+second:
+  %q = icmp sge i64 %m, 0
+  br label %exit
+not:
+  br label %none
+none:
+  br label %exit
+exit:
+  %v = phi i1 [ %q, label %second ], [ false, label %none ]
+  ret i1 %v
+done:
+  ret i1 true
+}

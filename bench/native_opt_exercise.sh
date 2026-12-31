@@ -807,6 +807,7 @@ done
 echo '== 2i. recursion made loops'
 fixture_check tailrec loops changed
 fixture_check tailrec kept keep
+fixture_check tailrec tested changed
 if [ -x "$WORK/compile_native$EXE" ]; then
   "$PY" "$(native_path "$REPO/bench/native_tailrec_flow.py")" "$(native_path "$WORK/compile_native$EXE")" "$NATIVE_TARGET" 0 400 || fail 'a function made a loop is not the function'
 fi
@@ -3851,6 +3852,21 @@ prove_mutation 'TR12: a callee that keeps the address is no matter' src/compiler
   '# tailrec-callee-keeps' \
   -- mutation_check TR12 tailrec kept || fail 'TR12 was not caught'
 mutation_result TR12
+prove_mutation 'TR13: a test that is not false for false joins by and' src/compiler/ir/opt/tailrec.iyi \
+  'if bit_of(no) == 0_i64 # tailrec-false-stays-false' \
+  'if true # tailrec-false-stays-false' \
+  -- mutation_check TR13 tailrec kept || fail 'TR13 was not caught'
+mutation_result TR13
+prove_mutation 'TR14: a test that is not true for true joins by or' src/compiler/ir/opt/tailrec.iyi \
+  'return nil unless bit_of(yes) == 1_i64 # tailrec-true-stays-true' \
+  '# tailrec-true-stays-true' \
+  -- mutation_check TR14 tailrec kept || fail 'TR14 was not caught'
+mutation_result TR14
+prove_mutation 'TR15: a read behind a test runs ahead of the call' src/compiler/ir/opt/tailrec.iyi \
+  'return nil unless stays_ahead?(inst) # tailrec-way-pure' \
+  '# tailrec-way-pure' \
+  -- mutation_check TR15 tailrec kept || fail 'TR15 was not caught'
+mutation_result TR15
 echo '== 8. verdict'
 if [ "$failed" -eq 0 ]; then
   echo 'ALL NATIVE OPT CHECKS PASSED!'

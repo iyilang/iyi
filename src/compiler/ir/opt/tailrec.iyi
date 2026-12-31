@@ -23,6 +23,10 @@ import compiler/ir/opt/edit::{new_inst, new_phi}
 #   n &+ f(n - 1)            a wrapping sum, or a product, and, or, xor: kept in an accumulator, which every return joins
 #   f(n - 1); x              the result is dropped: the first frame's `x` is what the function returns in the end
 #
+# A Bool result a test is made of, `f(n - 1) && n > 0` or `f(n - 1) || x`, is the second form too: what the test makes of
+# either answer is worked out ahead, where all of it is pure, and one answer that is the answer either way makes the other the
+# term of an `and` or an `or`.
+#
 # A call stays one where the frame is still needed: a cleanup or a check behind it, an operation that is no such one, a memory
 # read behind it (the call may write), or an address of the frame that a later round would find overwritten. A struct receiver
 # made in the frame is copied into a slot of its own, where the function only reads through that parameter.
@@ -30,6 +34,12 @@ pub def run_tailrec(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || !calls_itself?(fn) || needs_its_frame?(fn)
   unslotted = read_slots_straight(mod, fn)
   TailRec.new(mod, fn).run || unslotted
+end
+
+# The bit a Bool constant is, or nil for a value that is none.
+def bit_of(value : Value) : Int64?
+  return nil unless value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt
+  value.as(Inst).aux_int & 1_i64
 end
 
 # An `if` that gives an aggregate writes a slot of the frame on each way and reads it through phis of those slots, which SROA
@@ -301,6 +311,12 @@ class TailRec
         j = phis
         next
       end
+      if inst.op == Op::CondBr
+        cond = taken[inst.args[0]]? || inst.args[0]
+        known = chained[cond]?
+        return nil unless known && known.as_it_came? && known.path.empty? && cond.type.int? && cond.type.int_width == 1
+        return tested(at, inst, Site.new(block, call, gone, copies), taken)
+      end
       if inst.op == Op::Ret
         return Site.new(block, call, gone, copies) if inst.arg_count == 0
         value = inst.args[0]
@@ -329,6 +345,78 @@ class TailRec
         end
       end
       j += 1
+    end
+    nil
+  end
+
+  # The site of a call whose Bool result `branch` tests: what each answer makes the function return, worked out ahead of the
+  # call of what is pure. False either way it is false, and the answer for true is the term of an `and`; true either way it is
+  # true, and the answer for false is the term of an `or`.
+  private def tested(at : Block, branch : Inst, site : Site, taken : Hash(Value, Value)) : Site?
+    call = site.call
+    return nil unless call.type == @fn.function_type.return_type
+    builder = Builder.new(@mod)
+    values = taken.dup
+    values[call] = builder.const_int(call.type, 1_i64)
+    yes = way(at, branch.targets[0], values, site, 0)
+    return nil if yes.nil?
+    values = taken.dup
+    values[call] = builder.const_int(call.type, 0_i64)
+    no = way(at, branch.targets[1], values, site, 0)
+    return nil if no.nil?
+    # True for true and false for false is the result as it came.
+    return Site.new(site.block, call, site.gone, site.copies) if bit_of(yes) == 1_i64 && bit_of(no) == 0_i64
+    if bit_of(no) == 0_i64 # tailrec-false-stays-false
+      return Site.new(site.block, call, site.gone, site.copies, Op::And, [yes] of Value)
+    end
+    return nil unless bit_of(yes) == 1_i64 # tailrec-true-stays-true
+    Site.new(site.block, call, site.gone, site.copies, Op::Or, [no] of Value)
+  end
+
+  # What is returned on the way into `to` from `from` with `values` standing for what is known, or nil where the way does
+  # anything a jump back cannot be put behind.
+  private def way(from : Block, to : Block, values : Hash(Value, Value), site : Site, steps : Int32) : Value?
+    return nil if steps == 8 || to == site.block
+    takes = [] of Value
+    k = 0
+    while k < to.insts.size && to.insts[k].op == Op::Phi
+      phi = to.insts[k]
+      index = phi.targets.index(from)
+      return nil if index.nil?
+      value = phi.args[index]
+      takes << (values[value]? || value)
+      k += 1
+    end
+    takes.each_with_index { |value, n| values[to.insts[n]] = value }
+    while k < to.insts.size
+      inst = to.insts[k]
+      if inst.op == Op::Br
+        return way(to, inst.targets[0], values, site, steps + 1)
+      elsif inst.op == Op::CondBr
+        cond = values[inst.args[0]]? || inst.args[0]
+        if bit = bit_of(cond)
+          return way(to, inst.targets[bit == 1_i64 ? 0 : 1], values, site, steps + 1)
+        end
+        yes = way(to, inst.targets[0], values.dup, site, steps + 1)
+        return nil if yes.nil?
+        no = way(to, inst.targets[1], values.dup, site, steps + 1)
+        return nil if no.nil?
+        return yes if yes == no
+        pick = new_inst(Op::Select, yes.type, [cond, yes, no] of Value)
+        pick.loc = inst.loc
+        site.copies << pick
+        return pick
+      elsif inst.op == Op::Ret
+        return nil if inst.arg_count == 0
+        value = inst.args[0]
+        return values[value]? || value
+      end
+      return nil unless stays_ahead?(inst) # tailrec-way-pure
+      copy = new_inst(inst.op, inst.type, inst.args.map { |arg| values[arg]? || arg }, inst.aux_int, inst.aux)
+      copy.loc = inst.loc
+      site.copies << copy
+      values[inst] = copy
+      k += 1
     end
     nil
   end

@@ -33,6 +33,8 @@ def function(rng, k):
     kind = rng.choice(["int", "int", "int", "int", "pair", "maybe", "nil", "bool", "struct", "held", "closure", "narrow", "chain"])
     join = rng.choice(JOINS)
     deep = True
+    # One operation a function: a test of the other stays a call.
+    tested = rng.choice(["&&", "||"]) if kind == "bool" else None
 
     def call(n="n &- 1", a=None, b=None):
         a = a or value(rng)
@@ -60,6 +62,14 @@ def function(rng, k):
             text = call()
             if kind == "bool":
                 text = rng.choice([text, f"a > {value(rng)} && {text}", f"b < {value(rng)} || {text}"])
+                if tested and rng.random() < .6:
+                    other = f"b != {value(rng)}"
+                    text = rng.choice([f"{call()} {tested} a > {value(rng)}", f"{call()} {tested} a > {value(rng)} {tested} {other}",
+                                       f"r = {call()}\n    if r\n      {'a > ' + value(rng) if tested == '&&' else 'true'}\n    else\n      {'false' if tested == '&&' else other}\n    end"])
+                    if rng.random() < .1:
+                        # An answer that is neither: no loop.
+                        text = f"r = {call()}\n    r ? a > {value(rng)} : {other}"
+                        deep = False
         elif form == "join":
             op = join if rng.random() < .85 else rng.choice(JOINS + ["&-"])
             term = value(rng)

@@ -2721,7 +2721,7 @@ pub class ResolvedRestriction
     Param
     # a number argument
     Literal
-    # the metaclass of a generic instance, `args[0]` (`Array(Int32).class`); any other type's is Plain
+    # the metaclass of a generic instance or of a union, `args[0]` (`Array(Int32).class`); any other type's is Plain
     Meta
   end
 
@@ -2933,7 +2933,7 @@ pub class RestrictionResolver
       if inner.plain? && inner.base.is_a?(ModuleType)
         return ResolvedRestriction.plain(inner.base.as(ModuleType).metaclass)
       end
-      return ResolvedRestriction.new(ResolvedRestriction::Kind::Meta, nil, [inner]) if inner.instance?
+      return ResolvedRestriction.new(ResolvedRestriction::Kind::Meta, nil, [inner]) if inner.instance? || inner.members?
       raise "the metaclass restriction #{node.to_s} compared through an alias (hosted type_lookup.cr Metaclass lookup) is not ported yet"
     end
     if node.is_a?(ProcNotation)
@@ -3387,10 +3387,16 @@ pub class RestrictionResolver
 
   # Whether *a* implements *b* where one of them is the metaclass of a generic instance: the instances' own relation up the
   # classes above *a*'s, and to any other type that of the generic's metaclass (types.cr GenericClassInstanceMetaclassType).
+  # A union's metaclass has no classes above its own: Class and what that is are all it implements.
   private def meta_implements?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
     if a.meta?
       held = a.args[0]
+      if held.members?
+        return false unless b.plain?
+        name = b.base.full_name
+        return name == "Class" || name == "Value" || name == "Object"
+      end
       return held.base.as(ModuleType).metaclass.subtype_of?(b.base) if b.plain?
     else
       return false unless a.plain? && (above = a.base).is_a?(MetaclassType)

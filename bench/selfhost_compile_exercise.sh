@@ -12777,6 +12777,36 @@ mutate_compiler_source "a metaclass restriction compares the metaclasses" \
   $'    if written.is_a?(Metaclass)\n' \
   $'    if false\n' \
   -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "a value that may be a union's class object binds no T.class" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  'arg_type.union_types.any? { |member| member.is_a?(UnionMetaclassType) }' \
+  'arg_type.union_types.any? { |member| member.is_a?(UnionMetaclassType) && false }' \
+  -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "a union's metaclass is no self" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    if node.is_a?(Path) || node.is_a?(Self)\n      if' \
+  $'    if node.is_a?(Path)\n      if' \
+  -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "a union's metaclass written through an alias is not compared" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'if inner.instance? || inner.members?' \
+  'if inner.instance?' \
+  -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "a generic of no listed kind asks an alias's arguments" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '    free_form = program.reading_alias_value && !argument_checked?(base_type)' \
+  '    free_form = false' \
+  -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "a generic module of an instance no value is of has no layout" \
+  "$REPO/src/compiler/lower/typer.iyi" \
+  '    return @table.int1 if type.is_a?(GenericModuleType)' \
+  '' \
+  -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "an output with a wildcard inside is looked up" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false unless writes_underscore?(output)' \
+  '    return false unless output.is_a?(Underscore)' \
+  -- check_port_fn typing_port block_notation
 mutate_compiler_source "a metaclass among alternatives is looked up" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'    if node.is_a?(Metaclass)\n      return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)\n    end\n    if node.is_a?(Generic) && FreeBindings.mentions?(node, free)' \

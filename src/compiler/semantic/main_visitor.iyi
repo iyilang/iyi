@@ -11411,17 +11411,6 @@ pub class MainVisitor < TypeNodeHost
     levels.each do |level|
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
       next unless declaring.is_a?(ModuleType)
-      if defs = MethodLookup.own_defs(declaring.as(ModuleType), name)
-        defs.as(Array(Def)).each do |definition|
-          if refusal = CallMatch.union_metaclass_prescan(signature.arg_types, definition)
-            return Matches.new(matches, false, refusal)
-          end
-        end
-      end
-    end
-    levels.each do |level|
-      declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
-      next unless declaring.is_a?(ModuleType)
       mod = declaring.as(ModuleType)
       defs = MethodLookup.own_defs(mod, name)
       next if defs.nil?

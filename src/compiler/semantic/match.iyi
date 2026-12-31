@@ -220,42 +220,6 @@ pub class CallMatch
     instance.as(GenericClassType)
   end
 
-  # A union's metaclass (`typeof(x)` of a union), alone or held by a union, passed where a restriction is written.
-  # Hosted's is a GenericClassInstanceMetaclassType, not a metaclass. A restriction that is no written metaclass
-  # (`Class`, `Object`, a free variable, `Int32`, `Class | Nil`) restricts it member by member through
-  # TypeRestrictions.restrict, as hosted's Type#restrict(Type) does (restrictions.cr:841-856), and an argument that
-  # is the metaclass itself is restricted by ArgRestriction.restrict_union_metaclass (*handled*). What is left, a
-  # metaclass written in a splat, named-argument or holder position (`Object.class`, `Union.class`, `T.class`,
-  # alone or in a union), is refused by name. Nil when the argument holds no such metaclass or is handled.
-  def self.union_metaclass_refusal(written : ASTNode?, arg_type : Type, handled : Bool = false) : String?
-    return nil if written.nil?
-    return nil if handled && arg_type.is_a?(UnionMetaclassType)
-    holds = arg_type.is_a?(UnionMetaclassType) ||
-            (arg_type.is_a?(UnionType) && arg_type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) })
-    return nil unless holds && writes_metaclass?(written)
-    "a union's metaclass #{arg_type.full_name} against the restriction #{written} is not ported (hosted GenericClassInstanceMetaclassType#restrict)"
-  end
-
-  # Before any overload of a call is tried: a union's metaclass argument whose parameter in *definition* is written
-  # as a metaclass (`Object.class`, `Union.class`, `(A | B).class`, `T.class`), alone or in a union. Hosted can pick
-  # that overload where the port takes a plain `Class` one, and the lookup stops at the first match, so such a
-  # candidate is refused for the whole call. Nil when none is.
-  def self.union_metaclass_prescan(arg_types : Array(Type), definition : Def) : String?
-    i = 0
-    while i < arg_types.size && i < definition.args.size
-      break if definition.splat_index && i >= definition.splat_index.as(Int32)
-      arg_type = arg_types[i]
-      if (written = definition.args[i].restriction) && writes_metaclass?(written.as(ASTNode))
-        # A union's metaclass argument itself is restricted by ArgRestriction.restrict_union_metaclass.
-        holds = arg_type.is_a?(UnionType) && arg_type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) }
-        if holds
-          return "a union's metaclass #{arg_type.full_name} against the restriction #{written} is not ported (hosted GenericClassInstanceMetaclassType#restrict)"
-        end
-      end
-      i += 1
-    end
-  end
-
   # Hosted restricts an argument against a union restriction alternative by alternative: one that is not a path to a free
   # variable and does not take the argument never looks the variables it writes up (`Array(A)` against nil or an Int32 of
   # `Array(A) | Int32 | Nil`), so a variable only such unions write stays unbound without the "undefined constant" a
@@ -282,11 +246,6 @@ pub class CallMatch
       count += 1 if names.size == 1 && free.includes?(names[0]) && !opened.includes?(names[0])
     end
     count > 1
-  end
-
-  def self.writes_metaclass?(node : ASTNode) : Bool
-    return true if node.is_a?(Metaclass)
-    node.is_a?(Union) && node.as(Union).types.any? { |member| writes_metaclass?(member) }
   end
 
   def self.yields?(definition : Def) : Bool
@@ -703,9 +662,6 @@ pub class CallMatch
           return MatchAttempt.hard(ErrorSites.looked_up(written.as(ASTNode), "can't specify more than one free var in union restriction"))
         end
         match_free.each { |name| opened << name if !opened.includes?(name) && FreeBindings.mentions?(written.as(ASTNode), [name]) }
-        if refusal = CallMatch.union_metaclass_refusal(written, arg_type, true)
-          return MatchAttempt.refused(refusal)
-        end
         answer = ArgRestriction.restrict_argument(ts, defining, written.as(ASTNode), arg_type, owner, match_free, bound, self_type)
         if answer.error
           # A written form of a union's metaclass restriction the port does not follow ends the lookup: another def
@@ -757,9 +713,6 @@ pub class CallMatch
         return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, written, arg_type)
       end
       allowed = restriction.type
-      if refusal = CallMatch.union_metaclass_refusal(written, arg_type)
-        return MatchAttempt.refused(refusal)
-      end
       if allowed.nil?
         matched << arg_type
       else
@@ -836,9 +789,6 @@ pub class CallMatch
             return CallMatch.restriction_failure(ts, defining, owner, allowed_found.error.to_s, splat_restriction, element)
           end
           allowed = allowed_found.type
-          if refusal = CallMatch.union_metaclass_refusal(splat_restriction, element)
-            return MatchAttempt.refused(refusal)
-          end
           if allowed
             by_written = ArgRestriction.restrict_named(ts, defining, splat_restriction, element, allowed.as(Type), owner, match_free, bound, self_type)
             return MatchAttempt.failed(by_written.error.to_s) if by_written.error
@@ -979,9 +929,6 @@ pub class CallMatch
         allowed = restriction.type
         value = named_arg.type
         cast_taken = false
-        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)
-          return MatchAttempt.refused(refusal)
-        end
         if !allowed.nil?
           written_named = definition.args[index].restriction
           by_written = ArgRestriction.restrict_named(ts, defining, written_named, value, allowed.as(Type), owner, match_free, bound, self_type)

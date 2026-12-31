@@ -140,7 +140,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$FIXTURE/app/declared.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$FIXTURE/app/declared.iyi" "$FIXTURE/app/inited.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -352,6 +352,15 @@ declared_alone() {
   done
 }
 if declared_alone "$PORT"; then echo "  and a type takes from its modules what it does from source"; else fail "a build from an artifact whose declarations have an order"; fi
+# inits_alone TOOL: the initialisers of types a module opens twice, from TOOL's artifacts, in the order from source.
+inits_alone() {
+  local ran='p q r u s2 c f x1 x2 - i m j - h g - n k n2 '
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/initing" -o "$WORK/first" app/inited.iyi) || return 1
+  "$WORK/first" 2>&1 | diff <(printf '%s\n' "$ran") - || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/initing" -o "$WORK/second" app/inited.iyi) || return 1
+  "$WORK/second" 2>&1 | diff <(printf '%s\n' "$ran") -
+}
+if inits_alone "$PORT"; then echo "  and initialisers run in the order the source writes them"; else fail "a build from an artifact whose types are written in two places"; fi
 # guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
 # what std marked in its modules counts. A lib whose functions a macro writes, and a field named by a word of the language, are read back.
 guards_alone() {
@@ -519,6 +528,11 @@ declared_again() {
   mutant || return 2
   declared_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
+# inits_again: the order of the initialisers.
+inits_again() {
+  mutant || return 2
+  inits_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
 # guards_again: what a marked module vouches for.
 guards_again() {
   mutant || return 2
@@ -656,6 +670,12 @@ prove "what an artifact includes in a type of the library is a note" "$SOURCE/se
 prove "a trait a module keeps to itself is written with a word no trait takes" "$SOURCE/artifact/collect.iyi" \
   'methods: carried_methods(container, type), visibility: ""' 'methods: carried_methods(container, type), visibility: "private"' \
   -- keeps_alone
+prove "the initialisers of an artifact's types run in the order of its blocks" "$SOURCE/artifact/collect.iyi" \
+  '      keep_initializer_order(unit, types, class_vars) if @held' '      nil' \
+  -- inits_again
+prove "a class variable said behind the types is declared in its block too" "$SOURCE/artifact/declarations.iyi" \
+  '    return if moved?(path, class_var.name)' '    nil' \
+  -- inits_again
 prove "a type writes the first value of its trait's variable" "$SOURCE/artifact/collect.iyi" \
   '      next if value && !type.class_vars.has_key?(name) && trait_class_var?(type, name)' '      nil' \
   -- marks_again

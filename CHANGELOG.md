@@ -118,6 +118,11 @@ repaired (see Fixed).
 - **A constant or class variable whose first value is being made no longer
   leaves a later read waiting for good**, from a task on the maker's own thread
   or after the initializer panicked. 0.22.0 does both.
+- **A build against a module's artifact runs the initialisers of its variables
+  in the order the source writes them.** Where a module reopened a type, gave a
+  variable a value twice, or a class declared again a variable of a module it
+  includes, the values of instance and class variables ran in the order of the
+  artifact's types, and of two values of one variable only the last ran.
 
 ### Known
 

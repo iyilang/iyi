@@ -1600,6 +1600,10 @@ pub class IyiMod
   # For the modules the module itself extends, and for its class methods, a number behind it: the text above the body.
   EXTENDED       = "extend"
   CLASS_FUNCTION = "def self."
+  # For the initialisers said again behind the types, in the order the source runs them, and before a variable's name for
+  # one whose declaration then gives no value.
+  REORDERED = "reordered"
+  MOVED     = "moved "
 
   # What a def is held by that `previous_def` calls from the one held by *key*, in the order they were written.
   def self.previous_key(key : String, index : Int32) : String

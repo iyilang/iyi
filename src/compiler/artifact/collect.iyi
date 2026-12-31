@@ -15,8 +15,8 @@ import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/top_level::{hosted_ivar_table}
-import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
-import compiler/syntax/ast::{Annotation, Arg, ASTNode, Assign, Call, ClassDef, Def, EnumDef, ImplDef, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVerbatim, ModuleDef, NilLiteral, Path, Primitive, TraitDef, Visibility}
+import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaclassType, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
+import compiler/syntax/ast::{Annotation, Arg, ASTNode, Assign, Call, ClassDef, ClassVar, Def, EnumDef, Expressions, ImplDef, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVerbatim, ModuleDef, NilLiteral, Path, Primitive, TraitDef, TypeDeclaration, Visibility, VisibilityModifier}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
@@ -44,6 +44,62 @@ class ProgramAskFinder < Visitor
       @found = true unless node.as(InstanceVar).name == "@type"
     end
     !@found
+  end
+end
+
+# Where the declarations give a variable's value: the types around it, the outermost first, and the line's parts.
+class InitializerSpot
+  getter chain : Array(TypeDecl)
+  getter path : String
+  getter name : String
+  getter type : String
+  getter value : String
+  # The lines a class variable's declaration stands under.
+  getter above : Array(String) = [] of String
+
+  def initialize(@chain : Array(TypeDecl), @path : String, @name : String, @type : String, @value : String)
+  end
+end
+
+# The class variables a type's body gives values to, each by the place it is written at.
+class ClassVarWrites < Visitor
+  getter found : Array({Int64, String}) = [] of {Int64, String}
+
+  def initialize
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    node.is_a?(Expressions) || node.is_a?(VisibilityModifier) ||
+      node.is_a?(Call) || node.is_a?(Assign) || node.is_a?(TypeDeclaration)
+  end
+
+  def visit(node : Call) : Bool
+    if expanded = node.expanded
+      expanded.accept(self)
+    end
+    false
+  end
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    @found << {ClassVarWrites.place(node), target.name} if target.is_a?(ClassVar)
+    false
+  end
+
+  def visit(node : TypeDeclaration) : Bool
+    var = node.var
+    @found << {ClassVarWrites.place(node), var.name} if var.is_a?(ClassVar) && node.value
+    false
+  end
+
+  # Where *node* stands in its file, a macro's at the call that expanded it, as one number to order by.
+  def self.place(node : ASTNode) : Int64
+    at = node.location
+    return 0_i64 if at.nil?
+    while (text = at.macro_text) && (outer = text.site)
+      at = outer
+    end
+    (at.expanded_line.to_i64 << 32) + at.expanded_column
   end
 end
 
@@ -240,6 +296,7 @@ pub class ModuleCollector
         check_finished_hooks
       end
       class_vars = class_vars_of(unit)
+      keep_initializer_order(unit, types, class_vars) if @held
       # What the module itself includes, whose macros and defs a body that travels names.
       if @held && !(modules = included_modules(unit)).empty?
         @held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)] = modules.join("\n")
@@ -275,6 +332,117 @@ pub class ModuleCollector
         raise_at entry.value, "`#{entry.name}` of `#{owner}` takes this default after `#{other[0]}` wrote its own, and an artifact keeps each type's declaration whole, so it would take that one: an artifact cannot hold this order. Write the default where `#{owner}` is first declared, or build without `--emit-iyimod`"
       end
       list << {owner, place, text}
+    end
+  end
+
+  # A reader has one block a type, and runs the initialisers of instance variables, and of class variables, in the order
+  # its declarations give their values. Where the source has another (a type reopened, a variable written twice), each
+  # value of that kind is said again behind the types, in the source's order, and its declaration gives none.
+  private def keep_initializer_order(unit : ModuleType, types : Array(TypeDecl), class_vars : Array(ClassVarDecl)) : Nil
+    spots = {} of String => InitializerSpot
+    fields = [] of String
+    cvars = [] of String
+    class_vars.each { |one| note_class_var(spots, cvars, [] of TypeDecl, "", one) }
+    note_spots(types, "", [] of TypeDecl, spots, fields, cvars)
+    written = [] of {String, String}
+    @program.instance_var_initializers.each do |entry|
+      key = IyiMod.claim_key(path_in_module(entry.owner), entry.name)
+      written << {key, entry.value.to_s} if spots.has_key?(key)
+    end
+    text = String::Builder.new
+    say_behind(text, spots, fields, written)
+    say_behind(text, spots, cvars, class_var_writes(unit, spots).map { |key| {key, spots[key].value} })
+    behind = text.to_s
+    @held_claims[IyiMod.claim_key("", IyiMod::REORDERED)] = behind unless behind.empty?
+  end
+
+  # The class variables the file gives values to that the declarations give one, by their keys in the order the values
+  # run: that of the places, one file's, and a variable written twice runs once, at the last. The module's own body is no
+  # type body, so its variables are placed by their values.
+  private def class_var_writes(unit : ModuleType, spots : Hash(String, InitializerSpot)) : Array(String)
+    writes = [] of {Int64, String}
+    unit.class_vars.each do |name, variable|
+      key = IyiMod.claim_key("", name)
+      next unless spots.has_key?(key)
+      if value = initializer_of(unit, name, variable)
+        writes << {ClassVarWrites.place(value), key}
+      end
+    end
+    finder = ClassVarWrites.new
+    @program.type_bodies.each do |body|
+      next if body.type.is_a?(MetaclassType) || body.type.is_a?(EnumType) || body.type.object_id == unit.object_id
+      path = path_in_module(body.type)
+      finder.found.clear
+      body.body.accept(finder)
+      finder.found.each do |one|
+        key = IyiMod.claim_key(path, one[1])
+        writes << {one[0], key} if spots.has_key?(key)
+      end
+    end
+    last = [] of String
+    writes.sorted { |a, b| a[0] <=> b[0] }.each do |one|
+      last.delete(one[1])
+      last << one[1]
+    end
+    last
+  end
+
+  # The initialisers the declarations give, in the order add_type writes them, by the claim key of type and name.
+  private def note_spots(types : Array(TypeDecl), prefix : String, around : Array(TypeDecl), spots : Hash(String, InitializerSpot), fields : Array(String), cvars : Array(String)) : Nil
+    IyiMod.declared_order(types, @held_claims, prefix).each do |declaration|
+      path = "#{prefix}#{declaration.name}"
+      chain = around + [declaration]
+      # A trait, an enum or a lib is not opened again.
+      if chain.all? { |one| one.kind.ends_with?("class") || one.kind.ends_with?("struct") || one.kind.ends_with?("module") }
+        declaration.fields.each { |field| note_spot(spots, fields, chain, path, field[0], field[1], field[2]) }
+        declaration.class_vars.each { |one| note_class_var(spots, cvars, chain, path, one) }
+      end
+      note_spots(declaration.types, "#{path}::", chain, spots, fields, cvars) unless declaration.kind == "lib"
+    end
+  end
+
+  private def note_spot(spots : Hash(String, InitializerSpot), order : Array(String), chain : Array(TypeDecl), path : String, name : String, type : String, value : String) : Nil
+    return if value.empty? || value.starts_with?("uninitialized ")
+    key = IyiMod.claim_key(path, name)
+    spots[key] = InitializerSpot.new(chain, path, name, type, value)
+    order << key
+  end
+
+  # A class variable said behind the types is declared there alone, with what stands above it: a declaration with no value
+  # would run the value given after it.
+  private def note_class_var(spots : Hash(String, InitializerSpot), order : Array(String), chain : Array(TypeDecl), path : String, one : ClassVarDecl) : Nil
+    note_spot(spots, order, chain, path, one.name, one.type, one.value)
+    spot = spots[IyiMod.claim_key(path, one.name)]?
+    return if spot.nil?
+    if claim = @held_claims[IyiMod.claim_key(path, one.name)]?
+      spot.above << claim
+    end
+    spot.above.concat(one.annotations)
+  end
+
+  # Writes each of *written*, a key and a value, in a block of its type, where *declared* does not give them in that order.
+  private def say_behind(text : String::Builder, spots : Hash(String, InitializerSpot), declared : Array(String), written : Array({String, String})) : Nil
+    said = Set(String).new
+    written.each { |one| said.add(one[0]) }
+    index = 0
+    same = true
+    declared.each do |key|
+      next unless said.includes?(key)
+      same = false unless index < written.size && written[index][0] == key
+      index += 1
+    end
+    return if same && index == written.size
+    written.each do |one|
+      spot = spots[one[0]]
+      @held_claims[IyiMod.claim_key(spot.path, "#{IyiMod::MOVED}#{spot.name}")] = "1"
+      spot.chain.each do |declaration|
+        visibility = declaration.visibility.empty? ? "" : "#{declaration.visibility} "
+        text << visibility << IyiMod.render_type_header(declaration) << "\n"
+        declaration.usings.each { |directive| text << IyiMod.scoped_import(directive) << "\n" }
+      end
+      spot.above.each { |line| text << line << "\n" }
+      text << spot.name << " : " << spot.type << " = " << one[1] << "\n"
+      spot.chain.size.times { text << "end\n" }
     end
   end
 

@@ -1,0 +1,107 @@
+# A type has one block in an artifact, and its source may say it in two: the initialisers of instance and class
+# variables run in the order the source writes them.
+module app/inits
+
+pub def told(s : String) : Int32
+  print "#{s} "
+  1
+end
+
+module Zed
+end
+
+module Zz
+  @c : Int32 = told("c")
+end
+
+module Zed
+  @f : Int32 = told("f")
+end
+
+module Twice
+  @x : Int32 = told("x1")
+end
+
+pub class Zeta
+  @@p : Int32 = told("p")
+end
+
+pub class Yond
+  @@q : Int32 = told("q")
+end
+
+pub class Zeta
+  @@r : Int32 = told("r")
+  @@s : Int32 = told("s1")
+end
+
+@@u : Int32 = told("u")
+
+pub class Zeta
+  @@s : Int32 = told("s2")
+end
+
+module Twice
+  @x : Int32 = told("x2")
+end
+
+pub class Outer
+  module Mid
+  end
+
+  class Inner
+    include Mid
+    @i : Int32 = told("i")
+  end
+
+  module Mid
+    @m : Int32 = told("m")
+  end
+
+  class Inner
+    @j : Int32 = told("j")
+  end
+end
+
+module Boxed(T)
+end
+
+module Plain
+  @h : Int32 = told("h")
+end
+
+module Boxed(T)
+  @g : Int32 = told("g")
+end
+
+pub class Box(U)
+  include Boxed(U)
+  include Plain
+end
+
+module Named
+  @n : Int32 = told("n")
+end
+
+pub class Redeclared
+  include Named
+  @k : Int32 = told("k")
+  @n : Int32 = told("n2")
+end
+
+pub class Both
+  include Zed
+  include Zz
+  include Twice
+end
+
+pub def made : Nil
+  Both.new
+  print "- "
+  Outer::Inner.new
+  print "- "
+  Box(Int32).new
+  print "- "
+  Redeclared.new
+  puts
+end

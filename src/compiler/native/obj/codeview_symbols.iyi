@@ -218,7 +218,8 @@ pub class CodeViewSymbols
     f.rows.each_with_index do |row, k|
       start = row[0] > from ? row[0] : from
       place = codeview_place(f, frame, k, site)
-      next if k + 1 < f.rows.size && f.rows[k + 1][0] <= from
+      # A row of no code tells of nothing: a function would begin ahead of the code its scope is in order by.
+      next if k + 1 < f.rows.size && f.rows[k + 1][0] <= start
       if place.nil? || start >= to
         if open
           finish = start < to ? start : to

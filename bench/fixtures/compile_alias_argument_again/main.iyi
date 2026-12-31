@@ -1,0 +1,252 @@
+# Which of two overloads an alias restricts takes the other's place, or stands in front of it, wherever the alias is
+# written: an alias of two classes under one superclass is that hierarchy, and a restriction written with names, or one
+# that reaches an alias, is compared by the types it names, as hosted compares it.
+class Root
+end
+
+class Left < Root
+end
+
+class Right < Root
+end
+
+class Low < Left
+end
+
+class Also < Left
+end
+
+alias Both = Left | Right
+
+alias Under = Low | Also
+
+alias Top = Root
+
+class Box(T)
+end
+
+module Marked
+end
+
+class One
+  include Marked
+end
+
+class Two
+  include Marked
+end
+
+alias Pair = One | Two
+
+def instance(x : Box(Left))
+  "left"
+end
+
+def instance(x : Box(Both))
+  "both"
+end
+
+def metaclass(x : Box(Left).class)
+  "left"
+end
+
+def metaclass(x : Box(Both).class)
+  "both"
+end
+
+def nested(x : Box(Box(Left)))
+  "left"
+end
+
+def nested(x : Box(Box(Both)))
+  "both"
+end
+
+def tuple(x : {Box(Left), Int32})
+  "left"
+end
+
+def tuple(x : {Box(Both), Int32})
+  "both"
+end
+
+def splat(*x : Box(Left))
+  "left"
+end
+
+def splat(*x : Box(Both))
+  "both"
+end
+
+# The instance a name is written in takes the narrower member's overload first, and both are kept.
+def named(x : NamedTuple(a: Left))
+  "left"
+end
+
+def named(x : NamedTuple(a: Both))
+  "both"
+end
+
+def named_deeper(x : NamedTuple(a: Box(Left)))
+  "left"
+end
+
+def named_deeper(x : NamedTuple(a: Box(Both)))
+  "both"
+end
+
+# A union written in one is merged, as the alias is.
+def named_union(x : NamedTuple(a: Left | Right))
+  "union"
+end
+
+def named_union(x : NamedTuple(a: Root))
+  "root"
+end
+
+def named_tuple_of(x : NamedTuple(a: {Root}))
+  "braces"
+end
+
+def named_tuple_of(x : NamedTuple(a: Tuple(Left)))
+  "tuple"
+end
+
+# A module's two includers are no hierarchy: the union of them is every one of them.
+def includers(x : NamedTuple(a: Marked))
+  "marked"
+end
+
+def includers(x : NamedTuple(a: Pair))
+  "pair"
+end
+
+# A class is no restriction of an alias of it beside a hierarchy of it, and the hierarchy is one of the class.
+def of_class(x : Both)
+  "both"
+end
+
+def of_class(x : Top)
+  "top"
+end
+
+# The hierarchy below is stricter than the one above, not the other way round.
+def lower(x : Under)
+  "under"
+end
+
+def lower(x : Both)
+  "both"
+end
+
+# The alias of a hierarchy is asked whether it is declared before what it names is read.
+alias Mixed = Later | Int32
+
+def late(x : Later)
+  "later"
+end
+
+def late(x : Mixed)
+  "mixed"
+end
+
+alias Later = Left | Right
+
+# Two names that take different values are two overloads, and the order the keys are written in makes no third.
+def member(x : NamedTuple(a: Int32))
+  "int"
+end
+
+def member(x : NamedTuple(a: String))
+  "string"
+end
+
+def keys(x : NamedTuple(a: Int32, b: String))
+  "ab"
+end
+
+def keys(x : NamedTuple(b: String, a: Int32))
+  "ba"
+end
+
+# The owner's type variable is a type of its own where the two are compared.
+class Bin(T)
+  def held(x : NamedTuple(a: T))
+    "held"
+  end
+
+  def held(x : NamedTuple(a: Int32))
+    "number"
+  end
+end
+
+# Written alike, the two are not looked up: `Int` is refused only where one is.
+def alike(x : NamedTuple(a: Int, b: Int32))
+  "first"
+end
+
+def alike(x : NamedTuple(a: Int, b: Int32))
+  "second"
+end
+
+# An instance of a generic with a subclass is one of the generic through an alias of it.
+class Crate(T)
+end
+
+class Deep(T) < Crate(T)
+end
+
+alias AnyCrate = Crate
+
+alias Crates = Crate(Int32) | Crate(String)
+
+def crate(x : AnyCrate)
+  "any"
+end
+
+def crate(x : Crates)
+  "two"
+end
+
+# A program's own generic takes an unbound one as its argument, which a built-in one does not.
+alias AnyBox = Box
+
+def own(x : Box(AnyBox))
+  "box"
+end
+
+def own(x : Char)
+  "char"
+end
+
+# An alias declared after two overloads is not looked into, so nothing it names is refused.
+def late_argument(x : {LateBox, Int32})
+  "tuple"
+end
+
+def late_argument(x : Int32)
+  "number"
+end
+
+alias LateBox = Box
+
+puts instance(Box(Left).new)
+puts metaclass(Box(Left))
+puts nested(Box(Box(Left)).new)
+puts tuple({Box(Left).new, 1})
+puts splat(Box(Left).new)
+puts named({a: Left.new})
+puts named_deeper({a: Box(Left).new})
+puts named_union({a: Left.new})
+puts named_tuple_of({a: {Left.new}})
+puts includers({a: One.new})
+puts of_class(Left.new)
+puts lower(Low.new)
+puts late(Left.new.as(Root))
+puts member({a: 1})
+puts keys({a: 1, b: "s"})
+puts Bin(String).new.held({a: "s"})
+puts alike({a: 1, b: 2})
+puts crate(Crate(Int32).new)
+puts own('a')
+puts late_argument(1)

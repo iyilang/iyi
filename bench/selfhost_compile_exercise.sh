@@ -1049,6 +1049,11 @@ alias_array_size_port() {
   prelude_port alias_array_size "$REPO/bench/fixtures/compile_alias_array_size" main.iyi \
     && refusal_port alias_array_size_refused "$REPO/bench/fixtures/compile_alias_array_size_refused" main.iyi prelude
 }
+# What an alias names that cannot be stored is refused where two overloads are compared.
+alias_unstored_port() {
+  refusal_port alias_union_refused "$REPO/bench/fixtures/compile_alias_union_refused" main.iyi prelude \
+    && refusal_port alias_argument_refused "$REPO/bench/fixtures/compile_alias_argument_refused" main.iyi prelude
+}
 # A tuple of a class and one of its hierarchy print alike and are two types.
 tuple_hierarchy_port() {
   prelude_port tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi
@@ -2015,7 +2020,7 @@ free_union_virtual_port() {
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends; what is asked of a jump that typing gives
 # a type.
-TYPING_FIXTURES="dead_capture macro_listings macro_written_merge generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls"
+TYPING_FIXTURES="dead_capture macro_listings macro_written_merge generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls alias_argument_again arrow_parts macro_union_merged"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -3624,6 +3629,15 @@ if prelude_shipped block_leaves_subclass "$REPO/bench/fixtures/compile_block_lea
   echo "  compile_block_leaves_subclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_leaves_subclass.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_leaves_subclass diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if refusal_shipped alias_union_refused "$REPO/bench/fixtures/compile_alias_union_refused" main.iyi prelude \
+   && refusal_shipped alias_argument_refused "$REPO/bench/fixtures/compile_alias_argument_refused" main.iyi prelude \
+   && alias_unstored_port; then
+  echo "  compile_alias_union_refused, compile_alias_argument_refused: refused as hosted refuses them"
+else
+  echo "  FAIL: compile_alias_union_refused / compile_alias_argument_refused: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7702,8 +7716,8 @@ mutate_compiler_source "a proc whose result a parameter drops is no whole match"
 # Hosted ProcInstanceType#restrict(ProcNotation) compares the result too.
 mutate_compiler_source "a proc written with an arrow takes a proc of another result" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    unless written.is_a?(ProcNotation) && written.output &&' \
-  '    unless false && written.is_a?(ProcNotation) && written.output &&' \
+  '    unless proc_type.return_type.is_a?(NoReturnType)' \
+  '    if proc_type.return_type.is_a?(NoReturnType) && free.size < 0' \
   -- check_port_fn proc_result_port
 # Hosted NonGenericModuleType#add_including_type leaves it out.
 mutate_compiler_source "an unbound instance is an includer of its module" \
@@ -8894,8 +8908,8 @@ mutate_compiler_source "a tuple and a proc are a Struct" \
   -- check_port_fn restriction_kinds_port
 mutate_compiler_source "a union given to a generic is restricted as a whole" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    if arg.is_a?(UnionType) && arg != allowed && (written.is_a?(Generic) || written.is_a?(ProcNotation))' \
-  '    if arg.is_a?(UnionType) && arg == allowed && (written.is_a?(Generic) || written.is_a?(ProcNotation))' \
+  '    if arg.is_a?(UnionType) && arg != allowed && written.is_a?(Generic)' \
+  '    if arg.is_a?(UnionType) && arg == allowed && written.is_a?(Generic)' \
   -- check_port_fn generic_members_port
 mutate_compiler_source "a written proc type takes no union that holds a proc" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -11038,16 +11052,16 @@ mutate_compiler_source "a written named tuple's entries are not walked to" \
   '        return false if !taken.nil? && !ArgRestriction.walk_reaches?(entry.type, taken.as(Type))' \
   '        return false if taken.nil?' \
   -- check_port_fn typing_port generic_module_walk
-mutate_compiler_source "a written proc's output is not walked to" \
+mutate_compiler_source "a written arrow restricts a proc as the type it makes" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    ArgRestriction.walks_to?(written.output.as(ASTNode), arg.return_type, allowed.return_type) ? arg : nil' \
-  '    arg' \
-  -- check_port_fn typing_port generic_module_walk
-mutate_compiler_source "a written proc's inputs are not walked to" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      return nil unless i >= inputs.size || ArgRestriction.walks_to?(inputs[i], type, allowed.arg_types[i])' \
-  '      return nil unless i >= 0' \
-  -- check_port_fn typing_port generic_module_walk
+  '    if written.is_a?(ProcNotation) && (arg.is_a?(ProcInstanceType) || arg.is_a?(UnionType))' \
+  '    if written.is_a?(ProcNotation) && free.size < 0' \
+  -- check_port_fn typing_port arrow_parts
+mutate_compiler_source "a macro's union written as a generic is not merged" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        return merged.to_s == union.to_s ? union : merged' \
+  '        return union' \
+  -- check_port_fn typing_port macro_union_merged
 mutate_compiler_source "a yielded block's result is not walked to the written output" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'expected_ret.is_a?(VoidType) || (bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret))' \
@@ -12384,8 +12398,8 @@ mutate_compiler_source "a macro's call in a branch nothing enters is not known" 
   -- check_port_fn typing_port task_names
 mutate_compiler_source "an alias of a proc type is no instance of Proc" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    return true if node.is_a?(Generic) || node.is_a?(ProcNotation)' \
-  '    return true if node.is_a?(Generic)' \
+  '      return ResolvedRestriction.instance(@program.proc_type, members)' \
+  '      return nil' \
   -- check_port_fn typing_port alias_overloads
 mutate_compiler_source "a free name of a union inside a generic takes one member" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -12465,12 +12479,82 @@ mutate_compiler_source "a macro writes a splat generic with no parentheses aroun
   '      args << type_arg_text(tv, base, args.size >= first && args.size <= last)' \
   '      args << type_arg_text(tv, base)' \
   -- check_port_fn typing_port splat_union_names
-# `AB.class` of an alias of a hierarchy is placed again once the alias resolves, as `AB` is.
-mutate_compiler_source "a metaclass of an alias of a hierarchy is not placed again" \
+# A comparison that reaches an alias, or a restriction written with names, is hosted's own, on the types they name.
+mutate_compiler_source "a restriction that reaches an alias is compared as the plain types it writes" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    return union_alias_in?(written.name) if written.is_a?(Metaclass)' \
-  '    return false if written.is_a?(Metaclass)' \
-  -- check_port_fn typing_port alias_metaclass_again
+  $'      return path_lookup(path, owner).is_a?(AliasType)\n' \
+  $'      return false\n' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "a restriction written with names is compared by what it writes" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      return true if generic.named_args || looked_up_restriction?(name, owner, vars)\n' \
+  $'      return true if looked_up_restriction?(name, owner, vars)\n' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "a class is a restriction of an alias of it beside a hierarchy of it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    implements?(a.with_virtual(false), b.with_virtual(false))\n  end\n' \
+  $'    restriction_of?(a, b)\n  end\n' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "a union implements nothing its members do" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return a.args.all? { |member| implements?(member, b) } if a.members?\n' \
+  '' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "an alias is read before the other restriction is known to name a type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'        return true if named.nil?\n' \
+  $'        return true if named.nil? && !resolver.path(path, owner).nil?\n' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "two overloads whose NamedTuple restrictions differ are both kept" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'          return true if first_type.nil? || second_type.nil?\n' \
+  $'          return true\n' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "NamedTuple restrictions are ordered by their members" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'          return false if at.nil? || !implements?(a.args[i], b.args[at])\n' \
+  $'          return false if at.nil?\n' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "NamedTuple restrictions are compared member by member under the same key" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'          at = others.index(name)\n' \
+  $'          at = i\n' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "a generic owner's type variable written in a NamedTuple restriction is a type of its own" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'            return nil unless roots && RestrictionResolver.generic_type?(scope)\n' \
+  $'            return nil\n' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "restrictions written alike are looked up" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return true if first.is_a?(Generic) && second.is_a?(Generic) && first == second && first_vars == second_vars\n' \
+  '' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "an instance of a hierarchy is no restriction of an alias of its generic" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return false if a.plain? && b.plain? && !b.virtual && a.base == b.base' \
+  '    return false if b.plain? && !b.virtual && a.base == b.base' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "a union an alias names takes a member that cannot be stored" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'        refuse_unstored(resolved, "in unions")\n' \
+  '' \
+  -- check_port_fn alias_unstored_port
+mutate_compiler_source "an alias takes a type argument that cannot be stored" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      refuse_unstored(resolved, "as a generic type argument") if ["Union", "Pointer", "StaticArray", "Tuple", "Proc"].includes?(generic_type.full_name)\n' \
+  '' \
+  -- check_port_fn alias_unstored_port
+mutate_compiler_source "a generic of the program is refused an unbound one as its argument" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' if ["Union", "Pointer", "StaticArray", "Tuple", "Proc"].includes?(generic_type.full_name)' \
+  '' \
+  -- check_port_fn typing_port alias_argument_again
+mutate_compiler_source "comparisons made again refuse what hosted could not name" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return nil if @program.making_compared?\n' \
+  '' \
+  -- check_port_fn typing_port alias_argument_again
 mutate_compiler_source "self in a def of the program is an error" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'    return RestrictResult.no_match if node.is_a?(Self) && (owner.nil? || owner.is_a?(SemanticProgram)) && self_type.nil?\n' \
@@ -12521,20 +12605,10 @@ mutate_compiler_source "a free name is bound by the instance what is written out
   $'        return false if taken.nil?\n        next if taken.flow_name == given.flow_name' \
   $'        next if taken.nil?\n        next if taken.flow_name == given.flow_name' \
   -- check_port_fn typing_port unmade_instances
-mutate_compiler_source "a def placed again replaces what it replaced" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'    all = added_defs(list)\n    all.each do |d|' \
-  $'    all = @program.in_added_order(list)\n    all.each do |d|' \
-  -- check_port_fn typing_port alias_redefinitions
-mutate_compiler_source "a def written before its alias is placed again by the next" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  'l.any? { |d| names_union_alias?(d) }' \
-  'names_union_alias?(a_def)' \
-  -- check_port_fn typing_port alias_redefinitions
 mutate_compiler_source "an alias of a class replaces one of its subclasses" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          if !second_found.virtual? && !second_found.is_a?(UnionType) && path_lookup(other, owner).is_a?(AliasType)' \
-  '          if false' \
+  '    return compare(a, b) unless a.virtual && !b.members? && !cycle_pair?(a, b)' \
+  '    return compare(a, b)' \
   -- check_port_fn typing_port alias_overloads
 mutate_compiler_source "a module is taken in part by an alias of a union" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

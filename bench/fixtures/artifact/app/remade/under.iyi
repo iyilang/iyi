@@ -3,7 +3,7 @@ module app/remade/under
 
 module Mix
   macro extended
-    def k(x : Int32) : String
+    pub def k(x : Int32) : String
       "hook"
     end
   end

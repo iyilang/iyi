@@ -1706,7 +1706,8 @@ pub class Lexer
           end
         end
       when 's'
-        if char_sequence?('i', 'n', 'g')
+        # Only a `.iyi` file refuses `using`; Crystal has no such keyword.
+        if char_sequence?('i', 'n', 'g') && @iyi
           return check_ident_or_keyword(Keyword::USING, start_pos)
         end
       end

@@ -1,0 +1,116 @@
+# An arrow restricts a proc part by part, as it is written: `B | C` takes a proc of B and none of the class both come
+# from, though the type `(B | C) -> Nil` makes holds that class.
+class A
+end
+
+class B < A
+end
+
+class C < A
+end
+
+class D
+end
+
+class Box(T)
+end
+
+def input(x : (B | C) -> Nil)
+  "taken"
+end
+
+def input(x)
+  "left"
+end
+
+def made(x : Union(B, C) -> Nil)
+  "taken"
+end
+
+def made(x)
+  "left"
+end
+
+def wider(x : (B | C | A) -> Nil)
+  "taken"
+end
+
+def wider(x)
+  "left"
+end
+
+def second(x : (B | C), D -> Nil)
+  "taken"
+end
+
+def second(x)
+  "left"
+end
+
+def any_result(x : (B | C) ->)
+  "taken"
+end
+
+def any_result(x)
+  "left"
+end
+
+def held(x : Array(B | C) -> Nil)
+  "taken"
+end
+
+def held(x)
+  "left"
+end
+
+def paired(x : {B | C} -> Nil)
+  "taken"
+end
+
+def paired(x)
+  "left"
+end
+
+def either(x : ((B | C) -> Nil) | Int32)
+  "taken"
+end
+
+def either(x)
+  "left"
+end
+
+def result(x : -> B | C)
+  "taken"
+end
+
+def result(x)
+  "left"
+end
+
+def results(x : -> Array(B | C))
+  "taken"
+end
+
+def results(x)
+  "left"
+end
+
+puts input(->(y : B | C) { })
+puts input(->(y : A) { })
+puts input(->(y : B) { })
+puts made(->(y : A) { })
+puts made(->(y : C) { })
+puts wider(->(y : A) { })
+puts second(->(y : A, z : D) { })
+puts second(->(y : C, z : D) { })
+puts any_result(->(y : A) { })
+puts any_result(->(y : B) { })
+puts held(->(y : Array(A)) { })
+puts paired(->(y : {A}) { })
+puts either(->(y : A) { })
+puts either(->(y : B) { })
+puts either(1)
+puts result(-> { A.new })
+puts result(-> { B.new || C.new })
+puts result(-> { B.new })
+puts results(-> { [B.new || C.new] })

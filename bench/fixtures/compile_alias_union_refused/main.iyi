@@ -1,0 +1,18 @@
+# A union an alias names through another cannot hold an unbound generic, which hosted finds where it compares the
+# two overloads.
+class Box(T)
+end
+
+alias Unbound = Box
+
+alias Either = Unbound | Int32
+
+def take(x : Either)
+  "either"
+end
+
+def take(x : Char)
+  "char"
+end
+
+puts take('a')

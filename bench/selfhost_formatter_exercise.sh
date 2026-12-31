@@ -57,11 +57,13 @@ MUTATIONS_RUN=0
 # Whether *$2*, built from the sources as they stand, formats the fixture as hosted does: 1 when it does not, 2 when the
 # question could not be asked.
 check_fixture() {
-  local rel="$1" program="$2" rc=0
-  cp "$REPO/$rel" "$WORK/input.iyi" || return 2
-  "$IYI" tool format - < "$WORK/input.iyi" > "$WORK/hosted.out" 2> "$WORK/hosted.err"
+  local rel="$1" program="$2" rc=0 named=input.iyi
+  # A `.cr` file has other words than an iyi one.
+  [ "${rel##*.}" != cr ] || named=input.cr
+  cp "$REPO/$rel" "$WORK/input" || return 2
+  "$IYI" tool format --stdin-filename "$named" - < "$WORK/input" > "$WORK/hosted.out" 2> "$WORK/hosted.err"
   [ $? -le 1 ] || return 2
-  "$WORK/$program$EXE" - < "$WORK/input.iyi" > "$WORK/port.out" 2> "$WORK/port.err" || rc=$?
+  "$WORK/$program$EXE" --stdin-filename "$named" - < "$WORK/input" > "$WORK/port.out" 2> "$WORK/port.err" || rc=$?
   case "$rc" in
     0) ;;
     126 | 127 | 137 | 143) echo "INVALID MUTANT: could not run on $rel (exit $rc)" >&3; return 2 ;;
@@ -417,6 +419,8 @@ proof_in "$LEXER_SRC" bench/fixtures/formatter_text.fixture 'a continued string 
           when '"'\\0'"
 proof_in "$LEXER_SRC" bench/fixtures/formatter_control_values.fixture 'a line break token takes the blank lines after it' \
   'return if @count_whitespace || @heredocs_waiting > 0' 'return if @heredocs_waiting > 0'
+proof_in "$LEXER_SRC" bench/fixtures/formatter_using_name.cr 'using is a word of a Crystal file' \
+  "if char_sequence?('i', 'n', 'g') && @iyi" "if char_sequence?('i', 'n', 'g')"
 # The command around the formatter.
 proof_in "$COMMAND_SRC" cli 'the walk does not leave lib alone' \
   '        return if excludes.any? { |base| under?(key, base) }' '        nil'

@@ -2083,8 +2083,12 @@ pub class MacroInterpreter
       args << type_arg_text(tv, base, args.size >= first && args.size <= last)
     end
     if base == "Union"
+      # `Union(B, C)` and `AB?` are looked up as types (hosted), which merges a hierarchy's classes into the class above
+      # them; `B | C` written as an expression is not merged.
       if union = written_union_node(g.type_vars)
-        return union
+        merged = typed(union)
+        # A union nothing merges stays as written, its members in their order.
+        return merged.to_s == union.to_s ? union : merged
       end
       members = args.sorted
       text = StringBuilder.new

@@ -14786,6 +14786,20 @@ pub class TopLevelVisitor < Visitor
     nil
   end
 
+  # normalize_path's answers for the paths that are not normal as written, which depend on nothing but the path. The
+  # library's own are such (`<bin>/../src/...`), and the import wall asks one at every name it meets in a unit module:
+  # split and joined each time, that was 1 instruction in 20 of `iyi check` of a kilim application.
+  @@normalized_paths : Hash(String, String) = Hash(String, String).new
+
+  def self.normalized_path?(path : String) : String?
+    @@normalized_paths[path]?
+  end
+
+  def self.keep_normalized_path(path : String, normal : String) : Nil
+    @@normalized_paths[path] = normal
+    nil
+  end
+
   # Hosted Effects.in_runtime_library_file? (effects.cr:41-113), which `@[Effect]` on a def asks of the file the def is written in
   # (a macro's def, of the file that called it): whether *filename* belongs to the runtime library, by the first of these
   # that holds:
@@ -15857,6 +15871,9 @@ end
 # then agree, whichever directory the entry is in.
 pub def normalize_path(path : String) : String
   return path if normal_path?(path)
+  if known = TopLevelVisitor.normalized_path?(path)
+    return known
+  end
   parts = [] of String
   absolute = path.starts_with?("/")
   path.split("/").each do |seg|
@@ -15871,7 +15888,9 @@ pub def normalize_path(path : String) : String
     end
   end
   joined = parts.join("/")
-  path.starts_with?("/") ? "/#{joined}" : joined
+  normal = path.starts_with?("/") ? "/#{joined}" : joined
+  TopLevelVisitor.keep_normalized_path(path, normal)
+  normal
 end
 
 # Whether no segment of a path is empty, `.` or `..`: nearly every path asked about, the loader's own.

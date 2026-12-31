@@ -276,6 +276,39 @@ pub class TypeIntersect
       else
         vt = TypeQueries.virtual_type(inc)
         all << vt unless includes_type?(all, vt)
+        add_classes_below_the_generic(mod, inc, all)
+      end
+    end
+    nil
+  end
+
+  # A module a generic class includes is included by the generic itself in hosted, so its values are those of every
+  # class below the generic too: `class E < G(Int32)` is one. Only the instances are recorded here.
+  private def self.add_classes_below_the_generic(mod : Type, inc : Type, all : Array(Type)) : Nil
+    return nil unless mod.is_a?(ModuleType) && inc.is_a?(GenericClassInstanceType)
+    generic = inc.as(GenericClassInstanceType).generic_type.as(GenericClassType)
+    return nil unless generic.parents.any? { |parent| parent.object_id == mod.object_id }
+    members = [] of Type
+    add_generic_class_including_types(generic, members)
+    members.each do |member|
+      next if TypeQueries.unbound?(member) || member.is_a?(GenericClassType)
+      vt = TypeQueries.virtual_type(member)
+      all << vt unless includes_type?(all, vt)
+    end
+    nil
+  end
+
+  # Hosted GenericClassType#including_types (types.cr 2317-2328): the generic's instances, then each subclass, a
+  # generic subclass by its own instances and subclasses. An unbound instance (`GB(T)`, a generic subclass's
+  # superclass) is kept: no object has its id, but hosted's match over the union asks for it, which numbers it then
+  # (`x.is_a?(GB)` numbers GB(T) before Class).
+  def self.add_generic_class_including_types(generic : GenericClassType, members : Array(Type)) : Nil
+    generic.instantiated_types.each { |instance| members << instance }
+    generic.subclasses.each do |subclass|
+      if subclass.is_a?(GenericClassType)
+        add_generic_class_including_types(subclass.as(GenericClassType), members)
+      else
+        members << subclass
       end
     end
     nil

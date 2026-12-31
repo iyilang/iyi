@@ -1,0 +1,54 @@
+# A module a generic class includes is included by every class below the generic too: a class below one of its instances is
+# among the module's values, so an overload of `G(T)` with `T` free does not take them, built or not.
+module main
+
+module Shown
+end
+
+module Labelled
+  include Shown
+end
+
+abstract class Root
+  def who : String
+    "root"
+  end
+end
+
+class Held(T) < Root
+  include Labelled
+end
+
+class Below < Held(Int32)
+  def who : String
+    "below"
+  end
+end
+
+class Plain < Root
+  include Shown
+end
+
+def pick(x : Held(T)) : String forall T
+  "held of #{T}"
+end
+
+def pick(x) : String
+  "any"
+end
+
+values = [Held(Char).new, Plain.new] of Shown
+values.each do |value|
+  puts pick(value)
+  if value.is_a?(Root)
+    puts typeof(value)
+    puts pick(value)
+    puts value.who
+  end
+end
+
+labelled = [Held(Char).new] of Labelled
+labelled.each do |value|
+  puts pick(value)
+  puts value.is_a?(Below)
+end

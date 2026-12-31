@@ -4,6 +4,7 @@ module compiler/command/format
 
 import compiler/command/driver::{CommandDriver, CommandResult}
 import compiler/foundation/errors::{SyntaxException}
+import compiler/foundation/standard_streams::{read_source_input}
 import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/mod/modfile::{ModErrors}
 import compiler/tools/formatter::{Formatter}
@@ -39,7 +40,7 @@ pub class FormatCommand
   # Runs the command and answers the exit code.
   def run : Int32
     if @files.size == 1 && @files[0] == "-"
-      format_source(@stdin_filename || "STDIN.iyi", stdin.read_all, from_stdin: true)
+      format_source(@stdin_filename || "STDIN.iyi", read_source_input, from_stdin: true)
     elsif @files.empty?
       format_directory(".")
     else

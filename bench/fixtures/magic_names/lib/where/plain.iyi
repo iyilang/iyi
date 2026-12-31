@@ -4,3 +4,9 @@ pub def plain_names : Nil
   puts __FILE__
   puts __DIR__
 end
+
+pub class Kind
+  def self.told : Nil
+    puts "magic_names kind of plain"
+  end
+end

@@ -104,6 +104,29 @@ repaired (see Fixed).
   artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
   the name the `defer`'s flag carried in the artifact, and refused the program
   ("variable '__temp_6' is captured").
+- **A restriction that writes no `*` takes a splat generic as 0.22.0 did.**
+  Against a `V(Int32, String)` of `class V(*T)`, `x : V(_)`, `x : V(Int32)` and
+  `x : V(X) forall X` are matched by the arguments written, the others unread.
+  0.23.0-rc1 passed such an overload over without a word and ran the next one.
+- **`iyi doc` and `iyi mod context` answer for a module the compiler reads
+  twice.** 0.23.0-rc1 said it `does not compile alone: can't find module` of
+  the module asked about, and `doc --json` of a package that holds one failed;
+  14 files of iyi-web were such modules.
+- **`+` and `-` of an enum take an integer wider than its base again**, as
+  `Color::Red + 1` where `enum Color : UInt8`. The rule of two integer types had
+  refused `std/enum`'s own line. The answer and the panic are 0.22.0's, for
+  every base and every integer type.
+- **A program run with a standard stream closed finds it closed.** With
+  `iyi run x.iyi >&-`, 0.23.0-rc1 printed nothing, ended 0 and wrote what the
+  program printed into a file of its cache; `tool format -`,
+  `check --stdin-filename` and `iyi mcp` took a closed input for an empty one.
+- **A regular expression in a macro matches what 0.22.0 matched.** The new
+  compiler read a macro's pattern with `std/regex`, whose `\w`, `\d`, `\s` and
+  `\b` are ASCII's, whose `$` is the end alone and which steps past an empty
+  match elsewhere: `{{ "é" =~ /\w/ }}` was `false`. A macro's `upcase` of `ǅ`,
+  its `lines` of a text that ends with `\r` and a `Float32` floor division by a
+  `Float64` answer as 0.22.0 did again. A POSIX class (`[[:alpha:]]`) is now
+  read as one, which 0.22.0 did not do. None of these said a word.
 - **A module built from its artifact reads its names as from source.** A
   generic, untyped or block method in it read a constant or a type of a module
   its file does not import (a module's private `LIM` in place of the
@@ -874,6 +897,11 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   was refused for a text with "variable 'a' cannot be typed"; a block or a `defer`
   under `while w.is_a?(String)`, with `w` a number, ended in a "BUG:" text.
 
+- **A constant whose value makes, through a method between, an object that reads it
+  is taken, in the self-hosted compiler.** `ALL = [one(1)]`, where `one` makes a
+  proc that calls a method with `Item.new` in it and `initialize` reads `ALL`, was
+  refused with "BUG: the analysed program has no type for the call to new"; kilim
+  did not build for Windows with it.
 - **A constant whose value makes, through two methods, an object that reads it is
   taken, in the self-hosted compiler.** `BOTH = [one, 1, two]`, where `one` and
   `two` each make a proc with `Item.new` in it and `initialize` reads `BOTH`, was

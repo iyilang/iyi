@@ -572,6 +572,23 @@ emit_defer_and_chain
     engine.expand(the_macro, the_call, NormalizerProgram.new)
   end
 
+  # The one reading of a macro pattern that is not hosted's, whose `[[:alpha:]]` is a class of `[`, `:` and the letters
+  # of `alpha` followed by a `]`: RE2's ASCII class.
+  def self.test_regex_posix
+    print "testing the POSIX classes of a macro pattern... "
+    engine = MacroEngine.new
+    src = %(
+macro posix_probe
+  {{ "é a1_]:".gsub(/[[:alpha:]]/, "+").gsub(/[[:^alnum:]]/i, "-") }}
+end
+posix_probe
+)
+    expanded = expand_text(engine, src)
+    assert(expanded.is_a?(StringLiteral), "a gsub produces StringLiteral")
+    assert(expanded.as(StringLiteral).value == "---1---", "[[:alpha:]] is the ASCII letters")
+    puts "ok"
+  end
+
   def self.test_host_flag_context
     print "testing host flags remain separate from target flags across programs... "
     src = %(
@@ -760,6 +777,7 @@ host_context_probe
     test_control_flow
     test_iteration
     test_stringification
+    test_regex_posix
     test_ast_methods
     test_fresh_vars
     test_code_generation

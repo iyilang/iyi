@@ -29,10 +29,10 @@ samples/iyi/std_time.iyi 2
 samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 2
 samples/iyi/workers.iyi 10
-src/compiler/artifact/collect.iyi 111
-src/compiler/artifact/declarations.iyi 42
+src/compiler/artifact/collect.iyi 136
+src/compiler/artifact/declarations.iyi 43
 # file shrank: the file holds 469 declarations and every one agrees; this row was 471 while the file held more
-src/compiler/artifact/iyimod.iyi 475
+src/compiler/artifact/iyimod.iyi 476
 src/compiler/artifact/shelf.iyi 26
 src/compiler/artifact/travel.iyi 30
 src/compiler/artifact/travelling_text.iyi 26
@@ -90,10 +90,10 @@ src/compiler/command/surface_build.iyi 12
 src/compiler/command/table.iyi 14
 src/compiler/command/test_runner.iyi 77
 src/compiler/command/tool_commands.iyi 7
-src/compiler/command/unreachable.iyi 39
+src/compiler/command/unreachable.iyi 40
 src/compiler/command/using_rewrite.iyi 37
 # file shrank: the file holds 80 declarations and every one agrees; this row was 84 while the file held more
-src/compiler/compiler.iyi 136
+src/compiler/compiler.iyi 138
 src/compiler/exception_handlers.iyi 13
 src/compiler/foundation/call_marks.iyi 7
 src/compiler/foundation/compile_stop.iyi 7
@@ -142,7 +142,7 @@ src/compiler/ir/opt/effects.iyi 21
 src/compiler/ir/opt/entry.iyi 24
 src/compiler/ir/opt/escape.iyi 151
 src/compiler/ir/opt/fills.iyi 16
-src/compiler/ir/opt/fold.iyi 18
+src/compiler/ir/opt/fold.iyi 19
 src/compiler/ir/opt/idiom.iyi 39
 src/compiler/ir/opt/ifconv.iyi 33
 # file shrank: the file holds 25 declarations and every one agrees; this row was 26 while the file held more
@@ -326,7 +326,7 @@ src/compiler/native/frame.iyi 20
 src/compiler/native/function_values.iyi 32
 src/compiler/native/held_addresses.iyi 24
 src/compiler/native/jump_table.iyi 13
-src/compiler/native/link/ask.iyi 10
+src/compiler/native/link/ask.iyi 11
 src/compiler/native/link/codesign.iyi 22
 src/compiler/native/link/dlls.iyi 5
 src/compiler/native/link/elf_exe.iyi 151
@@ -434,12 +434,13 @@ src/compiler/semantic/local_table.iyi 65
 src/compiler/semantic/macro_bindings.iyi 34
 # t13 batch + allocate: 812 -> 813 measured; expected 811 (master 809 + allocate 2); the extra +2 is from the batch branches' main_visitor declarations whose own floors were not raised (not attributed per branch)
 # 1410 -> 1401: what a block typed twice kept is taken back (c44c84f59b): the file went from 1428 to 1419 declarations, and 18 differ as before
-src/compiler/semantic/main_visitor.iyi 1619
-# file shrank: the file holds 70 declarations and every one agrees; this row was 73 while the file held more
-src/compiler/semantic/match.iyi 121
+# 0.23.0-rc1: what the proof mends deleted was one matched declaration (1639 to 1638), and 18 differ as before
+src/compiler/semantic/main_visitor.iyi 1620
+# file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
+src/compiler/semantic/match.iyi 120
 # file shrank: the file holds 64 declarations and every one agrees; this row was 67 while the file held more
 src/compiler/semantic/math_interpreter.iyi 78
-src/compiler/semantic/method_lookup.iyi 39
+src/compiler/semantic/method_lookup.iyi 40
 # file shrank: the file holds 18 declarations and every one agrees; this row was 20 while the file held more
 src/compiler/semantic/new.iyi 18
 src/compiler/semantic/node_types.iyi 21
@@ -448,7 +449,7 @@ src/compiler/semantic/owner_trace.iyi 50
 src/compiler/semantic/reach_proof.iyi 370
 src/compiler/semantic/recursive_struct_checker.iyi 21
 # file shrank: the file holds 76 declarations and every one agrees; this row was 77 while the file held more
-src/compiler/semantic/restrictions.iyi 85
+src/compiler/semantic/restrictions.iyi 89
 # file shrank: the file holds 65 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/share.iyi 135
 src/compiler/semantic/share_boundary.iyi 23
@@ -461,7 +462,7 @@ src/compiler/semantic/spawn_placement.iyi 315
 src/compiler/semantic/std_hints.iyi 24
 src/compiler/semantic/thread_locals.iyi 13
 # t17 batch: 1205 measured with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one declaration that agreed) = 1204, measured 1204 of 1205 (the one that differs is the std Enumerable panic, as on t16-batch)
-src/compiler/semantic/top_level.iyi 1678
+src/compiler/semantic/top_level.iyi 1682
 # file shrank: the file holds 19 declarations and every one agrees; this row was 20 while the file held more
 src/compiler/semantic/type_node_host.iyi 20
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
@@ -510,7 +511,7 @@ src/compiler/types.iyi 1
 src/compiler/types/filtering.iyi 8
 src/compiler/types/filters.iyi 27
 src/compiler/types/indirection.iyi 12
-src/compiler/types/instances.iyi 19
+src/compiler/types/instances.iyi 20
 src/compiler/types/intersect.iyi 21
 # file shrank: the file holds 54 declarations and every one agrees; this row was 55 while the file held more
 src/compiler/types/lookup.iyi 55
@@ -521,7 +522,7 @@ src/compiler/types/restrictions.iyi 9
 src/compiler/types/to_restriction.iyi 21
 src/compiler/types/type_system.iyi 35
 # file shrank: the file holds 364 declarations and every one agrees; this row was 366 while the file held more
-src/compiler/types/types.iyi 374
+src/compiler/types/types.iyi 375
 src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 111
 src/iyi/atomic.iyi 11

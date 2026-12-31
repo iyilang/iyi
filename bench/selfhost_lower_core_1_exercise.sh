@@ -513,7 +513,8 @@ fi
 # the runtime id with the metaclass id of Base, then of each subclass depth first. The dispatch on `pick(i).klass` calls
 # it for its last (Base's) arm, so the program's status cannot tell; the module can. lower_virtual_metaclass_generic puts
 # a generic family below Base (`Mid(T) < Base`, `Leaf(T) < Mid(T)`): the match takes the generic instances' metaclasses
-# and leaves out the generic types and the unbound Mid(T) (types.cr collect_subtypes).
+# and leaves out the generic types and the unbound Mid(T) (types.cr collect_subtypes; TypeInstances lists no unbound
+# instance among subclasses).
 # virtual_metaclass_match_check FIXTURE: 0 when the port's module for FIXTURE is the hosted one, 1 when it differs.
 virtual_metaclass_match_check() {
   local fixture="${1:-lower_virtual_metaclass_macro}"
@@ -535,10 +536,6 @@ else
 fi
 if virtual_metaclass_match_check lower_virtual_metaclass_generic; then
   echo "  lower_virtual_metaclass_generic: IR identical to hosted"
-  prove_mutation "a virtual metaclass match keeps the unbound instances" "$REPO/src/compiler/types/indirection.iyi" \
-    '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type) || (type.abstract? && !with_abstract)' \
-    '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || (type.abstract? && !with_abstract)' \
-    -- virtual_metaclass_match_check lower_virtual_metaclass_generic || status=1
   prove_mutation "a virtual metaclass match keeps the generic types" "$REPO/src/compiler/types/indirection.iyi" \
     '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type) || (type.abstract? && !with_abstract)' \
     '    unless type.is_a?(GenericModuleType) || TypeQueries.unbound?(type) || (type.abstract? && !with_abstract)' \

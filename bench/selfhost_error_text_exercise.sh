@@ -135,7 +135,8 @@ told_only() {
 
 echo "== 1. The port tells every program of bench/fixtures/error_text as hosted does"
 texts "$WORK/hosted" "$IYI" build --no-codegen --no-color FILE || exit 1
-"$PY" "$REPO_NATIVE/bench/lib/selfhost_gone.py" "$WORK_NATIVE"/hosted/* || exit 1
+# Over a pipe: a few hundred files are past the command line Windows gives a program.
+printf '%s\0' "$WORK_NATIVE"/hosted/* | xargs -0 "$PY" "$REPO_NATIVE/bench/lib/selfhost_gone.py" || exit 1
 asked=0
 for text in "$WORK"/hosted/*.plain; do
   program="$(basename "$text" .plain)"

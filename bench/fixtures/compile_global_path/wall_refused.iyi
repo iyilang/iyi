@@ -1,4 +1,4 @@
-import app/base::{Base}
+import app/base::{Base, Color}
 import app/wall::{show}
 
 show

@@ -1,0 +1,7 @@
+module pipeline_check_exports/nested
+
+module Helper
+  def self.tell : String
+    "helper"
+  end
+end

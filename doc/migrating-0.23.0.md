@@ -404,6 +404,7 @@ These build with both releases and print something else. Most were faults.
 | a `@[ThreadLocal]` number worked out at the start, on another thread | `0` | `5` |
 | `2 &* big`, `big` an `Int64` of 5,000,000,000, with `std/int` | `1410065408` | `10000000000` |
 | `100 &+ a`, `a` an `Int8` of 100, with `std/int` | `200` | `-56` |
+| `{{ "1a" =~ /^[[:digit:]]/ }}`, a POSIX class in a macro's pattern | `false` | `true` |
 
 - **Tasks that share a counter.** A plain `g.spawn` whose block changes a class
   variable now runs on its spawner's thread: the count is right, and the work is

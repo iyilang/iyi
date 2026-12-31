@@ -662,6 +662,10 @@ pub class ArgRestriction
     if node.is_a?(Generic) && !ArgRestriction.walk_reaches?(concrete_arg, allowed)
       return ArgRestriction.restrict_generic_parents(ts, scope, node, concrete_arg, owner, free, bound, self_type)
     end
+    # A splat generic is met argument by argument (restrict_generic_splat), not by the instance the written one names.
+    if node.is_a?(Generic) && allowed.is_a?(GenericInstanceType) && ArgRestriction.splat_instance?(ts, allowed)
+      return ArgRestriction.restrict_generic_or_parents(ts, scope, node, concrete_arg.as(Type), owner, free, bound, self_type)
+    end
     restricted = ArgRestriction.restrict_type(ts, concrete_arg.as(Type), allowed.as(Type))
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
@@ -945,7 +949,12 @@ pub class ArgRestriction
       return nil unless i >= inputs.size || ArgRestriction.walks_to?(inputs[i], type, allowed.arg_types[i])
     end
     return arg if arg.return_type.is_a?(NoReturnType)
-    return nil unless ArgRestriction.restrict_type(ts, arg.return_type, allowed.return_type) == arg.return_type
+    output = written.output.as(ASTNode)
+    outer_written = ts.program.written_restriction?
+    ts.program.written_restriction = !output.is_a?(Path)
+    returned = ArgRestriction.restrict_type(ts, arg.return_type, allowed.return_type)
+    ts.program.written_restriction = outer_written
+    return nil unless returned == arg.return_type
     ArgRestriction.walks_to?(written.output.as(ASTNode), arg.return_type, allowed.return_type) ? arg : nil
   end
 
@@ -1269,8 +1278,9 @@ pub class ArgRestriction
     raise_at(node, "can only instantiate NamedTuple with named arguments") if node.named_args
     # A splatted type argument (`==(other : Tuple(*U))`) is the hosted splat path (restrictions.cr 1206-1261): it takes
     # the instance's arguments the others leave, as one tuple, which must restrict to itself (a free `U` is bound to
-    # `Tuple(Int32, Int32)`). The port keeps a splat generic's arguments spread, which is hosted's `types`.
-    if node.type_vars.any? { |tv| tv.is_a?(Splat) }
+    # `Tuple(Int32, Int32)`). The port keeps a splat generic's arguments spread, which is hosted's `types`. An instance
+    # of a splat generic takes that path too, though the restriction writes no splat.
+    if node.type_vars.any? { |tv| tv.is_a?(Splat) } || ArgRestriction.splat_instance?(ts, inst)
       return restrict_generic_splat(ts, scope, node, inst, owner, free, bound, self_type)
     end
     # `StaticArray(T, N)`: the port keeps only the element among the instance's arguments, and the size beside it.
@@ -1433,8 +1443,17 @@ pub class ArgRestriction
     RestrictResult.matched(tuple)
   end
 
+  # Whether *inst* is of a user's generic with a splatted type parameter (`class V(*T)`). Tuples, named tuples and procs
+  # have restriction rules of their own in hosted.
+  def self.splat_instance?(ts : TypeSystem, inst : GenericInstanceType) : Bool
+    return false if inst.is_a?(TupleInstanceType) || inst.is_a?(NamedTupleInstanceType) || inst.is_a?(ProcInstanceType)
+    TypeLookup.new(ts.instances).splat_index?(inst.generic_type)
+  end
+
   # Hosted restrictions.cr 1240-1261: each written argument takes one of the instance's arguments, a splat the ones
-  # the others leave, restricted as a tuple. A second splat is refused, as hosted does.
+  # the others leave, restricted as a tuple. A second splat is refused, as hosted does. With no splat written, the
+  # instance of a splat generic is matched by its leading arguments, as many as are written, and the rest go unread
+  # (`V(_)` and `V(Int32)` take a `V(Int32, Int32)`); more written than it has are no match (hosted raises IndexError).
   def self.restrict_generic_splat(ts : TypeSystem, scope : ModuleType, node : Generic, inst : GenericInstanceType, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
     types = inst.type_args
     found_splat = false
@@ -1705,6 +1724,10 @@ pub class FreeBindings
       return true
     end
     return FreeBindings.bind_list(node.type_vars, inst.type_args, free, bound, ts, scope, owner, self_type) if node.type_vars.any? { |tv| tv.is_a?(Splat) }
+    # A splat generic's instance is matched by its leading arguments (restrict_generic_splat), which the names bind.
+    if (system = ts) && node.type_vars.size < inst.type_args.size && ArgRestriction.splat_instance?(system, inst)
+      return FreeBindings.bind_list(node.type_vars, inst.type_args[0, node.type_vars.size], free, bound, ts, scope, owner, self_type)
+    end
     # `StaticArray(T, N)`: the port keeps only the element among the instance's arguments; the size is a number, which
     # a free variable written there is bound to (hosted binds it to the NumberLiteral).
     if node.type_vars.size == 2 && inst.is_a?(StaticArrayInstanceType)

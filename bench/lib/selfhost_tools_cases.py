@@ -54,7 +54,8 @@ TREE = {
  "adir/x.iyi": 'puts "x"\n',
  "app/iyi.mod": 'module app\n',
  "app/app.iyi": 'module app\n\nimport lib::{Greeter}\n\nputs Greeter.new("bob").greet\n',
- "app/lib.iyi": 'module lib\n\n# Greets.\npub class Greeter\n  def initialize(@name : String)\n  end\n\n  # The greeting.\n  def greet : String\n    "hello #{@name}"\n  end\nend\n\npub def helper(x : Int32) : Int32\n  x + 1\nend\n',
+# A build's artifact keeps the order a type's methods are declared in and hosted's sorts them by name: declared by name.
+ "app/lib.iyi": 'module lib\n\n# Greets.\npub class Greeter\n  # The greeting.\n  def greet : String\n    "hello #{@name}"\n  end\n\n  def initialize(@name : String)\n  end\nend\n\npub def helper(x : Int32) : Int32\n  x + 1\nend\n',
  "app/lib_test.iyi": 'module lib_test\n\nimport lib::{Greeter}\n\nraise "no" unless Greeter.new("a").greet == "hello a"\n',
  "tests/ok_test.iyi": 'puts "ok"\n',
  "tests/fail_test.iyi": 'puts "evidence"\nexit(2)\n',
@@ -342,6 +343,28 @@ puts basket.size, MOST, PLACE, Coin::Five.heavy?, ("abcd".cents).price.cents
 X
 """
 r("doc", ["$", SURFACE], "doc shop/money", "doc shop/deep/face.iyi", "mod context shop/main.iyi", "mod context --json shop/main.iyi", "mod context --budget 400 shop/main.iyi", name="the surface of a module")
+# A module the compiler reads twice, here for a pointer to a local given another type after it: the second reading is to
+# look for the module where the first did, and not beside the entry that asks for it.
+REREAD = r"""set -e
+mkdir -p till/shop; cd till
+printf 'module example.com/me/shop\n' > iyi.mod
+printf 'module shop/coin\n\npub def cents : Int32\n  5\nend\n' > shop/coin.iyi
+cat > shop/tally.iyi <<'X'
+@[Unsafe("reads a local through its address")]
+module shop/tally
+
+import shop/coin::{cents}
+
+pub def tally : Int32
+  seen = cents
+  at = pointerof(seen)
+  seen = "all"
+  at.value.is_a?(String) ? 2 : 1
+end
+X
+printf 'module shop/main\n\nimport shop/tally::{tally}\n\nputs tally\n' > shop/main.iyi
+"""
+r("doc", ["$", REREAD], *[["$", "cd till && iyi " + line] for line in ("doc shop/tally.iyi", "doc shop/tally", "doc --json .", "mod context shop/main.iyi")], name="the surface of a module typed twice")
 r("mod", ["$", SURFACE], "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods shop/main.iyi", "mod dump mods/shop/money.iyimod", "mod dump --declarations mods/shop/money.iyimod", "mod dump --json mods/shop/deep/face.iyimod",
   ["$", "rm -r shop/deep shop/money.iyi"], "build --no-codegen --target x86_64-unknown-linux-gnu shop/main.iyi", "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi", "doc shop/money", "mod context shop/main.iyi", "build --target x86_64-unknown-linux-gnu shop/main.iyi", ["$", "rm -r mods"], name="a module that is an artifact alone")
 r("mod", ["$", SURFACE], "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods shop/main.iyi", ["$", "sed -i 's/cents \\/\\/ 5/cents \\/\\/ 9/' shop/money.iyi"], "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi",

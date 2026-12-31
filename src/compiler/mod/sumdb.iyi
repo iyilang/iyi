@@ -7,6 +7,7 @@ import std/base64::{Base64, Base64Error}
 import std/process::{Process}
 import std/digest::{SHA256}
 import std/curve25519::{Ed25519}
+import compiler/foundation/standard_streams::{keep_from_programs}
 import compiler/mod/modfile::{mod_fail}
 import compiler/mod/proxy::{ModProxy, ProxyFailure}
 import compiler/mod/cache::{ModCache}
@@ -700,6 +701,7 @@ pub class SumDBCache
     opened = File.open?("#{@path}.lock", "a+")
     return SumDBError.new(opened.message) if opened.is_a?(Std::File::IOError)
     lock = opened.as(Std::File::FileIO)
+    keep_from_programs(lock)
     lock.flock_exclusive
     answer = observe_locked(fresh, note, source, directory)
     lock.flock_unlock

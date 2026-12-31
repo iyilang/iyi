@@ -1,0 +1,95 @@
+# A generic restriction that writes no splat against an instance of a splat generic: the written arguments are matched
+# against the instance's first ones, as many as are written, and the rest go unread. A free name binds from them.
+class Row(*T)
+  def types
+    T
+  end
+end
+
+class Mid(A, *T, Z)
+end
+
+class Kid < Row(Int32, Char)
+end
+
+module Held(*T)
+end
+
+class Holder
+  include Held(Int32, String)
+end
+
+def one(x : Row(_))
+  "one"
+end
+
+def one(x)
+  "no one"
+end
+
+def first(x : Row(Int32))
+  "Int32 first"
+end
+
+def first(x)
+  "not Int32 first"
+end
+
+def bound(x : Row(X)) forall X
+  "bound #{X}"
+end
+
+def bound(x)
+  "unbound"
+end
+
+def two(x : Row(_, String))
+  "String second"
+end
+
+def two(x)
+  "not String second"
+end
+
+def mid(x : Mid(Int32, Y)) forall Y
+  "mid #{Y}"
+end
+
+def mid(x)
+  "no mid"
+end
+
+def either(x : Row(Int32) | Mid(_, Char))
+  "either"
+end
+
+def either(x)
+  "neither"
+end
+
+def held(x : Held(X)) forall X
+  "held #{X}"
+end
+
+def held(x)
+  "not held"
+end
+
+puts one(Row(Int32).new)
+puts one(Row(Int32, String).new)
+puts one(Kid.new)
+puts first(Row(Int32, String, Char).new)
+puts first(Row(String, Int32).new)
+puts bound(Row(Char, Int32).new)
+puts bound(Kid.new)
+puts two(Row(Int32, String, Char).new)
+puts two(Row(String, Int32).new)
+puts mid(Mid(Int32, String, Char).new)
+puts mid(Mid(Char, String, Int32).new)
+puts held(Holder.new)
+puts either(Kid.new)
+puts either(Row(Int32, Nil).new)
+any = [Row(Int32, String).new, Row(String).new, Kid.new, 1]
+any.each do |value|
+  puts "#{one(value)}, #{first(value)}, #{bound(value)}"
+end

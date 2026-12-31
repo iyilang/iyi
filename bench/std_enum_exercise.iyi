@@ -134,4 +134,24 @@ tiny_keys = {Tiny::Low => 1, Tiny::High => 2}
 check tiny_keys[Tiny::High]? == 2, "an Int8 member is a hash key"
 puts "  an Int8 enum"
 
+# The integer beside `+` and `-` may be of any width and sign, as with 0.22.0:
+# the answer is the exact one in the base type. `value + other` refused one
+# wider than the base (#320).
+check (Tiny::High - 1).value == 126_i8 && (Tiny::Low + 200_u64).value == 72_i8, "an Int8 enum takes a wider integer"
+check (Tiny::Low + 255).value == 127_i8 && (Tiny::High - 255_u128).value == -128_i8, "up to both ends of Int8"
+check (Tiny::Mid + -128_i64).value == -128_i8, "a negative Int64 on an Int8 enum"
+
+enum Byte : UInt8
+  Full = 255
+end
+
+check (Byte::Full + -255_i64).value == 0_u8 && (Byte::Full - 1_u32).value == 254_u8, "a UInt8 enum takes a signed and a wider integer"
+
+enum Huge : UInt128
+  One = 1
+end
+
+check (Huge::One + -1).value == 0_u128 && (Huge::One - -1_i8).value == 2_u128, "a UInt128 enum takes a negative integer"
+puts "  + and - take every integer width"
+
 puts "ALL CHECKS PASSED"

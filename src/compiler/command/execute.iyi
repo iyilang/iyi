@@ -5,6 +5,7 @@ import compiler/command/test_runner::{TestOptions, TestRunner}
 import compiler/command/format::{FormatCommand}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/command/clean::{CleanCommand}
+import compiler/foundation/standard_streams::{keep_from_programs, read_source_input}
 import compiler/command/doctor::{DoctorCommand}
 import compiler/command/affected_check::{AffectedCheck}
 import compiler/command/analysis::{Analysis}
@@ -323,6 +324,7 @@ pub class CommandExecutor
     end
     handle = lock.as(Std::File::FileIO)
     defer handle.close
+    keep_from_programs(handle)
     return fail("build record lock cancelled") if handle.flock_exclusive.is_a?(Cancelled)
     defer handle.flock_unlock
     stale : String? = "--force"
@@ -398,7 +400,7 @@ pub class CommandExecutor
   # `--stdin-filename NAME`: standard input is the source, read as the file NAME.
   def self.read_stdin(opts : CompilerOptions) : Nil
     if name = opts.stdin_filename
-      EntrySource.give(name, read_input)
+      EntrySource.give(name, read_source_input)
     end
   end
 
@@ -483,6 +485,7 @@ pub class CommandExecutor
     return nil if lock.is_a?(Std::File::IOError)
     handle = lock.as(Std::File::FileIO)
     defer handle.close
+    keep_from_programs(handle)
     return nil if handle.flock_exclusive.is_a?(Cancelled)
     if !opts.force && inputs.stale_reason.nil?
       StageClock.watch(opts.stats, opts.progress)

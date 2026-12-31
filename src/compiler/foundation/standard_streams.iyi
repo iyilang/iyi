@@ -1,0 +1,60 @@
+# The compiler started with a standard stream closed (`>&-`) holds that number, so that no file, pipe or poller of its
+# own is opened there: the first one opened was, and a program run in the compiler's place inherited it, what it printed
+# going into the build record's lock and the run ending 0. What holds the number answers as a closed stream does,
+# /dev/null opened the wrong way round, and is closed on exec, so a program run, a linker or a macro's program is handed
+# the stream closed, as hosted hands it. Windows has no such numbers, and a child is handed its three streams by name.
+@[Unsafe("makes system calls on the three standard descriptors before anything else is opened")]
+module compiler/foundation/standard_streams
+
+import std/file
+
+{% if flag?(:darwin) %}
+  lib LibC
+    fun fcntl(fd : Int32, command : Int32, ...) : Int32
+  end
+{% end %}
+
+pub def hold_closed_streams : Nil
+  {% unless flag?(:win32) %}
+    null = "/dev/null\u0000".to_unsafe
+    3.times do |fd|
+      # F_GETFD; O_WRONLY for input, O_RDONLY for output, with O_CLOEXEC. The lowest free number is *fd*: those under
+      # it are taken.
+      {% if flag?(:darwin) %}
+        ::LibC.open(null, (fd == 0 ? 1 : 0) | 0x1000000) if LibC.fcntl(fd, 1) < 0
+      {% else %}
+        {% if flag?(:x86_64) %}
+          fcntl, openat = 72_i64, 257_i64
+        {% else %}
+          fcntl, openat = 25_i64, 56_i64
+        {% end %}
+        if __iyi_conc_syscall3(fcntl, fd.to_i64, 1_i64, 0_i64) < 0_i64
+          __iyi_conc_syscall6(openat, -100_i64, null.address.to_i64, fd == 0 ? 0x80001_i64 : 0x80000_i64, 0_i64, 0_i64, 0_i64)
+        end
+      {% end %}
+    end
+  {% end %}
+end
+
+# Keeps the lock *file* from the programs run while it is held. On Linux a child is handed its three streams and nothing
+# else (std/process); macOS hands on every descriptor that is not closed on exec, and `File.open?` opens none so.
+pub def keep_from_programs(file : Std::File::FileIO) : Nil
+  {% if flag?(:darwin) %}
+    LibC.fcntl(file.fd, 2, 1) # F_SETFD FD_CLOEXEC
+  {% end %}
+end
+
+# A standard input that could not be read, a closed one or a directory, ends the run with a word: taken for an empty
+# one, `tool format -` and `check --stdin-filename` said nothing and ended 0.
+pub def refuse_unread_input : Nil
+  return unless STDIN.read_failed?
+  STDERR.puts "Error: cannot read standard input"
+  exit(1)
+end
+
+# Standard input's whole text, or the end of the run.
+pub def read_source_input : String
+  text = read_input
+  refuse_unread_input
+  text
+end

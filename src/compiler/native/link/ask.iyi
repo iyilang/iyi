@@ -11,6 +11,7 @@ import compiler/platform/linker::{Linker}
 import compiler/platform/target::{Target}
 import std/dir::{Dir}
 import std/file
+import std/text
 
 pub class LinkAsk
   # The used libs' ldflags, libraries and frameworks, in the order and the spelling of the platform linker's command line.

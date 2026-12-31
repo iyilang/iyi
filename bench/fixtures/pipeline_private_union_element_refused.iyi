@@ -1,0 +1,16 @@
+# `[5, String][0]` is an `Int32 | String.class`: a member is a class object, so the private instance of the metaclass
+# restriction is evaluated and the call refused, though the next def takes the whole union.
+class Shelf
+  private class Inn
+  end
+end
+
+def meta(x : Shelf::Inn.class) : Int32
+  1
+end
+
+def meta(x) : Int32
+  5
+end
+
+puts meta([5, String][0])

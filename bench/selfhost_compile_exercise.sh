@@ -3917,7 +3917,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped generic_superclass "$REPO/bench/fixtures/compile_generic_superclass" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt")" = "$(printf 'plate Int32\nInt32\ntrue\nplate String\nString\nfalse\ncup Int32\nArray(Int32)\nfalse\na dish')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt")" = "$(printf 'plate Int32\nInt32\ntrue\nplate String\nString\nfalse\ncup Int32\nArray(Int32)\nfalse\na dish\na box')" ] \
    && generic_superclass_port; then
   echo "  compile_generic_superclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt" | tr '\n' ' '))"
 else
@@ -11098,6 +11098,11 @@ mutate_compiler_source "a yield of a call left untyped skips the def it is in" \
   '      if @dead_depth == 0 && yielded.any? { |given| given.nil? } && leaf_call_below?(node)' \
   '      if @dead_depth == 0 && yielded.size < 0 && leaf_call_below?(node)' \
   -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a type parameter's class object has no class methods" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType) || inst.is_a?(TypeDefType) || inst.is_a?(TypeParameterType)' \
+  '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType) || inst.is_a?(TypeDefType)' \
+  -- check_port_fn generic_superclass_port
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

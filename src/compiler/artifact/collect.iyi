@@ -776,6 +776,8 @@ pub class ModuleCollector
     prefix = unit ? "#{unit}::" : ""
     @written.types(@file).each do |type|
       next if unit && (type.object_id == unit.object_id || type.to_s.starts_with?(prefix))
+      # A lib's struct, union or enum is declared with its lib.
+      next if type.is_a?(ModuleType) && type.as(ModuleType).namespace.is_a?(LibType)
       container = "::#{type.full_name}"
       # A type this file declares at an absolute name, and one it reopens: told apart by where it is declared.
       declared_here = declared_here?(type)
@@ -784,8 +786,6 @@ pub class ModuleCollector
         next
       end
       next unless type.is_a?(ModuleType)
-      # A lib's struct or union is declared with its lib.
-      next if type.as(ModuleType).namespace.is_a?(LibType)
       if type.is_a?(LibType)
         # A build's artifact declares what the file wrote there; `iyi doc` of a source file lists its functions instead
         # (rooted_libs).

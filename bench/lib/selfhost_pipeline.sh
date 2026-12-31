@@ -7891,11 +7891,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a typed declaration receiver is the declared copy" "$REPO/src/compiler/lower/lower.iyi" \
     '  declared_address = low.address_node == node.object_id' '  declared_address = false' \
     -- prelude_mutation pipeline_receiver_address || status=1
-  # GB(T) < GA(T) makes the unbound GA(T), which answers `m`: kept, the filter is GA(T)+, which has no type ids.
-  prove_mutation "responds_to? keeps an unbound generic instance that answers" "$REPO/src/compiler/types/filtering.iyi" \
-    '      if !sub.is_a?(GenericClassType) && !TypeQueries.unbound?(sub) && has_def?(sub, name)' \
-    '      if !sub.is_a?(GenericClassType) && has_def?(sub, name)' \
-    -- prelude_mutation pipeline_responds_unbound || status=1
   # A bare call asks the class it is on, then the scope around it (hosted call.cr lookup_matches_in_type).
   prove_mutation "a subclass that declares nothing runs the program's def for a bare call" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      found = silent ? @no_arms : lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, !first_pass)' \

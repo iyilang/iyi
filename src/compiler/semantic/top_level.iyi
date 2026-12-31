@@ -778,6 +778,74 @@ pub abstract class NamedType < Type
   end
 end
 
+# *table*, the instance variables of *link*, in hosted's order. Its first *inherited* names are the superclass's. Hosted
+# copies a module's variables into each type that includes it as it declares them, the declaring types sorted by name
+# (type_declaration_processor.cr sort_types_by_depth): behind the superclass's stand the variables of the included
+# modules, by the modules' names and in no order of the `include`s, then the class's own. A module's own are declared
+# in its turn among them.
+pub def hosted_ivar_table(program : SemanticProgram, link : ModuleType, included : Array(Type), inherited : Int32, table : Hash(String, MetaTypeVar)) : Hash(String, MetaTypeVar)
+  holders = [] of ModuleType
+  unless included.empty?
+    seen = [] of UInt64
+    included.each { |parent| collect_ivar_holders(program, parent, holders, seen) }
+  end
+  own = program.hosted_ivar_order[link.full_name]?
+  return table if holders.empty? && (own.nil? || stands_in_order?(table, inherited, own.as(Array(String))))
+  if own && link.module? && !link.is_a?(ClassType)
+    holders << link
+    own = nil
+  end
+  ordered = Hash(String, MetaTypeVar).new
+  table.each { |name, var| ordered[name] = var if ordered.size < inherited }
+  holders.sorted { |a, b| a.to_s < b.to_s ? -1 : (b.to_s < a.to_s ? 1 : 0) }.each do |holder|
+    program.hosted_ivar_order[holder.full_name].each do |name|
+      if var = table[name]?
+        ordered[name] = var
+      end
+    end
+  end
+  if names = own
+    names.each do |name|
+      if var = table[name]?
+        ordered[name] = var
+      end
+    end
+  end
+  table.each { |name, var| ordered[name] = var }
+  ordered
+end
+
+# The modules among *type* and what it includes that declare variables.
+def collect_ivar_holders(program : SemanticProgram, type : Type, holders : Array(ModuleType), seen : Array(UInt64)) : Nil
+  base = type.generic_base || type
+  return nil unless base.is_a?(ModuleType) && !base.is_a?(ClassType)
+  holder = base.as(ModuleType)
+  return nil if seen.includes?(holder.object_id)
+  seen << holder.object_id
+  if names = program.hosted_ivar_order[holder.full_name]?
+    holders << holder unless names.empty?
+  end
+  holder.parents.each { |parent| collect_ivar_holders(program, parent, holders, seen) }
+  nil
+end
+
+# Whether the names of *order* that *table* holds behind its first *inherited* lead there, in that order.
+def stands_in_order?(table : Hash(String, MetaTypeVar), inherited : Int32, order : Array(String)) : Bool
+  at = 0
+  place = 0
+  table.each do |name, _|
+    if place >= inherited && at < order.size
+      while at < order.size && !table.has_key?(order[at])
+        at = at + 1
+      end
+      return false if at < order.size && order[at] != name
+      at = at + 1
+    end
+    place = place + 1
+  end
+  true
+end
+
 pub class MetaTypeVar
   property name : String
   property var_type : Type?
@@ -985,43 +1053,45 @@ pub abstract class ModuleType < NamedType
   end
 
   def lookup_class_var?(var_name : String) : MetaTypeVar?
+    holder = class_var_holder(var_name)
+    holder ? holder.class_vars[var_name]? : nil
+  end
+
+  # The type whose own table answers for *var_name* here (hosted ClassVarContainer#lookup_class_var?, types.cr:1263):
+  # this one, else the first of its ancestors in their order, which has the modules it includes, the last included
+  # first, ahead of its superclass.
+  def class_var_holder(var_name : String) : ModuleType?
     if self.is_a?(MetaclassType)
       if it = self.as(MetaclassType).instance_type
         if it.is_a?(ModuleType)
-          return it.as(ModuleType).lookup_class_var?(var_name)
+          return it.as(ModuleType).class_var_holder(var_name)
         end
       end
     end
-    if cv = @class_vars[var_name]?
-      return cv
-    end
+    return self if @class_vars.has_key?(var_name)
     superclass : Type? = nil
-    if self.is_a?(ClassType)
-      superclass = self.as(ClassType).superclass
-      if sc = superclass
-        if cv = inherited_class_var?(sc, var_name)
-          return cv
-        end
-      end
-    end
+    superclass = self.as(ClassType).superclass if self.is_a?(ClassType)
+    walked = false
     @parents.each do |p|
-      next if walked_superclass?(superclass, p)
-      if cv = inherited_class_var?(p, var_name)
-        return cv
+      walked = true if walked_superclass?(superclass, p)
+      if holder = inherited_class_var_holder(p, var_name)
+        return holder
       end
     end
-    nil
+    # A superclass that is not among the parents is asked behind them; asked twice, a deep chain is walked 2^n times.
+    return nil if walked || superclass.nil?
+    inherited_class_var_holder(superclass, var_name)
   end
 
-  # The class variable *parent* gives. An instance of a generic (`Kid < Box(Int32)`) holds none of its own, as in hosted
+  # What *parent* gives. An instance of a generic (`Kid < Box(Int32)`) holds no class variable of its own, as in hosted
   # (`@@v` of `Box(T)` is not found from `Kid`), and gives what the generic's own ancestors have.
-  private def inherited_class_var?(parent : Type, var_name : String) : MetaTypeVar?
-    return parent.as(ModuleType).lookup_class_var?(var_name) if parent.is_a?(ModuleType)
+  private def inherited_class_var_holder(parent : Type, var_name : String) : ModuleType?
+    return parent.as(ModuleType).class_var_holder(var_name) if parent.is_a?(ModuleType)
     generic = parent.generic_base
     return nil unless generic.is_a?(ModuleType)
     generic.as(ModuleType).parents.each do |ancestor|
-      if cv = inherited_class_var?(ancestor, var_name)
-        return cv
+      if holder = inherited_class_var_holder(ancestor, var_name)
+        return holder
       end
     end
     nil
@@ -1076,6 +1146,7 @@ pub abstract class ModuleType < NamedType
     @instance_vars.each do |k, v|
       all_ivars[k] = v
     end
+    all_ivars = hosted_ivar_table(@program, self, @parents, inherited ? inherited.size : 0, all_ivars)
     memo[object_id] = all_ivars
     all_ivars
   end

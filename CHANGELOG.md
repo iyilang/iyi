@@ -125,6 +125,16 @@ repaired (see Fixed).
   its `lines` of a text that ends with `\r` and a `Float32` floor division by a
   `Float64` answer as 0.22.0 did again. A POSIX class (`[[:alpha:]]`) is now
   read as one, which 0.22.0 did not do. None of these said a word.
+- **The variables of included modules stand in the order 0.22.0 has them.** A
+  class that included `N`, then `M`, listed `@type.instance_vars` (and so wrote
+  its JSON, `inspect` and layout) in another order than by the modules' names.
+  A module's `@x = expression` also ran once where several `include`s lead to
+  it; it runs once for each.
+- **A class variable is the one 0.22.0 reads.** A module included in a class
+  holds it ahead of the superclass, and a subclass's copy of an inherited one
+  takes its first value from the class that declares it: `@@b : Int32 = @@a + 100`
+  read the subclass's `@@a`. A generic class that includes a module with a class
+  variable, and a first value that names its own variable, stopped the build.
 - **A module built from its artifact reads its names as from source.** A
   generic, untyped or block method in it read a constant or a type of a module
   its file does not import (a module's private `LIM` in place of the

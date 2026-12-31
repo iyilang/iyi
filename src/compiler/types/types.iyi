@@ -8,6 +8,7 @@ import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/top_level::{TypeHierarchyMarks, AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
 import compiler/semantic/top_level::{InstanceVarWalk, MacroTypeLinks, NonGenericModuleType, SubtypeWalk, UnionMetaclassType}
+import compiler/semantic/top_level::{hosted_ivar_table}
 
 pub class VirtualType < Type
   property base_type : Type
@@ -602,6 +603,7 @@ pub class GenericClassInstanceType < GenericInstanceType
         end
       end
     end
+    inherited = all.size
     included_modules.each do |parent|
       if parent.is_a?(ModuleType)
         parent.as(ModuleType).all_instance_vars(memo).each { |k, v| all[k] = v }
@@ -611,6 +613,9 @@ pub class GenericClassInstanceType < GenericInstanceType
     end
     instance_vars.each do |k, v|
       all[k] = v
+    end
+    if (generic_type = @generic_type).is_a?(ModuleType)
+      all = hosted_ivar_table(@program, generic_type.as(ModuleType), included_modules, inherited, all)
     end
     memo[object_id] = all
     all

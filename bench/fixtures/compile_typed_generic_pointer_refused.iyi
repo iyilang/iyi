@@ -1,0 +1,9 @@
+# The shipped compiler takes the types written after a generic's proc pointer for values, and passes `Int32` itself to
+# `new`: the pointer is not read as one that takes an Int32.
+struct Box(T)
+  def initialize(x : Int32)
+  end
+end
+
+build = ->Box(Int32).new(Int32)
+puts build.call(1).class

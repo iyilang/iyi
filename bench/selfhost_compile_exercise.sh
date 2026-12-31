@@ -5551,6 +5551,9 @@ check_refusal() {
     compile_required_import_refused.iyi)
       expected="\`CompileRequiredImportRefused::Inventory\` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with \`pub import\` (SPEC.md R-1)"
       ;;
+    compile_typed_generic_pointer_refused.iyi)
+      expected="a proc pointer on this receiver is not ported yet: new"
+      ;;
     compile_root_variable_refused.iyi)
       expected="can't use Object as the type of a variable yet, use a more specific type"
       ;;
@@ -5926,6 +5929,7 @@ clean_must_pass "a free variable only the return type names refusal" check_refus
 clean_must_pass "too many type arguments in a restriction refusal" check_refusal "$REPO/bench/fixtures/compile_argument_count_refused.iyi" --prelude
 clean_must_pass "a super of an initialize the superclass's module writes refusal" check_refusal "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
 clean_must_pass "a name only a file a module requires imported refusal" check_refusal "$REPO/bench/fixtures/compile_required_import_refused.iyi" --prelude
+clean_must_pass "a generic's proc pointer with parameter types refusal" check_refusal "$REPO/bench/fixtures/compile_typed_generic_pointer_refused.iyi" --prelude
 clean_must_pass "a new on a class value whose subclass a module gives its initialize refusal" check_refusal "$REPO/bench/fixtures/compile_module_initialize_refused.iyi" --prelude
 clean_must_pass "a variable of a root type refusal" check_refusal "$REPO/bench/fixtures/compile_root_variable_refused.iyi" --prelude
 clean_must_pass "a splat's member of another number type refusal" check_refusal "$REPO/bench/fixtures/compile_splat_literal_refused.iyi" --prelude
@@ -11018,9 +11022,14 @@ mutate_compiler_source "a call given a value of a generic class nothing made is 
   '(node.is_a?(Call) && type_of?(node).nil? && given_never_made?(node))' \
   'false' \
   -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a generic's proc pointer with parameter types is expanded" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || (obj.is_a?(Generic) && node.args.empty?)' \
+  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Generic)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typed_generic_pointer_refused.iyi" --prelude
 mutate_compiler_source "a proc pointer on a generic is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Generic)' \
+  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || (obj.is_a?(Generic) && node.args.empty?)' \
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "a parameter's union looks a G(M) with no size up whole" \

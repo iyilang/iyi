@@ -3809,15 +3809,20 @@ if [ "$runs_optimized" -eq 1 ]; then
   mutation_result E2E
 fi
 prove_mutation 'TR17: a callee hands out how deep the stack is' src/compiler/ir/opt/tailrec.iyi \
-  'return true if reads_depth?(fn) # tailrec-depth-read' \
+  'return false if reads_depth?(@mod, @fn) # tailrec-depth-read' \
   '# tailrec-depth-read' \
   -- mutation_check TR17 tailrec depth || fail 'TR17 was not caught'
 mutation_result TR17
 prove_mutation 'TR18: an address through two callees is none' src/compiler/ir/opt/tailrec.iyi \
-  'inst.args[0].is_a?(Function) && gives_address?(inst.args[0].as(Function), asked, depth + 1) # tailrec-depth-through' \
-  'false # tailrec-depth-through' \
+  'source = true if inst.args[0].is_a?(Function) && answers_by_frame?(mod, inst.args[0].as(Function), depth + 1) # tailrec-depth-through' \
+  '# tailrec-depth-through' \
   -- mutation_check TR18 tailrec depth || fail 'TR18 was not caught'
 mutation_result TR18
+prove_mutation 'TR19: a callee answers how deep it is by a test' src/compiler/ir/opt/tailrec.iyi \
+  'return true if (last.op == Op::CondBr || last.op == Op::Switch) && kind == FRAME_NUMBER # tailrec-depth-tested' \
+  '# tailrec-depth-tested' \
+  -- mutation_check TR19 tailrec depth || fail 'TR19 was not caught'
+mutation_result TR19
 prove_mutation 'TR1: a slot is read behind a write of it' src/compiler/ir/opt/tailrec.iyi \
   '      break if writes_memory?(inst) # tailrec-read-written' \
   '      # tailrec-read-written' \

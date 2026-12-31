@@ -30,6 +30,8 @@ pub class Module
   property value_names : Bool = true
   # What the passes number the module's functions by.
   getter numbers : Numbers = Numbers.new
+  # Whether a function's answer is made of where its frame is, at a depth of calls asked (ir/opt/tailrec).
+  getter frame_answers : Hash({Function, Int32}, Bool) = Hash({Function, Int32}, Bool).new
   # Whether a global may still get its value, or lose it: no pass reads one then.
   property globals_open : Bool = false
 

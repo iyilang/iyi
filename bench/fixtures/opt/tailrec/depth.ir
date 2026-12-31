@@ -44,3 +44,49 @@ more:
 done:
   ret i64 %k
 }
+
+define internal iyicc i1 @deep(i64 %top) {
+entry:
+  %x = alloca i64, align 8
+  %a = ptrtoint ptr %x to i64
+  %d = sub i64 %top, %a
+  %deep = icmp uge i64 %d, 100000
+  ret i1 %deep
+}
+
+define internal iyicc i1 @deep_told(i64 %top) {
+entry:
+  %x = alloca i64, align 8
+  %a = ptrtoint ptr %x to i64
+  %d = sub i64 %top, %a
+  %deep = icmp uge i64 %d, 100000
+  br i1 %deep, label %yes, label %no
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+define internal iyicc i64 @until_deep(i64 %top, i64 %k) {
+entry:
+  %deep = call iyicc i1 (i64) @deep(i64 %top)
+  br i1 %deep, label %done, label %more
+more:
+  %k1 = add i64 %k, 1
+  %r = call iyicc i64 (i64, i64) @until_deep(i64 %top, i64 %k1)
+  ret i64 %r
+done:
+  ret i64 %k
+}
+
+define internal iyicc i64 @until_told(i64 %top, i64 %k) {
+entry:
+  %deep = call iyicc i1 (i64) @deep_told(i64 %top)
+  br i1 %deep, label %done, label %more
+more:
+  %k1 = add i64 %k, 1
+  %r = call iyicc i64 (i64, i64) @until_told(i64 %top, i64 %k1)
+  ret i64 %r
+done:
+  ret i64 %k
+}

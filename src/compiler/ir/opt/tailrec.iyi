@@ -238,7 +238,6 @@ end
 # as the function runs.
 def needs_its_frame?(fn : Function) : Bool
   return true if fn.attrs.any? { |a| a.name == "naked" || a.name == "returns_twice" }
-  return true if reads_depth?(fn) # tailrec-depth-read
   fn.blocks.each_with_index do |block, b|
     block.insts.each do |inst|
       return true if inst.op == Op::Invoke || inst.op == Op::VaArg
@@ -252,69 +251,117 @@ def needs_its_frame?(fn : Function) : Bool
   false
 end
 
-# Whether a function calls one that returns the address of its own frame: a caller reads by it how deep the stack is,
-# which a loop does not change. The inliner may bring that frame's slot in here behind a loop already made; LLVM takes such
-# a callee in first and keeps the call for the slot. An address a callee writes somewhere is no reading of the caller's: a
-# channel's waiter is one, and a loop that receives stays a loop.
-def reads_depth?(fn : Function) : Bool
-  asked = Hash(Function, Bool).new
+# Whether a function calls one whose answer is made of where that one's frame is: a caller reads by it how deep the stack is,
+# which a loop does not change. The inliner may bring the slot in here behind a loop already made; LLVM takes such a callee
+# in first and keeps the call for the slot. An address a callee writes somewhere is no reading of the caller's: a channel's
+# waiter is one, and a loop that receives stays a loop. What is found of a callee is kept for the module.
+def reads_depth?(mod : Module, fn : Function) : Bool
   fn.blocks.each do |block|
     block.insts.each do |inst|
       next unless inst.op == Op::Call && inst.args[0].is_a?(Function)
       callee = inst.args[0].as(Function)
-      return true if callee != fn && gives_address?(callee, asked, 0)
+      return true if callee != fn && answers_by_frame?(mod, callee, 0)
     end
   end
   false
 end
 
-# Whether what `fn` returns is made of the address of one of its slots or of its frame, or of one that a function it calls
-# returns.
-def gives_address?(fn : Function, asked : Hash(Function, Bool), depth : Int32) : Bool
+# What a value says of where the frame is: nothing, an address of it, or a number made of such an address.
+NO_ADDRESS    = 0
+FRAME_POINTER = 1
+FRAME_NUMBER  = 2
+
+# Whether what `fn` returns, or what it branches on, is made of the address of one of its slots or of its frame, itself or
+# through the answer of a function it calls.
+def answers_by_frame?(mod : Module, fn : Function, depth : Int32) : Bool
   return false if fn.declaration? || depth == 3 || fn.function_type.return_type.void?
-  return asked[fn] if asked.has_key?(fn)
-  asked[fn] = false
-  addresses = Hash(Value, Bool).new
+  key = {fn, depth}
+  return mod.frame_answers[key] if mod.frame_answers.has_key?(key)
+  mod.frame_answers[key] = false
+  mod.frame_answers[key] = frame_answer?(mod, fn, depth)
+end
+
+def frame_answer?(mod : Module, fn : Function, depth : Int32) : Bool
+  # What the returns and the branches are made of, back through operands alone: not through memory, nor into a call.
+  work = [] of Inst
+  fn.blocks.each do |block|
+    last = block.terminator
+    next unless (last.op == Op::Ret || last.op == Op::CondBr || last.op == Op::Switch) && last.arg_count > 0
+    work << last.args[0].as(Inst) if last.args[0].is_a?(Inst)
+  end
+  slice = [] of Inst
+  seen = Hash(Value, Bool).new
+  source = false
+  while !work.empty?
+    inst = work.pop
+    next if seen.has_key?(inst)
+    seen[inst] = true
+    slice << inst
+    case inst.op
+    when Op::Alloca
+      source = true
+    when Op::Call
+      source = true if inst.args[0].is_a?(Function) && answers_by_frame?(mod, inst.args[0].as(Function), depth + 1) # tailrec-depth-through
+    when Op::Load
+    else
+      source = true if inst.op == Op::Intrinsic && frame_intrinsic?(inst)
+      inst.each_arg { |arg| work << arg.as(Inst) if arg.is_a?(Inst) }
+    end
+  end
+  return false unless source
+  kinds = Hash(Value, Int32).new
   grew = true
   while grew
     grew = false
-    fn.blocks.each do |block|
-      block.insts.each do |inst|
-        next if addresses.has_key?(inst) || !address_of_frame?(inst, addresses, asked, depth)
-        addresses[inst] = true
+    k = slice.size - 1
+    while k >= 0
+      inst = slice[k]
+      kind = address_kind(mod, inst, kinds, depth)
+      if kind > (kinds[inst]? || NO_ADDRESS)
+        kinds[inst] = kind
         grew = true
       end
+      k -= 1
     end
   end
-  return false if addresses.empty?
   fn.blocks.each do |block|
-    ret = block.terminator
-    return asked[fn] = true if ret.op == Op::Ret && ret.arg_count == 1 && addresses.has_key?(ret.args[0]) # tailrec-depth-returned
+    last = block.terminator
+    next if last.arg_count == 0
+    kind = kinds[last.args[0]]? || NO_ADDRESS
+    return true if last.op == Op::Ret && kind != NO_ADDRESS                                 # tailrec-depth-returned
+    return true if (last.op == Op::CondBr || last.op == Op::Switch) && kind == FRAME_NUMBER # tailrec-depth-tested
   end
   false
 end
 
-# Whether an instruction's value is an address of the frame, or a number or an aggregate that holds one.
-def address_of_frame?(inst : Inst, addresses : Hash(Value, Bool), asked : Hash(Function, Bool), depth : Int32) : Bool
+def frame_intrinsic?(inst : Inst) : Bool
+  inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::Frameaddress
+end
+
+def address_kind(mod : Module, inst : Inst, kinds : Hash(Value, Int32), depth : Int32) : Int32
   case inst.op
   when Op::Alloca
-    true
-  when Op::Intrinsic
-    inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::Frameaddress
-  when Op::Gep, Op::BitCast, Op::AddrSpaceCast, Op::PtrToInt, Op::IntToPtr, Op::And, Op::Or
-    addresses.has_key?(inst.args[0])
-  when Op::Sub
-    # One address less another is a distance.
-    addresses.has_key?(inst.args[0]) && !addresses.has_key?(inst.args[1])
-  when Op::Add, Op::Phi, Op::Select, Op::InsertValue
-    held = false
-    inst.each_arg { |arg| held = true if addresses.has_key?(arg) }
-    held
+    return FRAME_POINTER
+  when Op::Load
+    return NO_ADDRESS
   when Op::Call
-    inst.args[0].is_a?(Function) && gives_address?(inst.args[0].as(Function), asked, depth + 1) # tailrec-depth-through
-  else
-    false
+    return NO_ADDRESS unless inst.args[0].is_a?(Function) && answers_by_frame?(mod, inst.args[0].as(Function), depth + 1)
+    return FRAME_NUMBER
+  when Op::Intrinsic
+    return frame_intrinsic?(inst) ? FRAME_POINTER : NO_ADDRESS
   end
+  most = NO_ADDRESS
+  held = 0
+  inst.each_arg do |arg|
+    kind = kinds[arg]? || NO_ADDRESS
+    held += 1 if kind != NO_ADDRESS
+    most = kind if kind > most
+  end
+  return most == NO_ADDRESS ? NO_ADDRESS : FRAME_NUMBER if inst.op == Op::PtrToInt
+  # Of two addresses of one frame the distance and the order say nothing of where it is.
+  return held == 1 ? most : NO_ADDRESS if inst.op == Op::Sub
+  return held == 1 && most == FRAME_NUMBER ? FRAME_NUMBER : NO_ADDRESS if inst.op == Op::ICmp # tailrec-depth-compared
+  most
 end
 
 # What a value on the way from the call to the return is made of: the part of the call's result at `path` (all of it at no
@@ -676,6 +723,7 @@ class TailRec
 
   # Whether no address of this frame outlives a round of the loop.
   def frame_is_free? : Bool
+    return false if reads_depth?(@mod, @fn) # tailrec-depth-read
     entry = @fn.blocks[0]
     entry.insts.each do |slot|
       return false if slot.op == Op::Alloca && !kept?(@fn, slot, -1, false, 0) # tailrec-frame-escape

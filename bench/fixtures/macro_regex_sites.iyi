@@ -1,0 +1,59 @@
+# macro-sites
+# A pattern in macro code is matched by hosted's own engine (compiler/macros/rx), not by std/regex: each site below
+# expanded differently while it was std/regex's, or is a refusal in hosted's words.
+{{ "é" =~ /\w/ }}
+{{ "straße ½".scan(/\w+/) }}
+{{ "a\n" =~ /a$/ }}
+{{ "a\n" =~ /a\z/ }}
+{{ "a\n" =~ /a\Z/ }}
+{{ "١½" =~ /\d\d/ }}
+{{ "a\u{a0}b\u{85}c\u{2028}d".split(/\s/) }}
+{{ "a\u{a0}b\nc".split(/\h/) }}
+{{ "a\u{a0}b\nc".split(/\v/) }}
+{{ "éa bß".gsub(/\b/, "|") }}
+{{ "éa".gsub(/\B/, "|") }}
+{{ "abç".gsub(/.*?/, "-") }}
+{{ "abç".gsub(/x*/, "-") }}
+{{ "abç".gsub(/b*/, "-") }}
+{{ "x\n".split(/$/) }}
+{{ "aé".split(//) }}
+{{ "\nab".scan(/^|$/) }}
+{{ "aaa".match(/(a*)*/) }}
+{{ "aaa".match(/(a*?)*b?/) }}
+{{ "abc".match(/(?<first>a)(?:b)(c)(?'none'x)?/) }}
+{{ "a1b22".split(/(\d+)/) }}
+{{ "éxK\u{212a}".scan(/(?i)k|É/) }}
+{{ "σςΣſs\u{1e9e}ß".scan(/[σs]+|ß/i) }}
+{{ "ǅǆǄaA\u{212a}".scan(/(?i:[ǆa-z]+)/) }}
+{{ "foobar fooqux".gsub(/foo(?=bar)/, "1") }}
+{{ "foobar fooqux".gsub(/(?<=o)(?<!fo)b|q(?!x)/, "1") }}
+{{ "price: $42, €7".scan(/(?<=[$€])\d+/) }}
+{{ "a.b-c".gsub(/[^\w\-]/, "_") }}
+{{ "AbÉé".scan(/\p{Lu}\p{Ll}?/) }}
+{{ "a{,}b{2}".scan(/a{,}|b\{2}|{x/) }}
+{{ "aaaa".scan(/a{,2}?a{2,}/) }}
+{{ "\ta\u{b}".scan(/[\x{9}\013-\x0c]/) }}
+{{ "ab".gsub(/(?<v>b)/, "[\\k<v>\\1\\0\\9\\\\\\q]") }}
+{{ "straße é1".gsub(/(\w)\w*/) { |all, groups| "#{groups[1].id}#{all.size}" } }}
+{{ "abc".id.gsub(/x*/) { |m| "-" } }}
+{{ "ǅǈǋǲ ǅa".upcase }}
+{{ "ǅǈǋǲ".upcase.downcase }}
+{{ "a\r\nb\rc\r".lines }}
+{{ "a\r".lines }}
+{{ "\r\n".lines }}
+{{ -8.47863549853_f32 // 46948.509e285 }}
+{{ 7.5_f32 // -2.0_f64 }}
+{{ "a" =~ /(a)\1/ }}
+{{ "a" =~ /(?=(a))/ }}
+{{ "a" =~ /a++/ }}
+{{ "a" =~ /(?>a)/ }}
+{{ "a" =~ /(?m)a/ }}
+{{ "a" =~ /a/m }}
+{{ "a" =~ /a b/x }}
+{{ "a" =~ /\p{Nd}/ }}
+{{ "a" =~ /(?<n>a)(?<n>b)/ }}
+{{ "a" =~ /a{1001}/ }}
+{{ "a" =~ /(?:a{1000}){1000}/ }}
+{{ "a" =~ /(a/ }}
+{{ "a".gsub(/a/, "\\k<none>") }}
+{{ "a".gsub(/a/, "\\k<open") }}

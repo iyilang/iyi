@@ -2,16 +2,16 @@ module compiler/macros/strings
 
 # The string methods of macro code (hosted StringLiteral#interpret, src/compiler/iyi/macros/methods.cr:905-1240), which an
 # identifier and a symbol forward to. The methods that yield to a block (`gsub` with one) are the interpreter's, and the
-# regular expressions are `std/regex`'s, which matches in linear time as the compiler's own engine in hosted does.
+# regular expressions are `compiler/macros/rx`'s, hosted's own engine.
 
 import std/indexable
-import std/regex::{Regex}
 import std/text
 import std/unicode::{Unicode}
 import compiler/syntax/ast::{ASTNode, ArrayLiteral, BoolLiteral, Call, CharLiteral, Generic, HashLiteral, NilLiteral, Nop, NumberLiteral, Path, RangeLiteral, RegexLiteral, RegexOptions, StringBuilder, StringLiteral, SymbolLiteral, Union, Var}
 import compiler/syntax/token::{NumberKind}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/ast::{MacroId, TypeNode}
+import compiler/macros/rx::{MacroRx, MacroRxMatch, RxText}
 
 pub class MacroStrings
   # How many arguments *method* takes, or nil when a string has no such method here.
@@ -54,7 +54,13 @@ pub class MacroStrings
     when "upcase"
       return StringLiteral.new(cased_bytes(text, true, true, false)) if text.size == text.bytesize
       result = ::String::Builder.new(text.bytesize)
-      text.each_char { |char| Unicode.upcase(char) { |part| result << part } }
+      text.each_char do |char|
+        if RxText.title_digraph?(char.ord)
+          result << char
+        else
+          Unicode.upcase(char) { |part| result << part }
+        end
+      end
       StringLiteral.new(result.to_s)
     when "chars"
       chars = [] of ASTNode
@@ -120,7 +126,7 @@ pub class MacroStrings
         return found ? captures(found) : NilLiteral.new
       end
       matches = [] of ASTNode
-      text.scan(regex).each { |match| matches << captures(match) }
+      regex.scan(text).each { |match| matches << captures(match) }
       ArrayLiteral.new(matches, Generic.new(Path.global("Hash"), [key_type, value_type] of ASTNode))
     else
       slice(text, arg)
@@ -190,7 +196,9 @@ pub class MacroStrings
     return "second argument to StringLiteral#gsub must be a string, not #{class_name(second)}" unless second.is_a?(StringLiteral)
     regex = regex_of(first)
     return regex if regex.is_a?(String)
-    StringLiteral.new(text.gsub(regex, second.value))
+    replaced, refused = regex.replace(text, second.value)
+    return refused if refused
+    StringLiteral.new(replaced)
   end
 
   # Hosted interpret_to_nilable_range and String#[](Range): an open end is a Nop (`"abc"[1..]`) or a nil.
@@ -239,35 +247,11 @@ pub class MacroStrings
     elsif separator.is_a?(RegexLiteral)
       regex = regex_of(separator)
       return regex if regex.is_a?(String)
-      strings(regex_split(text, regex))
+      strings(regex.split(text))
     else
       # Hosted splits by the node's text too, with a deprecation warning.
       strings(text.split(written(separator)))
     end
-  end
-
-  # Hosted Rx.split: the fields between the matches, each followed by the groups its match captured. An empty match where a
-  # field starts makes none, and one anywhere moves on by a character.
-  def self.regex_split(text : String, regex : Regex) : Array(String)
-    parts = [] of String
-    size = text.bytesize
-    field = 0
-    text.scan(regex).each do |match|
-      from = match.byte_begin(0)
-      to = match.byte_end(0)
-      next if to == field || from >= size
-      parts << text[field, from - field]
-      field = to
-      i = 1
-      while i < match.size
-        if group = match[i]?
-          parts << group
-        end
-        i += 1
-      end
-    end
-    parts << text[field, size - field]
-    parts
   end
 
   def self.to_i(text : String, base : ASTNode?) : ASTNode | String
@@ -284,7 +268,7 @@ pub class MacroStrings
   end
 
   # Hosted StringLiteral#regex_value: `/i` is the only flag a macro's pattern may have.
-  def self.regex_of(literal : RegexLiteral) : Regex | String
+  def self.regex_of(literal : RegexLiteral) : MacroRx | String
     source = literal.value
     return "regex interpolations not yet allowed in macros" unless source.is_a?(StringLiteral)
     refused = [] of String
@@ -293,19 +277,19 @@ pub class MacroStrings
     unless refused.empty?
       return "unsupported regex flag #{refused.join(" and ")} on #{source.value.inspect} in macro: Iyi::Rx, the compiler's engine, honours /i only, and a flag it cannot honour is refused rather than ignored"
     end
-    folded = literal.options.includes?(RegexOptions::IGNORE_CASE)
-    Regex.new(source.value, folded ? Regex::Options::IGNORE_CASE : Regex::Options::None)
+    compiled = MacroRx.compile(source.value, literal.options.includes?(RegexOptions::IGNORE_CASE))
+    if compiled.is_a?(String)
+      return "invalid pattern #{source.value.inspect} in macro: #{compiled} (Iyi::Rx, the compiler's engine, keeps linear time: no backreferences, recursion or backtracking controls)"
+    end
+    compiled
   end
 
   # Hosted regex_captures_hash: every group by its number, then the named ones by name, in group order.
-  def self.captures(match : Regex::MatchData) : ASTNode
+  def self.captures(match : MacroRxMatch) : ASTNode
     entries = [] of HashLiteral::Entry
     match.size.times { |group| entries << HashLiteral::Entry.new(number(group), group_text(match[group]?)) }
-    names = match.regex.name_table
-    match.size.times do |group|
-      if name = names[group]?
-        entries << HashLiteral::Entry.new(StringLiteral.new(name), group_text(match[group]?))
-      end
+    match.group_names.each_with_index do |name, i|
+      entries << HashLiteral::Entry.new(StringLiteral.new(name), group_text(match[match.group_numbers[i]]?))
     end
     HashLiteral.new(entries, HashLiteral::Entry.new(key_type, value_type))
   end
@@ -369,8 +353,15 @@ pub class MacroStrings
 
   def self.lines(text : String) : Array(String)
     found = text.split('\n')
-    found.pop if found[found.size - 1].empty?
-    found.map { |line| line.ends_with?("\r") ? line.chomp('\r') : line }
+    last = found.size - 1
+    # A `\r` ends a line with the `\n` after it only: the last piece has none.
+    i = 0
+    while i < last
+      found[i] = found[i].chomp('\r') if found[i].ends_with?("\r")
+      i += 1
+    end
+    found.pop if found[last].empty?
+    found
   end
 
   # Hosted StringLiteral#to_utf16: `::Slice(::UInt16).literal(...)[0, size]`, whose last unit is the zero the slice hides.

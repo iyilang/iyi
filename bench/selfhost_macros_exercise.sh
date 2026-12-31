@@ -104,6 +104,7 @@ for phrase in \
   "testing macro control flow (if, unless, elsif, else)... ok" \
   "testing macro iteration (for over arrays, tuples, named tuples, ranges)... ok" \
   "testing macro stringification and identifier methods... ok" \
+  "testing the POSIX classes of a macro pattern... ok" \
   "testing macro AST node methods... ok" \
   "testing macro fresh variable generation... ok" \
   "testing macro code and definition generation... ok" \
@@ -2318,6 +2319,56 @@ prove_mutation "a pop does not restore the column a push saved" "$LEXER" \
     @pragma_file = @stacked_pragma_file
     @origin = @stacked_origin
     sync_token_place' \
+  -- check_plain_exercise_passes || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A pattern in macro code is matched by hosted's own engine (macro_regex_sites.iyi): each reading it has of its own,
+# broken, shows against the oracle. `[[:alpha:]]` alone is not hosted's, and the exercise holds it.
+RX="$REPO/src/compiler/macros/rx.iyi"
+STRINGS="$REPO/src/compiler/macros/strings.iyi"
+prove_mutation "a macro pattern's \\w reads ASCII letters alone" "$RX" \
+  "    c == 95 || Unicode.letter?(c.unsafe_chr) || Unicode.number?(c.unsafe_chr)" \
+  "    c == 95 || ascii_alphanumeric?(c)" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a macro pattern's \$ holds at the end alone" "$RX" \
+  "    when RxOp::Eol, RxOp::EotNl then pos == @size || pos + 1 == @size && @subject.byte_at(pos) == 10_u8" \
+  "    when RxOp::Eol, RxOp::EotNl then pos == @size" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a macro gsub drops the character an empty match stands before" "$RX" \
+  "        built << RxText.slice(subject, from, from + width)" \
+  "        built << \"\"" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a macro pattern's lookbehind is read as its negation" "$RX" \
+  "    inst.b == 1 ? !held : held" \
+  "    held" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a macro pattern under i folds ASCII alone" "$RX" \
+  "    Unicode.downcase(c.unsafe_chr, Unicode::CaseOptions::Fold).ord" \
+  "    c" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "macro upcase raises a title case digraph" "$STRINGS" \
+  "        if RxText.title_digraph?(char.ord)" \
+  "        if false" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "macro lines drops a \\r that ends no line" "$STRINGS" \
+  "    while i < last" \
+  "    while i <= last" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a single's floor division by a double floors the double quotient" "$REPO/src/compiler/macros/numbers.iyi" \
+  "    quotient = quotient.to_f32.to_f64 if kind == NumberKind::F32 || left.kind == NumberKind::F32" \
+  "    quotient = quotient.to_f32.to_f64 if kind == NumberKind::F32" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a macro pattern's [[:alpha:]] takes digits" "$RX" \
+  "    when  1 then ascii_letter?(c)" \
+  "    when  1 then ascii_alphanumeric?(c)" \
   -- check_plain_exercise_passes || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

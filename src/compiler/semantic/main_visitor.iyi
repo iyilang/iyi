@@ -19351,9 +19351,10 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # A proc pointer, typed as the hosted MainVisitor#visit(ProcPointer) decides (main_visitor.cr 1462-1499): a
-  # receiver-less pointer, a pointer on a variable (kept in a temporary the closure holds) and a pointer on a path that
-  # is not a lib are expanded into a proc literal that calls the target, and the pointer takes the expansion's type. A
-  # lib's fun is pointed to itself. One that names a macro is refused. Refused by name, not ported: any other receiver.
+  # receiver-less pointer, a pointer on a variable or on a generic (`->Box(Int32).new`, both kept in a temporary the
+  # closure holds) and a pointer on a path that is not a lib are expanded into a proc literal that calls the target, and
+  # the pointer takes the expansion's type. A lib's fun is pointed to itself. One that names a macro is refused. Refused
+  # by name, not ported: any other receiver.
   def visit(node : ProcPointer) : Bool
     obj = node.obj
     if obj
@@ -19362,7 +19363,7 @@ pub class MainVisitor < TypeNodeHost
     if message = macro_pointer(node)
       return refuse(node, message)
     end
-    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
+    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Generic)
       return proc_pointer_expansion(node)
     end
     if obj.is_a?(Path)

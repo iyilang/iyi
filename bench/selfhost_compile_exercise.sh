@@ -11018,6 +11018,11 @@ mutate_compiler_source "a call given a value of a generic class nothing made is 
   '(node.is_a?(Call) && type_of?(node).nil? && given_never_made?(node))' \
   'false' \
   -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "a proc pointer on a generic is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Generic)' \
+  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
+  -- check_port_fn typing_port module_generics
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

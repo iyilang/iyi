@@ -96,3 +96,14 @@ def tag(x : Tag(T)) forall T
 end
 
 puts tag(Tag.new('c').as(Marked)), tag(Tag.new(true).as(Marked)), tag(Tag.new(5).as(Marked))
+
+# A proc pointer on a generic keeps the class in a variable, as one on any other value does.
+struct Pointed(T)
+  def self.made : String
+    "made #{T}"
+  end
+end
+
+build = ->Pointed(Int32).new
+told = ->Pointed(Char).made
+puts build.call.class, told.call

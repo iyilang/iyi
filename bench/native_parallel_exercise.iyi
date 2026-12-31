@@ -237,7 +237,7 @@ def settled_after(live : UInt64, optimizing : Bool) : String
   kept = IyiStat.get(IyiStat::LAST_MARKED)
   budget = IyiStat.get(IyiStat::BUDGET)
   growth = IyiMark.growth
-  IyiMark.growth = CollectorGrowth.growth_for(live, false)
+  IyiMark.growth = CollectorGrowth.growth_for(live, false, CollectorGrowth.ceiling)
   IyiStat.set(IyiStat::LAST_MARKED, live)
   IyiStat.set(IyiStat::BUDGET, 3000000000_u64)
   settle_growth
@@ -432,7 +432,7 @@ when "late"             then late(args[1].to_i, args[2].to_i)
 when "object"           then same_objects(args[1], args[2], args[3].to_i, false)
 when "paced"            then same_objects(args[1], args[2], args[3].to_i, true)
 when "due"              then due(args[1])
-when "settled"          then print "settled ok: #{settled_after(1500000000_u64, false)}, #{settled_after(500000000_u64, false)}, #{settled_after(500000000_u64, true)}\n"
+when "settled"          then print "settled ceiling: #{CollectorGrowth.ceiling}\nsettled ok: #{settled_after(1500000000_u64, false)}, #{settled_after(500000000_u64, false)}, #{settled_after(500000000_u64, true)}\n"
 when "verify"           then verify(load(args[1])).each { |error| print "#{error.to_s}\n" }
 when "unwritten"        then unwritten(args[1], false)
 when "unwritten-stream" then unwritten(args[1], true)

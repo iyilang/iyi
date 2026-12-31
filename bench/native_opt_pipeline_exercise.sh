@@ -322,15 +322,16 @@ else
     echo '  IYI_GC_GROWTH: unset and empty leave 200, a whole percentage from 1 to 100000 is set, 7 other values are refused'
 fi
 # Without the variable the growth follows the live set (CollectorGrowth.growth_for): 800 for a small one, 200 for a larger,
-# and from a live set of 1 GiB on, or in a compile whose heap came to 1.5 GiB, what a ceiling of 4 GiB leaves it, never under
+# and from a live set of 1 GiB on, or in a compile whose heap came to 1.5 GiB, what the ceiling leaves it, never under
 # 50. A lowered program under 1.5 GiB that is optimized is collected after 1.3 times what the last collection kept, and 96 MiB at the least
 # (CollectorGrowth.paced_for).
 cat >"$WORK/growth/ceiling.iyi" <<'IYI'
 import compiler/collector_growth::{CollectorGrowth}
 
 [1_u64, 33554431_u64, 33554432_u64, 1073741824_u64, 1610612736_u64, 2147483648_u64, 17179869184_u64].each do |live|
-  puts "#{live} #{CollectorGrowth.growth_for(live, false)} #{CollectorGrowth.growth_for(live, true)}"
+  puts "#{live} #{CollectorGrowth.growth_for(live, false, 4294967296_u64)} #{CollectorGrowth.growth_for(live, true, 4294967296_u64)}"
 end
+puts "eight #{CollectorGrowth.growth_for(1073741824_u64, false, 8589934592_u64)} #{CollectorGrowth.growth_for(3221225472_u64, true, 8589934592_u64)}"
 [0_u64, 67108864_u64, 77433400_u64, 629145600_u64].each do |live|
   puts "#{live} #{CollectorGrowth.paced_for(live)}"
 end
@@ -340,9 +341,83 @@ if ! "$IYI" build -o "$WORK/growth/ceiling" "$WORK/growth/ceiling.iyi" >"$WORK/g
   fail 'the hosted compiler did not build the program that reads the growth and the pace'
 else
   printed="$("$WORK/growth/ceiling" 2>&1 | tr '\n' ' ')"
-  expected='1 800 800 33554431 800 800 33554432 200 200 1073741824 100 100 1610612736 55 55 2147483648 50 50 17179869184 50 50 0 100663296 67108864 100663296 77433400 100663420 629145600 817889280 '
+  expected='1 800 800 33554431 800 800 33554432 200 200 1073741824 100 100 1610612736 55 55 2147483648 50 50 17179869184 50 50 eight 200 55 0 100663296 67108864 100663296 77433400 100663420 629145600 817889280 '
   [ "$printed" = "$expected" ] || fail "the growth and the pace by live set read '$printed'; expected '$expected'"
   [ "$printed" != "$expected" ] || echo '  the collector growth: 800 under 32 MiB, 200 above, 100 to 50 from 1 GiB on or in a compile of 1.5 GiB; the pace: 1.3 times the live set, 96 MiB at the least'
+fi
+# The ceiling is a quarter of the memory the process may have, from 4 to 8 GiB (CollectorGrowth.ceiling): of the machine,
+# or of the control group's limit on Linux, where a fake mount stands in for /sys/fs/cgroup. A machine of 16 GB or less
+# keeps 4 GiB, and so does one whose memory is not known.
+CGROUP="$WORK/growth/cgroup"
+mkdir -p "$CGROUP/v2/user.slice/build.scope" "$CGROUP/v1/memory" "$CGROUP/none"
+# The group between the leaf and the root holds the lowest limit, so a walk that skips it reads the root's.
+echo 8589934592 >"$CGROUP/v2/user.slice/memory.max"
+echo max >"$CGROUP/v2/user.slice/build.scope/memory.max"
+echo 12884901888 >"$CGROUP/v2/memory.max"
+echo 6442450944 >"$CGROUP/v1/memory/memory.limit_in_bytes"
+cat >"$WORK/growth/machine.iyi" <<'IYI'
+import compiler/collector_growth::{CollectorGrowth}
+
+def gib(count : UInt64) : UInt64
+  count * 1073741824_u64
+end
+
+# (GiB of memory, GiB of the limit), 0 for unknown.
+[{0, 0}, {8, 0}, {16, 0}, {24, 0}, {32, 0}, {64, 0}, {128, 0}, {128, 8}, {128, 24}, {32, 64}, {0, 64}].each do |pair|
+  puts "#{pair[0]}/#{pair[1]} #{CollectorGrowth.ceiling_for(gib(pair[0].to_u64), gib(pair[1].to_u64))}"
+end
+puts "total #{CollectorGrowth.meminfo_total("MemTotal:       16316412 kB\nMemFree:  1 kB\n")} #{CollectorGrowth.meminfo_total("Other: 1 kB\n")}"
+# A count past UInt64, in digits or once in bytes, reads as the largest one.
+puts "huge #{CollectorGrowth.meminfo_total("MemTotal: 99999999999999999999 kB\n")} #{CollectorGrowth.meminfo_total("MemTotal: 18014398509481984 kB\n")}"
+root = Program.env("IYI_GATE_CGROUP").as(String)
+puts "v2 #{CollectorGrowth.cgroup_limit(root + "/v2", "0::/user.slice/build.scope\n")}"
+puts "top #{CollectorGrowth.cgroup_limit(root + "/v2", "0::/other.slice\n")}"
+puts "v1 #{CollectorGrowth.cgroup_limit(root + "/v1", "7:cpu,cpuacct:/x\n4:memory:/docker/abc\n0::/\n")}"
+puts "none #{CollectorGrowth.cgroup_limit(root + "/none", "0::/\n")}"
+puts "machine #{CollectorGrowth.ceiling}"
+IYI
+# The ceiling of this machine, from its own memory and the lowest limit of this shell's control group and those above
+# it, as CollectorGrowth.cgroup_limit walks them.
+host_ceiling() {
+  local bytes limit id controllers group mount file
+  if [ -r /proc/meminfo ]; then
+    bytes="$(awk '/^MemTotal:/ { printf "%.0f", $2 * 1024 }' /proc/meminfo)"
+  else
+    bytes="$(/usr/sbin/sysctl -n hw.memsize 2>/dev/null || sysctl -n hw.memsize)"
+  fi
+  if [ -r /proc/self/cgroup ]; then
+    while IFS=: read -r id controllers group; do
+      case ",$controllers," in
+        *,memory,*) mount=/sys/fs/cgroup/memory file=memory.limit_in_bytes ;;
+        *)
+          [ "$id" = 0 ] && [ -z "$controllers" ] || continue
+          mount=/sys/fs/cgroup file=memory.max
+          ;;
+      esac
+      group="${group%/}"
+      while :; do
+        limit="$mount$group/$file"
+        [ ! -r "$limit" ] ||
+          bytes="$(awk -v bytes="$bytes" '$1 ~ /^[0-9]+$/ && $1 + 0 > 0 && $1 + 0 < bytes + 0 { bytes = $1 } END { print bytes }' "$limit")"
+        [ -n "$group" ] || break
+        group="${group%/*}"
+      done
+    done </proc/self/cgroup
+  fi
+  awk -v bytes="$bytes" 'BEGIN { q = int(bytes / 4); if (q < 4294967296) q = 4294967296; if (q > 8589934592) q = 8589934592; printf "%.0f", q }'
+}
+MACHINE_EXPECTED="0/0 4294967296 8/0 4294967296 16/0 4294967296 24/0 6442450944 32/0 8589934592 64/0 8589934592 128/0 8589934592 128/8 4294967296 128/24 6442450944 32/64 8589934592 0/64 4294967296 total 16708005888 0 huge 18446744073709551615 18446744073709551615 v2 8589934592 top 12884901888 v1 6442450944 none 0 machine $(host_ceiling) "
+# machine_read <program>: what it prints of the ceiling, one line.
+machine_read() {
+  IYI_GATE_CGROUP="$CGROUP" "$1" 2>&1 | tr '\n' ' '
+}
+if ! "$IYI" build -o "$WORK/growth/machine" "$WORK/growth/machine.iyi" >"$WORK/growth/machine.build.log" 2>&1; then
+  cat "$WORK/growth/machine.build.log"
+  fail 'the hosted compiler did not build the program that reads the ceiling'
+else
+  printed="$(machine_read "$WORK/growth/machine")"
+  [ "$printed" = "$MACHINE_EXPECTED" ] || fail "the ceiling read '$printed'; expected '$MACHINE_EXPECTED'"
+  [ "$printed" != "$MACHINE_EXPECTED" ] || echo "  the ceiling: a quarter of memory or of the cgroup limit, 4 to 8 GiB; this machine's is $(host_ceiling) bytes"
 fi
 rm -f "$WORK/growth/tier.ir"
 if ! IYI_GC_GROWTH=800 "$TOOL" "$FIX/tier.iyi" -o "$WORK/growth/tier.ir" --pipeline typed --probe-phase --emit ir >"$WORK/growth/tier.trace" 2>&1; then
@@ -665,6 +740,23 @@ check_growth_not_set() {
 prove_mutation 'IYI_GC_GROWTH is checked and never handed to the collector' "$GROWTH_SRC" \
   '    IyiMark.growth = percent' \
   '    percent' -- check_growth_not_set || fail 'mutation: IYI_GC_GROWTH is checked and never handed to the collector'
+# A ceiling that stays at 4 GiB, and one that passes the control group's limit by.
+check_ceiling_changed() {
+  "$IYI" build -o "$WORK/mutant/machine" "$WORK/growth/machine.iyi" >"$WORK/mutant/machine.build.log" 2>&1 || { cat "$WORK/mutant/machine.build.log"; return 2; }
+  local printed
+  printed="$(machine_read "$WORK/mutant/machine")"
+  if [ "$printed" != "$MACHINE_EXPECTED" ]; then
+    echo "decisive: the ceiling read '$printed'"
+    return 1
+  fi
+  return 0
+}
+prove_mutation 'the ceiling stays at 4 GiB' "$GROWTH_SRC" \
+  '    quarter < CEILING_MOST ? quarter : CEILING_MOST' \
+  '    CEILING_LEAST' -- check_ceiling_changed || fail 'mutation: the ceiling stays at 4 GiB'
+prove_mutation 'the ceiling passes the control group limit by' "$GROWTH_SRC" \
+  '    memory = limit > 0_u64 && limit < physical ? limit : physical' \
+  '    memory = physical' -- check_ceiling_changed || fail 'mutation: the ceiling passes the control group limit by'
 
 echo '== 6. the release tier compiles the compiler'
 ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-12}"

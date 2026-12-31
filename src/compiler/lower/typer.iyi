@@ -273,6 +273,26 @@ pub class LowerTyper
     @struct_cache[type.full_name]?
   end
 
+  # Whether what *pointer* points at is *pointer* again through nothing but aliases, pointers and static arrays
+  # (`alias P = Pointer(P)`): there is no struct on the way for the layout to stop at.
+  private def points_to_itself?(pointer : PointerInstanceType) : Bool
+    at = pointer.element_type
+    # A cycle that does not pass *pointer* is met at the pointer on it, whose layout is asked next.
+    64.times do
+      if at.is_a?(AliasType)
+        at = TypeMerge.remove_alias(at)
+      elsif at.is_a?(PointerInstanceType)
+        return true if at.object_id == pointer.object_id
+        at = at.as(PointerInstanceType).element_type
+      elsif at.is_a?(StaticArrayInstanceType)
+        at = at.as(StaticArrayInstanceType).element_type
+      else
+        return false
+      end
+    end
+    false
+  end
+
   # The hosted `llvm_embedded_type`: the type a value has as a field or an element.
   # A void or a noreturn is stored as one byte.
   def llvm_embedded_type(type : Type, wants_size : Bool = false) : IrType
@@ -370,7 +390,8 @@ pub class LowerTyper
       if wants_size
         return @table.ptr
       end
-      llvm_embedded_type(type.as(PointerInstanceType).element_type, wants_size)
+      pointer = type.as(PointerInstanceType)
+      llvm_embedded_type(pointer.element_type, wants_size) unless points_to_itself?(pointer)
       return @table.ptr
     end
     if type.is_a?(StaticArrayInstanceType)

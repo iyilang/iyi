@@ -144,9 +144,14 @@ pub class ModuleSurface
       write_methods(io, record.methods, "  ", docs)
       io << "end\n"
     end
-    # What the module added to types it does not own.
-    artifact.reopened.each do |declaration|
+    # What the module added to types it does not own, and the libs outside it, by name.
+    outside = artifact.reopened
+    outside = (outside + artifact.rooted_libs).sorted { |a, b| a.name <=> b.name } unless artifact.rooted_libs.empty?
+    outside.each do |declaration|
       io << "\n" << IyiMod.render_type_header(declaration) << "\n"
+      declaration.funs.each do |source|
+        source.each_line { |line| io << "  " << line << "\n" if docs || !line.starts_with?('#') }
+      end
       write_methods(io, declaration.methods, "  ", docs)
       write_macros(io, declaration, "  ", docs)
       io << "end\n"

@@ -11562,8 +11562,22 @@ pub class TopLevelVisitor < Visitor
       end
       @unit = type
       type.iyi_unit = true
-      @program.unit_imports[type.object_id] = @program.current_imports
-      @program.unit_import_defs[type.object_id] = @program.current_import_defs
+      # Two files can declare one unit: in the package `.../shop`, `module tally` and `module shop/tally` are both
+      # `Shop::Tally`. What either imports is the unit's.
+      imports = @program.current_imports
+      import_defs = @program.current_import_defs
+      if (first = @program.unit_imports[type.object_id]?) && first.object_id != imports.object_id
+        joined = first.dup
+        imports.each { |other, found| keep_imported_type(joined, other, found) }
+        imports = joined
+      end
+      if (first_defs = @program.unit_import_defs[type.object_id]?) && first_defs.object_id != import_defs.object_id
+        joined_defs = first_defs.dup
+        import_defs.each { |other, defs| keep_imported_defs(joined_defs, other, defs) }
+        import_defs = joined_defs
+      end
+      @program.unit_imports[type.object_id] = imports
+      @program.unit_import_defs[type.object_id] = import_defs
       type.iyi_unit_place = node.location if type.iyi_unit_place.nil?
       unless @import_macros.empty?
         table = type.imported_macros || (type.imported_macros = Hash(String, Array(ModuleType)).new)

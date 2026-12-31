@@ -16,6 +16,10 @@ differs	build --prelude empty empty.iyi
 differs	build --stats hello.iyi
 differs	build --progress hello.iyi
 differs	build --verbose hello.iyi
+# hosted's refusal of an unknown CPU names LLVM, which this compiler does not have
+differs	build --mcpu nonesuch hello.iyi
+# hosted lists each `fun` of a `lib ::X` twice and as a `def`, without its `...` and C name
+differs	the libs a module declares outside itself
 removed	build --emit asm hello.iyi
 removed	build --emit llvm-ir hello.iyi
 removed	build --emit llvm-bc hello.iyi

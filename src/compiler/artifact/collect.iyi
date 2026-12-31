@@ -795,6 +795,27 @@ pub class ModuleCollector
     @held ? declarations : declarations.sorted { |a, b| a.name <=> b.name }
   end
 
+  # The libs outside the module that this file declares or adds to (`lib ::X`), each `fun` written here under its
+  # comment. `iyi doc` lists them; the artifact's bytes do not hold them, for what reads them would declare them again.
+  def rooted_libs : Array(TypeDecl)
+    declarations = [] of TypeDecl
+    unit = @unit
+    prefix = unit ? "#{unit}::" : ""
+    @written.types(@file).each do |type|
+      next unless type.is_a?(LibType)
+      next if unit && type.to_s.starts_with?(prefix)
+      written = type.as(LibType).funs.reject { |entry| entry.external_var || !written_here?(entry.location) }
+      next if written.empty?
+      funs = written.sorted { |a, b| a.name <=> b.name }.map do |entry|
+        node = entry.node
+        doc = node ? node.doc : nil
+        doc ? "#{doc.lines.map { |line| "# #{line}\n" }.join}#{fun_line(entry)}" : fun_line(entry)
+      end
+      declarations << TypeDecl.new(name: "::#{type.full_name}", kind: "lib", visibility: "", funs: funs)
+    end
+    declarations
+  end
+
   # The module's own macros and its types', each with its comment: in the order of their text, and in a build's artifact as
   # declared, which is the order hooks run in.
   def macros : Array(String)

@@ -422,6 +422,9 @@ pub class Artifact
   # The `@[SafeReach]` or `@[UnsafeReach]` those bodies' class variables were declared under, by the type and the name:
   # hosted's consumer reads what each function reaches (*reaches*), and this one the bodies themselves.
   property held_claims : Hash(String, String) = {} of String => String
+  # The libs outside the module its file declares (ModuleCollector#rooted_libs), for `iyi doc` of a source file: in no
+  # section, so an artifact read from the disk has none.
+  property rooted_libs : Array(TypeDecl) = [] of TypeDecl
   # The package name the module's types live under, empty for none (v57).
   property package_name : String
   # The reason of the module's `@[Unsafe("why")]`, empty when not marked (v62).

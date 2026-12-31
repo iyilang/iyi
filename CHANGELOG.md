@@ -112,6 +112,12 @@ repaired (see Fixed).
   have code there and no line there, the calls of the function stood out of
   order, and the debugger looked no further than the first that began behind
   the place it asked for.
+- **`iyi doc` and `iyi mod context` list the functions of a `lib ::X` a module
+  declares.** 0.23.0-rc1 left them out. 0.22.0 wrote each twice, as a `def`;
+  each is now written once, as the `fun` line, with `...` and the C name.
+- **`iyi doc --json` answers a package whose root module and a module under the
+  package's own name are one**: in the package `.../shop`, `module tally` beside
+  `module shop/tally` lost what the second imports by name.
 - **A method with an array literal beside a `defer` builds over its module's
   artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
   the name the `defer`'s flag carried in the artifact, and refused the program

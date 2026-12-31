@@ -370,6 +370,36 @@ r("mod", ["$", SURFACE], "build --target x86_64-unknown-linux-gnu --no-codegen -
 r("mod", ["$", SURFACE], "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods shop/main.iyi", ["$", "sed -i 's/cents \\/\\/ 5/cents \\/\\/ 9/' shop/money.iyi"], "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi",
   "build --target x86_64-unknown-linux-gnu --no-codegen --use-iyimod mods --emit-iyimod mods shop/main.iyi", "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi", ["$", "cp mods/shop/money.iyimod mods/shop/deep/face.iyimod"], "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi",
   ["$", "rm shop/money.iyi; head -c 300 mods/shop/deep/face.iyimod > mods/shop/money.iyimod"], "build --no-codegen --target x86_64-unknown-linux-gnu --use-iyimod mods shop/main.iyi", ["$", "rm -r mods"], name="an artifact that is not its module")
+# In the package `.../shop`, `module tally` is `Shop::Tally`, and so is `module shop/tally`: what the second imports stays
+# the module's after the first is read.
+ONE_UNIT = r"""set -e
+mkdir -p one/shop; cd one
+printf 'module example.com/me/shop\n' > iyi.mod
+printf 'module shop/coin\n\npub def cents : Int32\n  5\nend\n' > shop/coin.iyi
+printf 'module shop/tally\n\nimport shop/coin::{cents}\n\npub def sum : Int32\n  cents\nend\n' > shop/tally.iyi
+printf 'module tally\n\npub class Tally\n  property n : Int32 = 0\nend\n' > tally.iyi
+"""
+r("doc", ["$", ONE_UNIT], ["$", "cd one && iyi doc --json ."], name="two files of a package that are one module")
+# A `lib ::X` is outside the module that writes it; its functions are listed with the module's surface.
+LIBS = r"""set -e
+mkdir libs; cd libs
+cat > bound.iyi <<'X'
+@[Unsafe("binds C")]
+module bound
+
+lib ::LibThing
+  # The value without its sign.
+  fun abs(n : Int32) : Int32
+  fun printf(format : UInt8*, ...) : Int32
+end
+
+pub def size(n : Int32) : Int32
+  LibThing.abs(n)
+end
+X
+printf 'module use\n\nimport bound::{size}\n\nputs size(-3)\n' > use.iyi
+"""
+r("doc", ["$", LIBS], ["$", "cd libs && iyi doc bound.iyi && iyi mod context use.iyi"], name="the libs a module declares outside itself")
 RELEASES = r"""set -e
 export GIT_AUTHOR_DATE='2026-01-02T03:04:05Z' GIT_COMMITTER_DATE='2026-01-02T03:04:05Z' GIT_CONFIG_GLOBAL=/dev/null
 ci() { git add -A; git -c user.name=a -c user.email=a@b commit -q -m "$1"; [ -z "$2" ] || git tag "$2"; }

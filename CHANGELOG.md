@@ -119,6 +119,11 @@ repaired (see Fixed).
   its JSON, `inspect` and layout) in another order than by the modules' names.
   A module's `@x = expression` also ran once where several `include`s lead to
   it; it runs once for each.
+- **A class variable is the one 0.22.0 reads.** A module included in a class
+  holds it ahead of the superclass, and a subclass's copy of an inherited one
+  takes its first value from the class that declares it: `@@b : Int32 = @@a + 100`
+  read the subclass's `@@a`. A generic class that includes a module with a class
+  variable, and a first value that names its own variable, stopped the build.
 - **A module built from its artifact reads its names as from source.** A
   generic, untyped or block method in it read a constant or a type of a module
   its file does not import (a module's private `LIM` in place of the

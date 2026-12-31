@@ -500,7 +500,7 @@ prove_mutation "an aggregate initializer stores the old global instead of its re
   '      global.initializer = low.builder.const_zero(ir)'$'\n''      value_type = low.analysed.type_of?(node).as(Type)'$'\n''      assign(low, global, cvar.type, value_type, val)' \
   '      global.initializer = low.builder.const_zero(ir)'$'\n''      value_type = low.analysed.type_of?(node).as(Type)'$'\n''      assign(low, global, cvar.type, value_type, global)' -- lowglob_check || status=1
 prove_mutation "a class variable initializer loses its declaring scope" "$REPO/src/compiler/lower/class_var.iyi" \
-  '  context = LowerContext.new(fn, fun_type, owner, LowerVars.new)' \
+  '  context = LowerContext.new(fn, fun_type, declaring, LowerVars.new)' \
   '  context = LowerContext.new(fn, fun_type, nil, LowerVars.new)' -- lowglob_check \
   lowglob_cvar_lazy_aggregate '^BUG: the analysed program has no class variable @@ran in main ' src/compiler/lower/class_var.iyi || status=1
 prove_mutation "an aggregate class variable is loaded instead of read by address" "$REPO/src/compiler/lower/class_var.iyi" \
@@ -522,8 +522,8 @@ prove_mutation "a constant passed indirectly is stored as a variable is, its hol
 prove_mutation "the copy into a constant passed indirectly assumes no overlap" "$REPO/src/compiler/lower/const.iyi" \
   "      copy_value(low, global, val, t, false)" "      copy_value(low, global, val, t, true)" -- lowglob_check || status=1
 prove_mutation "a module class variable is refused as non-class" "$REPO/src/compiler/lower/class_var.iyi" \
-  "  if o.full_name.includes?(\"(\")" \
-  "  if !o.is_a?(ClassType) || o.full_name.includes?(\"(\")" -- lowglob_check lowglob_cvar_module '^lower: class variable @@value is declared in M, which is generic: its hosted llvm_name is not ported yet \(hosted class_var\.cr: class_var_global_name\)$' || status=1
+  "  if !o.is_a?(ClassType) && !own_module_read && " \
+  "  if !o.is_a?(ClassType) || " -- lowglob_check lowglob_cvar_module '^lower: class variable @@value is read from M, which is not a class: its owner is not ported yet \(hosted class_var\.cr: class_var_global_name\)$' || status=1
 prove_mutation "a type path returns zero instead of its type id" "$REPO/src/compiler/lower/const.iyi" \
   "    low.last = type_id_value(low, typ.as(Type))" \
   "    low.last = low.builder.const_int(low.module.types.int32, 0_i64)" -- lowglob_check || status=1

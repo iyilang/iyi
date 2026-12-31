@@ -1135,6 +1135,9 @@ pub class ModuleCollector
       # The copy of a trait's variable is made of the trait again: its first value may name what only the trait's own body reaches
       # (`@@seen : Int32 = first`, a `def self.first` of the trait).
       next if value && !type.class_vars.has_key?(name) && trait_class_var?(type, name)
+      # A value that reads class variables is typed where it is declared: declared again on the copy, it would read the
+      # copy's. The copy is made of the holder's, as from source.
+      next if value && !type.class_vars.has_key?(name) && value.to_s.includes?("@@")
       resolved = variable.type?
       annotations = variable.thread_local ? ["@[ThreadLocal]"] : [] of String
       found << ClassVarDecl.new(name, resolved ? type_name(resolved, type) : "?", value ? value.to_s : "", annotations)

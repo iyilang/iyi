@@ -1053,43 +1053,45 @@ pub abstract class ModuleType < NamedType
   end
 
   def lookup_class_var?(var_name : String) : MetaTypeVar?
+    holder = class_var_holder(var_name)
+    holder ? holder.class_vars[var_name]? : nil
+  end
+
+  # The type whose own table answers for *var_name* here (hosted ClassVarContainer#lookup_class_var?, types.cr:1263):
+  # this one, else the first of its ancestors in their order, which has the modules it includes, the last included
+  # first, ahead of its superclass.
+  def class_var_holder(var_name : String) : ModuleType?
     if self.is_a?(MetaclassType)
       if it = self.as(MetaclassType).instance_type
         if it.is_a?(ModuleType)
-          return it.as(ModuleType).lookup_class_var?(var_name)
+          return it.as(ModuleType).class_var_holder(var_name)
         end
       end
     end
-    if cv = @class_vars[var_name]?
-      return cv
-    end
+    return self if @class_vars.has_key?(var_name)
     superclass : Type? = nil
-    if self.is_a?(ClassType)
-      superclass = self.as(ClassType).superclass
-      if sc = superclass
-        if cv = inherited_class_var?(sc, var_name)
-          return cv
-        end
-      end
-    end
+    superclass = self.as(ClassType).superclass if self.is_a?(ClassType)
+    walked = false
     @parents.each do |p|
-      next if walked_superclass?(superclass, p)
-      if cv = inherited_class_var?(p, var_name)
-        return cv
+      walked = true if walked_superclass?(superclass, p)
+      if holder = inherited_class_var_holder(p, var_name)
+        return holder
       end
     end
-    nil
+    # A superclass that is not among the parents is asked behind them; asked twice, a deep chain is walked 2^n times.
+    return nil if walked || superclass.nil?
+    inherited_class_var_holder(superclass, var_name)
   end
 
-  # The class variable *parent* gives. An instance of a generic (`Kid < Box(Int32)`) holds none of its own, as in hosted
+  # What *parent* gives. An instance of a generic (`Kid < Box(Int32)`) holds no class variable of its own, as in hosted
   # (`@@v` of `Box(T)` is not found from `Kid`), and gives what the generic's own ancestors have.
-  private def inherited_class_var?(parent : Type, var_name : String) : MetaTypeVar?
-    return parent.as(ModuleType).lookup_class_var?(var_name) if parent.is_a?(ModuleType)
+  private def inherited_class_var_holder(parent : Type, var_name : String) : ModuleType?
+    return parent.as(ModuleType).class_var_holder(var_name) if parent.is_a?(ModuleType)
     generic = parent.generic_base
     return nil unless generic.is_a?(ModuleType)
     generic.as(ModuleType).parents.each do |ancestor|
-      if cv = inherited_class_var?(ancestor, var_name)
-        return cv
+      if holder = inherited_class_var_holder(ancestor, var_name)
+        return holder
       end
     end
     nil

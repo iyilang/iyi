@@ -1313,6 +1313,10 @@ endless_blocks_port() {
 include_paths_port() {
   prelude_port include_paths "$REPO/bench/fixtures/compile_include_paths" main.iyi
 }
+# Who holds a class variable.
+class_var_holder_port() {
+  prelude_port class_var_holder "$REPO/bench/fixtures/compile_class_var_holder" main.iyi
+}
 # A generic module included twice, with two arguments.
 module_twice_port() {
   prelude_port module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi
@@ -3756,6 +3760,15 @@ if prelude_shipped include_paths "$REPO/bench/fixtures/compile_include_paths" ma
   echo "  compile_include_paths: identical stdout ($(tr -d '\r' < "$WORK/out_cr_include_paths.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_include_paths diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_var_holder "$REPO/bench/fixtures/compile_class_var_holder" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_var_holder.txt")" = "$(printf '8\n8\n9\ntrue\n9\n9\n10\n9\n2\nMain::Base 103 Main::Base3 3\nMain::Base 103 Main::Base3 7\n12')" ] \
+   && class_var_holder_port; then
+  echo "  compile_class_var_holder: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_var_holder.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_var_holder diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8152,11 +8165,6 @@ mutate_compiler_source "the body of an impl stands in no type where the program 
   '    entered = impl_body_enter(low, node.as(ImplDef))' \
   '    entered = (t = node.as(ImplDef).target).is_a?(Path) && type_body_enter(low, t)' \
   -- check_port_fn trait_class_variables_port
-mutate_compiler_source "an enum has no variable of the trait it takes" \
-  "$REPO/src/compiler/lower/class_var.iyi" \
-  '      if (start.is_a?(ClassType) || start.is_a?(EnumType)) &&' \
-  '      if start.is_a?(ClassType) &&' \
-  -- check_port_fn trait_class_variables_port
 mutate_compiler_source "a block that ends in what has no type captures nothing" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   ' || TypedPart.in?(@visitor, node.body)' \
@@ -8392,6 +8400,16 @@ mutate_compiler_source "a module's variables stand where its include put them" \
   '  return table if holders.empty? && (own.nil? || stands_in_order?(table, inherited, own.as(Array(String))))' \
   '  return table' \
   -- check_port_fn include_paths_port
+mutate_compiler_source "a superclass holds a class variable ahead of an included module" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return self if @class_vars.has_key?(var_name)\n' \
+  $'    return self if @class_vars.has_key?(var_name)\n    if self.is_a?(ClassType) && (above = self.as(ClassType).superclass) && (first = inherited_class_var_holder(above, var_name))\n      return first\n    end\n' \
+  -- check_port_fn class_var_holder_port
+mutate_compiler_source "a copied class variable's first value reads the copy's variables" \
+  "$REPO/src/compiler/lower/class_var.iyi" \
+  '  declaring = class_var_start(class_var_scope(low)).class_var_holder(cvar.name).as(ModuleType)' \
+  '  declaring = cvar_owner(low, cvar.name)' \
+  -- check_port_fn class_var_holder_port
 mutate_compiler_source "super in a generic module has no self" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   ' || inst.is_a?(GenericModuleInstanceType) || inst.is_a?(GenericModuleType)

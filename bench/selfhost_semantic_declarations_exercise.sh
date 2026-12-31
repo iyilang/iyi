@@ -1434,8 +1434,8 @@ if [ "$deep_chain_ok" -eq 1 ] && [ "$deep_walks_ok" -eq 1 ]; then
     -- check_deep_chain_unbounded || status=1
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
   prove_mutation "lookup_class_var? asks a superclass again through its parents" "$MUT_SEM" \
-    $'      next if walked_superclass?(superclass, p)\n      if cv = inherited_class_var?(p, var_name)' \
-    $'      if cv = inherited_class_var?(p, var_name)' \
+    '    return nil if walked || superclass.nil?' \
+    '    return nil if superclass.nil?' \
     -- check_deep_chain_unbounded || status=1
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
   # No mutations for the inherited-table reuse in all_instance_vars/all_class_vars: dropping it

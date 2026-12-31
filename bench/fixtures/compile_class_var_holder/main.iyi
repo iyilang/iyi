@@ -1,0 +1,94 @@
+# Who holds a class variable: the first of the type's ancestors that declares it, a module included before the
+# superclass; whoever looks it up has its own copy, whose first value is typed and read where it is declared.
+module main
+
+module M
+  @@a : Int32 = 8
+
+  def a : Int32
+    @@a
+  end
+
+  def bump : Int32
+    @@a += 1
+  end
+end
+
+class Parent
+  @@a : Int32 = 4
+end
+
+class Child < Parent
+  include M
+
+  def self.a : Int32
+    @@a
+  end
+end
+
+class Gen(T)
+  include M
+end
+
+class Sub(T) < Gen(T)
+end
+
+module Under
+  @@u : Int32 = 1
+end
+
+module Over
+  include Under
+  @@u : Int32 = 2
+end
+
+class Both
+  include Under
+  include Over
+
+  def u : Int32
+    @@u
+  end
+end
+
+class Base
+  @@n : String = self.to_s
+  @@k : Int32 = 3
+  @@sum : Int32 = @@k + 100
+  @@said : String = self.who
+
+  def self.who : String
+    "#{self}#{@@k}"
+  end
+
+  def self.show : String
+    "#{@@n} #{@@sum} #{@@said} #{@@k}"
+  end
+end
+
+class Heir < Base
+  @@k : Int32 = 7
+end
+
+# A value that names its own variable on a path not taken.
+class Own
+  @@none : Bool = false
+  @@v : Int32 = @@none ? @@v + 1 : 12
+
+  def self.v : Int32
+    @@v
+  end
+end
+
+puts Child.a
+puts Child.new.a
+puts Child.new.bump
+puts Parent.new.is_a?(Parent)
+puts Sub(Int32).new.bump
+puts Gen(Int32).new.bump
+puts Gen(String).new.bump
+puts Sub(String).new.a
+puts Both.new.u
+puts Base.show
+puts Heir.show
+puts Own.v

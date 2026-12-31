@@ -102,6 +102,10 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A restriction that writes no `*` takes a splat generic as 0.22.0 did.**
+  Against a `V(Int32, String)` of `class V(*T)`, `x : V(_)`, `x : V(Int32)` and
+  `x : V(X) forall X` are matched by the arguments written, the others unread.
+  0.23.0-rc1 passed such an overload over without a word and ran the next one.
 - **`+` and `-` of an enum take an integer wider than its base again**, as
   `Color::Red + 1` where `enum Color : UInt8`. The rule of two integer types had
   refused `std/enum`'s own line. The answer and the panic are 0.22.0's, for

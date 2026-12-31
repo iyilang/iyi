@@ -72,6 +72,17 @@
   `test` tool still reuses a pass only with `cached: true`, and a run that
   cannot write a receipt passes or fails as before.
 
+- **A mark starts no more helper threads than it asks for.** A program of one
+  thread asked for some of the pool and had all of it started: every mark woke
+  the others too, and each spun before it parked again.
+
+- **A program with one thread allocating collects half as often.** The next
+  collection comes after at least 8 MiB of allocation, not 4. Programs with
+  little live data take up to 33% less CPU time and mostly the same wall
+  time, up to 13% less, and peak 4 to 13 MB higher (a ten-core Mac). A
+  program with two or more threads allocating keeps the budget it had, 4 MiB
+  a thread.
+
 ## 0.23.0
 
 **`iyi` is written in iyi.** The compiler of this release is a program in its
@@ -3114,6 +3125,12 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   Array(Value)#[]? must return (Array(Value) | String | Nil) but it is
   returning Value", since `Array#[]?` returns its element before its nil.
   0.22.0 built it; the driver `iyilang/redis` did not build.
+
+- **A collection no longer starts a helper thread while the program is
+  stopped.** On Linux and macOS a collection the program asked for made its
+  missing helpers inside the pause. In a program with threads in C, a
+  stopped thread could hold the C library's allocator, which starting a
+  thread needs, and the program hung. Windows already started them first.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

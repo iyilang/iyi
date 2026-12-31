@@ -64,7 +64,7 @@ src/compiler/command/driver.iyi 230
 src/compiler/command/driver.iyi@windows 229
 src/compiler/command/endings.iyi 7
 src/compiler/command/environment.iyi 15
-src/compiler/command/execute.iyi 38
+src/compiler/command/execute.iyi 39
 # file shrank: the file holds 18 declarations and every one agrees; this row was 38 while the file held more
 src/compiler/command/fix.iyi 18
 # file shrank: the file holds 29 declarations and every one agrees; this row was 30 while the file held more

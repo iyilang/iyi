@@ -1,12 +1,13 @@
 # Holds `std/mldsa` to Project Wycheproof's ML-DSA-44, -65 and -87 vectors.
 #
-#     ./bin/iyi run bench/mldsa_wycheproof.iyi -- DIR
+#     ./bin/iyi run bench/mldsa_wycheproof.iyi -- [DIR]
 #
 # DIR holds mldsa{44,65,87}_verify.tsv and mldsa{44,65,87}_sign.tsv, as
 # bench/mldsa_wycheproof_vectors.py writes them from Wycheproof's JSON.
-# bench/std_mldsa_exercise.sh runs it on the subset vendored in
-# bench/std_mldsa_fixture; on the whole set every case of every level is
-# checked. Each signing case that carries a message is signed from it, and
+# Without one it is the subset vendored in bench/std_mldsa_fixture, which
+# bench/std_mldsa_exercise.sh and the Windows run of every bench program
+# check; on the whole set every case of every level is checked. Each signing
+# case that carries a message is signed from it, and
 # each that carries mu is signed from mu (FIPS 204's external mu) and the
 # signature verified from it.
 module bench/mldsa_wycheproof
@@ -102,7 +103,7 @@ def run_level(lv : Int32, dir : String) : {Int32, Int32, Int32, Int32, Int32}
   {vok, vbad, sok, sbad, mus}
 end
 
-dir = Program.args[0]
+dir = Program.args.size > 0 ? Program.args[0] : __DIR__ + "/std_mldsa_fixture"
 tv = 0
 tvb = 0
 ts = 0

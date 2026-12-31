@@ -261,6 +261,8 @@ class Iyi::Command
                 "--clear-imports"
               elsif fresh
                 "--fresh"
+              elsif no_cached
+                "--no-cached"
               elsif explain
                 "--explain"
               elsif shard
@@ -1086,7 +1088,7 @@ class Iyi::Command
     <<-USAGE
     Usage: #{Command.program_name} test [--json] [-v] [--timeout SECONDS] [-p N] [--run TEXT] [--seed N|random]
                                         [--release] [-D FLAG]...
-                                        [--affected FILE]... [--cached | --fresh] [--explain] [--shard K/N]
+                                        [--affected FILE]... [--cached | --no-cached | --fresh] [--explain] [--shard K/N]
                                         [--import-index NS=FILE]... [--export-index NS=FILE]...
                                         [--list-imports | --clear-imports]
                                         [--chaos[=SEED]] [--chaos-runs N] [paths]

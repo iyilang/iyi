@@ -214,6 +214,46 @@ def main():
             holds = False
         checks.check(name, holds, [one.stdout.decode() + one.stderr.decode() for one in told])
 
+    # A cache that cannot be written leaves a plain run plain: it says and ends as a --no-cached one, whether the build
+    # there works or not, and makes no directory.
+    name = "a plain run does without a cache it cannot write"
+    if checks.wanted(name) and not WINDOWS:
+        checks.write("uncached_test.iyi", "puts 1\n")
+        with open(os.path.join(checks.project, "a_file"), "w"):
+            pass
+        sealed = os.path.join(checks.dir, "sealed")
+        os.makedirs(os.path.join(sealed, "there"), exist_ok=True)
+        os.chmod(os.path.join(sealed, "there"), 0o500)
+        os.chmod(sealed, 0o500)
+        unset = {key: value for key, value in checks.env.items() if key not in ("IYI_CACHE_DIR", "CRYSTAL_CACHE_DIR", "XDG_CACHE_HOME", "HOME")}
+        asked = [("blank", dict(unset, IYI_CACHE_DIR=""), checks.project), ("spaces", dict(unset, IYI_CACHE_DIR="  "), checks.project),
+                 ("a file", dict(unset, IYI_CACHE_DIR="a_file"), checks.project),
+                 ("under a read-only one", dict(unset, IYI_CACHE_DIR=os.path.join(sealed, "cc")), checks.project),
+                 ("a read-only one", dict(unset, IYI_CACHE_DIR=os.path.join(sealed, "there")), checks.project),
+                 ("no candidate", dict(unset, HOME=sealed), sealed)]
+        try:
+            for label, env, cwd in asked:
+                plain, off = [subprocess.run([checks.iyi, "test", *flags, os.path.join(checks.project, "uncached_test.iyi")], cwd=cwd, env=env, capture_output=True, timeout=600)
+                              for flags in ((), ("--no-cached",))]
+                made = [path for path in (os.path.join(cwd, "  "), os.path.join(sealed, "cc"), os.path.join(sealed, ".cache")) if os.path.exists(path)]
+                same = (plain.returncode, plain.stdout, plain.stderr) == (off.returncode, off.stdout, off.stderr)
+                checks.check(name, same and not made, (label, made, [one.stdout.decode() + one.stderr.decode() for one in (plain, off)]))
+        finally:
+            os.chmod(sealed, 0o700)
+            os.chmod(os.path.join(sealed, "there"), 0o700)
+
+    # The MCP `test` tool says which it was asked: `"cached": false` runs the test whatever a receipt holds.
+    name = "the MCP test tool runs a test asked not to be cached"
+    if checks.wanted(name):
+        kept = settled()
+        asked = "".join(json.dumps({"id": at, "method": "tools/call", "params": {"name": "test", "arguments": {"path": test, "cached": cached}}}) + "\n" for at, cached in enumerate((True, False)))
+        ran = subprocess.run([checks.iyi, "mcp"], input=asked.encode(), cwd=checks.project, env=checks.env, capture_output=True, timeout=600)
+        try:
+            told = [json.loads(json.loads(line)["result"]["content"][0]["text"])["tests"][0].get("cached", False) for line in ran.stdout.decode().splitlines()]
+        except (ValueError, KeyError, IndexError):
+            told = []
+        checks.check(name, kept and told == [True, False], (kept, told, ran.stdout.decode() + ran.stderr.decode()))
+
     print(f"  {checks.ran - checks.bad} of {checks.ran} receipt checks hold")
     unknown = checks.only and checks.ran != len(checks.only)
     if unknown:

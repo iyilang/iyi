@@ -3,7 +3,7 @@ module compiler/command/driver
 import compiler/command/json_report::{JsonReport}
 import compiler/command/removed::{Removed}
 import compiler/foundation/output_files::{OutputFiles}
-import compiler/mod/cache::{ModCache}
+import compiler/macros/runner::{macro_cache_root}
 import compiler/mod/modfile::{ModErrors, ModFile}
 import compiler/platform/cpu_names::{CpuNames}
 import std/colorize::{Colorize}
@@ -381,7 +381,7 @@ pub class CommandDriver
     <<-USAGE
     Usage: #{CommandDriver.program_name} test [--json] [-v] [--timeout SECONDS] [-p N] [--run TEXT] [--seed N|random]
                                         [--release] [-D FLAG]...
-                                        [--affected FILE]... [--cached | --fresh] [--explain] [--shard K/N]
+                                        [--affected FILE]... [--cached | --no-cached | --fresh] [--explain] [--shard K/N]
                                         [--chaos[=SEED]] [--chaos-runs N] [paths]
 
     Runs every `*_test.iyi` under the given paths (default: `.`), but not
@@ -1526,9 +1526,11 @@ pub class CommandDriver
     end
     # Modes that change the run keep their plain behavior. So does a cache that cannot be written, which `--cached`
     # refuses and a plain run never needed.
+    # Asking makes no directory and stops nothing: a blank name or no usable candidate is a run without receipts.
     {% unless flag?(:win32) %}
-      if !cached && !fresh && !no_cached && !only && !@test_seed && !verbose && build_flags.empty? && !chaos && !shard && ModCache.shut.nil?
-        cached = true
+      if !cached && !fresh && !no_cached && !only && !@test_seed && !verbose && build_flags.empty? && !chaos && !shard
+        named = Program.env("IYI_CACHE_DIR") || Program.env("CRYSTAL_CACHE_DIR")
+        cached = !(named && named.blank?) && !macro_cache_root.nil?
       end
     {% end %}
     paths << "." if paths.empty?

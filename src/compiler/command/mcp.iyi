@@ -156,8 +156,9 @@ pub class McpServer
       command << file
     when "test"
       command = ["test", "--json"]
-      cached = arguments["cached"]?
-      command << "--cached" if cached && cached.as_bool?
+      asked = arguments["cached"]?
+      cached = asked ? asked.as_bool? : nil
+      command << (cached ? "--cached" : "--no-cached") unless cached.nil?
       affected = arguments["affected"]?
       if changed = affected ? affected.as_a? : nil
         changed.each do |one|

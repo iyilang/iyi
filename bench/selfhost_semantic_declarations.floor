@@ -656,6 +656,7 @@ src/std/quic.iyi 0
 src/std/random.iyi 72
 src/std/reference_storage.iyi 13
 src/std/regex.iyi 264
+src/std/region.iyi 21
 src/std/router.iyi 74
 src/std/rsa.iyi 78
 src/std/secure_dns.iyi 48

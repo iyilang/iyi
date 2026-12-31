@@ -1099,6 +1099,12 @@
   block that allocates more often than it promised, `bytes:` bounds the bytes
   too, and `count_allocs { ... }` answers both. `iyi test` builds a test that
   imports it with the counters, `-Diyi_count_allocs`; no other program has them.
+- **`std/region`, a low-level raw-memory allocator with bulk free.**
+  `Region#alloc` carves zeroed bytes from chunks the collector owns; `free`
+  makes every object in the region dead at once, zeroes and keeps its chunks,
+  and gives an oversized request's chunk back; `release` gives the rest back.
+  It knows no types and checks no lifetime, and the module is `@[Unsafe]`: a
+  reference that outlives `free` dangles.
 - **There is an archive for Linux on arm64**, `iyi-<version>-linux-arm64.tar.gz`,
   and `install.sh` takes it. Its compiler is one static program that asks for
   no C library, no C compiler and no LLVM. `make iyi_for target=TRIPLE` builds

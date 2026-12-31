@@ -72,8 +72,6 @@ pub class CommandExecutor
     command = result.selected_command
     options = result.subcommand_options
     case command
-    when "external"
-      return external(result)
     when "test"
       return test(result, config_path)
     when "tool format"
@@ -171,22 +169,6 @@ pub class CommandExecutor
       inputs.record("") if inputs.forget
     end
     result
-  end
-
-  # command.cr's extension run: the compiler's own directory first on PATH and
-  # named in IYI_EXEC_PATH, so the extension builds with this compiler.
-  def self.external(result : CommandResult) : Int32
-    executable = Process.executable
-    return fail("cannot resolve the compiler executable's path") unless executable
-    directory = Program.env("IYI_EXEC_PATH") || File.dirname(File.real_path(executable))
-    delimiter = ":"
-    {% if flag?(:win32) %}
-      delimiter = ";"
-    {% end %}
-    path = Program.env("PATH")
-    env = {"IYI_EXEC_PATH" => directory, "PATH" => path ? directory + delimiter + path : directory}
-    error = Process.exec(result.external.as(String), result.external_args, env: env)
-    fail(error.message)
   end
 
   def self.fail(message : String) : Int32

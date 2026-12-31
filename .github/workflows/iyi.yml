@@ -2223,6 +2223,12 @@ jobs:
       - name: What the verbs say when they refuse
         run: bash bench/verbs_exercise.sh
 
+      # `iyi NAME` finding its `iyi-NAME` beside the compiler, a panic whose
+      # allocation report cannot be written, and `iyi perf` over what a
+      # `perf` without a counter, or of a hybrid CPU, writes.
+      - name: iyi perf, and the extensions beside the compiler
+        run: bash bench/perf_exercise.sh
+
       # And the first verb a person types. `iyi init` was refused with a
       # sentence about a checkout the zip does not carry; it writes a
       # project now, and the claim is that all four files are right the
@@ -3477,6 +3483,9 @@ jobs:
       - name: What the verbs say when they refuse, on darwin
         run: bash bench/verbs_exercise.sh
 
+      - name: iyi perf, and the extensions beside the compiler, on darwin
+        run: bash bench/perf_exercise.sh
+
       - name: Samples, from artifacts (R-1)
         run: bash bench/samples_roundtrip.sh
 
@@ -4332,6 +4341,7 @@ jobs:
         shell: bash
         run: |
           bash bench/verbs_exercise.sh
+          bash bench/perf_exercise.sh
           bash bench/test_verb.sh
           bash bench/test_offline_pebble.sh
           bash bench/test_offline_vectors.sh

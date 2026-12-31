@@ -7,6 +7,7 @@
 # collector helper threads make them noisy.
 
 import std/file::{File}
+import std/float
 import std/json::{JSON, Any}
 import std/process::{Process, ProcessResult, ProcessError}
 import std/text
@@ -90,7 +91,7 @@ def parse(args : Array(String)) : Options
         compare = value
       else
         percent = value.to_f?
-        die("--max-instructions takes a percentage, 0 or more, not '" + value + "'") unless percent && percent >= 0.0
+        die("--max-instructions takes a percentage, 0 or more, not '" + value + "'") unless percent && percent >= 0.0 && percent.finite?
         limit = percent
       end
     else
@@ -166,24 +167,29 @@ def counter : String?
   {% if flag?(:darwin) %}
     return "/usr/bin/time"
   {% elsif flag?(:linux) %}
-    probe = Process.run("perf", ["stat", "-e", "instructions:u", "--", "true"])
-    return "perf" if probe.is_a?(ProcessResult) && probe.success?
+    # A VM or container with no PMU counts nothing and still exits 0, so the probe reads its count too.
+    probe = Process.run("perf", ["stat", "-x", ";", "-e", "instructions:u", "--", "true"])
+    return "perf" if probe.is_a?(ProcessResult) && probe.success? && instructions_in(probe.stderr)
   {% end %}
   nil
 end
 
 # The count in what the counter wrote, or nil when it wrote none.
 def instructions_in(text : String) : Int64?
+  total = nil.as(Int64?)
   text.each_line do |line|
     {% if flag?(:darwin) %}
       next unless line.ends_with?("instructions retired")
       return line.strip.split(' ')[0].to_i64?
     {% else %}
+      # A hybrid CPU writes a line per kind of core, and a line that counted nothing says `<not counted>` or
+      # `<not supported>` where the number goes: the numbers are the count.
       next unless line.includes?("instructions")
-      return line.split(';')[0].to_i64?
+      count = line.split(';')[0].to_i64?
+      total = (total || 0_i64) + count if count
     {% end %}
   end
-  nil
+  total
 end
 
 # One run: its allocations, bytes, and instructions where counted.
@@ -225,7 +231,11 @@ def cost(options : Options) : {Cost, Bool}
   binary = File.tempfile("iyi-perf", {% if flag?(:win32) %} ".exe" {% else %} "" {% end %})
   report = File.tempfile("iyi-perf-allocs", ".txt")
   counts = File.tempfile("iyi-perf-counts", ".txt")
-  defer cleanup([binary, report, counts, binary + ".dwarf"])
+  written = [binary, report, counts, binary + ".dwarf"]
+  {% if flag?(:win32) %}
+    written << binary[0, binary.bytesize - 4] + ".pdb"
+  {% end %}
+  defer cleanup(written)
   build(options, binary)
   how = counter
   allocations = 0_i64
@@ -309,9 +319,11 @@ end
 # Instructions move by millions, so their change is a percentage, to a tenth.
 def grew_percent(was : Int64, now : Int64) : String
   return "" if was == 0 || was == now
-  tenths = (now - was) * 1000 // was
-  sign = tenths < 0 ? "-" : "+"
-  tenths = 0_i64 - tenths if tenths < 0
+  delta = now - was
+  sign = delta < 0 ? "-" : "+"
+  # The sign is the change's own, not the quotient's: a fall of under a tenth divides to 0.
+  delta = 0_i64 - delta if delta < 0
+  tenths = delta * 1000 // was
   " (" + sign + (tenths // 10).to_s + "." + (tenths % 10).to_s + "%)"
 end
 

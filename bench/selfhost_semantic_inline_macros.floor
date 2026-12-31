@@ -60,13 +60,13 @@ src/compiler/command/diagnostic.iyi 21
 src/compiler/command/doc.iyi 22
 src/compiler/command/doctor.iyi 4
 # file shrank: the file holds 265 declarations and every one agrees; this row was 294 while the file held more
-src/compiler/command/driver.iyi 272
+src/compiler/command/driver.iyi 267
 # the guide's pages are read from `__DIR__`, which the two write with other separators there: D:\a and D:/a
-src/compiler/command/driver.iyi@windows 271
+src/compiler/command/driver.iyi@windows 266
 src/compiler/command/endings.iyi 7
 src/compiler/command/endings.iyi@windows 11
 src/compiler/command/environment.iyi 15
-src/compiler/command/execute.iyi 38
+src/compiler/command/execute.iyi 37
 # file shrank: the file holds 14 declarations and every one agrees; this row was 32 while the file held more
 src/compiler/command/fix.iyi 14
 # file shrank: the file holds 22 declarations and every one agrees; this row was 23 while the file held more
@@ -575,8 +575,8 @@ src/std/benchmark.iyi 65
 src/std/big.iyi 323
 src/std/bit_array.iyi 48
 src/std/bool.iyi 10
-src/std/box.iyi 8
 src/std/budget.iyi 10
+src/std/box.iyi 8
 src/std/bzip2.iyi 86
 src/std/capsule.iyi 83
 src/std/colorize.iyi 119

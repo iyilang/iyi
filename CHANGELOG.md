@@ -102,6 +102,11 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A written proc type takes the proc 0.22.0 takes.** `x : (B | C) -> Nil`,
+  `x : -> B | C` and `x : Array(B | C) -> Nil` restrict each input and the output
+  by what is written, so they do not take a proc of the class `B` and `C` come
+  from. 0.23.0-rc1 took it and could run another overload than 0.22.0 did,
+  without a word.
 - **The name of a splat generic's instance keeps a union's parentheses, as in
   0.22.0.** `V(Int32 | String).new.class` of `class V(*T)` prints
   `V((Int32 | String))`; 0.23.0-rc1 printed `V(Int32 | String)`. A macro that writes

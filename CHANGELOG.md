@@ -102,6 +102,10 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **`+` and `-` of an enum take an integer wider than its base again**, as
+  `Color::Red + 1` where `enum Color : UInt8`. The rule of two integer types had
+  refused `std/enum`'s own line. The answer and the panic are 0.22.0's, for
+  every base and every integer type.
 - **A module built from its artifact reads its names as from source.** A
   generic, untyped or block method in it read a constant or a type of a module
   its file does not import (a module's private `LIM` in place of the

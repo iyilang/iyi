@@ -5,7 +5,7 @@
 #
 # Proves:
 #   * bench/std_enum_exercise.iyi passes plain and --release: conversions,
-#     arithmetic and order, from_value/parse, the flags treatment of
+#     arithmetic and order (+ and - with an integer of any width), from_value/parse, the flags treatment of
 #     valid?/each, and the io spellings (the io line is read off stdout).
 #   * `from_value` and `parse` refuse with a sentence naming the value or
 #     the text; `~` is not a verb an enum has.
@@ -95,7 +95,7 @@ echo
 echo "== what from_value and parse refuse"
 enum_panics_with() { # enum_panics_with <label> <name> <phrase> <expression>
   local label="$1" name="$2" phrase="$3" expression="$4"
-  printf 'module main\n\nimport std/enum\n\nenum Level\n  Debug\n  Info\n  Warn\nend\n\n@[Flags]\nenum Mode\n  Read\n  Write\nend\n\nputs (%s).to_s\n' "$expression" > "$WORK/$name.iyi"
+  printf 'module main\n\nimport std/enum\n\nenum Level\n  Debug\n  Info\n  Warn\nend\n\nenum Tiny : Int8\n  High = 127\nend\n\n@[Flags]\nenum Mode\n  Read\n  Write\nend\n\nputs (%s).to_s\n' "$expression" > "$WORK/$name.iyi"
   if ! "$IYI" build -o "$WORK/$name" "$WORK/$name.iyi" > "$WORK/$name.build" 2>&1; then
     echo "  $label: the program did not build"
     sed -n '1,10p' "$WORK/$name.build"
@@ -120,6 +120,8 @@ enum_panics_with() { # enum_panics_with <label> <name> <phrase> <expression>
 enum_panics_with "a value no member has" fv9 "Level member has the value 9" 'Level.from_value(9)'
 enum_panics_with "a flags combination, by value" fv3 "Mode member has the value 3" 'Mode.from_value(3)'
 enum_panics_with "a name no member has" pnone "Level member is named \"fatal\"" 'Level.parse("fatal")'
+enum_panics_with "a sum past the base type" over "arithmetic overflow" 'Tiny::High + 1_u64'
+enum_panics_with "a difference past the base type" under "arithmetic overflow" 'Tiny::High - -1'
 
 echo
 echo "== an enum has no ~"
@@ -177,15 +179,29 @@ prove_fails "each yields None and All" each_all "flags each walks the members, n
 prove_fails "valid? accepts everything" valid_all "plain: a member is valid, 9 is not" \
   's/    !from_value?(val.value).nil?/    true/'
 prove_fails "+ steps backwards" plus_back "Info + 1 is Warn" \
-  's/    self.class.new(value + other)/    self.class.new(value - other)/'
-# from_value of an Int8 enum compares an Int32 with an Int8, which is std/int's: without its import the module is refused.
+  's/self.class.new(__iyi_add(value, other))/self.class.new(__iyi_sub(value, other))/'
+# The sum written plainly is refused where the integer is wider than the base.
+mkdir -p "$WORK/plain_sum/std"
+sed 's/self.class.new(__iyi_add(value, other))/self.class.new(value + other)/' "$REPO/src/std/enum.iyi" > "$WORK/plain_sum/std/enum.iyi"
+if IYI_PATH="$WORK/plain_sum${PSEP}$REPO/src" "$IYI" build -o "$WORK/plain_sum/program" "$REPO/bench/std_enum_exercise.iyi" >"$WORK/plain_sum/build.log" 2>&1; then
+  echo "  value + other: the exercise still builds, so it does not test the widths"
+  status=1
+elif grep -q "integer operands of different types" "$WORK/plain_sum/build.log"; then
+  echo "  value + other: refused with $(grep -m1 "^Error" "$WORK/plain_sum/build.log")"
+else
+  echo "  value + other: refused, but not for the integer types"
+  sed -n '1,12p' "$WORK/plain_sum/build.log"
+  status=1
+fi
+# `+` sums in `Int128` and from_value of an Int8 enum compares an Int32 with an Int8, both std/int's: without its import
+# the module is refused.
 mkdir -p "$WORK/no_int/std"
 sed 's/^import std\/int$//' "$REPO/src/std/enum.iyi" > "$WORK/no_int/std/enum.iyi"
 if IYI_PATH="$WORK/no_int${PSEP}$REPO/src" "$IYI" build -o "$WORK/no_int/program" "$REPO/bench/std_enum_exercise.iyi" >"$WORK/no_int/build.log" 2>&1; then
   echo "  std/int not loaded: the exercise still builds, so the module does not need it"
   status=1
-elif grep -q "in \`std/int\`: \`import std/int\`" "$WORK/no_int/build.log"; then
-  echo "  std/int not loaded: refused with $(grep -m1 "^Error" "$WORK/no_int/build.log")"
+elif grep -q "in \`std/int\`.*\`import std/int\`" "$WORK/no_int/build.log"; then
+  echo "  std/int not loaded: refused with $(grep -m1 "std/int\`" "$WORK/no_int/build.log")"
 else
   echo "  std/int not loaded: refused, but not for std/int"
   sed -n '1,12p' "$WORK/no_int/build.log"

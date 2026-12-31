@@ -3834,7 +3834,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped generic_superclass "$REPO/bench/fixtures/compile_generic_superclass" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt")" = "$(printf 'plate Int32\nInt32\ntrue\nplate String\nString\nfalse\ncup Int32\nArray(Int32)\nfalse\na dish')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt")" = "$(printf 'plate Int32\nInt32\ntrue\nplate String\nString\nfalse\ncup Int32\nArray(Int32)\nfalse\na dish\na pot')" ] \
    && generic_superclass_port; then
   echo "  compile_generic_superclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt" | tr '\n' ' '))"
 else
@@ -4948,6 +4948,7 @@ refusal_parity "an instance variable declared in a proc" bench/fixtures/compile_
 refusal_parity "an instance variable in a proc of a class method" bench/fixtures/compile_proc_metaclass_ivar_refused.iyi
 refusal_parity "too many type arguments in a restriction" bench/fixtures/compile_argument_count_refused.iyi
 refusal_parity "a name only a file a module requires imported" bench/fixtures/compile_required_import_refused.iyi
+refusal_parity "a module's class object stored as that of a module it includes" bench/fixtures/compile_module_object_refused.iyi
 refusal_parity "a super of an initialize the superclass's module writes" bench/fixtures/compile_super_initialize_refused.iyi
 refusal_parity "an instance variable assigned a parameter the initialize assigned" bench/fixtures/compile_param_reassigned_refused.iyi
 refusal_parity "a new on a class value whose subclass a module gives its initialize" bench/fixtures/compile_module_initialize_refused.iyi
@@ -5465,6 +5466,9 @@ check_refusal() {
     compile_super_initialize_refused.iyi)
       expected="expected argument #1 to 'Shelf#initialize' to be String, not Int32"
       ;;
+    compile_module_object_refused.iyi)
+      expected="type must be CompileModuleObjectRefused::Two(Int32).class, not CompileModuleObjectRefused::One(Int32).class"
+      ;;
     compile_required_import_refused.iyi)
       expected="\`CompileRequiredImportRefused::Inventory\` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with \`pub import\` (SPEC.md R-1)"
       ;;
@@ -5843,6 +5847,7 @@ clean_must_pass "a free variable only the return type names refusal" check_refus
 clean_must_pass "too many type arguments in a restriction refusal" check_refusal "$REPO/bench/fixtures/compile_argument_count_refused.iyi" --prelude
 clean_must_pass "a super of an initialize the superclass's module writes refusal" check_refusal "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
 clean_must_pass "a name only a file a module requires imported refusal" check_refusal "$REPO/bench/fixtures/compile_required_import_refused.iyi" --prelude
+clean_must_pass "a module's class object refusal" check_refusal "$REPO/bench/fixtures/compile_module_object_refused.iyi" --prelude
 clean_must_pass "a new on a class value whose subclass a module gives its initialize refusal" check_refusal "$REPO/bench/fixtures/compile_module_initialize_refused.iyi" --prelude
 clean_must_pass "a variable of a root type refusal" check_refusal "$REPO/bench/fixtures/compile_root_variable_refused.iyi" --prelude
 clean_must_pass "a splat's member of another number type refusal" check_refusal "$REPO/bench/fixtures/compile_splat_literal_refused.iyi" --prelude
@@ -6993,18 +6998,6 @@ mutate_compiler_source "an error names a type of a name two files have as it is 
   '    (message = @refusal) ? KeptNames.shown(message) : nil' \
   '    @refusal' \
   -- check_port_fn private_file_port
-# An enum under a path through an imported type (`enum Base::Slot::Extra`): its wrapper stands where the enum is written,
-# and the lookup that meets the wrapper again reads names as that file does.
-mutate_compiler_source "the wrapper of an enum has no place" \
-  "$REPO/src/compiler/compiler.iyi" \
-  '      cdef.location = ed.location' \
-  '      cdef.location = nil' \
-  -- check_port_fn enum_import_port
-mutate_compiler_source "a definition met again is looked up without its file's imports" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    enter_file_scope(node) if node.location' \
-  '    enter_file_scope(node) if false' \
-  -- check_port_fn enum_import_port
 # A global path reads the names the files without a header import: the program's types come first, a file with a header needs
 # the import of its own, and a macro's path needs none; a type's alias is read as the type.
 # A block's output binds the free variable beside a nil, through the type system (a union's rest is bound as a whole).
@@ -8286,10 +8279,25 @@ mutate_compiler_source "there is no self in the body of a type" \
   '      if sc = scope_self' \
   -- check_port_fn class_functions_port
 mutate_compiler_source "the class object of a generic below is not below that of its parent" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  'held.subtype_of?(other.instance_type)' \
-  'held.object_id == 0_u64' \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    above.is_a?(GenericClassInstanceType) && above.metaclass.subtype_of?(other)' \
+  '    false' \
   -- check_port_fn class_objects_port
+mutate_compiler_source "the class object of a module's instance is below that of a module it includes" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if @program.written_restriction? && self.is_a?(MetaclassType)' \
+  '    if self.is_a?(MetaclassType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_module_object_refused.iyi" --prelude
+mutate_compiler_source "a yield's result is not restricted by the metaclass written for it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  @program.written_restriction = !out_node.is_a?(Path)' \
+  '                  @program.written_restriction = false' \
+  -- check_port_fn typing_port written_restrictions
+mutate_compiler_source "a proc's return is not restricted by the metaclass written for it" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    ts.program.written_restriction = !output.is_a?(Path)' \
+  '    ts.program.written_restriction = false' \
+  -- check_port_fn typing_port written_restrictions
 mutate_compiler_source "the new of a generic class has no access to an initialize below" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    descends?(from, to) || descends?(to, from) || same_namespace?(from, to)' \

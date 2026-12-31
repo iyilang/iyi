@@ -920,7 +920,12 @@ pub class ArgRestriction
       return nil unless i >= inputs.size || ArgRestriction.walks_to?(inputs[i], type, allowed.arg_types[i])
     end
     return arg if arg.return_type.is_a?(NoReturnType)
-    return nil unless ArgRestriction.restrict_type(ts, arg.return_type, allowed.return_type) == arg.return_type
+    output = written.output.as(ASTNode)
+    outer_written = ts.program.written_restriction?
+    ts.program.written_restriction = !output.is_a?(Path)
+    returned = ArgRestriction.restrict_type(ts, arg.return_type, allowed.return_type)
+    ts.program.written_restriction = outer_written
+    return nil unless returned == arg.return_type
     ArgRestriction.walks_to?(written.output.as(ASTNode), arg.return_type, allowed.return_type) ? arg : nil
   end
 

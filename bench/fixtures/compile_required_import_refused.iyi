@@ -1,5 +1,10 @@
 # The names a file required by a module imports are that module's to use, and not this file's (SPEC.md R-1).
 import compile_required_import_refused/holder::{first}
 
+# A return type is where the name is met: a path in an expression is asked again where it must answer.
+def made : Item?
+  nil
+end
+
 puts first
-puts Item.new.code
+puts made.nil?

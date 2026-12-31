@@ -1712,9 +1712,6 @@ pub class Compiler
       ed = node.as(EnumDef)
       enum_name = ed.name.to_s
       cdef = ClassDef.new(Path.new(enum_name), nil, nil, nil, true)
-      # The wrapper stands where the enum is written, so the lookups that meet it again read names as the enum's file
-      # does (`enum Base::Slot::Extra` for an imported `Base`).
-      cdef.location = ed.location
       body_nodes = [] of ASTNode
       val = 0
       ed.members.each do |m|

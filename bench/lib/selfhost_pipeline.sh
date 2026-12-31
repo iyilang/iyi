@@ -9952,7 +9952,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    target = target ? target.as(Type) : nil' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a class body is typed in the type its name looks up to from where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    t = declared_scope_in_file(node, node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?\n    # Unit assembly uses' \
+    $'    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?\n    # Unit assembly uses' \
     $'    t = @program.lookup_type_path_any?(node.name, @current_type)\n    # Unit assembly uses' -- \
     decl_path_crash_mutation_check pipeline_decl_path_prefix 'BUG: the analysed program has no type for the call to puts' || status=1
   prove_mutation "a generic superclass's types are not found through a later name of a path" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -9967,11 +9967,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' \
     $'      holder = parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
-  # The lookup as the file that wrote the definition sees names (declared_scope_in_file): without it the definitions of the
+  # The declaration's own lookup, made again where no note was made (declared_scope): without it the definitions of the
   # imported files, a site's expansion among them, name no declared type and the typed pipeline refuses the program.
   prove_mutation "a definition the declarations pass noted no type of is not looked up where it is met" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    found = @program.declared_type_of?(name, owner)' \
-    '    found = nil' -- \
+    '    @program.declared_scopes[name]? || @program.declared_type_of?(name, owner)' \
+    '    @program.declared_scopes[name]?' -- \
     closure_run_refusal_check pipeline_decl_path_macro_site || status=1
   prove_mutation "the prefix of an enum's wrapper is not looked up where the wrapper is met" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      scope = lookup_type_def_path(prefix, base)\n      scope = remove_alias_if_simple(scope.as(Type)) if scope\n    end\n    return nil unless scope.is_a?(ModuleType)' \

@@ -478,6 +478,13 @@ work(1)
 ```
 
 Give it a value before the `defer`: `r = nil`. Then it is 7.
+**Structs of two classes below one abstract struct** are equal through the parent
+where their fields are, while their hashes differ. A `Set`, a `Hash` or `uniq`
+holds them as one or as two by what else the program declares, so a build from
+`.iyimod` files can answer otherwise than one from source. 0.22.0 has the same
+fault. Give the parent an `==` of its own that asks for the class:
+`def ==(other : Shape) : Bool` with `self.class == other.class && ...`.
+
 **A struct's own `==` that takes `self`, below an abstract struct,** is not
 asked any more once a value of the parent's type was compared with a struct of
 another class: `Struct#==` answers, field by field. 0.22.0 has the same fault.
@@ -769,7 +776,3 @@ Write which one it is: `alias Keys = Array(::Key)`.
 the module that calls `show(1)` gets the module's plain `def show`. 0.22.0 went
 past the module to the main file's. Give the two their own names.
 
-**Building from an `.iyimod` whose source is not there** (`--use-iyimod`): where a
-module reopens a library class and includes two modules that define one method,
-the first of them answers, and with the source there the last. Include one module
-that includes both.

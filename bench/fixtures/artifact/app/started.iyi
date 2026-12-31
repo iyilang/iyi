@@ -1,0 +1,6 @@
+module app/started
+
+import app/starts::{sum}
+
+print "main "
+puts sum(0)

@@ -6,7 +6,7 @@ module compiler/artifact/travelling_text
 
 import compiler/artifact/iyimod::{SourcePosition}
 import compiler/foundation/working_dir::{HostNames}
-import compiler/syntax/ast::{Alias, Annotation, AnnotationDef, Arg, Assign, AssocTypeDecl, ASTNode, Call, ClassDef, ClassVar, CStructOrUnionDef, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, ImplDef, ImportDecl, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, ModuleHeader, Nop, Path, Require, StringBuilder, TraitDef, TypeDeclaration, TypeDef, UsingDecl, VisibilityModifier}
+import compiler/syntax/ast::{Alias, Annotation, AnnotationDef, Arg, ArrayLiteral, Assign, AssocTypeDecl, ASTNode, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, CStructOrUnionDef, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, HashLiteral, ImplDef, ImportDecl, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, ModuleHeader, NilLiteral, Nop, NumberLiteral, Path, Require, StringBuilder, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, TypeDeclaration, TypeDef, UsingDecl, VisibilityModifier}
 
 pub class TravellingText
   getter text : String
@@ -20,14 +20,25 @@ pub class TravellingText
   end
 
   # *nodes* as they print, joined by newlines, with one place for each byte a node starts at: the innermost node's, which
-  # is the one whose token is read there. A node a macro wrote is placed at the call that expanded it.
-  def self.of(nodes : Array(ASTNode)) : TravellingText
+  # is the one whose token is read there. A node a macro wrote is placed at the call that expanded it. *between* is text
+  # put in before the node at its index, in the order of the indexes, and behind the last node where there is none.
+  def self.of(nodes : Array(ASTNode), between : Array({Int32, String}) = [] of {Int32, String}) : TravellingText
     sb = StringBuilder.new
     sb.recording = true
     sb.placing = true
+    put = 0
     nodes.each_with_index do |node, index|
       sb.newline if index > 0
+      while put < between.size && between[put][0] <= index
+        sb << between[put][1]
+        put += 1
+      end
       node.to_s(sb)
+    end
+    while put < between.size
+      sb.newline
+      sb << between[put][1]
+      put += 1
     end
     positions = [] of SourcePosition
     sb.marks.each do |mark|
@@ -47,17 +58,57 @@ pub class TravellingText
   end
 end
 
+# A value a type's body gives a class variable, or the module's file a typed one of its own, where it runs among the
+# statements: behind *index* of them. *path* is the type's as the declarations name it, and a *quiet* value is a literal.
+pub class ClassVarWrite
+  getter path : String
+  getter name : String
+  getter index : Int32
+  getter quiet : Bool
+
+  def initialize(@path : String, @name : String, @index : Int32, @quiet : Bool)
+  end
+end
+
 # What a module's file runs when the program starts, taken once its declarations are read, when a macro call holds what it
 # expanded to: the statements an artifact carries, and whether something runs that it cannot carry.
 pub class ModuleInitialiser
-  getter written : TravellingText
   getter uncarried : Bool
+  # In the order they run.
+  getter writes : Array(ClassVarWrite) = [] of ClassVarWrite
+  # The statements before the first that does anything a program can see.
+  getter first_loud : Int32 = 0
+  @statements : Array(ASTNode) = [] of ASTNode
 
   def initialize(unit : ASTNode)
-    statements = [] of ASTNode
-    ModuleInitialiser.collect(unit, statements)
-    @written = TravellingText.of(statements)
+    ModuleInitialiser.collect(unit, @statements, @writes)
+    while @first_loud < @statements.size && ModuleInitialiser.quiet?(@statements[@first_loud])
+      @first_loud += 1
+    end
     @uncarried = ModuleInitialiser.uncarried?(unit)
+  end
+
+  # The statements as they travel (TravellingText.of).
+  def written(between : Array({Int32, String}) = [] of {Int32, String}) : TravellingText
+    TravellingText.of(@statements, between)
+  end
+
+  # Whether running *node*, a statement or a value, does nothing that can be seen: a literal, or a constant given one.
+  def self.quiet?(node : ASTNode) : Bool
+    if node.is_a?(VisibilityModifier)
+      quiet?(node.as(VisibilityModifier).exp)
+    elsif node.is_a?(Assign)
+      node.as(Assign).target.is_a?(Path) && quiet?(node.as(Assign).value)
+    elsif node.is_a?(ArrayLiteral)
+      node.as(ArrayLiteral).elements.all? { |one| quiet?(one) }
+    elsif node.is_a?(TupleLiteral)
+      node.as(TupleLiteral).elements.all? { |one| quiet?(one) }
+    elsif node.is_a?(HashLiteral)
+      node.as(HashLiteral).entries.all? { |one| quiet?(one.key) && quiet?(one.value) }
+    else
+      node.is_a?(Annotation) || node.is_a?(NilLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NumberLiteral) ||
+        node.is_a?(CharLiteral) || node.is_a?(StringLiteral) || node.is_a?(SymbolLiteral)
+    end
   end
 
   def self.expansion(node : ASTNode) : ASTNode?
@@ -97,11 +148,14 @@ pub class ModuleInitialiser
       node.is_a?(AssocTypeDecl) || node.is_a?(Annotation) || node.is_a?(Include) || node.is_a?(Extend)
   end
 
-  # Hosted iyi_lib_body_initialiser?: a lib's prototypes, layouts and symbols run nothing; its constants are not carried here.
+  # Hosted iyi_lib_body_initialiser?: a lib's prototypes, layouts and symbols run nothing, nor do its constants, which
+  # travel with its declaration.
   def self.lib_body_runs?(node : ASTNode) : Bool
     if node.is_a?(Expressions)
       node.as(Expressions).expressions.any? { |child| lib_body_runs?(child) }
     elsif node.is_a?(FunDef) || node.is_a?(TypeDef) || node.is_a?(CStructOrUnionDef) || node.is_a?(ExternalVar) || node.is_a?(Nop)
+      false
+    elsif node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)
       false
     elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
       # What a macro writes in a lib's body is declarations as well.
@@ -163,41 +217,55 @@ pub class ModuleInitialiser
   end
 
   # Hosted iyi_collect_initialiser: the module's own statements in the order written, and the constants its types declare
-  # under the names a consumer reads them by. The annotations above a constant travel above it.
-  def self.collect(node : ASTNode, statements : Array(ASTNode)) : Nil
+  # under the names a consumer reads them by. The annotations above a constant travel above it. *writes* takes the class
+  # variables' values that run between them.
+  def self.collect(node : ASTNode, statements : Array(ASTNode), writes : Array(ClassVarWrite)) : Nil
     if node.is_a?(Expressions)
-      each_annotated(node.as(Expressions), statements) { |child| collect(child, statements) }
+      each_annotated(node.as(Expressions), statements) { |child| collect(child, statements, writes) }
     elsif node.is_a?(ModuleDef)
       if node.as(ModuleDef).iyi_unit
-        collect(node.as(ModuleDef).body, statements)
+        collect(node.as(ModuleDef).body, statements, writes)
       else
-        collect_constants(node.as(ModuleDef).body, statements, node.as(ModuleDef).name.to_s)
+        collect_constants(node.as(ModuleDef).body, statements, writes, node.as(ModuleDef).name.to_s)
       end
     elsif node.is_a?(ClassDef)
-      collect_constants(node.as(ClassDef).body, statements, node.as(ClassDef).name.to_s)
+      collect_constants(node.as(ClassDef).body, statements, writes, node.as(ClassDef).name.to_s)
+    elsif node.is_a?(TypeDeclaration)
+      note_write(node.as(TypeDeclaration), statements, writes, "")
     elsif node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(LibDef) || node.is_a?(EnumDef) || node.is_a?(Require) || declares?(node)
       nil
     elsif node.is_a?(VisibilityModifier)
-      statements << node if runs?(node.as(VisibilityModifier).exp)
+      if runs?(node.as(VisibilityModifier).exp)
+        statements << node
+      else
+        # A private class's variables run where it is written too.
+        collect(node.as(VisibilityModifier).exp, statements, writes)
+      end
     elsif expanded = expansion(node)
-      collect(expanded, statements)
+      collect(expanded, statements, writes)
     else
       statements << node
     end
   end
 
   # Hosted iyi_collect_type_constants, *prefix* being the names of the types the body is in.
-  def self.collect_constants(node : ASTNode, statements : Array(ASTNode), prefix : String) : Nil
+  def self.collect_constants(node : ASTNode, statements : Array(ASTNode), writes : Array(ClassVarWrite), prefix : String) : Nil
     if node.is_a?(Expressions)
-      each_annotated(node.as(Expressions), statements) { |child| collect_constants(child, statements, prefix) }
+      each_annotated(node.as(Expressions), statements) { |child| collect_constants(child, statements, writes, prefix) }
     elsif node.is_a?(ClassDef)
-      collect_constants(node.as(ClassDef).body, statements, "#{prefix}::#{node.as(ClassDef).name}")
+      collect_constants(node.as(ClassDef).body, statements, writes, "#{prefix}::#{node.as(ClassDef).name}")
     elsif node.is_a?(ModuleDef)
-      collect_constants(node.as(ModuleDef).body, statements, "#{prefix}::#{node.as(ModuleDef).name}")
+      collect_constants(node.as(ModuleDef).body, statements, writes, "#{prefix}::#{node.as(ModuleDef).name}")
     elsif node.is_a?(VisibilityModifier)
-      collect_constants(node.as(VisibilityModifier).exp, statements, prefix)
+      collect_constants(node.as(VisibilityModifier).exp, statements, writes, prefix)
+    elsif node.is_a?(TypeDeclaration)
+      note_write(node.as(TypeDeclaration), statements, writes, prefix)
     elsif node.is_a?(Assign)
       target = node.as(Assign).target
+      if target.is_a?(ClassVar)
+        writes << ClassVarWrite.new(prefix, target.as(ClassVar).name, statements.size, quiet?(node.as(Assign).value))
+        return
+      end
       return unless target.is_a?(Path)
       path = Path.new(prefix.split("::") + target.as(Path).names)
       path.location = target.location
@@ -206,8 +274,14 @@ pub class ModuleInitialiser
       qualified.visibility = node.visibility
       statements << qualified
     elsif expanded = expansion(node)
-      collect_constants(expanded, statements, prefix)
+      collect_constants(expanded, statements, writes, prefix)
     end
+  end
+
+  private def self.note_write(node : TypeDeclaration, statements : Array(ASTNode), writes : Array(ClassVarWrite), path : String) : Nil
+    var = node.var
+    value = node.value
+    writes << ClassVarWrite.new(path, var.as(ClassVar).name, statements.size, quiet?(value)) if var.is_a?(ClassVar) && value
   end
 
   private def self.each_annotated(list : Expressions, statements : Array(ASTNode), & : ASTNode -> Nil) : Nil

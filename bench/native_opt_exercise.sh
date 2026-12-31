@@ -385,6 +385,10 @@ for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$na
 for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_call_unreachable keep_atomic; do fixture_check dce "$name" keep; done
 for name in fields mixed_union single_union memset memcpy whole; do fixture_check sroa "$name" changed; done
 for name in escaping dynamic volatile volatile_memset; do fixture_check sroa "$name" keep; done
+# A slot is split into 1,024 scalars at most: an array of millions split an element at a time took a kilobyte an element of
+# the compiler's memory. An array past that is not walked at all, one of elements of no size among them.
+fixture_check sroa split_most changed
+for name in split_past_keep split_nested_keep split_empty_keep; do fixture_check sroa "$name" keep; done
 # The front end writes the length of a zeroed or copied slot as `ptrtoint (getelementptr (T, ptr null, i32 1))`, which
 # no pass folds to a number: SROA reads it as the size of T. Only a length of exactly the slot's bytes, from a null
 # base, covers the slot; padding, a pointer field and a different type of the same size keep working.
@@ -1501,6 +1505,16 @@ prove_mutation 'M8: actual field offset' src/compiler/ir/opt/sroa.iyi \
   '      offset = offset + mod.layout.offset_of(type, 0) # mutation S6-offset: select the actual field' \
   -- mutation_check M8 sroa fields || fail 'M8 was not caught'
 mutation_result M8
+prove_mutation 'SP1: a slot of any number of scalars is split' src/compiler/ir/opt/sroa.iyi \
+  '    if slot.fields.size >= most_split # split-leaves' \
+  '    if false # split-leaves' \
+  -- mutation_check SP1 sroa split_nested_keep || fail 'SP1 was not caught'
+mutation_result SP1
+prove_mutation 'SP2: an array of any length is walked' src/compiler/ir/opt/sroa.iyi \
+  '    if type.count > most_split.to_i64 # split-count' \
+  '    if false # split-count' \
+  -- mutation_check SP2 sroa split_empty_keep || fail 'SP2 was not caught'
+mutation_result SP2
 prove_mutation 'SZ1: a length past the slot' src/compiler/ir/opt/sroa.iyi \
   'address.base.nil? && address.offset == expected # mutation SZ-len' \
   'address.base.nil? && address.offset >= expected # mutation SZ-len' \

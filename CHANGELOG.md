@@ -127,6 +127,11 @@ repaired (see Fixed).
   0.23.0-rc1 answered `class?` true or the type arguments where 0.22.0 has none,
   without a word. Before the program makes the instance such a question is
   refused.
+- **`--release` takes no more memory for a large `StaticArray` than for a small
+  one.** It split the array into its elements, a kilobyte of the compiler's
+  memory for each: a `StaticArray(UInt8, 4_000_000)` declared and not read took
+  4 GB and 9 seconds to build, where 0.22.0 takes 200 MB.
+
 - **A recursive alias named in a union inside its own value builds, as in
   0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a
   `Union(...)`, a proc type or `Tree.class`, was refused as an "infinite

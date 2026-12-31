@@ -1,0 +1,12 @@
+; iyi-ir 1
+source_filename = "split_past_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define external i8 @split_past_keep(i8 %x) {
+entry:
+  %slot = alloca [1025 x i8], align 1
+  %element = getelementptr [1025 x i8], ptr %slot, i64 0, i64 1024
+  store i8 %x, ptr %element, align 1
+  %value = load i8, ptr %element, align 1
+  ret i8 %value
+}

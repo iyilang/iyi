@@ -33,6 +33,8 @@ SAID = [
     (r"\. `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal", ""),
     (r"This is the prelude `--crystal` gives a program: .*?IYI_PATH can name that directory",
      "The compiler builds a program with iyi's own prelude, or with none (`--prelude empty`)"),
+    (r"Please use 'shards': '(\S+) deps' has been removed",
+     r"Error: `\1 deps` is not a command: `\1 get` adds a requirement, and `\1 mod tidy` drops unused ones"),
 ]
 
 

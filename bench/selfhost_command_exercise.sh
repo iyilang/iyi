@@ -411,13 +411,13 @@ normalize_command() {
   REPO_POSIX="$REPO" REPO_NATIVE_ROOT="$REPO_NATIVE" PYTHONPATH="$REPO_NATIVE/bench/lib" PYTHONDONTWRITEBYTECODE=1 \
     "$PY" - "$(native_path "$1")" "$(native_path "$2")" "${3:-}" <<'PY'
 import os, re, sys
-from selfhost_gone import without
+from selfhost_gone import said, without
 src, dst, whose = sys.argv[1:]
 repo, native = os.environ["REPO_POSIX"], os.environ["REPO_NATIVE_ROOT"]
 with open(src, encoding="utf-8") as source:
     text = source.read()
 if whose == "hosted":
-    text = without(text)
+    text = said(without(text))
 roots = {repo, native, repo.replace("/", "\\"), native.replace("/", "\\")}
 roots |= {root.replace("\\", "\\\\") for root in roots}
 for root in sorted(roots, key=len, reverse=True):

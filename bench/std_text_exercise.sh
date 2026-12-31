@@ -269,7 +269,7 @@ prove_fails_prelude "char utf8 encoding broken" no_encode "string: squeeze multi
 # 9. And the decoder `size`, `each_char` and `squeeze` share, which a run
 # of `é` is the first check to read
 prove_fails_prelude "utf8 decoding broken" no_decode "string: squeeze multi-byte run" \
-  's/^      index = index + (point < 0 ? 1 : point.unsafe_chr.bytesize)$/      index = index + 1/'
+  's/^        width = point.unsafe_chr.bytesize if point >= 0$/        width = 1/'
 
 # 9b. A byte that starts no well-formed sequence counted as the start of
 #     one again: a lead byte taking the next bytes whatever they were (C3

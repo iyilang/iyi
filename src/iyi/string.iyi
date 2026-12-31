@@ -63,11 +63,19 @@ class String
   # library's rule and the compiler's for a literal: a lead byte without the
   # `10xxxxxx` bytes it calls for, one of those alone, an overlong form, a
   # surrogate or past U+10FFFF is -1, one byte, and `each_char` yields U+FFFD.
+  # A byte below 0x80 is its own code point and is not handed to `point_at`,
+  # which is a call: most text is made of them.
   private def each_point(& : Int32, Int32 -> Nil) : Nil
     index = 0
     while index < @bytesize
-      yield point = point_at(index), index
-      index = index + (point < 0 ? 1 : point.unsafe_chr.bytesize)
+      point = to_unsafe[index].to_i32
+      width = 1
+      if point >= 0x80
+        point = point_at(index)
+        width = point.unsafe_chr.bytesize if point >= 0
+      end
+      yield point, index
+      index = index + width
     end
   end
 

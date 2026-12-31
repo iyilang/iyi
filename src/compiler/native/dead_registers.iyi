@@ -1,0 +1,227 @@
+module compiler/native/dead_registers
+
+# Empties a callee-saved register when the value in it is read for the last time and a call follows.
+#
+# The collector marks from the registers and the stack of a thread without knowing which of their words are still wanted. A
+# caller-saved register is written over by the next call, but a callee-saved one keeps a dead value across every call until the
+# allocator gives the register to another value, and each callee saves it on the stack, where it is marked from. A tree that was
+# built, walked and dropped in a loop stayed reachable through the next one's whole construction, which doubled what a
+# collection marked and the memory the program held (bench/fixtures/dead_register.iyi).
+#
+# The move of zero goes where the register dies: behind the instruction that reads or writes it last, or at the start of a block
+# that one of its readers branches past. A move leaves the flags alone on both targets. A register an inline asm template
+# names as an output keeps what it held before the template. A function with exception funclets, a naked body or a debugger to
+# tell of its variables where they are keeps its registers as they were allocated.
+
+import compiler/native/mir::{MFunction, MInst, Operand, OperandKind}
+import compiler/ir/rows::{bool_row}
+import compiler/native/target::{regs_of, new_literal, block_branch?, table_branch?, leaves_block?, terminator?}
+
+# The registers of `set` an instruction names in its operands.
+def named_in(inst : MInst, set : UInt64, defined : Bool) : UInt64
+  list = defined ? inst.defs : inst.uses
+  found = 0_u64
+  k = 0
+  while k < list.size
+    op = list[k]
+    found = found | (1_u64 << op.reg) if op.kind == OperandKind::Physical && op.reg >= 0 && op.reg < 64
+    k = k + 1
+  end
+  found & set
+end
+
+# What holds behind one instruction, or before it: the registers whose value is still read, and those a call comes to before
+# they are written again.
+class DeadState
+  property live : UInt64
+  property called : UInt64
+
+  def initialize
+    @live = 0_u64
+    @called = 0_u64
+  end
+end
+
+class DeadRegisters
+  def initialize(@fn : MFunction, @set : UInt64)
+    @live = Array(UInt64).new(@fn.blocks.size, 0_u64)
+    @called = Array(UInt64).new(@fn.blocks.size, 0_u64)
+    # The registers that still hold a value on some branch into the block.
+    @entering = Array(UInt64).new(@fn.blocks.size, 0_u64)
+    @state = DeadState.new
+  end
+
+  # The state at the end of block *b*: that of the block it falls into, or of none.
+  def open(b : Int32) : Nil
+    block = @fn.blocks[b]
+    falls = block.insts.empty? || !leaves_block?(@fn.isa, block.insts[-1])
+    @state.live = falls && b + 1 < @fn.blocks.size ? @live[b + 1] : 0_u64
+    @state.called = falls && b + 1 < @fn.blocks.size ? @called[b + 1] : 0_u64
+  end
+
+  def join(to : Int32) : Nil
+    @state.live = @state.live | @live[to]
+    @state.called = @state.called | @called[to]
+  end
+
+  # The state before *inst* from the one behind it.
+  def step(block : Int32, inst : MInst) : Nil
+    if inst.target >= 0 && block_branch?(@fn.isa, inst)
+      join(inst.target)
+    elsif inst.table >= 0 && table_branch?(@fn.isa, inst)
+      @fn.jump_tables[inst.table].targets.each { |t| join(t) }
+    end
+    written = named_in(inst, @set, true)
+    read = named_in(inst, @set, false)
+    # A template's output is how a program reads a register it loaded before (bench/root_exercise.iyi): what is in it stays.
+    read = read | written unless inst.asm.nil? # asm-output-reads
+    @state.live = (@state.live & (written ^ 18446744073709551615_u64)) | read
+    @state.called = @state.called & (written ^ 18446744073709551615_u64)
+    if inst.call
+      @fn.blocks[block].eh_succs.each { |t| join(t) }
+      @state.called = @set
+    end
+  end
+
+  def solve : Nil
+    changed = true
+    while changed
+      changed = false
+      b = @fn.blocks.size - 1
+      while b >= 0
+        open(b)
+        insts = @fn.blocks[b].insts
+        i = insts.size - 1
+        while i >= 0
+          step(b, insts[i])
+          i = i - 1
+        end
+        if @state.live != @live[b] || @state.called != @called[b]
+          @live[b] = @state.live
+          @called[b] = @state.called
+          changed = true
+        end
+        b = b - 1
+      end
+    end
+  end
+
+  def carry(to : Int32, held : UInt64) : Nil
+    @entering[to] = @entering[to] | held
+  end
+
+  # What is live where the block's last branches begin goes into each block they, or its fall, reach.
+  def mark_edges : Nil
+    b = 0
+    while b < @fn.blocks.size
+      insts = @fn.blocks[b].insts
+      first = insts.size
+      while first > 0 && terminator?(@fn.isa, insts[first - 1])
+        first = first - 1
+      end
+      open(b)
+      held = @state.live
+      i = insts.size - 1
+      while i >= 0
+        step(b, insts[i])
+        held = @state.live if i == first
+        i = i - 1
+      end
+      falls = insts.empty? || !leaves_block?(@fn.isa, insts[-1])
+      carry(b + 1, held) if falls && b + 1 < @fn.blocks.size
+      insts.each_with_index do |inst, at|
+        if inst.target >= 0 && block_branch?(@fn.isa, inst)
+          carry(inst.target, at >= first ? held : live_before(b, at))
+        elsif inst.table >= 0 && table_branch?(@fn.isa, inst)
+          @fn.jump_tables[inst.table].targets.each { |t| carry(t, held) }
+        end
+      end
+      b = b + 1
+    end
+  end
+
+  # What is live in front of the instruction at *at* of block *b*.
+  def live_before(b : Int32, at : Int32) : UInt64
+    open(b)
+    insts = @fn.blocks[b].insts
+    i = insts.size - 1
+    while i >= at
+      step(b, insts[i])
+      i = i - 1
+    end
+    @state.live
+  end
+
+  def zero(register : Int32) : MInst
+    m = new_literal(@fn.isa, 0_i64)
+    m.defs << Operand.new(OperandKind::Physical, register)
+    m
+  end
+
+  def add_zeros(into : Array(MInst), dead : UInt64) : Nil
+    r = 0
+    while r < 64
+      into << zero(r) if dead & (1_u64 << r) != 0_u64
+      r = r + 1
+    end
+  end
+
+  # Puts the moves into block *b*; the states of the blocks are settled and stay.
+  def rewrite(b : Int32) : Nil
+    block = @fn.blocks[b]
+    insts = block.insts
+    open(b)
+    # From the end: what goes behind the instruction at `at[k]`.
+    at = [] of Int32
+    dead = [] of UInt64
+    i = insts.size - 1
+    while i >= 0
+      inst = insts[i]
+      unless terminator?(@fn.isa, inst)
+        gone = (named_in(inst, @set, true) | named_in(inst, @set, false)) & (@state.live ^ 18446744073709551615_u64) & @state.called
+        if gone != 0_u64
+          at << i
+          dead << gone
+        end
+      end
+      step(b, inst)
+      i = i - 1
+    end
+    head = @entering[b] & (@state.live ^ 18446744073709551615_u64) & @state.called
+    return if at.empty? && head == 0_u64
+    kept = Array(MInst).new(insts.size + at.size + 1)
+    add_zeros(kept, head)
+    k = at.size - 1
+    insts.each_with_index do |inst, index|
+      kept << inst
+      if k >= 0 && at[k] == index
+        add_zeros(kept, dead[k])
+        k = k - 1
+      end
+    end
+    block.insts = kept
+  end
+end
+
+pub def empty_dead_registers(fn : MFunction) : Nil
+  return if fn.naked || fn.debug_in_place? || !fn.eh.nil?
+  saved = 0_u64
+  regs_of(fn).callee_gprs.each { |r| saved = saved | (1_u64 << r) }
+  written = 0_u64
+  calls = false
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      written = written | named_in(inst, saved, true)
+      calls = true if inst.call
+    end
+  end
+  return if written == 0_u64 || !calls
+  pass = DeadRegisters.new(fn, written)
+  pass.solve
+  pass.mark_edges
+  b = 0
+  while b < fn.blocks.size
+    pass.rewrite(b) # empty-the-dead
+    b = b + 1
+  end
+end

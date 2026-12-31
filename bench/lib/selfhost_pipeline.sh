@@ -4824,11 +4824,12 @@ fi
 # A call that evaluates a private type's path in an overload's restriction (pipeline_private_restriction_refused) or in
 # a defaulted parameter's (pipeline_private_default_refused), in a restricted splat's elements
 # (pipeline_private_splat_refused), or in a generic's arguments for a subclass of one of its instances
-# (pipeline_private_generic_parent_refused) is refused with hosted's sentence, although another
+# (pipeline_private_generic_parent_refused), or in a metaclass's instance for a union with a class object among its
+# members (pipeline_private_union_element_refused) is refused with hosted's sentence, although another
 # overload would match: hosted raises at the path (restrictions.cr 923-975), it does not try the next def.
 PRIVATE_RESTRICTION_REFUSAL="private constant Shelf::Inn referenced"
 for stem in pipeline_private_restriction_refused pipeline_private_default_refused pipeline_private_splat_refused \
-  pipeline_private_generic_parent_refused; do
+  pipeline_private_generic_parent_refused pipeline_private_union_element_refused; do
   if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$PRIVATE_RESTRICTION_REFUSAL" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $PRIVATE_RESTRICTION_REFUSAL"
@@ -4886,10 +4887,11 @@ prove_mutation "a generic restriction's private argument is evaluated for an arg
   "$REPO/src/compiler/semantic/match.iyi" \
   '      return CallMatch.restrict_sim(ts, defining, owner, arg_type.devirtualize, node.as(ASTNode)) != 0' '      return true' -- \
   builds_mutation_check pipeline_private_restriction_unprobed "$PRIVATE_RESTRICTION_REFUSAL" || status=1
-prove_mutation "a metaclass restriction's private instance is evaluated for an argument that is no metaclass" \
+prove_mutation "a metaclass restriction's private instance is not evaluated for a union with a class object in it" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '      return arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)' '      return true' -- \
-  builds_mutation_check pipeline_private_restriction_unprobed "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+  '    return arg_type.is_a?(ProcInstanceType) if node.is_a?(ProcNotation)' \
+  $'    return arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType) if node.is_a?(Metaclass)\n    return arg_type.is_a?(ProcInstanceType) if node.is_a?(ProcNotation)' -- \
+  refuses_with_mutation_check pipeline_private_union_element_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 # A captured block that its unbound output cannot take (pipeline_block_free_unmatched) or that binds the output's free
 # variable to two types (pipeline_block_free_conflict) is refused by both, with hosted's sentence.
 BLOCK_UNMATCHED_REFUSAL="expected block to return Array(R) | ::Nil, not Int32"

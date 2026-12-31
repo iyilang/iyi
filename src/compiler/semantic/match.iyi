@@ -1162,9 +1162,6 @@ pub class CallMatch
       # reached only through one is never restricted against (restrictions.cr 1000-1007).
       return CallMatch.restrict_sim(ts, defining, owner, arg_type.devirtualize, node.as(ASTNode)) != 0
     end
-    if node.is_a?(Metaclass)
-      return arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
-    end
     return arg_type.is_a?(ProcInstanceType) if node.is_a?(ProcNotation)
     true
   end

@@ -1,0 +1,14 @@
+# A generic with a class below it: an instance beside another is a hierarchy to a union, neither a class nor a struct and
+# with no type arguments, which the port does not tell before it makes the instances.
+class K
+end
+
+class G(T)
+end
+
+class GS < G(K)
+end
+
+alias Both = G(K) | G(String)
+
+{% puts Both.resolve.union_types.map(&.class?), Both.resolve.union_types.map(&.type_vars) %}

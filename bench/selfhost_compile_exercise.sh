@@ -2036,15 +2036,18 @@ typing_port() {
 proc_output_refused_port() {
   refusal_port proc_output_refused "$REPO/bench/fixtures/compile_proc_block_output" refused.iyi prelude
 }
-# Instances of a generic below a class, which the shipped compiler merges into that class, are refused, never listed beside
-# each other (compile_macro_union_instances).
-macro_union_merged_refused() {
-  local rc=0
-  rm -f "$WORK/iyi_union_merged$EXE"
-  (cd "$REPO/bench/fixtures/compile_macro_union_instances" && "$COMPILE" merged.iyi -o "$WORK_NATIVE/iyi_union_merged$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_union_merged.log" 2>&1 || rc=$?
-  [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_union_merged$EXE" ] && grep -qF -- 'alone is not ported to macros' "$WORK/iyi_union_merged.log" && return 0
-  printf '%s\n' "merged.iyi is not refused (rc=$rc): $(port_message "$WORK/iyi_union_merged.log")" > "$WORK/why"
-  return 1
+# Unions of a generic's instances the port cannot tell are refused, never answered: instances below a class, which the
+# shipped compiler merges into it, and a generic with a class below it (compile_macro_union_instances).
+macro_union_instances_refused() {
+  local file rc
+  for file in merged subclassed; do
+    rc=0
+    rm -f "$WORK/iyi_union_$file$EXE"
+    (cd "$REPO/bench/fixtures/compile_macro_union_instances" && "$COMPILE" "$file.iyi" -o "$WORK_NATIVE/iyi_union_$file$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_union_$file.log" 2>&1 || rc=$?
+    [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_union_$file$EXE" ] && grep -qF -- 'alone is not ported to macros' "$WORK/iyi_union_$file.log" && continue
+    printf '%s\n' "$file.iyi is not refused (rc=$rc): $(port_message "$WORK/iyi_union_$file.log")" > "$WORK/why"
+    return 1
+  done
 }
 # A list hosted answers with an instance of a generic the port has not made is refused, never given short
 # (compile_macro_listings): macro_listing_refused FILE WORDS.
@@ -4772,7 +4775,7 @@ for typing in $TYPING_FIXTURES $FRONT_FIXTURES; do
 done
 rm -f "$WORK/why"
 if refusal_shipped proc_output_refused "$REPO/bench/fixtures/compile_proc_block_output" refused.iyi prelude \
-   && proc_output_refused_port && macro_union_merged_refused; then
+   && proc_output_refused_port && macro_union_instances_refused; then
   echo "  a proc result no written arrow takes and a union a generic's instances merge in: refused"
 else
   echo "  FAIL: compile_proc_block_output or compile_macro_union_instances is not refused: $(cat "$WORK/why" 2>/dev/null)"
@@ -11189,7 +11192,12 @@ mutate_compiler_source "a macro lists instances beside each other that a union m
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '    above.is_a?(TypeNode) && (above.name == "Reference" || above.name == "Struct")' \
   '    above.is_a?(TypeNode)' \
-  -- check_port_fn macro_union_merged_refused
+  -- check_port_fn macro_union_instances_refused
+mutate_compiler_source "a macro answers for an instance of a generic with a class below it" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    !below.nil? && below.empty?' \
+  '    true' \
+  -- check_port_fn macro_union_instances_refused
 mutate_compiler_source "an instance a macro writes is not one of its generic" \
   "$REPO/src/compiler/macros/methods.iyi" \
   '      return true if a.name.starts_with?(b.name[0, open + 1])' \

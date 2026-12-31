@@ -86,7 +86,7 @@ passed=0
 # lower_instance_sizeof: hosted emits `ptrtoint (ptr getelementptr (%Box, ptr null, i32 1) to i32)` for the unfolded `typeof`
 # operand and the port the folded number, the same value with another IR text; the value is held below by running both
 # (instance_sizeof_typeof_run).
-KNOWN_DIVERGED="lower_abstract_def_implemented lower_macro_type_generic lower_generic_merge_struct_pair lower_alias_resolved_overload lower_instance_sizeof"
+KNOWN_DIVERGED="lower_abstract_def_implemented lower_macro_type_generic lower_generic_merge_struct_pair lower_instance_sizeof"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.

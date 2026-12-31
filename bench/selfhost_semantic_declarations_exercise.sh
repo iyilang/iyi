@@ -1278,8 +1278,8 @@ prove_mutation "a registered definition loses its defining owner" "$MUT_SEM" \
   -- check_def_owner_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic instance displays a virtual argument without devirtualizing it" "$MUT_TYPES" \
-  '    names = @type_args.map { |arg| arg.devirtualize.arg_full_name }' \
-  '    names = @type_args.map { |arg| arg.arg_full_name }' \
+  '      names << (spread ? arg.devirtualize.full_name : arg.devirtualize.arg_full_name)' \
+  '      names << (spread ? arg.full_name : arg.arg_full_name)' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic instance's instance variable keeps its type parameter" "$MUT_TYPES" \

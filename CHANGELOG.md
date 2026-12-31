@@ -101,6 +101,14 @@
   while one object of its 16 MB block lived, since every second sweep took the
   chunks freed before for ones in use. With both changes `iyi lsp` falls from
   about 700 MB to 85 once it gives its programs up; it fell to about 290.
+- **A task that had not started could wait for ever on a busy worker.** A
+  worker looked at the queues of unstarted tasks and of tasks woken from the
+  main thread only once its own run queue was empty, and it is never empty
+  while its tasks keep one another runnable: two that yield, two ends of a
+  channel, two `wait_for`s on one `Mutex`. With one worker, which is what a
+  one-core machine has, the program hung; with two, four such tasks were
+  enough. 0.22.0 and 0.23.0 do the same. A worker now takes from those
+  queues every 61st look as well, what came from the main thread first.
 
 ## 0.23.0
 

@@ -7552,6 +7552,9 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      return store_in_union(low, target, pointer, held, proc_as(low, to_rhs(low, value, value_type), value_type, held))' \
     '      return store_in_union(low, target, pointer, held, to_rhs(low, value, value_type))' \
     -- expected_mutation pipeline_proc_large_result || status=1
+  prove_mutation "a union of procs held as one is called as each was made" "$REPO/src/compiler/lower/cast.iyi" \
+    '  return value if others.empty?' '  return value' \
+    -- expected_mutation pipeline_proc_large_result || status=1
   prove_mutation "the value a program ends with is made and returned" "$REPO/src/compiler/lower/lower.iyi" \
     '  valueless = typer.passed_indirectly?(program_type) && typer.moved_whole?(typer.llvm_type(program_type))' \
     '  valueless = false' \

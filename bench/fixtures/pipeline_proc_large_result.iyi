@@ -44,3 +44,21 @@ puts wides[0].call.a
 mixed = [5, -> { seen << 4; wide(seen.size.to_i64) }] of Int32 | Proc(Nil)
 mixed.each { |one| one.call if one.is_a?(Proc(Nil)) }
 puts seen.size, seen[3]
+
+# A proc of one of two types held as one: the member's own, by the union's tag, where it is assigned and where it is upcast.
+def either(n : Int32, seen : Array(Int32))
+  return ->(x : Int32) { seen << x; wide(x.to_i64) } if n == 0
+  ->(x : Int32) { seen << x &+ 1; "s" }
+end
+
+def either_held(n : Int32, seen : Array(Int32)) : Proc(Int32, Nil)
+  either(n, seen)
+end
+
+assigned : Proc(Int32, Nil) = either(0, seen)
+assigned.call(5)
+puts seen.size, seen[4]
+either_held(0, seen).call(6)
+puts seen.size, seen[5]
+either_held(1, seen).call(6)
+puts seen.size, seen[6]

@@ -103,6 +103,13 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A proc of one of two types held as `-> Nil` is called as what it is.**
+  `f : Proc(Int32, Nil) = which` with `which` a
+  `Proc(Int32, Big) | Proc(Int32, String)` ended the program with signal 11
+  where `Big` is over 128 bytes, and any two results ended it on wasm32 with a
+  trap, both as in 0.22.0; declared as a method's return type, the program was
+  refused by a fault of the compiler's.
+
 - **`--release` takes no more memory for a large `StaticArray` than for a small
   one.** It split the array into its elements, a kilobyte of the compiler's
   memory for each: a `StaticArray(UInt8, 4_000_000)` declared and not read took

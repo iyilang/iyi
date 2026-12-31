@@ -21,7 +21,7 @@ import compiler/types/types::{ProcInstanceType}
 # The proc *value* of type *from* as one of type *to*, the same one where their functions are called alike.
 pub def proc_as(low : Lowerer, value : Value, from : Type, to : Type) : Value
   return value unless from.is_a?(ProcInstanceType) && to.is_a?(ProcInstanceType)
-  return value if from.return_type == to.return_type || called_alike?(low, from, to)
+  return value if held_alike?(low, from, to)
   # A C function's own type is C's (c_proc?), and what calls it is not iyi code alone.
   if c_proc?(low.typer, from) || c_proc?(low.typer, to)
     pending_visit_node("a proc of C structs, #{from.full_name}, held as #{to.full_name}")
@@ -32,6 +32,11 @@ pub def proc_as(low : Lowerer, value : Value, from : Type, to : Type) : Value
   store_aligned(low, value, held)
   adapter = low.builder.insert_value(low.builder.const_undef(low.typer.llvm_type(to)), adapter_function(low, from, to), 0)
   low.builder.insert_value(adapter, held, 1)
+end
+
+# Whether a proc of *from* is one of *to* as it is, with no function of its own (proc_as).
+pub def held_alike?(low : Lowerer, from : ProcInstanceType, to : ProcInstanceType) : Bool
+  from.return_type == to.return_type || called_alike?(low, from, to)
 end
 
 # Whether a call of a function of *to* does what it should of one of *from*.

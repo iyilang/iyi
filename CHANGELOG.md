@@ -103,6 +103,12 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A value typed as a recursive alias builds wherever it is used.** With
+  `alias Tree = Array(Tree)`, `a[0].size` was refused as a fault of the
+  compiler's own, and so were the tuple, named tuple and proc forms, and
+  `instance_sizeof`. `f(x : Fn?)` of `alias Fn = Proc(Fn?, Nil)` was refused as
+  "to be (Proc | Nil), not (Proc | Nil)", and a missing method did not name the
+  alias.
 - **A recursive alias named in a union inside its own value builds, as in
   0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a
   `Union(...)`, a proc type or `Tree.class`, was refused as an "infinite

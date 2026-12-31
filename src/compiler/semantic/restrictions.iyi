@@ -589,13 +589,14 @@ pub class ArgRestriction
     TypeMerge.merge_all(ts.program, members)
   end
 
-  # The type an alias stands for, through a chain. Resolved from the alias value,
-  # not AliasType#process_value, which drops a generic instance's arguments.
+  # The type an alias stands for, through a chain: what it was resolved to, else its value looked up
+  # (not AliasType#process_value, which drops a generic instance's arguments). A recursive alias's value looked up
+  # again is another type: its own name is resolved by then (`A?` in `alias A = Proc(A?, Nil)`).
   def self.unwrap_alias(ts : TypeSystem, type : Type) : Type | LookupError
     current = type
     seen = 0
     while current.is_a?(AliasType) && seen < 8
-      found = TypeLookup.new(ts.instances).alias_value(current.as(AliasType))
+      found = TypeLookup.new(ts.instances).alias_target(current.as(AliasType))
       return found if found.is_a?(LookupError)
       current = found.as(Type)
       seen += 1

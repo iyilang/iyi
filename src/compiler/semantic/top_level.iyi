@@ -699,6 +699,12 @@ pub abstract class Type
     subtype_of?(other)
   end
 
+  # Whether this is a value of a recursive alias where *declared*, a type as it is looked up, does not take it: a written
+  # type, a block's or proc's output, a yield's value. `b : Array(Nest) = a[0]` of an `a : Array(Nest)` is refused.
+  def alias_outside?(declared : Type) : Bool
+    false
+  end
+
   # Hosted `class?` (types.cr 300, 1619, 2297, 2579), which TypeNode#class? and #struct? ask: true for a non-generic class
   # that is not a primitive (a `Nil` is one), a generic class and an instance of one; false for every other type.
   def macro_class? : Bool
@@ -4566,6 +4572,14 @@ pub class AliasType < NamedType
     nil
   end
 
+  # Hosted AliasType has Type#implements? (types.cr 430-449) and no parents: only the alias itself takes its value, or
+  # a union that lists it. A restriction asks the type it stands for (subtype_of?), a declaration does not.
+  def alias_outside?(declared : Type) : Bool
+    named = @program.remove_alias_if_simple(declared)
+    return false if object_id == named.object_id || (named.is_a?(UnionType) && named.as(UnionType).union_types.includes?(self))
+    @program.remove_alias(self).object_id != object_id
+  end
+
   # Hosted Type#metaclass of an alias that stays one (`typeof(recs[0])` of a `recs : Array(Rec)`): a metaclass of its own.
   def alias_metaclass : MetaclassType
     if meta = @alias_metaclass
@@ -6286,6 +6300,9 @@ pub class SemanticProgram < NonGenericModuleType
 
   # The explicit instance variables the top-level passes declared, for `resolve_declared_types`.
   getter declared_ivars : Array(DeclaredIvar)
+  # The names of the instance and class variables some declaration types by one name (`@x : Nest`, `@x : T`), which may be
+  # a recursive alias: a variable's type has what the alias stands for in its place, and cannot say (var_leaves_alias?).
+  getter single_named_vars : Set(String) = Set(String).new
   getter pending_ivars : Array(PendingIvar) = [] of PendingIvar
   # The types whose pending variables are declared by hand, by the variable's name, read from the first
   # @explicit_ivars_read of the pending ones.
@@ -14582,6 +14599,13 @@ pub class TopLevelVisitor < Visitor
     # Hosted visit(TypeDeclaration) (2730-2743): the value is read here, for its macro calls, unless it is a constant's.
     declare_local(node.var)
     value = node.value
+    if node.declared_type.is_a?(Path)
+      if (named = node.var).is_a?(InstanceVar)
+        @program.single_named_vars.add(named.as(InstanceVar).name)
+      elsif named.is_a?(ClassVar)
+        @program.single_named_vars.add(named.as(ClassVar).name)
+      end
+    end
     if (path = node.var).is_a?(Path) && value
       declare_constant(node, path.as(Path), value, annotations, node.declared_type)
       return false

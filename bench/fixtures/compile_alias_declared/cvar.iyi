@@ -1,0 +1,28 @@
+# A class variable.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+class Holder
+  @@one : Array(Nest) = [] of Nest
+
+  def self.keep(from : Array(Nest))
+    @@one = from[0]
+    @@one.size
+  end
+end
+
+class Other
+  @@two : Array(Nest) = begin
+    b = [] of Nest
+    b << ([] of Nest)
+    b[0]
+  end
+
+  def self.two
+    @@two
+  end
+end
+
+puts Holder.keep(a), Other.two.size

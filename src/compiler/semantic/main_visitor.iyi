@@ -1327,6 +1327,8 @@ end
 # its own declarations stay its own.
 pub class DeclaredLocal
   getter type : Type
+  # The type as its declaration's lookup answered it, where that may be a recursive alias `type` stands in for.
+  getter written : Type
   getter node : ASTNode
   property assigned : Type?
   property site : ASTNode?
@@ -1343,7 +1345,8 @@ pub class DeclaredLocal
   # than what it gives the next one (`a.as?(T)` of an `a` still Nil is T?).
   property stale : Bool
 
-  def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?)
+  def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?, written : Type? = nil)
+    @written = written || @type
     @flow = nil
     @widened_at = -1
     @stale = false
@@ -3061,6 +3064,13 @@ pub class MainVisitor < TypeNodeHost
   # another result than its Nil one (`@f : (Int32 -> Nil)?` a Proc(Int32, Int32)) as a member of its own: hosted's
   # variable holds the types bound to it, of which each only implements the declared one (bindings.cr set_type), and what
   # read it is typed again. Here the program is, from source, with the member there before the first read (field_read).
+  # Whether an instance or class variable's type leaves out a recursive alias's value assigned to it (Type#alias_outside?).
+  # Where it holds just what the alias stands for, a declaration may have written the alias (SemanticProgram#single_named_vars).
+  private def var_leaves_alias?(var : MetaTypeVar, value : Type) : Bool
+    return false unless value.is_a?(AliasType) && value.alias_outside?(var.type)
+    @program.remove_alias(value).object_id != var.type.object_id || !@program.single_named_vars.includes?(var.name)
+  end
+
   def field_takes?(var : MetaTypeVar, value : Type) : Bool
     held = var.type
     return false unless value.subtype_of?(held)
@@ -5791,7 +5801,7 @@ pub class MainVisitor < TypeNodeHost
           return false if val_type.nil?
           # Hosted bind (bindings.cr 212-214) checks the value against the frozen type before binding it, and names
           # the value's type alone.
-          unless field_takes?(ivar, val_type)
+          if var_leaves_alias?(ivar, val_type) || !field_takes?(ivar, val_type)
             message = "instance variable '#{ivar_node.name}' of #{ivar_owner_label(mod_type, ivar_node.name)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}"
             return refuse(ivar_node, ErrorSites.at(ivar_node, message, ValueHint.new(node.value, ivar.type)))
           end
@@ -5815,7 +5825,7 @@ pub class MainVisitor < TypeNodeHost
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
           return false if val_type.nil?
-          unless field_takes?(ivar, val_type)
+          if var_leaves_alias?(ivar, val_type) || !field_takes?(ivar, val_type)
             message = "instance variable '#{ivar_node.name}' of #{shown_name(gen_type)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}"
             return refuse(ivar_node, ErrorSites.at(ivar_node, message, ValueHint.new(node.value, ivar.type)))
           end
@@ -5855,7 +5865,7 @@ pub class MainVisitor < TypeNodeHost
           end
           val_type = assign_autocast(node.value, val_type, cvar.type, node)
           return false if val_type.nil?
-          unless field_takes?(cvar, val_type) || (cvar.type.is_a?(UnionType) && TypeRestrictions.matches_restriction?(@program, val_type, cvar.type))
+          if var_leaves_alias?(cvar, val_type) || !(field_takes?(cvar, val_type) || (cvar.type.is_a?(UnionType) && TypeRestrictions.matches_restriction?(@program, val_type, cvar.type)))
             return refuse(node, class_var_mismatch(node.value, cvar_node.name, mod_type, cvar.type, val_type))
           end
           set_type(cvar_node, cvar.type)
@@ -6173,7 +6183,7 @@ pub class MainVisitor < TypeNodeHost
 
   # Hosted visit(TypeDeclaration) and visit(UninitializedVar) record the written type on the MetaVar; typing the
   # same declaration again (a loop's next pass, a block's next yield) keeps the entry, as hosted visits it once.
-  def declare_local(name : String, node : ASTNode, type : Type, assigned : Type?, site : ASTNode?) : Nil
+  def declare_local(name : String, node : ASTNode, type : Type, assigned : Type?, site : ASTNode?, written_as : Type? = nil) : Nil
     if existing = declared_local(name)
       if existing.node.object_id == node.object_id
         if written = assigned
@@ -6187,7 +6197,7 @@ pub class MainVisitor < TypeNodeHost
     if owner = @var_owners[name]?
       declared = owner.declared
     end
-    declared[name] = DeclaredLocal.new(type, node, assigned, site)
+    declared[name] = DeclaredLocal.new(type, node, assigned, site, written_as)
     nil
   end
 
@@ -6231,7 +6241,7 @@ pub class MainVisitor < TypeNodeHost
       return frozen
     end
     merged = (before = declared.assigned) ? @program.type_merge(before, written) : written
-    unless merged.subtype_of?(frozen)
+    unless merged.subtype_of?(frozen) && !merged.alias_outside?(declared.written)
       refuse(target, ErrorSites.at(target, "type must be #{shown_name(frozen)}, not #{shown_name(merged)}", ValueHint.new(value, frozen)))
       return nil
     end
@@ -6558,7 +6568,7 @@ pub class MainVisitor < TypeNodeHost
         if node.var.is_a?(Var)
           v = node.var.as(Var)
           set_type(v, decl_type)
-          declare_local(v.name, node, decl_type, nil, v)
+          declare_local(v.name, node, decl_type, nil, v, decl_found.as(Type))
           leave_untyped_local(v.name, val)
         end
         return false
@@ -6580,7 +6590,10 @@ pub class MainVisitor < TypeNodeHost
       proc_compatible = proc_contract?(val_type, decl_type)
       class_var_union = node.var.is_a?(ClassVar) && decl_type.is_a?(UnionType) &&
                         TypeRestrictions.matches_restriction?(@program, val_type, decl_type)
-      unless val_type.subtype_of?(decl_type) || proc_compatible || class_var_union
+      # An instance variable's initializer outside a def takes a recursive alias's value (hosted).
+      # A definition probe writes a def's return type out, without the alias the def may have written.
+      alias_left = !(@in_definition_probe && @current_def.nil?) && !(node.var.is_a?(InstanceVar) && @current_def.nil?) && val_type.alias_outside?(decl_found.as(Type))
+      if alias_left || !(val_type.subtype_of?(decl_type) || proc_compatible || class_var_union)
         if node.var.is_a?(InstanceVar)
           target_scope = @scope || @current_type
           target_type = if target_scope.is_a?(MetaclassType)
@@ -6589,6 +6602,7 @@ pub class MainVisitor < TypeNodeHost
                           target_scope
                         end
           seen = target_type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(decl_type, val_type).full_name
+          seen = val_type.full_name if alias_left
           return refuse(node, "instance variable '#{node.var.as(InstanceVar).name}' of #{target_type.to_s} must be #{decl_type.to_s}, not #{seen}")
         end
         # Hosted type_assign: the fresh MetaVar's type is the value's (bindings.cr raise_frozen_type).
@@ -6629,7 +6643,7 @@ pub class MainVisitor < TypeNodeHost
         # The declaration node keeps its written type; storage starts at the initializer's type.
         set_type(v, decl_type)
         merge_var_union(v.name, stored) unless stored.is_a?(NoReturnType)
-        declare_local(v.name, node, decl_type, stored.is_a?(NoReturnType) ? nil : stored, v)
+        declare_local(v.name, node, decl_type, stored.is_a?(NoReturnType) ? nil : stored, v, decl_found.as(Type))
         if (declared = declared_local(v.name)) && !flow.is_a?(NoReturnType)
           @declared_log << declared if declared.flow.nil?
           declared.flow = flow
@@ -6695,7 +6709,7 @@ pub class MainVisitor < TypeNodeHost
         # assignment"), its storage is what is written to it, and the declaration is Nil.
         v = node.var.as(Var)
         set_type(v, decl_type)
-        declare_local(v.name, node, decl_type, nil, nil)
+        declare_local(v.name, node, decl_type, nil, nil, decl_found.as(Type))
         set_type(node, @program.nil_type)
         return false
       elsif node.var.is_a?(InstanceVar)
@@ -7125,7 +7139,7 @@ pub class MainVisitor < TypeNodeHost
     found = @program.lookup_type_node?(written, @current_type)
     return nil if val_type.nil? || found.nil?
     declared = @program.remove_alias(found)
-    return nil if val_type.subtype_of?(declared)
+    return nil if val_type.subtype_of?(declared) && !val_type.alias_outside?(found.as(Type))
     if cast = autocast_number_literal(const.value, declared)
       set_type(const.value, cast)
       if kind = literal_kind_of(cast)
@@ -7133,7 +7147,7 @@ pub class MainVisitor < TypeNodeHost
       end
       return nil
     end
-    return nil if TypeRestrictions.matches_restriction?(@program, val_type, declared)
+    return nil if !val_type.alias_outside?(found.as(Type)) && TypeRestrictions.matches_restriction?(@program, val_type, declared)
     refuse(written, "constant #{const.to_s} type must be #{shown_name(declared)}, not #{shown_name(val_type)}")
     nil
   end
@@ -9579,7 +9593,7 @@ pub class MainVisitor < TypeNodeHost
     if cd = @current_def
       if rt = cd.return_type
         expected_ret = return_contract(rt, scope_self, cd)
-        unless return_fits?(value_t.as(Type), expected_ret)
+        unless return_fits?(value_t.as(Type), expected_ret) && !return_leaves_alias?(value_t.as(Type), rt, scope_self, cd)
           so_far = value_t.as(Type)
           if rts = @return_types
             rts.each { |earlier| so_far = @program.type_merge(earlier, so_far) if earlier }
@@ -9840,7 +9854,8 @@ pub class MainVisitor < TypeNodeHost
     end
     takes.each_with_index do |type, index|
       expected = @program.remove_alias(type)
-      next if given[index].implements?(expected) || given[index].implements?(type_node_system(@program).virtual_of(expected))
+      fits = given[index].implements?(expected) || given[index].implements?(type_node_system(@program).virtual_of(expected))
+      next if fits && !given[index].alias_outside?(type)
       return refuse(node, "argument ##{index + 1} of yield expected to be #{expected.to_s}, not #{given[index].to_s}")
     end
     true
@@ -10456,7 +10471,7 @@ pub class MainVisitor < TypeNodeHost
                     fits = if !bt.is_a?(NoReturnType) && ArgRestriction.arrow_written?(out_node)
                              arrow_output_takes?(out_node, bt, cd, scope_self)
                            else
-                             bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret)
+                             bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret) && !bt.alias_outside?(expected_ret)
                            end
                   end
                   @program.written_restriction = outer_written
@@ -10552,7 +10567,7 @@ pub class MainVisitor < TypeNodeHost
     return nil if restriction.is_a?(ProcNotation)
     if (bt = type_of?(blk)) && (written = notation.output)
       output = block_output_type(written, rec_type, target_def)
-      unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
+      unless output.nil_type? || output.is_a?(VoidType) || (bt.subtype_of?(output) && !bt.alias_outside?(output))
         refuse(blk, "expected block to return #{told_output(written, output)}, not #{bt.to_s}")
       end
     end
@@ -13571,7 +13586,7 @@ pub class MainVisitor < TypeNodeHost
                     if output = notation.output
                       unless wildcard_output?(output, target_def)
                         expected = block_output_type(output, self_type, target_def)
-                        unless return_fits?(proc_type.return_type, expected) && ArgRestriction.walks_to?(output, proc_type.return_type, expected)
+                        unless return_fits?(proc_type.return_type, expected) && ArgRestriction.walks_to?(output, proc_type.return_type, expected) && !proc_type.return_type.alias_outside?(expected)
                           refuse(call_node || blk, "expected block to return #{output}, not #{proc_type.return_type.to_s}")
                           return nil
                         end
@@ -13811,7 +13826,7 @@ pub class MainVisitor < TypeNodeHost
                   free_names = target_def.free_vars
                   unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
                     expected = block_output_type(output, self_type, target_def)
-                    unless expected.is_a?(VoidType) || return_fits?(bt, expected)
+                    unless expected.is_a?(VoidType) || return_fits?(bt, expected) && !bt.alias_outside?(expected)
                       # Hosted says it once the program is typed, of the type and at the start of the call (cleanup_transformer.cr 737-743).
                       shown = expected.is_a?(VirtualType) ? expected.as(VirtualType).base_type : expected
                       refuse(call_node || blk, ErrorSites.at_place((call_node || blk).location, "expected block to return #{shown.to_s}, not #{bt.to_s}"))
@@ -14655,7 +14670,7 @@ pub class MainVisitor < TypeNodeHost
         remember_def_instance(cache_key, target_def, bt, block_flow)
         return bt
       end
-      unless return_fits?(bt, declared_ret)
+      if !return_fits?(bt, declared_ret) || return_leaves_alias?(bt, rt, self_type, target_def)
         mismatch = return_mismatch(target_def, named_owner, declared_ret, bt)
         # The def's own fault, wherever the call that typed it stands: a narrowed-out branch keeps its refusals to itself.
         caller_dead_depth = @dead_depth
@@ -15043,7 +15058,7 @@ pub class MainVisitor < TypeNodeHost
       fits = if !block_type.is_a?(NoReturnType) && ArgRestriction.arrow_written?(output)
                arrow_output_takes?(output, block_type, target_def, rec_type)
              else
-               block_type.subtype_of?(expected)
+               block_type.subtype_of?(expected) && !block_type.alias_outside?(expected)
              end
     end
     unless fits
@@ -15599,6 +15614,15 @@ pub class MainVisitor < TypeNodeHost
   def return_fits?(value : Type, contract : Type) : Bool
     resolved = @program.remove_alias(value)
     contract.nil_type? || resolved.subtype_of?(contract) || proc_contract?(resolved, contract)
+  end
+
+  # Whether a def's written return type *node* leaves out a recursive alias's value. Hosted freezes the def to the type
+  # as it looks it up (call.cr check_return_type), where a type parameter bound to the alias, or its name, is the alias:
+  # the contract, which has what the alias stands for in its place, cannot tell `: T` from `: Array(Nest)`.
+  def return_leaves_alias?(value : Type, node : ASTNode, owner : Type?, definition : Def) : Bool
+    return false unless value.is_a?(AliasType)
+    written = lookup_def_return(node, owner, definition)
+    !written.nil_type? && !written.is_a?(VoidType) && value.alias_outside?(written)
   end
 
   # Hosted restrict_type_to_freeze_type (bindings.cr 323-344).
@@ -19446,7 +19470,14 @@ pub class MainVisitor < TypeNodeHost
     if bt = inner.merge_jump_values(body_type, inner.return_types)
       if rt = declared
         # Hosted ProcLiteral#update (bindings.cr 604-620): a proc written to return Nil drops what its body answers.
-        if !rt.nil_type? && @program.type_merge(bt, rt) != rt && !TypeQueries.virtual_type(@program.remove_alias(bt)).subtype_of?(@program.remove_alias(rt))
+        # `rt` has what an alias stands for in its place: the lookup of what is written says whether it names the alias.
+        left = false
+        if bt.is_a?(AliasType) && (rt_written = def_node.return_type)
+          # `(J)` is J in parentheses, which the parser holds as a union of one.
+          rt_written = rt_written.as(Union).types[0] if rt_written.is_a?(Union) && rt_written.as(Union).types.size == 1
+          left = bt.alias_outside?(lookup_declared?(rt_written, scope_self) || rt)
+        end
+        if !rt.nil_type? && (left || (@program.type_merge(bt, rt) != rt && !TypeQueries.virtual_type(@program.remove_alias(bt)).subtype_of?(@program.remove_alias(rt))))
           return refuse(node, "expected Proc to return #{rt.to_s}, not #{bt.to_s}")
         end
       else

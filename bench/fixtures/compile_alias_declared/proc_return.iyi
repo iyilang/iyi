@@ -1,0 +1,8 @@
+# A proc's return type.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+p = ->(v : Int32) : Array(Nest) { a[0] }
+puts p.call(1).size

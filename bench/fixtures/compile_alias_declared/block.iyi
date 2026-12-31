@@ -1,0 +1,11 @@
+# What a block returns.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+def out_of(& : -> Array(Nest))
+  yield
+end
+
+puts out_of { a[0] }.size

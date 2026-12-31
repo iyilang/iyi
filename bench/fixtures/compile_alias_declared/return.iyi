@@ -1,0 +1,11 @@
+# A def's return type.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+def first(from : Array(Nest)) : Array(Nest)
+  from[0]
+end
+
+puts first(a).size

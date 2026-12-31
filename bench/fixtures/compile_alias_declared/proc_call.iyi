@@ -1,0 +1,8 @@
+# A proc's argument.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+p = ->(v : Array(Nest)) { v.size }
+puts p.call(a[0])

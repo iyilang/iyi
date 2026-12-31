@@ -940,6 +940,17 @@ recursive_alias_value_port() {
   prelude_port recursive_alias_value "$REPO/bench/fixtures/compile_recursive_alias_value" main.iyi \
     && refusal_port recursive_alias_value_refused "$REPO/bench/fixtures/compile_recursive_alias_value_refused" main.iyi prelude
 }
+# A value of a recursive alias against a written type: what names the alias takes it, what writes out what it stands for
+# refuses it.
+AD_DIR="$REPO/bench/fixtures/compile_alias_declared"
+AD_REFUSED="local later ivar cvar const return proc_return proc_call block yield"
+alias_declared_port() {
+  local file
+  prelude_port alias_declared "$AD_DIR" main.iyi || return 1
+  for file in $AD_REFUSED; do
+    refusal_port "alias_declared_$file" "$AD_DIR" "$file.iyi" prelude || return 1
+  done
+}
 # A struct that holds itself through a trait, an abstract struct, a tuple or an alias has no size; through an array it has.
 RS_DIR="$REPO/bench/fixtures/compile_recursive_struct"
 recursive_struct_port() {
@@ -3446,6 +3457,19 @@ if refusal_shipped recursive_alias_value_refused "$REPO/bench/fixtures/compile_r
   echo "  compile_recursive_alias_value: identical stdout, the missing method refused in hosted's words"
 else
   echo "  FAIL: compile_recursive_alias_value diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+declared_ok=1
+for f in $AD_REFUSED; do
+  refusal_shipped "alias_declared_$f" "$AD_DIR" "$f.iyi" prelude || declared_ok=0
+done
+if prelude_shipped alias_declared "$AD_DIR" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_declared.txt")" = "$(printf '1\n%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14)" ] \
+   && [ "$declared_ok" -eq 1 ] && alias_declared_port; then
+  echo "  compile_alias_declared: identical stdout, the ten declarations that leave the alias out refused in hosted's words"
+else
+  echo "  FAIL: compile_alias_declared diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7704,6 +7728,11 @@ mutate_compiler_source "a missing method on a recursive alias does not name it" 
   '    if obj_t.is_a?(UnionType) || (obj_t.is_a?(AliasType) && obj_t.to_s != owner.to_s)' \
   '    if obj_t.is_a?(UnionType)' \
   -- check_port_fn recursive_alias_value_port
+mutate_compiler_source "a written type takes what a recursive alias stands for" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @program.remove_alias(self).object_id != object_id' \
+  '    false' \
+  -- check_port_fn alias_declared_port
 # Hosted recursive_struct_checker.cr walks a module's includers and a virtual type's subtypes.
 mutate_compiler_source "a struct that holds itself through a trait has a size" \
   "$REPO/src/compiler/semantic/recursive_struct_checker.iyi" \

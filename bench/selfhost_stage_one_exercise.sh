@@ -427,6 +427,14 @@ check_closed_streams() {
     { show_failure "run with standard output closed exited $rc"; return 1; }
   ! grep -rqs 'printed to a closed stream' "$WORK/closed-cache" --include='*.lock' ||
     { echo "  FAIL: the program printed into a lock of the cache"; return 1; }
+  # A refusal is told while the lock is held: macOS closes the lock in the program, so only this shows it there.
+  printf 'puts undefined_name_here\n' >"$WORK/closed_refused.iyi"
+  IYI_CACHE_DIR="$WORK_NATIVE/closed-cache" run_stage1 run "$WORK/closed_refused.iyi" >"$WORK/stdout" 2>&-
+  rc=$?
+  : >"$WORK/stderr"
+  [ "$rc" -eq 1 ] || { show_failure "a refusal with standard error closed exited $rc"; return 1; }
+  ! grep -rqs 'undefined_name_here' "$WORK/closed-cache" --include='*.lock' ||
+    { echo "  FAIL: a refusal was written into a lock of the cache"; return 1; }
   run_stage1 tool format - <&- >"$WORK/stdout" 2>"$WORK/stderr"
   rc=$?
   [ "$rc" -eq 1 ] && grep -qx 'Error: cannot read standard input' "$WORK/stderr" ||

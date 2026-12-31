@@ -103,6 +103,9 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A splat call on a class with a subclass that overloads the name with another
+  number of parameters builds** (`x.n(*{1, 2})`), where a build refused it
+  ("targets miss its subclass").
 - **`--release` makes a method's calls of itself a loop again**, as 0.22.0 did.
   A tail call, `n &+ f(n - 1)` (and `&*`, `&`, `|`, `^`), and a call whose
   result is dropped ran to any depth there, and panicked with "stack overflow"

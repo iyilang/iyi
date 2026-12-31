@@ -1722,6 +1722,8 @@ pub class MainVisitor < TypeNodeHost
   property call_target_defs : CallTargets
   property call_dispatch_targets : NodeMap(Array(DispatchTarget))
   property call_arguments : NodeMap(Array(ASTNode))
+  # What each splat call was matched by: the elements its splats spread, and its named arguments with a double splat's.
+  property spread_calls : NodeMap({Array(ASTNode), Array(NamedArgument)?})
   # The calls with a double splat among their written arguments, for the text of a no-overload error.
   @double_splat_calls : Set(UInt64) = Set(UInt64).new
   # The arguments expand_call_splats made of the members of a splatted tuple.
@@ -2370,6 +2372,7 @@ pub class MainVisitor < TypeNodeHost
     @leaf_calls = outer ? outer.leaf_calls : [] of LeafCall
     @late_narrowings = outer ? outer.late_narrowings : [] of LateNarrowing
     @call_arguments = outer ? outer.call_arguments : NodeMap(Array(ASTNode)).new
+    @spread_calls = outer ? outer.spread_calls : NodeMap({Array(ASTNode), Array(NamedArgument)?}).new
     @block_owners = outer ? outer.block_owners : NodeMap(BlockOwner).new
     @parted_blocks = outer ? outer.parted_blocks : NodeMap(Bool).new
     @dead_captured = outer ? outer.dead_captured : NodeMap(Def).new
@@ -11123,7 +11126,17 @@ pub class MainVisitor < TypeNodeHost
   def arms_as_typed(lookup_in : Type, owner : Type, node : Call, walk : ArmWalk, converts : Bool) : Matches
     instances = type_node_system(@program).instances
     instances.made_until = @unmade_calls[node.object_id]? || 2147483647
+    # The typed tree keeps the splats a call was written with: what it was matched by is asked again.
+    written = node.args
+    written_named = node.named_args
+    if spread = @spread_calls[node]?
+      @written_args[node.object_id] = written
+      node.args = spread[0]
+      node.named_args = spread[1]
+    end
     found = lookup_call_arms(lookup_in, owner, node.name, node.args, node, walk, false, false, converts)
+    node.args = written
+    node.named_args = written_named
     instances.made_until = 2147483647
     found
   end
@@ -15979,6 +15992,7 @@ pub class MainVisitor < TypeNodeHost
       node.named_args = entries.empty? ? nil : entries
     end
     node.args = expanded
+    @spread_calls[node] = {expanded, node.named_args}
     true
   end
 

@@ -1,0 +1,64 @@
+# A call that splats its arguments, on a class one of whose subclasses overloads the name with another number of
+# parameters: dispatch asks the subclass by what the splat spreads.
+class K
+  def n(a, b)
+    puts "K #{a} #{b}"
+  end
+
+  def self.m(a, b)
+    puts "K.m #{a} #{b}"
+  end
+end
+
+class J < K
+  def n(a)
+    puts "J #{a}"
+  end
+
+  def self.m(a)
+    puts "J.m #{a}"
+  end
+end
+
+abstract class Base
+  abstract def one(a)
+
+  def one(a, b)
+    puts "Base #{a} #{b}"
+  end
+end
+
+class Left < Base
+  def one(a)
+    puts "Left #{a}"
+  end
+end
+
+class Right < Base
+  def one(a)
+    puts "Right #{a}"
+  end
+
+  def one(a, b)
+    puts "Right #{a} #{b}"
+  end
+end
+
+def spread(*a)
+  (1 > 0 ? J.new : K.new).n(*a)
+end
+
+kk = 1 > 0 ? J.new : K.new
+pair = {2, 3}
+kk.n(*pair)
+kk.n(*{4, 5})
+kk.n(**{a: 6, b: 7})
+kk.n(*{8}, b: 9)
+spread(10, 11)
+[J, K].each do |type|
+  type.m(*pair)
+end
+[Left.new, Right.new].each do |x|
+  x.one(*{12, 13})
+  x.one(*{14})
+end

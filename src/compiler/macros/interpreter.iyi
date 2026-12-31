@@ -1375,7 +1375,7 @@ pub class MacroInterpreter
       if lookup = @path_lookup
         if constant = lookup.call(path)
           return constant unless constant.is_a?(TypeNode) && (written = constant.written)
-          return resolve_written_type(written)
+          return typed(resolve_written_type(written))
         end
       end
       if path.names.size == 1 && MacroAnswers.builtin_type?(path.names[0])
@@ -1843,13 +1843,31 @@ pub class MacroInterpreter
     when Union
       return written_union_node(node.types) || evaluate(node)
     when Metaclass
-      instance = resolve_written_type(node.name)
+      instance = typed(resolve_written_type(node.name))
       return instance if halted?
       return MacroMethods.interpret_method(@flags, instance, "class", [] of ASTNode, nil, nil) || evaluate(node)
     when ProcNotation
       return evaluate(written_proc(node))
     end
     evaluate(node)
+  end
+
+  # The class object of the written instance *node*, which the program does not hold yet: its name and its instance.
+  private def written_class_node(node : TypeNode) : TypeNode
+    made = TypeNode.new("#{node.name}.class")
+    facts = MacroTypeFacts.new
+    facts.instance_of = -> : ASTNode? { node }
+    made.facts = facts
+    made
+  end
+
+  # *node* as hosted's lookup of a type argument, an alias's union or a metaclass gives it (MacroTypeFacts#typed_of).
+  private def typed(node : ASTNode) : ASTNode
+    return node unless node.is_a?(TypeNode) && (facts = node.facts) && (lookup = facts.typed_of)
+    found = lookup.call(node)
+    return found if found
+    fail_at(node, "which types `#{node.name}` merges into is not known before the program's generic instances are made: ask in a method, or name the types")
+    Nop.new
   end
 
   # Whether *node* is a node of the kind *kind* names, as `is_a?` asks in macro code (hosted macros/types.cr): the class
@@ -1898,8 +1916,13 @@ pub class MacroInterpreter
         members << MacroMemberNode.new(arg.value, [] of String, false, MacroTypeFacts.new, [] of MacroTypeFacts)
         next
       end
-      made = written_type?(arg) ? resolve_written_type(arg) : evaluate(arg)
+      made = typed(written_type?(arg) ? resolve_written_type(arg) : evaluate(arg))
       return nil if halted? || !made.is_a?(TypeNode)
+      # A generic instance as an argument is a hierarchy to hosted where its generic has subclasses, which is no class.
+      if (held = made.facts) && held.type_params && (below = held.subclasses_of) && below.call(false).nil?
+        held.is_class = nil
+        held.is_struct = nil
+      end
       members << MacroMemberNode.new(made.name, made.type_args, made.sized, made.facts || MacroTypeFacts.new, made.member_facts)
     end
     members
@@ -2104,6 +2127,8 @@ pub class MacroInterpreter
     end
     if facts = node.facts
       facts.instance_of = -> : ASTNode? { node }
+      # Before the program makes instances these facts are the generic's, whose class object is not the instance's.
+      facts.metaclass_of = -> : ASTNode? { written_class_node(node) } if facts.type_params
       # These three print their arguments whatever they are asked (hosted to_s_with_options).
       facts.bare_name = node.name if sized || base == "Proc"
       # The compiler keeps these under Value; what their source says is `struct`.
@@ -2149,6 +2174,7 @@ pub class MacroInterpreter
     facts.union_members = named
     renamed = TypeNode.new("(#{named.map { |member| member.name }.sorted.reject { |name| name == "Nil" }.join(" | ")}#{named.any? { |member| member.name == "Nil" } ? " | Nil" : ""})")
     facts.bare_name = renamed.name
+    facts.metaclass_of = -> : ASTNode? { written_class_node(renamed) }
     renamed.facts = facts
     renamed
   end
@@ -2210,7 +2236,7 @@ pub class MacroInterpreter
   def type_arg_text(node : ASTNode, base : String, spread : Bool = false) : String
     resolved = written_type?(node) ? resolve_written_type(node) : evaluate(node)
     # As an argument a union of one hierarchy's classes is the class above them.
-    resolved = written_type_node(node, true) || resolved if node.is_a?(Union)
+    resolved = written_type_node(node, true) || typed(resolved) if node.is_a?(Union)
     text = resolved.to_s
     # A union among a type's arguments stands without its parentheses: `Box(Int32 | Nil)`, but `Proc((Int32 | Nil), String)`
     # and, where a `*T` holds it, `Row((Int32 | Nil))`.

@@ -240,6 +240,16 @@ repaired (see Fixed).
   not `[Item+]`. A list that would be missing an instance such as `G(Int32)`, a
   class object's `subclasses`, and the class object above a class under an
   instance are refused by name; 0.22.0 answers them.
+- **A macro at the top level reads a written union as 0.22.0 does.** An alias of
+  a union, and a union among a type's arguments, are the class above their
+  members where those are of one hierarchy (`alias Both = Side | Low` resolves
+  to `Root`), or the module one of them includes; a class with subclasses reached
+  so answers `false` to `class?`, and `.class` of an instance such as
+  `Array(Mid)` names the instance. Inside a def such an alias was refused as an
+  undefined constant. Where two subclasses of one generic instance would merge,
+  the union is refused by name. So is a list of subclasses when two defs of one
+  name write an instance such as `G(String)`, which 0.22.0 then lists and the
+  port left out without a word.
 - **A module read from its artifact alone keeps the order it was written in.**
   With two modules giving a class a default for the same instance variable, the
   program built without the module's source could take the wrong one, without

@@ -2338,7 +2338,35 @@ pub class DeclarationOrder
     value.is_a?(NumberLiteral) && value.as(NumberLiteral) == number
   end
 
+  # Hosted looks a written instance up to compare two defs of a name (restrictions.cr Path#restriction_of?(Generic),
+  # Generic#restriction_of?(Path) and (Generic)), which makes it a subclass of its generic: a macro's listing of
+  # subclasses has it from then on, and is refused (MacroTypeLinks.subclass_nodes).
+  private def self.note_compared(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Nil
+    if first.is_a?(Generic)
+      if second.is_a?(Generic)
+        return if first == second && first_vars == second_vars
+        return unless first.name == second.name && first.type_vars.size == second.type_vars.size
+      else
+        return unless second.is_a?(Path)
+      end
+      note_instance(first, owner, first_vars)
+    elsif first.is_a?(Path) && second.is_a?(Generic)
+      return if free_flag(first, first_vars) || path_type(first, owner).nil?
+      note_instance(second, owner, second_vars)
+    end
+  end
+
+  private def self.note_instance(written : ASTNode, owner : ModuleType, vars : Array(String)?) : Nil
+    return if writes_underscore?(written)
+    params = owner.generic_type_vars
+    if vars
+      params = params ? vars + params : vars
+    end
+    owner.program.note_written_generics(written, owner, params)
+  end
+
   def self.restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Bool
+    note_compared(first, second, owner, first_vars, second_vars)
     if generic_alias_restriction?(first, owner, first_vars) || generic_alias_restriction?(second, owner, second_vars)
       return hosted_restriction_of?(first, second, owner, first_vars, second_vars, RestrictionResolver.new(owner.program))
     end
@@ -4986,6 +5014,7 @@ pub class MacroTypeLinks
     node.facts = facts
     # A written `Shape?` holds the class, not its hierarchy.
     members = union.union_types.map(&.devirtualize)
+    facts.typed_of = ->(asked : ASTNode) : ASTNode? { typed_union(union.program, asked.as(TypeNode), scope) }
     if members.size == 2 && members[1].nil_type?
       other = members[0]
       if generic = other.is_a?(GenericClassType) ? other : other.generic_base
@@ -5031,6 +5060,181 @@ pub class MacroTypeLinks
     add(type, facts)
   end
 
+  # The node of *type* as hosted's lookup of a written type argument or union member holds it (Type#virtual_type): `A+`
+  # where *type* is an abstract class or has subclasses, which a macro reads under the class's name, as neither class nor
+  # struct.
+  def self.hierarchy_node(type : Type, scope : ModuleType?) : TypeNode
+    node = node(type, scope)
+    facts = node.facts
+    return node if facts.nil? || !hierarchy?(type, scope)
+    facts.is_class = false
+    facts.is_struct = false
+    facts.annotation_of = ->(other : UInt64) : Array(Annotation)? { [] of Annotation }
+    virtual(type, facts)
+    if fields = facts.instance_vars_lookup
+      facts.instance_vars_lookup = -> : Array(MacroInstanceVarFact) { fields.call.map { |field| field.without_value } }
+    end
+    node
+  end
+
+  private def self.hierarchy?(type : Type, scope : ModuleType?) : Bool
+    return false unless type.is_a?(NonGenericClassType)
+    return true if type.abstract?
+    # A class whose body holds a top-level site is not yet among its superclass's subclasses for hosted.
+    open = open_types(scope)
+    type.macro_subclasses.any? { |sub| open.nil? || !open.any? { |held| held.object_id == sub.object_id } }
+  end
+
+  # Hosted's lookup of a union (type_lookup.cr lookup(Union)) merges its members' hierarchies (type_merge.cr): classes of
+  # one hierarchy are the class above them, and an includer of a module among them the module. *asked* is the union as
+  # it is written; nil where the declarations cannot tell what hosted makes of it.
+  private def self.typed_union(program : SemanticProgram, asked : TypeNode, scope : ModuleType) : ASTNode?
+    facts = asked.facts
+    held = facts ? facts.union_members : nil
+    return asked if held.nil?
+    types = [] of Type
+    generics = false
+    held.each do |member|
+      return asked if member.facts.type_key == 0_u64
+      made = MacroTypeKeys.made_type(member.facts.type_key)
+      return asked if made.nil?
+      types << made.devirtualize
+      next unless made.is_a?(GenericClassType)
+      generics = true
+      # An instance beside others is a hierarchy to hosted where its generic has subclasses, which is no class: unknown.
+      unless made.as(GenericClassType).subclasses.empty?
+        member.facts.is_class = nil
+        member.facts.is_struct = nil
+      end
+    end
+    merged = types
+    if hook = program.merge_hook
+      whole : Type = hook.merge_members(types.map { |type| hook.virtual_of(type) })
+      merged = whole.is_a?(UnionType) ? whole.union_types.map(&.devirtualize) : [whole.devirtualize] of Type
+    else
+      combined = combine(types, held)
+      return nil if combined.nil?
+      merged = combined
+    end
+    return hierarchy_node(merged[0], scope) if merged.size == 1
+    same = merged.size == types.size && merged.all? { |type| types.any? { |was| was.object_id == type.object_id } }
+    return asked if same && !merged.any? { |type| hierarchy?(type, scope) }
+    shapes = merged.map do |type|
+      at = types.index { |was| was.object_id == type.object_id }
+      # A generic instance keeps what it was written as.
+      next held[at] if at && type.is_a?(GenericClassType)
+      shape = hierarchy_node(type, scope)
+      MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
+    end
+    names = shapes.map { |shape| shape.name }.sorted
+    nilable = names.includes?("Nil")
+    names = names.reject { |name| name == "Nil" }
+    ordered = [] of MacroMemberNode
+    names.each { |name| shapes.each { |shape| ordered << shape if shape.name == name } }
+    if nilable
+      none = shapes.find { |shape| shape.name == "Nil" }.as(MacroMemberNode)
+      # Hosted's NilableType, Nil beside one reference class that is no hierarchy, lists Nil first.
+      first = ordered.size == 1 && ordered[0].facts.is_class == true
+      first ? ordered.insert(0, none) : ordered << none
+    end
+    node = written_union(UnionType.new(program, merged), scope)
+    renamed = TypeNode.new("(#{names.join(" | ")}#{nilable ? " | Nil" : ""})")
+    made_facts = node.facts.as(MacroTypeFacts)
+    made_facts.union_members = ordered
+    made_facts.bare_name = renamed.name
+    made_facts.metaclass_of = -> : ASTNode? { TypeNode.new("#{renamed.name}.class") } if generics
+    renamed.facts = made_facts
+    renamed
+  end
+
+  # Hosted type_combine over the classes and modules the declarations hold, before the program can merge: nil where a
+  # generic could make two members one, which its instances alone tell. *written* names the members as they are written.
+  private def self.combine(types : Array(Type), written : Array(MacroMemberNode)) : Array(Type)?
+    found = [] of Type
+    names = [] of String
+    types.each_with_index do |type, i|
+      merged = false
+      j = 0
+      while j < found.size && !merged
+        other = found[j]
+        if generic?(other) || generic?(type)
+          return nil if generic_merge?(other, names[j], type, written[i].name)
+        elsif above = common(other, type)
+          found.delete_at(j)
+          names.delete_at(j)
+          found << above
+          names << above.full_name
+          merged = true
+        end
+        j += 1
+      end
+      next if merged
+      found << type
+      names << written[i].name
+    end
+    found
+  end
+
+  private def self.generic?(type : Type) : Bool
+    return generic?(type.as(MetaclassType).instance_type) if type.is_a?(MetaclassType)
+    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || !type.generic_base.nil?
+    step : Type? = type
+    while step.is_a?(ClassType)
+      return true if step.is_a?(GenericClassType) || !step.superclass_node.nil?
+      step = step.superclass
+    end
+    false
+  end
+
+  # Whether two members, one of them of a generic, could be one type to hosted.
+  private def self.generic_merge?(first : Type, first_name : String, second : Type, second_name : String) : Bool
+    # Tuples of one size merge member by member.
+    return true if (first_name.starts_with?("Tuple(") && second_name.starts_with?("Tuple(")) || (first_name.starts_with?("NamedTuple(") && second_name.starts_with?("NamedTuple("))
+    # Two instances of one generic are two types: only what is above the generic is one.
+    if first.object_id == second.object_id
+      return false unless first.is_a?(ClassType)
+      above = first.superclass
+      return !above.nil? && virtual_root?(above)
+    end
+    return true unless first.macro_implements?(second) == false && second.macro_implements?(first) == false
+    !common(first, second).nil?
+  end
+
+  # The type two different members are both of, where it can stand for them (type_merge.cr least_common_ancestor and
+  # virtual_root?): a module one includes, or the closest class above both that is not Object, Reference, Value, Struct,
+  # Number, Int or Float.
+  private def self.common(first : Type, second : Type) : Type?
+    return first if first.object_id == second.object_id
+    if first.is_a?(MetaclassType) || second.is_a?(MetaclassType)
+      return nil unless first.is_a?(MetaclassType) && second.is_a?(MetaclassType)
+      above = common(first.instance_type, second.instance_type)
+      return above ? metaclass_type(above) : nil
+    end
+    return first if module?(first) && second.macro_implements?(first) == true
+    return second if module?(second) && first.macro_implements?(second) == true
+    step : Type? = first
+    while step.is_a?(ClassType)
+      other : Type? = second
+      while other.is_a?(ClassType)
+        return virtual_root?(step) ? step : nil if other.object_id == step.object_id
+        other = other.superclass
+      end
+      step = step.superclass
+    end
+    nil
+  end
+
+  private def self.module?(type : Type) : Bool
+    type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(TraitType)
+  end
+
+  private def self.virtual_root?(type : Type) : Bool
+    return true unless type.is_a?(ClassType)
+    above = type.superclass
+    return false if above.nil? || above.as(Type).macro_superclass.nil?
+    !["Struct", "Number", "Int", "Float"].includes?(type.full_name)
+  end
+
   # *facts* of `A+`, what a class with subclasses is to a value's type: its relatives and variables are the class's, and it
   # has no def, no annotation and no table of its own (hosted types.cr VirtualType, which leaves Type#defs and #parents nil).
   def self.virtual(base : Type, facts : MacroTypeFacts) : Nil
@@ -5066,6 +5270,9 @@ pub class MacroTypeLinks
   def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
     if bare = type.name_without_arguments
       facts.bare_name = bare
+    end
+    if type.is_a?(NonGenericClassType)
+      facts.typed_of = ->(asked : ASTNode) : ASTNode? { hierarchy?(type, scope) ? hierarchy_node(type, scope) : asked }
     end
     if pointers = type.program.macro_pointers
       facts.inner_pointers_of = -> : Bool { pointers.call(type) }
@@ -8088,6 +8295,17 @@ pub class SemanticProgram < NonGenericModuleType
     path.iyi_synthetic = true
   end
 
+  # The union or metaclass *alias_type* is written as, through the aliases it names; nil for any other alias.
+  private def written_merge(alias_type : AliasType, depth : Int32 = 0) : AliasValue?
+    return nil if depth > 32
+    value = alias_type.value
+    scope = alias_type.namespace || self
+    return AliasValue.new(value, scope) if value.is_a?(Union) || value.is_a?(Metaclass)
+    return nil unless value.is_a?(Path)
+    found = lookup_type_path_any?(value, scope)
+    found.is_a?(AliasType) ? written_merge(found, depth + 1) : nil
+  end
+
   # The instance *alias_type* writes, through other aliases, and the scope it is written in; nil for any other alias.
   def written_instance?(alias_type : AliasType, depth : Int32 = 0) : AliasValue?
     return nil if depth > 32
@@ -8885,7 +9103,8 @@ pub class SemanticProgram < NonGenericModuleType
         # `import std/annotations::{Deprecated}` names the annotation through an alias, which hosted's lookup
         # removes (type_lookup.cr:176); a type through one is the type it aliases. An alias of a generic instance is
         # held as its generic alone, so the macro reads the instance the alias writes.
-        if value = written_instance?(found.as(AliasType))
+        # One of a union or a metaclass is read the same way: hosted merges the hierarchies of its value.
+        if value = written_instance?(found.as(AliasType)) || written_merge(found.as(AliasType))
           node = TypeNode.new(found.full_name)
           closed = AliasNames.new(self, value.scope, [found.as(AliasType)])
           node.written = closed.close(value.node)

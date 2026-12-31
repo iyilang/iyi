@@ -1,0 +1,41 @@
+@[Unsafe("calls libc time with out arguments to check `out` parsing")]
+module test/language/out_name_test
+
+lib LibTimeForOut
+  fun time(t : Int64*) : Int64
+end
+
+def pair(a, b)
+  a.to_s + ":" + b.to_s
+end
+
+test "out is an ordinary name when no name follows it on the same line" do
+  out = "hi"
+  assert_eq "hi", out
+  assert_eq 2, out.size
+  assert_eq "hi:2", pair(out, 2)
+  assert_eq "hi", out if true
+end
+
+test "puts out ends its if block and the next call still runs" do
+  out = "line"
+  if true
+    puts out
+  end
+  puts "after"
+  assert_eq true, out == "line"
+end
+
+test "puts out size reads the name out, not an out argument" do
+  out = "abc"
+  assert_eq 3, out.size
+end
+
+test "lib fun out arguments still parse" do
+  LibTimeForOut.time(out t)
+  assert_eq true, t > 0
+  LibTimeForOut.time(out _)
+  LibTimeForOut.time(
+    out t2)
+  assert_eq true, t2 > 0
+end

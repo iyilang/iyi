@@ -6892,7 +6892,7 @@ module Iyi
         slash_is_regex!
         next_token_skip_space_or_newline
 
-        if @token.keyword?(:out)
+        if @token.keyword?(:out) && out_arg_follows?
           value = parse_out
         else
           @call_args_start_locations << @token.location
@@ -6926,7 +6926,7 @@ module Iyi
     def parse_call_arg(found_double_splat = false)
       @call_args_start_locations.push @token.location
 
-      if @token.keyword?(:out)
+      if @token.keyword?(:out) && out_arg_follows?
         if found_double_splat
           raise "out argument not allowed after double splat"
         end
@@ -6973,6 +6973,21 @@ module Iyi
       end
     ensure
       @call_args_start_locations.pop
+    end
+
+    def out_arg_follows?
+      old_pos = @reader.pos
+      old_line = @line_number
+      old_col = @column_number
+      tok = Token.new
+      tok.copy_from(@token)
+      next_token_skip_space
+      ok = (@token.type.ident? && !@token.keyword?) || @token.type.instance_var? || @token.type.underscore?
+      @reader = Char::Reader.new(@reader.string, old_pos)
+      @line_number = old_line
+      @column_number = old_col
+      @token.copy_from(tok)
+      ok
     end
 
     def parse_out

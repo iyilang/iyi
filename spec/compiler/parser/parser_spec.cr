@@ -1759,6 +1759,14 @@ module Iyi
     it_parses "foo(out @x); @x", [Call.new("foo", Out.new("@x".instance_var)), "@x".instance_var]
     it_parses "foo out _", Call.new("foo", Out.new(Underscore.new))
     it_parses "foo z: out x; x", [Call.new("foo", named_args: [NamedArgument.new("z", Out.new("x".var))]), "x".var]
+    it "parses out as an ordinary name when no out argument follows on the same line" do
+      Parser.parse(%(out = ""\nputs out))
+      Parser.parse("if true\n  puts out\nend")
+      Parser.parse("puts out if true")
+      Parser.parse("puts out.size")
+      Parser.parse("foo(out, 2)")
+      Parser.parse("puts out\nputs 1")
+    end
 
     it_parses "{1 => 2, 3 => 4}", HashLiteral.new([HashLiteral::Entry.new(1.int32, 2.int32), HashLiteral::Entry.new(3.int32, 4.int32)])
     it_parses "{1 =>\n2, 3 =>\n4}", HashLiteral.new([HashLiteral::Entry.new(1.int32, 2.int32), HashLiteral::Entry.new(3.int32, 4.int32)])

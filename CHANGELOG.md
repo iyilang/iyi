@@ -330,6 +330,13 @@
 
 ### Fixed
 
+- **`out` is an ordinary name unless an out argument follows it on the same
+  line.** `puts out`, `puts out if true`, `puts out.size` and `foo(out, 2)`
+  swallowed the next keyword (`end`, `if`, `size`) or `)` and the parser
+  reported a missing `end` or "expecting variable or instance variable after
+  out"; `out x`, `out @x`, `out _`, `foo out x`, `foo(out x)` and `foo z: out x`
+  keep working.
+
 - **An arm64 Linux program whose variables lie more than 4 GiB apart is
   refused (self-hosted compiler).** It was linked with an address cut short,
   and crashed.

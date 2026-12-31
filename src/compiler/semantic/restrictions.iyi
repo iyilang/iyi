@@ -1759,11 +1759,13 @@ pub class FreeBindings
     end
     system = ts
     return FreeBindings.bind_list(node.type_vars, inst.type_args, free, bound, ts, scope, owner, self_type) if system.nil? || node.type_vars.size != inst.type_args.size
+    last_free = -1
+    node.type_vars.each_with_index { |written, i| last_free = i if FreeBindings.mentions?(written, free) }
     node.type_vars.each_with_index do |written, i|
       given = inst.type_args[i]
       if FreeBindings.mentions?(written, free)
         return false unless FreeBindings.bind(written, given, free, bound, ts, scope, owner, self_type)
-      else
+      elsif i < last_free
         # One written out that this argument is not ends the walk of the instance before what follows binds (hosted
         # restrict_type_var): `Vr(Char, X)` met by `Vr(String, Char)` leaves X to the next instance.
         met = ArgRestriction.restrict_argument(system, scope || system.program, written, given, owner, free, bound, self_type)

@@ -1,0 +1,42 @@
+; iyi-ir 1
+source_filename = "byte_run"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; `c <= b && b <= c + k` as it is tested, `b - c <= k` without signs: b is in that run, and what is taken off it cannot
+; wrap.
+declare external void @raise() noreturn
+define internal i64 @digit(i8 %b, i64 %w) {
+entry:
+  %off = add i8 %b, -48
+  %in = icmp ule i8 %off, 9
+  br i1 %in, label %yes, label %no
+yes:
+  %pair = intrinsic llvm.usub.with.overflow.i8(i8 %b, i8 48)
+  %v = extractvalue { i8, i1 } %pair, 0
+  %o = extractvalue { i8, i1 } %pair, 1
+  br i1 %o, label %fail, label %ok
+fail:
+  call void () @raise()
+  unreachable
+ok:
+  %top = icmp sle i8 %b, 57
+  %wide = zext i8 %v to i64
+  %sum = add i64 %w, %wide
+  %r = select i1 %top, i64 %sum, i64 0
+  ret i64 %r
+no:
+  ret i64 %w
+}
+define internal i1 @letter(i32 %c) {
+entry:
+  %off = sub i32 %c, 97
+  %in = icmp ult i32 %off, 26
+  br i1 %in, label %yes, label %no
+yes:
+  %low = icmp sge i32 %c, 97
+  %high = icmp sle i32 %c, 122
+  %both = and i1 %low, %high
+  ret i1 %both
+no:
+  ret i1 false
+}

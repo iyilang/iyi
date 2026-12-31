@@ -1,0 +1,55 @@
+; iyi-ir 1
+source_filename = "byte_run_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; What a run does not say: a subtrahend that may be over the least of it, the other side of the test, and a run that goes
+; past the signed top of its type, whose values are of both signs.
+declare external void @raise() noreturn
+define internal i8 @above_the_least(i8 %b, i8 %c) {
+entry:
+  %under = and i8 %c, 63
+  %off = add i8 %b, -48
+  %in = icmp ule i8 %off, 9
+  br i1 %in, label %yes, label %no
+yes:
+  %pair = intrinsic llvm.usub.with.overflow.i8(i8 %b, i8 %under)
+  %v = extractvalue { i8, i1 } %pair, 0
+  %o = extractvalue { i8, i1 } %pair, 1
+  br i1 %o, label %fail, label %ok
+fail:
+  call void () @raise()
+  unreachable
+ok:
+  ret i8 %v
+no:
+  ret i8 0
+}
+define internal i8 @outside(i8 %b) {
+entry:
+  %off = add i8 %b, -48
+  %out = icmp ugt i8 %off, 9
+  br i1 %out, label %yes, label %no
+yes:
+  %pair = intrinsic llvm.usub.with.overflow.i8(i8 %b, i8 48)
+  %v = extractvalue { i8, i1 } %pair, 0
+  %o = extractvalue { i8, i1 } %pair, 1
+  br i1 %o, label %fail, label %ok
+fail:
+  call void () @raise()
+  unreachable
+ok:
+  ret i8 %v
+no:
+  ret i8 0
+}
+define internal i1 @past_the_top(i8 %b) {
+entry:
+  %off = add i8 %b, -100
+  %in = icmp ule i8 %off, 100
+  br i1 %in, label %yes, label %no
+yes:
+  %low = icmp sge i8 %b, 100
+  ret i1 %low
+no:
+  ret i1 false
+}

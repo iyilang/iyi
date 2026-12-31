@@ -35,6 +35,9 @@
     "Formatters"
   ],
   "main": "./extension.js",
+  "scripts": {
+    "vscode:prepublish": "node -e \"const fs=require('fs');fs.mkdirSync('icons',{recursive:true});fs.copyFileSync('../../doc/assets/iyi-logo.png','icons/iyi-logo.png')\""
+  },
   "activationEvents": [
     "onLanguage:iyi"
   ],
@@ -61,7 +64,11 @@
         "extensions": [
           ".iyi"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/iyi-logo.png",
+          "dark": "./icons/iyi-logo.png"
+        }
       }
     ],
     "grammars": [

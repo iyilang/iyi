@@ -35,7 +35,7 @@ import compiler/lower/helpers::{at_terminator?, llvm_nil, load_aligned, store_al
 import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
-import compiler/lower/proc_cast::{proc_as}
+import compiler/lower/proc_cast::{held_alike?, proc_as}
 import compiler/lower/typer::{primitive_kind, primitive_bytes, passed_by_value?, reference_union?}
 import compiler/lower/unions::{mixed_union_value_area}
 import compiler/semantic/top_level::{EnumType, GenericClassType, MetaclassType, NilType, Type, TypeDefType, UnionMetaclassType, UnionType, VoidType}
@@ -433,9 +433,7 @@ def assign_unbarriered(low : Lowerer, pointer : Value, target : Type, value_type
     return
   end
   if target.is_a?(ProcInstanceType) && value_type.is_a?(MixedUnionType)
-    # Procs that differ only in a result nobody reads (`Proc(Int32, Nil)`): each member is the same pair in the value area.
-    held = union_value_ptr(low, low.typer.llvm_type(value_type), aggregate_pointer(low, value_type, value))
-    store_aligned(low, load_aligned(low, low.typer.llvm_type(target), held), pointer)
+    store_aligned(low, union_as_proc(low, aggregate_pointer(low, value_type, value), value_type, target), pointer)
     return
   end
   if value_type.is_a?(UnionType)
@@ -839,6 +837,7 @@ pub def upcast(low : Lowerer, value : Value, from : Type, to : Type) : Value
   # `cast_to`, a pointer cast that is the value itself under opaque pointers; both procs are the same {fn, ctx} pair
   # (`Proc(Int32, Int32)` returned where `Proc(Int32, Nil)` is declared), but where the call would not be (proc_as).
   return proc_as(low, value, f, t) if t.is_a?(ProcInstanceType) && f.is_a?(ProcInstanceType)
+  return union_as_proc(low, aggregate_pointer(low, f, value), f, t) if t.is_a?(ProcInstanceType) && f.is_a?(MixedUnionType)
   pending_visit_node("upcast #{f.full_name} to #{t.full_name} (hosted cast.cr: upcast_distinct)")
   value
 end
@@ -1066,6 +1065,37 @@ pub def downcast_from_mixed(low : Lowerer, value : Value, to_type : Type, from_t
     return low.builder.trunc(byte, low.module.types.int1)
   end
   to_lhs(low, value_ptr, to_type)
+end
+
+# A union of procs held as one proc (`Proc(Int32, Nil)` given `Proc(Int32, Int32) | Proc(Int32, String)`): each member is
+# a pair in the value area. One whose function is not called as *to*'s are (proc_as) is made a proc of *to* where the
+# union's tag is its: called as it was, it wrote its struct result through an address nobody gave, and wasm32 ended the
+# program.
+def union_as_proc(low : Lowerer, union_pointer : Value, from : MixedUnionType, to : ProcInstanceType) : Value
+  from_ir = low.typer.llvm_type(from)
+  pair = low.typer.llvm_type(to)
+  value = load_aligned(low, pair, union_value_ptr(low, from_ir, union_pointer))
+  others = from.union_types.select do |member|
+    proc = TypeIndirection.remove_indirection(member)
+    proc.is_a?(ProcInstanceType) && !held_alike?(low, proc, to)
+  end
+  return value if others.empty?
+  slot = low.alloca(pair, "")
+  store_aligned(low, value, slot)
+  tag = load_aligned(low, low.module.types.int32, union_type_id_ptr(low, from_ir, union_pointer))
+  done = low.new_block("proc_held")
+  others.each do |member|
+    matches = low.new_block("proc_member")
+    other = low.new_block("proc_other")
+    low.builder.cond_br(match_type_id(low, member, member, tag), matches, other)
+    low.builder.position_at_end(matches)
+    store_aligned(low, proc_as(low, value, TypeIndirection.remove_indirection(member), to), slot)
+    low.builder.br(done)
+    low.builder.position_at_end(other)
+  end
+  low.builder.br(done)
+  low.builder.position_at_end(done)
+  load_aligned(low, pair, slot)
 end
 
 # The pointer to an expression's storage when a union is read by pointer: if the expression is a

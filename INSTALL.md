@@ -47,7 +47,7 @@ job recorded attestations has none, and `gh` says so. The installers check
 the checksum and not the attestation, which needs `gh`.
 
 The tarball is relocatable and carries every library a program can ask for:
-iyi's own 1,626 KB prelude and the 6,152 KB of `src/std` that `import std/...`
+iyi's own 1,627 KB prelude and the 6,254 KB of `src/std` that `import std/...`
 resolves to. `bin/iyi` finds both beside itself, so there is nothing to
 configure. `bin/iyi` is written in iyi and built by iyi. It writes a program's
 machine code and links it itself, so building one asks for no C compiler and no
@@ -61,7 +61,8 @@ and `--crystal`, `iyi bind`, `iyi migrate`, `iyi daemon`, LLVM's output,
 `--mcmodel`, `-Dgc_none`, `-Dgc_boehm` and `-Dheap_partitions`. An update takes
 away the `iyi-daemon` and the library of Crystal's an earlier release brought.
 
-The archive also carries `bin/iyi-fetch`, the HTTPS helper, beside `bin/iyi`.
+The archive also carries `bin/iyi-perf`, which `iyi perf` runs, and
+`bin/iyi-fetch`, the HTTPS helper, beside `bin/iyi`.
 It verifies certificates with `std/tls` against the platform's roots, or
 `SSL_CERT_FILE` and `SSL_CERT_DIR` when either is set, and has no way to turn
 that off. What it does not check: revocation is a stapled OCSP response alone
@@ -73,8 +74,8 @@ which `std/socket` does not bound. Its error lines may name a proxy's host
 and port, never its credentials.
 
 **Linux** needs a kernel for x86-64, or from 0.23.0 on for arm64, and nothing
-else: `iyi` and `iyi-fetch` are static executables, which load no libc, glibc or
-musl.
+else: `iyi`, `iyi-fetch` and `iyi-perf` are static executables, which load no
+libc, glibc or musl.
 
 **macOS** 14.4 is the floor for the compiler and for every program it builds:
 the collector's helper threads sleep on the public futex API that release
@@ -105,7 +106,8 @@ toolset and the Windows SDK, e.g. Visual Studio Build Tools with "Desktop
 development with C++". iyi finds Microsoft's linker and the SDK's libraries
 through the registry, so no developer prompt and nothing on `PATH` is needed.
 
-The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, iyi's prelude and `src/std`.
+The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, `bin\iyi-perf.exe`, iyi's
+prelude and `src/std`.
 
 ## Going back, and removing it
 
@@ -130,7 +132,7 @@ needed, only Git, `make` and `curl`, and to begin with iyi 0.22.0, as this sourc
 does, a C compiler, because that release links through one, and 9 GB of memory.
 
 ```console
-$ make                                  # `iyi` and `iyi-fetch`
+$ make                                  # `iyi`, `iyi-fetch` and `iyi-perf`
 $ ./bin/iyi run samples/iyi/hello.iyi   # run it out of the checkout
 $ sudo make install_iyi                 # or install it, PREFIX=/usr/local
 ```

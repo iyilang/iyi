@@ -59,7 +59,7 @@ src/compiler/command/diagnostic.iyi 29
 src/compiler/command/doc.iyi 84
 src/compiler/command/doctor.iyi 24
 # file shrank: the file holds 331 nodes and every one matches; this row was 353 while the file held more
-src/compiler/command/driver.iyi 332
+src/compiler/command/driver.iyi 334
 src/compiler/command/endings.iyi 12
 src/compiler/command/environment.iyi 41
 src/compiler/command/execute.iyi 161
@@ -76,7 +76,7 @@ src/compiler/command/json_report.iyi 20
 src/compiler/command/mcp.iyi 33
 src/compiler/command/mod_commands.iyi 90
 src/compiler/command/path_filter.iyi 22
-src/compiler/command/receipts.iyi 39
+src/compiler/command/receipts.iyi 49
 src/compiler/command/release.iyi 69
 src/compiler/command/removed.iyi 16
 src/compiler/command/sandbox.iyi 23
@@ -84,7 +84,8 @@ src/compiler/command/source_tools.iyi 53
 src/compiler/command/surface.iyi 48
 src/compiler/command/surface_build.iyi 39
 src/compiler/command/table.iyi 18
-src/compiler/command/test_runner.iyi 127
+# file shrank: the file holds 121 nodes and every one matches; this row was 127 while the file held more
+src/compiler/command/test_runner.iyi 121
 src/compiler/command/tool_commands.iyi 36
 src/compiler/command/unreachable.iyi 78
 src/compiler/command/using_rewrite.iyi 55
@@ -623,7 +624,8 @@ src/std/log.iyi 204
 src/std/mail.iyi 262
 src/std/math.iyi 1148
 src/std/mime.iyi 52
-src/std/mlkem.iyi 78
+src/std/mldsa.iyi 113
+src/std/mlkem.iyi 99
 src/std/mutex.iyi 51
 src/std/named_tuple.iyi 27
 src/std/netip.iyi 145
@@ -656,6 +658,7 @@ src/std/set.iyi 24
 src/std/shared_proc.iyi 10
 src/std/shlex.iyi 26
 src/std/signal.iyi 29
+src/std/slhdsa.iyi 244
 src/std/slice.iyi 78
 src/std/smtp.iyi 86
 src/std/socket.iyi 223
@@ -673,7 +676,7 @@ src/std/tar.iyi 156
 src/std/term.iyi 34
 src/std/text.iyi 121
 src/std/time.iyi 462
-src/std/tls.iyi 1002
+src/std/tls.iyi 1023
 src/std/toml.iyi 269
 src/std/traits.iyi 64
 src/std/tuple.iyi 38
@@ -686,7 +689,7 @@ src/std/uuid.iyi 46
 src/std/weak_ref.iyi 10
 src/std/websocket.iyi 146
 src/std/webtransport.iyi 82
-src/std/x509.iyi 304
+src/std/x509.iyi 318
 src/std/xml.iyi 506
 src/std/xz.iyi 246
 src/std/yaml.iyi 271

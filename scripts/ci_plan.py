@@ -130,7 +130,7 @@ READ_BY = [
     ("this script, which bench/selfhost_formatter_compare.py imports", lambda p: p == "scripts/ci_plan.py", SELFHOST),
     ("what an archive is built, packaged and installed with",
      lambda p: p in ("Makefile", "Makefile.win", "seed.lock", "install.sh", "install.ps1", "src/IYI_VERSION")
-     or p.startswith(("tools/iyi-fetch/", "scripts/seed", "scripts/stage", "scripts/package-")), PACKAGES),
+     or p.startswith(("tools/iyi-fetch/", "tools/iyi-perf/", "scripts/seed", "scripts/stage", "scripts/package-")), PACKAGES),
     ("the compiler written in iyi, which the seed has to build", PORT_ONLY["the compiler written in iyi"], ["binary"]),
     ("iyi's own tests, read by the hosted test job", PORT_ONLY["iyi's own tests"], ["iyi-tests"]),
     ("compiler sources imported by an iyi test",

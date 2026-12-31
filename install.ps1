@@ -218,7 +218,7 @@ try {
         $installed = @(& $existing version 2>$null)[0]
         Say "replacing what is already at ${Prefix}: $installed"
         # The last three are what installs before 0.23.0 had.
-        foreach ($name in @('iyi.exe', 'iyi-fetch.exe', 'iyi-hosted.exe', 'iyi-native.exe', 'LLVM-C.dll')) {
+        foreach ($name in @('iyi.exe', 'iyi-fetch.exe', 'iyi-perf.exe', 'iyi-hosted.exe', 'iyi-native.exe', 'LLVM-C.dll')) {
             $path = Join-Path $bin $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
             # The `version` above has just ended, and Windows can hold its

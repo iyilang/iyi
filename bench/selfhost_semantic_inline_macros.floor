@@ -83,7 +83,7 @@ src/compiler/command/json_report.iyi 8
 src/compiler/command/mcp.iyi 17
 src/compiler/command/mod_commands.iyi 34
 src/compiler/command/path_filter.iyi 11
-src/compiler/command/receipts.iyi 18
+src/compiler/command/receipts.iyi 27
 src/compiler/command/release.iyi 17
 src/compiler/command/removed.iyi 11
 src/compiler/command/sandbox.iyi 7
@@ -91,7 +91,8 @@ src/compiler/command/source_tools.iyi 27
 src/compiler/command/surface.iyi 29
 src/compiler/command/surface_build.iyi 11
 src/compiler/command/table.iyi 10
-src/compiler/command/test_runner.iyi 89
+# file shrank: the file holds 83 declarations and every one agrees; this row was 89 while the file held more
+src/compiler/command/test_runner.iyi 83
 src/compiler/command/tool_commands.iyi 7
 src/compiler/command/unreachable.iyi 31
 src/compiler/command/using_rewrite.iyi 32
@@ -633,7 +634,8 @@ src/std/mail.iyi 208
 src/std/math.iyi 648
 src/std/math.iyi@darwin 650
 src/std/mime.iyi 22
-src/std/mlkem.iyi 63
+src/std/mldsa.iyi 102
+src/std/mlkem.iyi 80
 src/std/mutex.iyi 34
 src/std/named_tuple.iyi 22
 src/std/netip.iyi 122
@@ -675,6 +677,7 @@ src/std/signal.iyi 31
 src/std/signal.iyi@darwin 34
 src/std/signal.iyi@linux 30
 src/std/signal.iyi@windows 29
+src/std/slhdsa.iyi 257
 src/std/slice.iyi 59
 src/std/smtp.iyi 59
 src/std/socket.iyi 241
@@ -701,7 +704,7 @@ src/std/text.iyi 102
 src/std/time.iyi 360
 src/std/time.iyi@darwin 362
 src/std/time.iyi@windows 367
-src/std/tls.iyi 666
+src/std/tls.iyi 680
 src/std/toml.iyi 213
 src/std/traits.iyi 115
 src/std/tuple.iyi 32
@@ -718,7 +721,7 @@ src/std/uuid.iyi 26
 src/std/weak_ref.iyi 8
 src/std/websocket.iyi 87
 src/std/webtransport.iyi 83
-src/std/x509.iyi 280
+src/std/x509.iyi 292
 src/std/xml.iyi 426
 src/std/xz.iyi 117
 src/std/yaml.iyi 179

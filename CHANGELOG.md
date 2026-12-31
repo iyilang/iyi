@@ -2,6 +2,78 @@
 
 ## Unreleased
 
+### Added
+
+- **std/mlkem: ML-KEM-1024 (FIPS 203).** `MlKem1024` and
+  `MlKem1024PrivateKey` beside ML-KEM-768's, the parameter set CNSA 2.0
+  asks for, over the same K-PKE, which now takes k, du and dv (ML-KEM-768's
+  code and its machine-code checks are unchanged).
+  `bench/std_mlkem1024_exercise.sh` holds it to a subset of NIST's ACVP
+  vectors (key generation, encapsulation, decapsulation with implicit
+  rejection, both key checks), plain and `--release`, and to Python's
+  `cryptography`.
+
+- **ML-DSA certificates and TLS 1.3 authentication.** `std/x509` reads
+  and signs RFC 9881 ML-DSA-44, -65 and -87 certificates and PKCS #8
+  private keys. `std/tls` offers and verifies their CertificateVerify
+  schemes and presents ML-DSA identities in TLS 1.3, including mutual TLS.
+  ML-DSA is not used in TLS 1.2.
+
+- **std/tls: RFC 10024 P-curve and ML-KEM hybrid groups.**
+  TLS 1.3 clients and servers support SecP256r1MLKEM768 and
+  SecP384r1MLKEM1024, including HelloRetryRequest and peer key checks.
+  `TlsConfig#groups` chooses the exact client offer; by default the
+  ClientHello sends the same X25519MLKEM768 and X25519 shares as before.
+  The server prefers the three hybrids in `TlsServerConfig#groups` order.
+
+- **std/mldsa: ML-DSA (FIPS 204), the post-quantum signature, in iyi.**
+  ML-DSA-44, ML-DSA-65 and ML-DSA-87: key generation from a 32-byte seed
+  (Algorithm 6), the key read back from its 2,560, 4,032 or 4,896 bytes
+  and checked (a coefficient of s1 or s2 out of range, a tr or t0 the rest of
+  the key does not compute), signing with a context, hedged or
+  deterministic (Algorithms 2 and 7), and verification (Algorithms 3 and 8).
+  It imports std/digest's SHAKE128 and SHAKE256 and nothing else.
+  `bench/std_mldsa_exercise.sh` holds it to a subset of NIST's ACVP vectors
+  (`bench/std_mldsa_fixture`: key generation, signing on the external and
+  internal interfaces, deterministic and hedged, and verification with its
+  modified-signature cases), plain and `--release`, and to Python's
+  `cryptography`, each side's keys signed by and verified under the other's,
+  and a copy of the module with one rounding constant changed is caught at
+  the first ACVP signature. Not yet: a timing measurement of the signing
+  path, and the pre-hash interface (HashML-DSA).
+
+- **std/slhdsa: SLH-DSA (FIPS 205), the hash-based signature, in iyi**
+  (#465, by @onurcangnc). All twelve parameter sets, SHAKE and SHA2, over
+  std/digest: key generation from a seed, signing with a context,
+  deterministic or hedged with the caller's randomness, and verification.
+  `bench/std_slhdsa_exercise.sh` holds it to a subset of NIST's ACVP vectors
+  (`bench/std_slhdsa_fixture`: signatures byte for byte and verifications,
+  refused ones among them), to known answers of the twelve sets, and to
+  broken copies of the module (the context, the randomness, a signature too
+  long, a root compared in part). Signing is slow, the s sets most; std/x509
+  and std/tls do not use it, and there is no pre-hash interface
+  (HashSLH-DSA).
+
+- **`iyi perf`** (#445, by @jwaldrip): builds a program with allocation
+  counting, runs it and reports its allocations, bytes and, where the system
+  counts them, instructions. `--save BASELINE` records them and
+  `--compare BASELINE` exits 1 when the program allocates more. It is a
+  program of its own, `iyi-perf`, shipped beside `iyi`. A program built with
+  `-Diyi_count_allocs` writes its totals to the file `IYI_ALLOC_REPORT` names.
+
+### Changed
+
+- **`iyi test` answers a test from its last pass while nothing it was built
+  from has changed (self-hosted compiler).** A plain run now does what
+  `--cached` did, `--json` included, and a receipt keeps the named cases, so
+  the report names them as the run did. A test that reads the clock, files,
+  the network or starts processes always runs, `--no-cached` runs everything,
+  and Windows runs everything unless `--cached` is given (@jwaldrip). The MCP
+  `test` tool still reuses a pass only with `cached: true`, and a run that
+  cannot write a receipt passes or fails as before.
+
+## 0.23.0
+
 **`iyi` is written in iyi.** The compiler of this release is a program in its
 own language. It writes machine code for x86-64, arm64 and WebAssembly itself
 and links it, with no LLVM, no C compiler and, on Windows, no Visual Studio. The
@@ -32862,7 +32934,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,420-line library and nothing else. Every other
+  written against iyi's own 38,434-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

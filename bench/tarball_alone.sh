@@ -34,7 +34,8 @@ printf 'puts "a".sise\n' >"$WORK/wrong.iyi"
 printf 'puts   1\n' >"$WORK/loose.iyi"
 printf 'puts 1\n' >"$WORK/other.cr"
 
-alone() { (cd "$WORK" && env -i HOME="$WORK" IYI_CACHE_DIR="$WORK/cache" PATH=/nonexistent "$ROOT/bin/iyi" "$@" 2>&1); }
+NAMED=/nonexistent
+alone() { (cd "$WORK" && env -i HOME="$WORK" IYI_CACHE_DIR="$WORK/cache" PATH="$NAMED" "$ROOT/bin/iyi" "$@" 2>&1); }
 
 # holds NAME STATUS TEXT ARGS...: iyi ARGS ends with STATUS and says TEXT.
 holds() {
@@ -55,6 +56,11 @@ holds "runs it optimised" 0 "x" run --release app.iyi -- x
 holds "builds one" 0 "" build -o app app.iyi
 [ "$(cd "$WORK" && ./app z)" = "2
 z" ] || fail "the program it built printed: $(cd "$WORK" && ./app z 2>&1)"
+# `iyi perf` is an extension, found on PATH as any `iyi-NAME` is: the archive's bin/ alone here.
+NAMED="$ROOT/bin"
+holds "measures what a program allocates" 0 "allocations" perf app.iyi --save perf.json
+holds "compares it with that" 0 "allocations" perf app.iyi --compare perf.json
+NAMED=/nonexistent
 holds "tests" 0 "1 passed" test app_test.iyi
 holds "checks" 1 "undefined method 'sise'" check wrong.iyi
 holds "formats" 0 "" fmt loose.iyi
@@ -73,7 +79,8 @@ echo
 echo "== what the archive holds"
 held="$(cd "$ROOT/bin" && ls)"
 [ "$held" = "iyi
-iyi-fetch" ] || fail "bin holds: $held"
+iyi-fetch
+iyi-perf" ] || fail "bin holds: $held"
 [ ! -e "$ROOT/lib" ] || fail "a lib/ is there"
 [ ! -e "$ROOT/share/iyi/crystal" ] || fail "Crystal's library is there"
 extra="$(find "$ROOT" -name '*.cr' | head -3)"

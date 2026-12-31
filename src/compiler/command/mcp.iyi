@@ -157,7 +157,8 @@ pub class McpServer
     when "test"
       command = ["test", "--json"]
       cached = arguments["cached"]?
-      command << "--cached" if cached && cached.as_bool?
+      # A plain `iyi test` reuses passes too: the tool's reuse stays the caller's to ask for.
+      command << (cached && cached.as_bool? ? "--cached" : "--no-cached")
       affected = arguments["affected"]?
       if changed = affected ? affected.as_a? : nil
         changed.each do |one|

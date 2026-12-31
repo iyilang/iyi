@@ -75,8 +75,8 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 38,420 lines, of which 4,906 are the library held to the 4,906 ceiling (7,960 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 159,267 lines of Crystal |
+| iyi's own prelude | 38,434 lines, of which 4,906 are the library held to the 4,906 ceiling (7,961 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| hosted compiler | 159,274 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -100,7 +100,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 38,420 lines
+> "No standard library worth the name" is still true of iyi's own 38,434 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -282,7 +282,7 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 38,420 lines,
+**3. A deliberately tiny prelude, written in iyi. Done: 38,434 lines,
 primitives included, of which the library is 4,906.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
@@ -316,9 +316,9 @@ the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
 **4,906 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
-floor of 3,054 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
+floor of 3,055 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
-below settles and explains. Opening `src/iyi/` counts 7,960 with the floor
+below settles and explains. Opening `src/iyi/` counts 7,961 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
 reader sees the whole file, and a "tiny prelude" claim that hid 9,000 lines
 of runtime would be a claim about the wrong number.
@@ -552,7 +552,7 @@ where most of the 1,040 lines are.
 by hand.** Counting the lines inside a macro conditional whose condition
 names an OS, architecture or ABI flag — every arm of it, `else` included,
 since an `else` under `flag?(:linux)` is what the other platforms take and
-exists for the same reason, the platform floor measures **3,054 lines**
+exists for the same reason, the platform floor measures **3,055 lines**
 today (1,871 of the 4,803 that day), and Windows is the largest arm of it
 by a wide margin, which is what a platform whose every path, console byte
 and integer division needs its own answer costs.
@@ -1244,8 +1244,8 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 159,267 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 38,420-line own prelude + 160,003 in std |
+| Compiler | 24,984 lines, **written in Crystal** | 159,274 lines, Crystal, forked |
+| Library | 8,161 lines (3,551 of it core) | 38,434-line own prelude + 162,875 in std |
 | Specs | 21,146 lines | 20,164 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -8845,7 +8845,7 @@ worker's protocol handler.
 | `gofmt` | **`iyi fmt`, built** (`tool format`) | nine visit methods (above); `--check` makes a change the exit code |
 | `go vet` | **`iyi vet`, built** | the verb the row asked for: `tool unreachable`'s analysis, go vet's contract — findings are the exit code |
 | `go doc` | **`iyi doc`, built** | the `Docs` section from III.7, then a renderer: a module's exported surface, docs included, or a prelude type's |
-| `go test` | **`iyi test`, built** | a runner: every `*_test.iyi` is a program, exit 0 passes and anything else fails; opt-in `--cached` reuses passing receipts |
+| `go test` | **`iyi test`, built** | a runner: every `*_test.iyi` is a program, exit 0 passes and anything else fails; passing receipts are reused, by a plain run of the self-hosted compiler and with `--cached` |
 | `go get`, `go mod` | **`iyi get`, `iyi mod tidy`, built** | III.7's steps 1 and 2; the registry half is still proposed |
 | `go doc` offline | **built** | falls out of artifacts: `iyi doc lib/thing.iyimod` reads one with no source beside it |
 
@@ -8870,7 +8870,9 @@ one a person notices second. The answer that was built is the small one: a
 test is a program, and its exit status is the verdict.
 
 
-**Native stale testing: opt-in `--cached`, `--fresh`, and `--explain`.** Default `iyi test` behavior and output are unchanged. `--cached` is opt-in. A test reports as passing from a receipt without generating code, linking, or running a test process when two conditions hold: its build key matches the recorded build key, and every recorded run observation replays equal now. A `--cached` check that starts a compiler type-checks the test first. The compiler computes the build key itself after semantic analysis and before codegen; a hit stops there. A test whose recorded inputs are unchanged is reported from its receipt with no compiler started: the stale build records the files, listings, environment values and `pkg-config` answers it read, and a fast serve checks them without one. The source-side build key is `CallPathFp`, a SHA signature over the typed call path (every function, initializer, and type layout reached from program entry, with program-wide numbering left out), linked object units from `.iyimod` artifacts by content, linker flags (`LinkFp` including `CHILD_ENV`), compiler environment reads (`CompilerEnvFp`), toolchain identity, and the effective compiler behavior key.
+**A plain `iyi test` reuses passes (self-hosted compiler, from 0.24.0).** It does what `--cached` does there: a test is answered from its receipt while everything its build read (each file, each file looked for and not there, each directory listed), the compiler, the working directory, the environment, the timeout and the system's limits are as they were. A test whose program can be told anything a receipt does not hold (the clock, a file or a directory, the network, a process, a signal, randomness, the machine, a task's order, an address, C) has none and runs every time; that is decided from the code the build lowers, not by watching a run. A receipt keeps the named cases, so the report and `--json` name them as the run did, and `--json` carries `cached` and `reason`. `--no-cached` runs everything. A plain run also runs everything with `-v`, `--run`, `--seed`, `-D`, `--release`, `--chaos` or `--shard`, on Windows, and where the cache cannot be written; a receipt that cannot be written is not kept and fails nothing. The MCP `test` tool reuses only when asked with `cached: true`.
+
+**The hosted compiler's stale testing: opt-in `--cached`, `--fresh`, and `--explain`.** Its plain `iyi test` is unchanged, and it takes `--no-cached`. A test reports as passing from a receipt without generating code, linking, or running a test process when two conditions hold: its build key matches the recorded build key, and every recorded run observation replays equal now. A `--cached` check that starts a compiler type-checks the test first. The compiler computes the build key itself after semantic analysis and before codegen; a hit stops there. A test whose recorded inputs are unchanged is reported from its receipt with no compiler started: the stale build records the files, listings, environment values and `pkg-config` answers it read, and a fast serve checks them without one. The source-side build key is `CallPathFp`, a SHA signature over the typed call path (every function, initializer, and type layout reached from program entry, with program-wide numbering left out), linked object units from `.iyimod` artifacts by content, linker flags (`LinkFp` including `CHILD_ENV`), compiler environment reads (`CompilerEnvFp`), toolchain identity, and the effective compiler behavior key.
 
 `--fresh` forces execution and records a receipt under observation. `--explain` prints one decision line per test naming why it ran: toolchain, behavior, compiler environment, link, call path (with files whose elements differ), profile, or run observation mismatch. JSON output (`--json`) reports per-test fields: `cached` (boolean), `source` (`local` or imported namespace), `reuse` (`hit`, `miss`, or `not reusable`), `reason` (mismatch or taint site), `check` (`inputs` when no compiler started, else `compiler`), and `check_reason` (the first cause, for `compiler`). The top-level `builds` count is the compiler processes started.
 
@@ -8906,7 +8908,7 @@ Chaos mode: combining `--cached` with chaos testing (`--chaos`, `--chaos=SEED`, 
 - *Windows:* Nothing on Windows is reusable yet. Its platform arms are not classified (RG3 below), so every test reaches an unclassified site and runs. macOS and Linux are classified.
 - *Host questions:* A test that asks the machine something through an `@[Effect(:host)]` def (its name, its page size, who the program runs as, an account or a group) is never reused. The answer is recorded, but a check has no way to ask the question again, so the receipt is not one it can validate and the test runs.
 - *Chaos mode:* `--cached` cannot be combined with `--chaos`, `--chaos=SEED`, or `--chaos-runs`; chaos runs always execute fresh.
-- *No speedup for every change:* A cached run is faster than plain `iyi test` when most tests are untouched, and slower when a file every test reads changed or on the first run. Both are measured below.
+- *No speedup for every change:* A cached run is faster than a run that reuses nothing when most tests are untouched, and slower when a file every test reads changed or on the first run. Both are measured below.
 
 **Verification gates (RG1-RG10).**
 
@@ -9073,8 +9075,23 @@ fact about one build's run, not about a declaration. The counters are built
 only under `-Diyi_count_allocs`, at the compiler's allocation entries, so no
 other program pays for them; without the flag the calls panic and say how to
 build. `iyi test` adds the flag to a test that imports `std/budget`, directly
-or through a project module. Allocations of other tasks running while the
-block runs are counted too.
+or through a project module. A flagged program writes its totals, `COUNT
+BYTES`, to the file `IYI_ALLOC_REPORT` names as it ends. Allocations of other
+tasks running while the block runs are counted too.
+
+#### `iyi perf`: **BUILT — `tools/iyi-perf`, shipped beside `iyi` as its extension**
+
+An `iyi-NAME` on `PATH` is what `iyi NAME` runs, and `iyi-perf` is the one that
+ships. `iyi perf FILE` builds a program with allocation counting, runs it on one
+worker `--runs` times (3 by default) and reports what it cost: allocations,
+bytes and, where the system counts them (macOS `time -l`, Linux `perf stat`),
+instructions. `--save BASELINE` records them with the target, tier and
+compiler, and `--compare BASELINE` exits 1 when the program allocates more or
+asks for more bytes: both are exact, so their tolerance is zero.
+Instructions vary with collector helper threads and gate only under
+`--max-instructions PCT`. A baseline measured another way is refused rather
+than compared, and a metric the host cannot count is shown as `not counted`
+and cannot be gated on. A program that fails fails the run.
 
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 
@@ -10426,12 +10443,12 @@ the runtime's aside - are marked: the compiler writes the list into the
 binary (`Crystal::IYI_UNSAFE_MODULES`), and the Windows handler prints
 it in pieces, allocating nothing.
 
-**Where the repository stands.** `src/std` has 87 marked modules of
-126, every reason read and rewritten by hand from `iyi fix`'s starting
+**Where the repository stands.** `src/std` has 88 marked modules of
+128, every reason read and rewritten by hand from `iyi fix`'s starting
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-108 marked programs of 252, and none of `samples/iyi`'s 28 programs
+110 marked programs of 255, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -10458,8 +10475,8 @@ warning, which keeps the set honest, and splitting raw code into a small
 module of its own, the way Rust crates isolate theirs. Counted at
 2f070a01e by reading the sources, blocks (`unsafe { }`) would have
 wrapped 2,338 runs of lines in src/std, 900 in src/iyi and 607 in bench,
-and a mark per declaration 1,535, 469 and 258 defs, against 87, 15 and
-108 module marks.
+and a mark per declaration 1,535, 469 and 258 defs, against 88, 15 and
+110 module marks.
 
 ### III.14 When a call reads its receiver and its arguments: **the behaviour DECIDED by the owner on 2026-12-26 and BUILT in the self-hosted compiler; this wording PROPOSED**
 
@@ -14841,7 +14858,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 38,420-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 38,434-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler

@@ -587,7 +587,7 @@ pub class Loader
   property header_root : String?
   property project_root : String?
   # The root `answer_from` was given, in place of the entry's directory.
-  @given_root : String? = nil
+  property given_root : String? = nil
   # The other files the command named: each is part of the program, its top level run after those before it.
   property more_entries : Array(String) = [] of String
   # For a survey (CompilerConfig#survey): why each of those entries that cannot be loaded cannot, by the entry, where it would

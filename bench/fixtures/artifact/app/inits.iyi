@@ -109,6 +109,27 @@ end
 pub class Heired < Heir
 end
 
+annotation Tag
+end
+
+pub class Tagged
+  @[Tag]
+  @t : Int32 = told("t")
+end
+
+pub class Tagged
+  @[Tag]
+  @w : Int32 = told("w")
+
+  def tags : String
+    {{ @type.instance_vars.map { |iv| iv.annotations(Tag).size.stringify }.join("") }}
+  end
+end
+
+pub class Tagged
+  @t : Int32 = told("t2")
+end
+
 pub class Both
   include Zed
   include Zz
@@ -127,5 +148,7 @@ pub def made : Nil
   Hooked.new
   print "- "
   Heired.new
+  print "- "
+  print Tagged.new.tags
   puts
 end

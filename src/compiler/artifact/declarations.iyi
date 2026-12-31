@@ -230,11 +230,13 @@ pub class Declarations
     declaration.macros.each { |source| source.each_line { |text| line("#{inner}#{text}") } }
     declaration.assoc_types.each { |name| line("#{inner}type #{name}") }
     declaration.fields.each do |field|
-      if @whole && (written = @artifact.held_claims[IyiMod.claim_key(path, field[0])]?)
+      # A value said behind the types takes what stands above its declaration with it.
+      moved = moved?(path, field[0])
+      if @whole && !moved && (written = @artifact.held_claims[IyiMod.claim_key(path, field[0])]?)
         written.split("\n").each { |text| line("#{inner}#{text}") }
       end
       name = in_lib ? IyiMod.drop_prefix(field[0], "@") : field[0]
-      line("#{inner}#{name} : #{field[1]}#{field[2].empty? || moved?(path, field[0]) ? "" : " = #{field[2]}"}")
+      line("#{inner}#{name} : #{field[1]}#{field[2].empty? || moved ? "" : " = #{field[2]}"}")
     end
     if declaration.kind == "enum"
       note_enum(declaration, path)

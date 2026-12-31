@@ -54,7 +54,7 @@ class InitializerSpot
   getter name : String
   getter type : String
   getter value : String
-  # The lines a class variable's declaration stands under.
+  # The lines the variable's declaration stands under.
   getter above : Array(String) = [] of String
 
   def initialize(@chain : Array(TypeDecl), @path : String, @name : String, @type : String, @value : String)
@@ -423,7 +423,10 @@ pub class ModuleCollector
       chain = around + [declaration]
       # A trait, an enum or a lib is not opened again.
       if chain.all? { |one| one.kind.ends_with?("class") || one.kind.ends_with?("struct") || one.kind.ends_with?("module") }
-        declaration.fields.each { |field| note_spot(spots, fields, chain, path, field[0], field[1], field[2]) }
+        declaration.fields.each do |field|
+          note_spot(spots, fields, chain, path, field[0], field[1], field[2])
+          note_above(spots, path, field[0], [] of String)
+        end
         declaration.class_vars.each { |one| note_class_var(spots, cvars, chain, path, one) }
       end
       note_spots(declaration.types, "#{path}::", chain, spots, fields, cvars) unless declaration.kind == "lib"
@@ -437,16 +440,23 @@ pub class ModuleCollector
     order << key
   end
 
-  # A class variable said behind the types is declared there alone, with what stands above it: a declaration with no value
-  # would run the value given after it.
-  private def note_class_var(spots : Hash(String, InitializerSpot), order : Array(String), chain : Array(TypeDecl), path : String, one : ClassVarDecl) : Nil
-    note_spot(spots, order, chain, path, one.name, one.type, one.value)
-    spot = spots[IyiMod.claim_key(path, one.name)]?
+  # What stands above a variable's declaration, its annotations, stands above the one that gives its value behind the types:
+  # the last declaration of a variable says what it wears.
+  private def note_above(spots : Hash(String, InitializerSpot), path : String, name : String, annotations : Array(String)) : Nil
+    key = IyiMod.claim_key(path, name)
+    spot = spots[key]?
     return if spot.nil?
-    if claim = @held_claims[IyiMod.claim_key(path, one.name)]?
+    if claim = @held_claims[key]?
       spot.above << claim
     end
-    spot.above.concat(one.annotations)
+    spot.above.concat(annotations)
+  end
+
+  # A class variable said behind the types is declared there alone: a declaration with no value would run the value given
+  # after it.
+  private def note_class_var(spots : Hash(String, InitializerSpot), order : Array(String), chain : Array(TypeDecl), path : String, one : ClassVarDecl) : Nil
+    note_spot(spots, order, chain, path, one.name, one.type, one.value)
+    note_above(spots, path, one.name, one.annotations)
   end
 
   # Writes each of *written*, a key and a value, in a block of its type, where *declared* does not give them in that order.

@@ -355,7 +355,7 @@ declared_alone() {
 if declared_alone "$PORT"; then echo "  and a type takes from its modules what it does from source"; else fail "a build from an artifact whose declarations have an order"; fi
 # inits_alone TOOL: the initialisers of types a module opens twice, from TOOL's artifacts, in the order from source.
 inits_alone() {
-  local ran='p q r u s2 c f x1 x2 - i m j - h g - n k n2 - hook after - heir '
+  local ran='p q r u s2 c f x1 x2 - i m j - h g - n k n2 - hook after - heir - t w t2 01'
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/initing" -o "$WORK/first" app/inited.iyi) || return 1
   "$WORK/first" 2>&1 | diff <(printf '%s\n' "$ran") - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/initing" -o "$WORK/second" app/inited.iyi) || return 1
@@ -675,6 +675,9 @@ prove "a trait a module keeps to itself is written with a word no trait takes" "
   -- keeps_alone
 prove "the initialisers of an artifact's types run in the order of its blocks" "$SOURCE/artifact/collect.iyi" \
   '      keep_initializer_order(unit, types, class_vars) if @held' '      nil' \
+  -- inits_again
+prove "a value said behind the types leaves its annotations behind" "$SOURCE/artifact/collect.iyi" \
+  '          note_above(spots, path, field[0], [] of String)' '          nil' \
   -- inits_again
 prove "what a hook wrote is written by the artifact too" "$SOURCE/artifact/written.iyi" \
   '      next if WrittenIndex.hook_wrote?(entry.value)' '      nil' \

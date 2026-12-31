@@ -63,7 +63,8 @@
 # changes the tree during extraction. `ZipReader.unsafe_name`
 # gives the name verdict. Files already there are written over; a
 # symbolic link where a file or directory goes is replaced, not written
-# through; symbolic links and Unix permissions in an archive are not
+# through; on Windows an entry that names a device, such as `NUL`, is
+# refused; symbolic links and Unix permissions in an archive are not
 # made.
 #
 # Not done: encryption, the other methods (deflate64, PPMd and the rest),
@@ -656,6 +657,13 @@ pub class ZipReader
       Dir.mkdir_p(parent)
       path = dir + "/" + parts.join("/")
       there = File.info?(path, follow_symlinks: false)
+      {% if flag?(:win32) %}
+        # `NUL` and its like are devices in every directory: none can be
+        # deleted, and what is written to one is lost.
+        if there && there.type.character_device?
+          return ZipError.new("zip: #{e.name.inspect} names a device on Windows, and not a file")
+        end
+      {% end %}
       if e.directory?
         if there
           next if there.directory? && !there.symlink?

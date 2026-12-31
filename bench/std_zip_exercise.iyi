@@ -543,6 +543,19 @@ if got.is_a?(ZipError)
   assert_true got.message.includes?("names the directory itself, and is not a directory"), "a file named .: #{got.message}"
   puts "  #{got.message}"
 end
+# `NUL` is a device in every directory of Windows, and nothing can be written there.
+{% if flag?(:win32) %}
+  mem = Memory.new
+  w = ZipWriter.new(mem)
+  w.add("NUL", "lost", ZipMethod::Stored, t0)
+  w.finish
+  got = opened(mem.to_s, "a file named NUL").extract(work + "/device")
+  assert_true got.is_a?(ZipError), "a file named NUL: refused"
+  if got.is_a?(ZipError)
+    assert_true got.message.includes?("names a device on Windows"), "a file named NUL: #{got.message}"
+    puts "  #{got.message}"
+  end
+{% end %}
 FileUtils.rm_rf(work + "/dotdir")
 mem = Memory.new
 w = ZipWriter.new(mem)

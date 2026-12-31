@@ -118,6 +118,9 @@ repaired (see Fixed).
 - **`iyi doc --json` answers a package whose root module and a module under the
   package's own name are one**: in the package `.../shop`, `module tally` beside
   `module shop/tally` lost what the second imports by name.
+- **`ZipReader#extract` answers a `ZipError` for an entry that names a device on
+  Windows**, such as `NUL`. 0.23.0-rc1 panicked (`cannot delete`); 0.22.0
+  answered success and the entry's bytes were lost.
 - **A method with an array literal beside a `defer` builds over its module's
   artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
   the name the `defer`'s flag carried in the artifact, and refused the program

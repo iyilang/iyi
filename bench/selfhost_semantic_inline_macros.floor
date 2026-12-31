@@ -434,7 +434,8 @@ src/compiler/semantic/local_flow.iyi 104
 src/compiler/semantic/local_table.iyi 56
 # file shrank: the file holds 33 declarations and every one agrees; this row was 34 while the file held more
 src/compiler/semantic/macro_bindings.iyi 33
-src/compiler/semantic/main_visitor.iyi 1642
+# 0.23.0-rc1: what the proof mends deleted was one matched declaration, and as many differ as before
+src/compiler/semantic/main_visitor.iyi 1641
 # file shrank: the file holds 122 declarations and every one agrees; this row was 123 while the file held more
 src/compiler/semantic/match.iyi 122
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -460,7 +461,7 @@ src/compiler/semantic/spawn_placement.iyi 272
 # file shrank: the file holds 24 declarations and every one agrees; this row was 25 while the file held more
 src/compiler/semantic/std_hints.iyi 24
 src/compiler/semantic/thread_locals.iyi 10
-src/compiler/semantic/top_level.iyi 1656
+src/compiler/semantic/top_level.iyi 1658
 # file shrank: the file holds 19 declarations and every one agrees; this row was 20 while the file held more
 src/compiler/semantic/type_node_host.iyi 20
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more

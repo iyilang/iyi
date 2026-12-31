@@ -51,7 +51,7 @@ transparency log packages (`client.cr`, `note.cr` and `tlog.cr` in
 `src/compiler/iyi/mod/sumdb`), Copyright 2019 The Go Authors - [BSD-3][]; the
 license is beside them.
 
-## Benches and compiler specs
+## Benches
 
 Ports and oracles:
 
@@ -69,9 +69,9 @@ Vendored test vectors:
   Process under BCP 78 and the IETF Trust Legal Provisions, code
   components under the Simplified BSD License; the source, its terms and
   what was changed are in `bench/std_hpke_fixture/NOTICE`
-- [Wycheproof Ed25519 vectors](https://github.com/C2SP/wycheproof/tree/65ca494727a52944c204441c860b039e6786b99b/testvectors_v1)
-  (`spec/compiler/fixtures/sumdb/wycheproof_ed25519.json`) - Copyright Google
-  LLC, [Apache-2.0][].
+- Unicode's grapheme break test cases (`bench/std_unicode_fixture/`) -
+  Copyright Unicode, Inc., Unicode License V3; the source and what was
+  changed are in `bench/std_unicode_fixture/NOTICE`
 
 <!-- licenses -->
 [Apache-2.0]: https://www.openssl.org/source/apache-license-2.0.txt

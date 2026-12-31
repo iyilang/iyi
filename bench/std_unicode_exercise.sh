@@ -91,56 +91,27 @@ if ! grep -q "ALL CHECKS PASSED" "$WORK/unicode-release.out" 2>/dev/null; then
   status=1
 fi
 
-# Every case of Unicode's own GraphemeBreakTest.txt, which the repository
-# carries as the other library's generated spec (the GB9c cases it leaves
-# pending included): each string is segmented by the plain and the
-# optimised build, and every cluster compared with the file's.
+# Every case of Unicode's own GraphemeBreakTest.txt, as
+# bench/std_unicode_fixture holds them: each string is segmented by the plain
+# and the optimised build, and every cluster compared with the file's.
 echo
 echo "== grapheme clusters against GraphemeBreakTest.txt"
 if [ -z "$PY" ]; then
   echo "  no python on this machine, so the grapheme oracle is unmeasured"
 else
   cat >"$WORK/graphemes.py" <<'PY'
-import re, subprocess, sys
+import subprocess, sys
 
-spec, programs = sys.argv[1], sys.argv[2:]
-
-
-def decode(literal):
-    """A literal's code points, from the escapes the spec writes."""
-    points, i = [], 0
-    while i < len(literal):
-        c = literal[i]
-        if c != "\\":
-            points.append(ord(c))
-            i += 1
-            continue
-        e = literal[i + 1]
-        if e == "u" and literal[i + 2] == "{":
-            end = literal.index("}", i)
-            points.append(int(literal[i + 3:end], 16))
-            i = end + 1
-        elif e == "u":
-            points.append(int(literal[i + 2:i + 6], 16))
-            i += 6
-        else:
-            points.append({"r": 13, "n": 10, "0": 0, "t": 9, "\\": 92, '"': 34, "'": 39}[e])
-            i += 2
-    return points
-
+fixture, programs = sys.argv[1], sys.argv[2:]
 
 cases = []
-for line in open(spec, encoding="utf-8"):
-    found = re.search(r'it_iterates_graphemes "((?:[^"\\]|\\.)*)", \[(.*?)\]\s*}?\s*#', line)
-    if not found:
+for line in open(fixture, encoding="utf-8"):
+    if line.startswith("#"):
         continue
-    clusters = [decode(t[1]) for t in re.findall(r"""(["'])((?:(?!\1)[^\\]|\\.)*)\1""", found.group(2))]
-    text = decode(found.group(1))
-    if sum(clusters, []) != text:
-        sys.exit("a case whose clusters are not its text: " + line[:80])
-    cases.append((text, clusters))
+    clusters = [[int(p) for p in c.split()] for c in line.strip().split("|")]
+    cases.append((sum(clusters, []), clusters))
 if len(cases) < 700:
-    sys.exit(f"only {len(cases)} cases read from {spec}")
+    sys.exit(f"only {len(cases)} cases read from {fixture}")
 feed = "".join(" ".join(map(str, text)) + "\n" for text, _ in cases)
 status = 0
 for program in programs:
@@ -159,7 +130,7 @@ for program in programs:
         print(f"  {program.rsplit('/', 1)[-1]}: all {len(cases)} cases split as the file splits them")
 sys.exit(status)
 PY
-  "$PY" "$WORK/graphemes.py" "$REPO/spec/std/string/grapheme_break_spec.cr" "$WORK/unicode-plain" "$WORK/unicode-release" || status=1
+  "$PY" "$WORK/graphemes.py" "$REPO/bench/std_unicode_fixture/graphemes.txt" "$WORK/unicode-plain" "$WORK/unicode-release" || status=1
 fi
 
 echo

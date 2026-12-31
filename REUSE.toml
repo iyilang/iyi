@@ -120,9 +120,10 @@ precedence = "override"
 SPDX-FileCopyrightText = "Copyright 2009 The Go Authors"
 SPDX-License-Identifier = "BSD-3-Clause"
 
-# Unmodified Ed25519 vectors from C2SP/Wycheproof.
+# Unicode's grapheme break test cases, which `bench/std_unicode_exercise.sh`
+# reads; the source and what was changed are in the NOTICE beside them.
 [[annotations]]
-path = ["spec/compiler/fixtures/sumdb/wycheproof_ed25519.json"]
+path = ["bench/std_unicode_fixture/**"]
 precedence = "override"
-SPDX-FileCopyrightText = "Copyright Google LLC"
-SPDX-License-Identifier = "Apache-2.0"
+SPDX-FileCopyrightText = "Copyright © 1991-2026 Unicode, Inc."
+SPDX-License-Identifier = "Unicode-3.0"

@@ -1,0 +1,11 @@
+graphemes.txt: the test cases of Unicode's GraphemeBreakTest.txt, as
+bench/std_unicode_exercise.sh reads them.
+
+Source: the other library's generated spec of the same file
+(spec/std/string/grapheme_break_spec.cr, blob 5da56a61746cb4457f790f0866a9991edce67607).
+
+Changed by the iyi project, 2026-12-31: each case kept as its clusters'
+code points; names, rule numbers and the pending marks left out.
+
+Unicode, Inc. is the source of these data files. They are published under
+the Unicode License V3 (LICENSES/Unicode-3.0.txt).

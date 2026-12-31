@@ -172,6 +172,15 @@ repaired (see Fixed).
   as.** With `Q < P`, `def f(x : H(P))` takes an `H(Q)`. It was passed over
   without a word, for `def f(x : A)`, when the argument was held as a base class,
   a module or a trait. 0.22.0 takes it.
+- **A class below a generic class below the one asked for is one of it.** With
+  `class R2(T) < R0(Char)` and `class R3 < R2(String)`, a subclass of `R3`, or
+  an instance of a generic one that is only named (`R4(Int32)`), made
+  `r.is_a?(R0)` false, `def f(x : R0)` was passed over and `case r` with
+  `when R0` stopped at run time; a method called inside the branch could be
+  another class's, or read a field as garbage. 0.22.0 takes them. Inside `if r.is_a?(C)`
+  for a generic `C`, `r.responds_to?` and `r.is_a?` of a class below it now
+  answer no, as in 0.22.0: a yes ran a branch that stopped with
+  `has no type`.
 - **A union restriction takes what its alternatives name, and no more.** Beside
   an alternative that names what no value holds (`H(Value)`, `H(Int)`,
   `{Int, String}`), `def f(x : B | H(Value))` took every class under the one `B`

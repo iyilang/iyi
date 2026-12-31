@@ -909,7 +909,7 @@ if folded_branch_check lower_responds_union && responds_runtime_check; then
     '    return responds_to_value(low, node.as(RespondsTo))' \
     '    return nil' -- responds_runtime_check || status=1
   prove_mutation "responds_to? of a union or virtual receiver is answered from the static type alone" "$REPO/src/compiler/lower/call.iyi" \
-    '  static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)' \
+    '  static_responds_to(t.as(Type), node.name)' \
     '  TypeFiltering.has_def?(t.as(Type), node.name).as(Bool?)' -- folded_branch_check lower_responds_union || status=1
   prove_mutation "responds_to? of a receiver whose types answer differently is folded to false" "$REPO/src/compiler/lower/call.iyi" \
     $'    return false if answering == 0\n    return nil' \

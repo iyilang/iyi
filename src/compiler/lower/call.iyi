@@ -2453,19 +2453,24 @@ end
 pub def responds_to_value(low : Lowerer, node : RespondsTo) : Bool?
   t = low.analysed.type_of?(node.obj)
   raise "BUG: the analysed program has no type for the receiver of responds_to? (hosted codegen: RespondsTo)" if t.nil?
-  static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)
+  static_responds_to(t.as(Type), node.name)
 end
 
 # The answer every run-time type of `t` gives to responds_to?, or nil when they differ (hosted
 # filter_by_responds_to: a union keeps its members that answer, a virtual type keeps itself when its base
 # answers and otherwise the subclasses that answer).
-def static_responds_to(t : Type, name : String) : Bool?
+def static_responds_to(written : Type, name : String) : Bool?
+  # A value narrowed by a generic keeps the generic's name (`r` inside `if r.is_a?(C1)`), and hosted asks that class
+  # alone (transform_is_a_or_responds_to): a def only a class below it has is no answer, and the typing has given such a
+  # branch no types (`puts r.m2 if r.responds_to?(:m2)` stopped at run time).
+  return TypeFiltering.has_def?(written, name) if written.is_a?(GenericClassType)
+  t = TypeIndirection.remove_indirection(written)
   if t.is_a?(UnionType)
     members = t.as(UnionType).union_types
     answering = 0
     i = 0
     while i < members.size
-      member_answer = static_responds_to(TypeIndirection.remove_indirection(members[i]), name)
+      member_answer = static_responds_to(members[i], name)
       return nil if member_answer.nil?
       answering += 1 if member_answer
       i += 1

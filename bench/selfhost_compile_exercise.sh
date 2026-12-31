@@ -9437,8 +9437,8 @@ mutate_compiler_source "a wait never gives up its thread" \
   -- check_port_fn constant_cycle_port
 mutate_compiler_source "the turn stays with an initializer that panicked" \
   "$REPO/src/iyi/concurrency.iyi" \
-  '      give_up(step[1]) unless made' \
-  '      made' \
+  '      give_up(me)' \
+  '      me' \
   -- check_port_fn constant_cycle_port
 mutate_compiler_source "a thread-local class variable starts on the first thread alone" \
   "$REPO/src/compiler/lower/class_var.iyi" \

@@ -8967,11 +8967,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
   if [ "$nested_baseline" -eq 1 ]; then
     # The declarations pass refuses an import whose file the loader left out, before the lowering meets it without its unit.
     prove_mutation "the loader omits class-scoped imports" "$REPO/src/compiler/loader.iyi" \
-      'collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports, [] of String, true)' \
+      'collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports, [] of String, true, nil, unaided)' \
       'nil' -- nested_import_mutation_check \
       src/compiler/semantic/top_level.iyi '^`import pipeline_import_leaf_b` names a module this file does not reach ' || status=1
     prove_mutation "the loader omits module-scoped imports" "$REPO/src/compiler/loader.iyi" \
-      'collect_import_paths(mod.body, into, engine, filename, user_imports, [] of String, true, inner)' \
+      'collect_import_paths(mod.body, into, engine, filename, user_imports, [] of String, true, inner, unaided)' \
       'nil' -- nested_import_mutation_check \
       src/compiler/semantic/top_level.iyi '^`import pipeline_import_leaf` names a module this file does not reach ' || status=1
   else
@@ -10409,6 +10409,17 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "an expansion that asked the program is kept" "$REPO/src/compiler/loader.iyi" \
     '    return written if report.failure || report.skipped || unaided && report.asked_program' \
     '    return written if report.failure || report.skipped' -- \
+    closure_run_refusal_check pipeline_macro_import/main || status=1
+  prove_mutation "a guessed site of a module body hands its calls on" "$REPO/src/compiler/loader.iyi" \
+    'user_imports, locals, in_body, guess ? nil : scope, unaided, guessed || guess)' \
+    'user_imports, locals, in_body, scope, unaided, guessed)' -- \
+    closure_run_refusal_check pipeline_macro_import/main || status=1
+  prove_mutation "a guessed site of an unaided expansion is read" "$REPO/src/compiler/loader.iyi" \
+    '      return false if unaided && (guess || !report.failure.nil?)' '      return false if false' -- \
+    closure_run_refusal_check pipeline_macro_import/main || status=1
+  prove_mutation "a module named from the top is keyed as one written here" "$REPO/src/compiler/loader.iyi" \
+    '      elsif (!in_body || scope) && !mod.name.global && mod.name.names.size == 1' \
+    '      elsif !in_body || scope' -- \
     closure_run_refusal_check pipeline_macro_import/main || status=1
   prove_mutation "a call with a path expands an imported macro" "$REPO/src/compiler/loader.iyi" \
     '    return nil if call.obj' '    return nil if false' -- \

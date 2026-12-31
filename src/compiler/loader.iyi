@@ -416,6 +416,11 @@ pub class ImportEntry
   # The module body a *macro_def* or a *macro_call* is written in, by its path in the file ("" for the module the file's
   # header names); nil at the file's top level.
   property scope : String? = nil
+  # A *macro_call* written by the expansion of a module body's call or of an imported macro: what the macro it calls
+  # writes is kept only where the loader knows it (see Loader#expand_macro_call).
+  property unaided : Bool = false
+  # A *macro_call* in a branch the loader only guesses: no import brings it a macro.
+  property guessed : Bool = false
   # The import as written: which of the module's macros it brings.
   property decl : ImportDecl? = nil
 
@@ -809,10 +814,12 @@ pub class Loader
   # `-Diyi_chaos` has. An expansion is parsed knowing `locals`, the locals declared above it in its body, as the
   # hosted parser reads it in that body's scope (expand_inline_macro): `x = x &- 1` there assigns the local `x`.
   # *in_body*: *node* is in a class, module, trait or impl body (ImportEntry#in_body). *scope*: the module body it is in
-  # (ImportEntry#scope), where macros and their calls are read too; a class, trait or impl body has none.
+  # (ImportEntry#scope), where macros and their calls are read too; a class, trait or impl body has none. *unaided* and
+  # *guessed* are ImportEntry's. A site that asks what only the program knows is such a guess: a module body's calls are
+  # not read from it, and in an unaided expansion nothing is, as the source writes none of it.
   # Returns whether a `skip_file` ended *node*'s body: hosted drops the site and everything after it in the body
   # (top_level_visitor.cr visit(Expressions)), so the requires there load nothing.
-  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String), locals : Array(String) = [] of String, in_body : Bool = false, scope : String? = nil) : Bool
+  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String), locals : Array(String) = [] of String, in_body : Bool = false, scope : String? = nil, unaided : Bool = false, guessed : Bool = false) : Bool
     if node.is_a?(ImportDecl)
       path = node.as(ImportDecl).path.join("/")
       entry = ImportEntry.new(path, true, in_body)
@@ -830,7 +837,10 @@ pub class Loader
           into << ImportEntry.of_require(call_node.args[0].as(StringLiteral).value, call_node, in_body)
         end
       elsif (!in_body || scope) && (call_node.obj.nil? || call_node.obj.is_a?(Path))
-        into << ImportEntry.of_call(call_node, scope)
+        entry = ImportEntry.of_call(call_node, scope)
+        entry.unaided = unaided
+        entry.guessed = guessed
+        into << entry
       end
     elsif node.is_a?(Macro)
       into << ImportEntry.of_macro(node.as(Macro), scope: scope) unless in_body && scope.nil?
@@ -838,11 +848,13 @@ pub class Loader
       # A statement `{{ }}` is expanded as a branch is: what it writes (`{{ "import m".id }}`) is read, as hosted
       # reads the expansion of every top-level site.
       report = engine.site_report(node)
+      guess = report.asked_program
+      return false if unaided && (guess || !report.failure.nil?)
       if report.failure.nil? && !report.skipped
         text = report.output
         if text.bytesize > 0
           parsed = SiteTrees.read(node, text, filename, locals, report.marks)
-          collect_import_paths(parsed, into, engine, filename, user_imports, locals, in_body, scope)
+          collect_import_paths(parsed, into, engine, filename, user_imports, locals, in_body, guess ? nil : scope, unaided, guessed || guess)
           # A one-statement expansion is no Expressions: its locals are added here, an Expressions' below.
           collect_local_names(parsed, locals) unless parsed.is_a?(Expressions)
         end
@@ -859,7 +871,7 @@ pub class Loader
           # The engine refused the site (a macro method it has not ported): what the loader did before, the
           # first branch's text, so a file loaded until now is not dropped.
           # A guessed branch: its `import`s and `require`s are read, a module body's calls are not.
-          collect_import_paths(node.as(MacroIf).then, into, engine, filename, user_imports, [] of String, in_body)
+          collect_import_paths(node.as(MacroIf).then, into, engine, filename, user_imports, [] of String, in_body, nil, unaided, true)
         end
       end
     elsif node.is_a?(MacroLiteral)
@@ -879,7 +891,7 @@ pub class Loader
       i = 0
       while i < body.size
         loaded = into.size
-        stop = collect_import_paths(body[i], into, engine, filename, user_imports, locals, in_body, scope)
+        stop = collect_import_paths(body[i], into, engine, filename, user_imports, locals, in_body, scope, unaided, guessed)
         # A macro definition or a call the loader may expand later loads nothing by itself: only a require or an import does.
         if into[loaded, into.size - loaded].any? { |entry| entry.macro_def.nil? && entry.macro_call.nil? }
           guesses.each { |site| InlineMacroLedger.loaded_past(site) }
@@ -891,28 +903,29 @@ pub class Loader
       end
     elsif node.is_a?(ClassDef)
       Loader.collect_type_macros(node.as(ClassDef).name, node.as(ClassDef).body, into) unless in_body
-      collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports, [] of String, true)
+      collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports, [] of String, true, nil, unaided)
     elsif node.is_a?(ModuleDef)
       mod = node.as(ModuleDef)
       Loader.collect_type_macros(mod.name, mod.body, into) unless in_body || mod.iyi_unit
-      # A module inside a class body is read for its imports and requires only.
+      # A module inside a class body is read for its imports and requires only, as is one whose name may be another
+      # module than the one it is written in holds (`::B`, `B::C`): the calls in it are keyed by that name.
       inner : String? = nil
       if mod.iyi_unit
         inner = ""
-      elsif !in_body || scope
+      elsif (!in_body || scope) && !mod.name.global && mod.name.names.size == 1
         outer = scope
         inner = outer && !outer.empty? ? "#{outer}::#{mod.name.names.join("::")}" : mod.name.names.join("::")
       end
-      collect_import_paths(mod.body, into, engine, filename, user_imports, [] of String, true, inner)
+      collect_import_paths(mod.body, into, engine, filename, user_imports, [] of String, true, inner, unaided)
     elsif node.is_a?(TraitDef)
-      collect_import_paths(node.as(TraitDef).body, into, engine, filename, user_imports, [] of String, true)
+      collect_import_paths(node.as(TraitDef).body, into, engine, filename, user_imports, [] of String, true, nil, unaided)
     elsif node.is_a?(ImplDef)
-      collect_import_paths(node.as(ImplDef).body, into, engine, filename, user_imports, [] of String, true)
+      collect_import_paths(node.as(ImplDef).body, into, engine, filename, user_imports, [] of String, true, nil, unaided)
     elsif node.is_a?(VisibilityModifier)
       # `private macro`: which files may call it is asked before the declarations pass marks it.
       exp = node.as(VisibilityModifier).exp
       exp.visibility = node.as(VisibilityModifier).modifier if exp.is_a?(Macro)
-      collect_import_paths(node.as(VisibilityModifier).exp, into, engine, filename, user_imports, [] of String, in_body, scope)
+      collect_import_paths(node.as(VisibilityModifier).exp, into, engine, filename, user_imports, [] of String, in_body, scope, unaided, guessed)
     end
     false
   end
@@ -1181,8 +1194,8 @@ pub class Loader
         a_macro = scope ? nil : Loader.macro_for(@macros[Loader.macro_key(call)]?, call)
         # In a module body, or a macro an import brings: expanded here only when it can write something to load, and kept
         # only when the expansion asks nothing of the program, which the loader does not have.
-        unaided = false
-        if a_macro.nil?
+        unaided = entry.unaided
+        if a_macro.nil? && !entry.guessed
           a_macro = loading_macro(call, scope, own_macros, macro_imports)
           unaided = true
         end
@@ -1700,7 +1713,7 @@ pub class Loader
       task = g.spawn { written_parser.parse }
       task.value
     end
-    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports, [] of String, !scope.nil?, scope) unless parsed.is_a?(Panicked)
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports, [] of String, !scope.nil?, scope, unaided) unless parsed.is_a?(Panicked)
     written
   end
 

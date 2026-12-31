@@ -1,8 +1,9 @@
 # Every `import` of `a`, `b` and `c` is written by a macro a module body calls: one of this body's own that writes it
 # through another (`outer`), one an import brings (`bring`) and one of a nested module's own (`more`). The loader expands
 # each such call, so the file reaches what they import (R-1) and each imported module's initialiser runs. Nothing imports
-# `w`, so its initialiser runs never: `register` asks `@type`, which only the declarations pass answers, and `M.setup` is
-# the def below, not the macro `setup` of `m`.
+# `w`, so its initialiser runs never: `register`, the site that calls `setup` and the one `quoted` writes ask `@type`,
+# which only the declarations pass answers; `M.setup` is the def below, not the macro `setup` of `m`; and the `quiet`
+# called in `Q` is `::Q`'s, which writes no import.
 module main
 
 import m::{bring, setup}
@@ -21,6 +22,35 @@ macro register
   {% else %}
     import w::{why}
   {% end %}
+end
+
+{% if @type.name != "Main" %}
+  setup
+{% end %}
+
+macro quoted
+  {% verbatim do %}
+    {% if @type.name == "Main" %}
+      QUOTED = 1
+    {% else %}
+      import w::{why}
+    {% end %}
+  {% end %}
+end
+
+module Q
+  macro quiet
+  end
+end
+
+module ::Q
+  macro quiet
+    import w::{why}
+  end
+end
+
+module Q
+  quiet
 end
 
 module M
@@ -44,5 +74,6 @@ puts "start"
 outer
 bring
 register
+quoted
 M.setup
 puts one + two + In.go + MAIN

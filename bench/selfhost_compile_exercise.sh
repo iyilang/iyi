@@ -13108,9 +13108,9 @@ mutate_compiler_source "the loader refuses a macro call that reads a local" \
       task = g.spawn { written_parser.parse }
       task.value
     end
-    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports, [] of String, !scope.nil?, scope) unless parsed.is_a?(Panicked)' \
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports, [] of String, !scope.nil?, scope, unaided) unless parsed.is_a?(Panicked)' \
   '    parsed = written_parser.parse
-    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports, [] of String, !scope.nil?, scope)' \
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports, [] of String, !scope.nil?, scope, unaided)' \
   -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "a macro's text knows no local that has no type where it is called" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

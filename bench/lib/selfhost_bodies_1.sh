@@ -165,11 +165,11 @@ else
 fi
 
 echo
-echo "== 2d. Abstract requirements supply a return type without a typed body"
+echo "== 2d. A requirement of a trait nothing implements has no typed body, and the call on it no type"
 abstract_fixture="$REPO/bench/fixtures/bodies_abstract_requirement.iyi"
 abstract_probe="$WORK/abstract_requirement_probe$EXE"
 abstract_expected="$WORK/abstract_requirement.expected"
-printf '%s\n' 'refusals: 0' 'item.greet: String' 'abstract instances: 0' > "$abstract_expected"
+printf '%s\n' 'refusals: 0' 'abstract instances: 0' > "$abstract_expected"
 "$IYI" build -o "$(native_path "$abstract_probe")" "$REPO_NATIVE/bench/selfhost_abstract_requirement_probe.iyi" > "$WORK/abstract_build.log" 2>&1 || {
   cat "$WORK/abstract_build.log"
   echo "  ABSTRACT: failed to build probe"
@@ -1526,8 +1526,9 @@ array_restriction_matches() {
 body_prove prove_mutation "generic argument restrictions accept covariant element types" "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      return ArgRestriction.restrict_generic_or_parents(ts, scope, written, arg, owner, free, bound, self_type)' \
   '      return RestrictResult.no_match' -- array_restriction_matches || status=1
-body_prove prove_mutation "an abstract requirement is typed as an empty implementation" "$MAIN_VISITOR" \
-  '    if target_def.abstract' '    if false && target_def.abstract' -- abstract_probe_at_expected || status=1
+body_prove prove_mutation "a call on a trait nothing implements types a def of the trait's" "$MAIN_VISITOR" \
+  '      return false if TypeIndirection.nothing_includes?(rec_type) && leaf_call_untyped?(node, rec_type)' \
+  '      return false if false' -- abstract_probe_at_expected || status=1
 owner_mutant_at_expected() {
   if ! "$IYI" build -o "$WORK_NATIVE/owner_mutant$EXE" "$REPO_NATIVE/bench/selfhost_program_owner_probe.iyi" > "$WORK/owner_mutant_build.log" 2>&1; then
     body_build_failed "$WORK/owner_mutant_build.log"

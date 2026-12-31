@@ -3666,7 +3666,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped union_class_and_chain_order "$REPO/bench/fixtures/compile_union_class_and_chain_order" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_union_class_and_chain_order.txt")" = "$(printf 'false\nfalse\nfalse\nneither Twig\ntrue\nstem\nstem\nleaf\nsprig')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_class_and_chain_order.txt")" = "$(printf 'false\nfalse\nfalse\nneither Twig\ntrue\nstem\nstem\nleaf\nsprig\nnone\nlooped')" ] \
    && union_class_and_chain_order_port; then
   echo "  compile_union_class_and_chain_order: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_class_and_chain_order.txt" | tr '\n' ' '))"
 else
@@ -7847,6 +7847,11 @@ mutate_compiler_source "a generic written with a name declared further down is o
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' || writes_undeclared?(generic, owner)' \
   '' \
+  -- check_port_fn union_class_and_chain_order_port
+mutate_compiler_source "a recursive alias met in its own value is looked up again" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '    if alias_type.resolving?' \
+  '    if false' \
   -- check_port_fn union_class_and_chain_order_port
 mutate_compiler_source "two tuples that print alike share one def instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

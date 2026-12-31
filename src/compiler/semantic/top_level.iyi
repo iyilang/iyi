@@ -4512,6 +4512,11 @@ pub class AliasType < NamedType
     @resolving_value
   end
 
+  def resolving=(on : Bool) : Nil
+    @resolving_value = on
+    nil
+  end
+
   @simple : Bool = true
 
   def simple? : Bool

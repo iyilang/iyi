@@ -340,7 +340,15 @@ pub class TypeLookup
     if known = alias_type.aliased_type
       return known
     end
+    # Met again while its own value is looked up (`Array(Rec)` in `alias Rec = Int32 | Array(Rec)`): a recursive alias,
+    # which stays itself.
+    if alias_type.resolving?
+      alias_type.mark_recursive
+      return alias_type
+    end
+    alias_type.resolving = true
     resolved = alias_value(alias_type)
+    alias_type.resolving = false
     return resolved if resolved.is_a?(LookupError)
     alias_type.aliased_type = resolved.as(Type)
     resolved.as(Type)

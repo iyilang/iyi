@@ -54,6 +54,29 @@ def loose(x : Sprig(T)) forall T
   "sprig"
 end
 
+# A splat generic of a recursive alias, named through an alias and compared before the alias is resolved: the port's
+# lookup went round the alias until its stack ran out.
+class Ring(*T)
+end
+
+class Held(T)
+end
+
+alias Rec = Int32 | Array(Rec)
+alias Looped = Ring(Rec)
+
+def held(x : Held(Int32))
+  "int"
+end
+
+def held(x : Held(Looped))
+  "looped"
+end
+
+def held(x)
+  "none"
+end
+
 def near(x : Stem)
   "stem"
 end
@@ -78,3 +101,5 @@ puts which(Shoot.new)
 puts loose(Sprig(Int32).new)
 puts near(Leaf.new)
 puts late(Sprig(Twig).new)
+puts held(1)
+puts held(Held(Looped).new)

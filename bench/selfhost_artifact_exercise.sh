@@ -324,6 +324,9 @@ noted_alone() {
   (cd "$WORK/whole" && "$1" build --use-iyimod "$WORK/noted" -o "$WORK/second" app/notes.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/noted.told" - || return 1
   (cd "$WORK/whole" && "$1" build --no-codegen --emit-iyimod "$WORK/noted" --use-iyimod "$WORK/noted" app/notes.iyi) || return 1
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/placed" -o "$WORK/first" app/places.iyi) || return 1
+  (cd "$WORK/whole" && "$1" build --use-iyimod "$WORK/placed" -o "$WORK/second" app/places.iyi) || return 1
+  "$WORK/second" 2>&1 | diff <(printf 'counted:6\n') - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/noted" -o "$WORK/second" app/notes.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/noted.told" -
 }

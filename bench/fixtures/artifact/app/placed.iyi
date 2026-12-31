@@ -1,0 +1,9 @@
+module app/placed
+
+# Where a macro finds a def: the module's text says, its artifact's declarations do not.
+pub class Placed
+  # A line over it, which a declaration would not have.
+  def counted : Int32
+    1
+  end
+end

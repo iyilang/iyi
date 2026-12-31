@@ -1,0 +1,13 @@
+module app/places
+
+import app/placed::{Placed}
+
+def placed : String
+  told = ""
+  {% for method in Placed.methods %}
+    told += {{ "#{method.name}:#{method.line_number}" }}
+  {% end %}
+  told
+end
+
+puts placed

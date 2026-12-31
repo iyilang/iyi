@@ -99,7 +99,7 @@ class ClassVarWrites < Visitor
     while (text = at.macro_text) && (outer = text.site)
       at = outer
     end
-    (at.expanded_line.to_i64 << 32) + at.expanded_column
+    (at.expanded_line.to_i64 << 32) + at.expanded_column.to_i64
   end
 end
 

@@ -391,19 +391,27 @@ end
 # Flatten scalar leaves in field order. Arrays are included, not reinterpreted.
 def flatten(mod : Module, slot : AggregateSlot, type : IrType, offset : Int64, path : Array(Int32)) : Nil
   if scalar?(type)
+    if slot.fields.size >= most_split # split-leaves
+      slot.valid = false
+      return
+    end
     allocation = new_inst(Op::Alloca, slot.alloca.type, [] of Value, 0_i64, GepAux.new(type, false))
     slot.fields << ScalarField.new(type, offset, path, allocation)
   elsif type.struct? && !type.opaque?
     k = 0
-    while k < type.fields.size
+    while k < type.fields.size && slot.valid
       child = path[0, path.size]
       child << k
       flatten(mod, slot, type.fields[k], offset + mod.layout.offset_of(type, k), child)
       k = k + 1
     end
   elsif type.array?
+    if type.count > most_split.to_i64 # split-count: asked first, an array of 2^31 elements of no size has no leaves
+      slot.valid = false
+      return
+    end
     k = 0_i64
-    while k < type.count
+    while k < type.count && slot.valid
       child = path[0, path.size]
       child << k.to_i32
       flatten(mod, slot, type.element_type, offset + k * mod.layout.alloc_size(type.element_type), child)
@@ -600,6 +608,13 @@ end
 # The most scalars of a value that a phi of slots or a load is split into.
 def most_leaves : Int32
   16
+end
+
+# The most scalars a slot is split into. An array of a million bytes split an element at a time was a million slots and
+# their places in every block: --release took a kilobyte an element of a `StaticArray` nothing read, 10 GB for one of
+# 2,147,483,647. LLVM splits what is read.
+def most_split : Int32
+  1024
 end
 
 # A frame slot, or a constant distance into one.

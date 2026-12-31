@@ -452,7 +452,7 @@ src/compiler/semantic/owner_trace.iyi 39
 src/compiler/semantic/reach_proof.iyi 327
 src/compiler/semantic/recursive_struct_checker.iyi 15
 # file shrank: the file holds 74 declarations and every one agrees; this row was 75 while the file held more
-src/compiler/semantic/restrictions.iyi 89
+src/compiler/semantic/restrictions.iyi 88
 # file shrank: the file holds 51 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/semantic/share.iyi 108
 src/compiler/semantic/share_boundary.iyi 22

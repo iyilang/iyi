@@ -806,6 +806,7 @@ done
 
 echo '== 2i. recursion made loops'
 fixture_check tailrec depth keep
+fixture_check tailrec frames changed
 fixture_check tailrec loops changed
 fixture_check tailrec kept keep
 fixture_check tailrec tested changed
@@ -3823,6 +3824,21 @@ prove_mutation 'TR19: a callee answers how deep it is by a test' src/compiler/ir
   '# tailrec-depth-tested' \
   -- mutation_check TR19 tailrec depth || fail 'TR19 was not caught'
 mutation_result TR19
+prove_mutation 'TR20: an order of two addresses of one frame tells a depth' src/compiler/ir/opt/tailrec.iyi \
+  'found[inst] = true if (inst.op == Op::Sub || inst.op == Op::ICmp) && kinds.has_key?(inst.args[0]) && kinds.has_key?(inst.args[1]) # tailrec-depth-relative' \
+  '# tailrec-depth-relative' \
+  -- mutation_check TR20 tailrec frames || fail 'TR20 was not caught'
+mutation_result TR20
+prove_mutation 'TR21: a mask of the low bits tells a depth' src/compiler/ir/opt/tailrec.iyi \
+  'low_bits?(inst.args[0]) || low_bits?(inst.args[1]) ? NO_ADDRESS : most # tailrec-depth-aligned' \
+  'most # tailrec-depth-aligned' \
+  -- mutation_check TR21 tailrec frames || fail 'TR21 was not caught'
+mutation_result TR21
+prove_mutation 'TR22: a test for null tells a depth' src/compiler/ir/opt/tailrec.iyi \
+  'same = inst.aux_int == IntPredicate::EQ.value.to_i64 || inst.aux_int == IntPredicate::NE.value.to_i64 # tailrec-depth-ordered' \
+  'same = false # tailrec-depth-ordered' \
+  -- mutation_check TR22 tailrec frames || fail 'TR22 was not caught'
+mutation_result TR22
 prove_mutation 'TR1: a slot is read behind a write of it' src/compiler/ir/opt/tailrec.iyi \
   '      break if writes_memory?(inst) # tailrec-read-written' \
   '      # tailrec-read-written' \

@@ -2,7 +2,7 @@ module compiler/ir/opt/tailrec
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, GepAux, InstAux, MemAux, CallAux, AsmAux, Attribute, Ordering}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux, GepAux, InstAux, MemAux, CallAux, AsmAux, Attribute, Ordering}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -272,9 +272,9 @@ FRAME_POINTER = 1
 FRAME_NUMBER  = 2
 
 # Whether what `fn` returns, or what it branches on, is made of the address of one of its slots or of its frame, itself or
-# through the answer of a function it calls.
+# through the answer of a function it calls. A guard that answers nothing tells by where it leads.
 def answers_by_frame?(mod : Module, fn : Function, depth : Int32) : Bool
-  return false if fn.declaration? || depth == 3 || fn.function_type.return_type.void?
+  return false if fn.declaration? || depth == 3
   key = {fn, depth}
   return mod.frame_answers[key] if mod.frame_answers.has_key?(key)
   mod.frame_answers[key] = false
@@ -309,20 +309,20 @@ def frame_answer?(mod : Module, fn : Function, depth : Int32) : Bool
     end
   end
   return false unless source
-  kinds = Hash(Value, Int32).new
-  grew = true
-  while grew
-    grew = false
-    k = slice.size - 1
-    while k >= 0
-      inst = slice[k]
-      kind = address_kind(mod, inst, kinds, depth)
-      if kind > (kinds[inst]? || NO_ADDRESS)
-        kinds[inst] = kind
-        grew = true
-      end
-      k -= 1
+  # Of two addresses of one frame the distance and the order say nothing of where it is: which those are is known once
+  # both sides are, so the values are found again with them left out until the same ones are.
+  relative = Hash(Value, Bool).new
+  kinds = address_kinds(mod, slice, relative, depth)
+  rounds = 0
+  while rounds < 4
+    found = Hash(Value, Bool).new
+    slice.each do |inst|
+      found[inst] = true if (inst.op == Op::Sub || inst.op == Op::ICmp) && kinds.has_key?(inst.args[0]) && kinds.has_key?(inst.args[1]) # tailrec-depth-relative
     end
+    break if found.size == relative.size && found.keys.all? { |inst| relative.has_key?(inst) }
+    relative = found
+    kinds = address_kinds(mod, slice, relative, depth)
+    rounds += 1
   end
   fn.blocks.each do |block|
     last = block.terminator
@@ -338,30 +338,61 @@ def frame_intrinsic?(inst : Inst) : Bool
   inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::Frameaddress
 end
 
-def address_kind(mod : Module, inst : Inst, kinds : Hash(Value, Int32), depth : Int32) : Int32
-  case inst.op
-  when Op::Alloca
-    return FRAME_POINTER
-  when Op::Load
-    return NO_ADDRESS
-  when Op::Call
-    return NO_ADDRESS unless inst.args[0].is_a?(Function) && answers_by_frame?(mod, inst.args[0].as(Function), depth + 1)
-    return FRAME_NUMBER
-  when Op::Intrinsic
-    return frame_intrinsic?(inst) ? FRAME_POINTER : NO_ADDRESS
+# What each of `slice` says of where the frame is, `relative` left out; a value that says nothing has no entry.
+def address_kinds(mod : Module, slice : Array(Inst), relative : Hash(Value, Bool), depth : Int32) : Hash(Value, Int32)
+  kinds = Hash(Value, Int32).new
+  grew = true
+  while grew
+    grew = false
+    k = slice.size - 1
+    while k >= 0
+      inst = slice[k]
+      kind = relative.has_key?(inst) ? NO_ADDRESS : address_kind(mod, inst, kinds, depth)
+      if kind > (kinds[inst]? || NO_ADDRESS)
+        kinds[inst] = kind
+        grew = true
+      end
+      k -= 1
+    end
   end
+  kinds
+end
+
+# What an instruction makes of the addresses in its operands: only what tells one depth from another is followed, so a
+# test of alignment (`address % 4`, `address & 7`) or of null is none.
+def address_kind(mod : Module, inst : Inst, kinds : Hash(Value, Int32), depth : Int32) : Int32
   most = NO_ADDRESS
-  held = 0
   inst.each_arg do |arg|
     kind = kinds[arg]? || NO_ADDRESS
-    held += 1 if kind != NO_ADDRESS
     most = kind if kind > most
   end
-  return most == NO_ADDRESS ? NO_ADDRESS : FRAME_NUMBER if inst.op == Op::PtrToInt
-  # Of two addresses of one frame the distance and the order say nothing of where it is.
-  return held == 1 ? most : NO_ADDRESS if inst.op == Op::Sub
-  return held == 1 && most == FRAME_NUMBER ? FRAME_NUMBER : NO_ADDRESS if inst.op == Op::ICmp # tailrec-depth-compared
-  most
+  case inst.op
+  when Op::Alloca
+    FRAME_POINTER
+  when Op::Intrinsic
+    frame_intrinsic?(inst) ? FRAME_POINTER : NO_ADDRESS
+  when Op::Call
+    inst.args[0].is_a?(Function) && answers_by_frame?(mod, inst.args[0].as(Function), depth + 1) ? FRAME_NUMBER : NO_ADDRESS
+  when Op::PtrToInt
+    most == NO_ADDRESS ? NO_ADDRESS : FRAME_NUMBER
+  when Op::Gep, Op::BitCast, Op::AddrSpaceCast, Op::IntToPtr, Op::ZExt, Op::SExt, Op::Trunc, Op::Freeze, Op::Phi, Op::Select,
+       Op::InsertValue, Op::ExtractValue, Op::Add, Op::Sub, Op::LShr, Op::UDiv
+    most
+  when Op::And
+    low_bits?(inst.args[0]) || low_bits?(inst.args[1]) ? NO_ADDRESS : most # tailrec-depth-aligned
+  when Op::ICmp
+    same = inst.aux_int == IntPredicate::EQ.value.to_i64 || inst.aux_int == IntPredicate::NE.value.to_i64 # tailrec-depth-ordered
+    same || most != FRAME_NUMBER ? NO_ADDRESS : FRAME_NUMBER
+  else
+    NO_ADDRESS
+  end
+end
+
+# Whether a mask keeps only bits every frame has alike: the stack is aligned to 16.
+def low_bits?(value : Value) : Bool
+  return false unless value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt
+  mask = value.as(Inst).aux_int
+  mask >= 0_i64 && mask < 16_i64
 end
 
 # What a value on the way from the call to the return is made of: the part of the call's result at `path` (all of it at no

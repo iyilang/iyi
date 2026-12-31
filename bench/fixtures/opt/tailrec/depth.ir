@@ -90,3 +90,24 @@ more:
 done:
   ret i64 %k
 }
+
+define internal iyicc void @guard(i64 %top) {
+entry:
+  %x = alloca i64, align 8
+  %a = ptrtoint ptr %x to i64
+  %d = sub i64 %top, %a
+  %deep = icmp uge i64 %d, 100000
+  br i1 %deep, label %yes, label %no
+yes:
+  unreachable
+no:
+  ret void
+}
+
+define internal iyicc i64 @guarded(i64 %top, i64 %k) {
+entry:
+  call iyicc void (i64) @guard(i64 %top)
+  %k1 = add i64 %k, 1
+  %r = call iyicc i64 (i64, i64) @guarded(i64 %top, i64 %k1)
+  ret i64 %r
+}

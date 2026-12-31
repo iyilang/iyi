@@ -11,7 +11,9 @@ def receive(x : Box(Parent)) : Int32
   1
 end
 
+# Box(Parent) is made, so the restriction is the type it names: one nothing made is met by walking the argument's type.
 def boot
+  Box(Parent).new
   value = Box(Child).new
   receive(value)
 end

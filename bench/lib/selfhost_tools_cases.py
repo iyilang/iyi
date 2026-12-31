@@ -53,7 +53,8 @@ TREE = {
  "adir/x.iyi": 'puts "x"\n',
  "app/iyi.mod": 'module app\n',
  "app/app.iyi": 'module app\n\nimport lib::{Greeter}\n\nputs Greeter.new("bob").greet\n',
- "app/lib.iyi": 'module lib\n\n# Greets.\npub class Greeter\n  def initialize(@name : String)\n  end\n\n  # The greeting.\n  def greet : String\n    "hello #{@name}"\n  end\nend\n\npub def helper(x : Int32) : Int32\n  x + 1\nend\n',
+# A build's artifact keeps the order a type's methods are declared in and hosted's sorts them by name: declared by name.
+ "app/lib.iyi": 'module lib\n\n# Greets.\npub class Greeter\n  # The greeting.\n  def greet : String\n    "hello #{@name}"\n  end\n\n  def initialize(@name : String)\n  end\nend\n\npub def helper(x : Int32) : Int32\n  x + 1\nend\n',
  "app/lib_test.iyi": 'module lib_test\n\nimport lib::{Greeter}\n\nraise "no" unless Greeter.new("a").greet == "hello a"\n',
  "tests/ok_test.iyi": 'puts "ok"\n',
  "tests/fail_test.iyi": 'puts "evidence"\nexit(2)\n',

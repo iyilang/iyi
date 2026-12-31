@@ -696,10 +696,19 @@ pub def block_ended?(low : Lowerer) : Bool
   block.as(Block).terminated?
 end
 
+# A function whose last block is one `resume_after_jump` opened, with nothing lowered into it, loses that block: hosted's
+# builder has nothing there, not a return either. Answers whether it was such a block.
+pub def drop_empty_dead_block(low : Lowerer) : Bool
+  block = low.builder.insert_block
+  return false if block.nil? || !block.as(Block).insts.empty? || !block.as(Block).name.starts_with?("dead")
+  low.current_fun.blocks.delete(block.as(Block))
+  true
+end
+
 # The hosted `codegen_return(target_def.body.type?)` converts the body value to the
 # function's semantic result before returning it (fun.cr:579-604, codegen.cr:1192-1209).
 pub def codegen_fun_return(low : Lowerer, ret_ir : IrType, body : ASTNode) : Nil
-  return if block_ended?(low)
+  return if block_ended?(low) || drop_empty_dead_block(low)
   indirect = low.current_context.indirect_return
   if ret_ir.void? && indirect.nil?
     low.builder.ret_void

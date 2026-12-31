@@ -7939,8 +7939,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a bare call the class does not take casts no number for the defs around it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'      return around if around.error || around.cover_all?\n    end' '    end' \
     -- prelude_mutation pipeline_virtual_bare_call || status=1
-  prove_mutation "lowering looks for a subclass's arm in the program" "$REPO/src/compiler/lower/call.iyi" \
-    'owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)' 'owner, node.name, node.args, node, ArmWalk::Modules, false, true, converts)' \
+  prove_mutation "lowering looks for a subclass's arm in the program" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    'node.args, node, walk, false, false, converts)' 'node.args, node, walk, false, walk == ArmWalk::Modules, converts)' \
     -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a def of the file's module is asked for the object a bare call is made in" "$REPO/src/compiler/lower/call.iyi" \
     '  defining = low.analysed.program.def_owner(arm.definition)' '  defining = low.analysed.program' \
@@ -7953,8 +7953,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      return level unless found.matches.all? { |match| low.analysed.program.inherited_copy?(match.definition) }' \
     '      return level unless found.matches.empty?' \
     -- prelude_mutation pipeline_inherited_copy || status=1
-  prove_mutation "an abstract class answers a bare call with the program's def" "$REPO/src/compiler/lower/call.iyi" \
-    'node.args, node, ArmWalk::Parents, false, false, converts)' 'node.args, node, ArmWalk::Parents, false, true, converts)' \
+  prove_mutation "an abstract class answers a bare call with the program's def" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    'node.args, node, walk, false, false, converts)' 'node.args, node, walk, false, walk == ArmWalk::Parents, converts)' \
     -- prelude_mutation pipeline_virtual_bare_call || status=1
   # The subclasses that declare a name are kept until the program's shape or, with a generic below the class, its instances
   # change (MainVisitor#virtual_reach).

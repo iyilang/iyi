@@ -1,0 +1,214 @@
+module main
+
+# A restriction that names a generic class nothing made (`G(String)`) takes no argument, and looking at it makes none: a
+# virtual argument is met by each subclass of its class, so an instance made by the lookup took the call away from the
+# module's or the parent's def.
+class A
+end
+
+class Bb < A
+end
+
+class C < A
+end
+
+class G(T) < A
+end
+
+class K(T) < A
+end
+
+struct St
+end
+
+# Comparing this pair of overloads looks K(Int32) up and makes it, as it does for hosted: the union takes that subclass
+# of A first, so the Bb of a nilable A is left to the last def.
+def made(x : K(Int32) | Bb)
+  "union"
+end
+
+def made(x : K(String))
+  "K"
+end
+
+def made(x)
+  "other"
+end
+
+module N0
+  def m(x : Bb)
+    "N0"
+  end
+end
+
+class R
+  def m(x)
+    "R"
+  end
+
+  def n(x)
+    "R.n"
+  end
+end
+
+class S < R
+  include N0
+
+  def m(x : G(String))
+    "S"
+  end
+end
+
+module N2
+  def n(x)
+    "N2"
+  end
+end
+
+class S1(T) < R
+  def n(x : G(String))
+    "S1"
+  end
+
+  include N2
+end
+
+def nilable(x : G(String) | Bb)
+  "union"
+end
+
+def nilable(x)
+  "other"
+end
+
+def bound(x : G(String) | T) forall T
+  "bound"
+end
+
+def bound(x)
+  "other"
+end
+
+def meta(x : G(String).class)
+  "meta"
+end
+
+def meta(x : G(String) | Bb)
+  "union"
+end
+
+def meta(x)
+  "other"
+end
+
+def splatted(*x : G(String))
+  "splat"
+end
+
+def splatted(x : G(T)) forall T
+  "generic"
+end
+
+def splatted(x)
+  "other"
+end
+
+# A value of one argument type at a time, so no call is one hosted folds.
+def maybe(flag : Bool) : A?
+  flag ? Bb.new : nil
+end
+
+rs = [R.new, S.new]
+rs.each { |r| puts r.m(Bb.new.as(A)) }
+rs.each { |r| puts r.m(C.new.as(A)) }
+ss = [R.new, S1(Int32).new]
+v = [A.new, St.new, 'c'][0]
+ss.each { |r| puts r.n(v) }
+puts nilable(maybe(rs.size == 2))
+puts bound(maybe(rs.size == 2))
+puts bound(C.new.as(A))
+puts meta(maybe(rs.size == 2))
+puts meta(Bb.new.as(A))
+puts splatted(Bb.new.as(A))
+puts made((1 == 2 ? nil : Bb.new.as(A)))
+
+# Made after the calls above were typed: they keep the arms they had.
+class M(T) < A
+end
+
+module N3
+  def m(x : M(String))
+    "N3"
+  end
+end
+
+class Late < R
+  include N3
+
+  def m(x : G(T)) forall T
+    "Late"
+  end
+end
+
+ls = [R.new, Late.new]
+ls.each { |r| puts r.m(maybe(ls.size == 2)) }
+puts G(String).new.class
+
+# A free name after one written out: the walk of an instance the written one does not fit binds nothing, so X is
+# the next instance's to bind.
+class Base
+end
+
+class Vr(A, B) < Base
+end
+
+def f2(x : Vr(Char, X)) forall X
+  "X=#{X}"
+end
+
+def f2(x)
+  "-"
+end
+
+Vr(String, Char).new
+vs = [Vr(Char, String).new, Base.new]
+vs.each do |x|
+  puts f2(x)
+end
+
+# A call one of whose lookups left a restriction out is not typed again for an instance made after it: the lowering reads
+# what it dispatches as the typing did.
+class W(T) < A
+end
+
+module N4
+  def q(x : W(T)) forall T
+    "N4"
+  end
+end
+
+module N5
+  def q(x : Union(W(String), Bb))
+    "N5"
+  end
+end
+
+class QR
+  include N5
+
+  def q(x)
+    "QR"
+  end
+end
+
+class QS < QR
+  include N4
+
+  def q(x : W(W(String)))
+    "QS"
+  end
+end
+
+qs = [QR.new, QS.new]
+qs.each { |r| puts r.q((qs.size > 9 ? nil : Bb.new.as(A))) }
+puts W(String).new.class

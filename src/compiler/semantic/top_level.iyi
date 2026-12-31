@@ -1238,6 +1238,9 @@ pub abstract class ModuleType < NamedType
         # One written before its alias was declared is found by the next one of the name.
         @program.note_alias_restricted(self, a_def.name) if @program.merge_hook.nil? && l.any? { |d| names_union_alias?(d) }
       end
+      if (l.size > 1 || replaced) && l.any? { |d| d.args.any? { |arg| DeclarationOrder.writes_generic?(arg.restriction) } }
+        @program.compare_generics(self, a_def.name)
+      end
     end
   end
 
@@ -1322,6 +1325,37 @@ pub abstract class ModuleType < NamedType
     end
     list.clear
     all.each { |d| place_by_strictness(list, d) }
+  end
+
+  # Hosted compares a new def with each of its name before it (restrictions.cr compare_strictness), and to compare a
+  # written generic it looks the instance up, which makes it: `def m(x : G(String) | Bb)` beside `def m(x : H)` makes
+  # G(String), a subclass of G's parent that a virtual argument then meets. The same comparisons, in the same order,
+  # once instances can be made (DeclarationOrder.make_compared).
+  def compare_as_added(name : String) : Nil
+    list = @defs[name]?
+    return if list.nil?
+    placed = [] of Def
+    added_defs(list).each do |a_def|
+      yields = DeclarationOrder.yields?(a_def)
+      taken = false
+      i = 0
+      while i < placed.size && !taken
+        if yields == DeclarationOrder.yields?(placed[i])
+          stricter = DeclarationOrder.stricter?(a_def, placed[i], self)
+          looser = DeclarationOrder.stricter?(placed[i], a_def, self)
+          if stricter
+            if looser
+              placed[i] = a_def
+            else
+              placed.insert(i, a_def)
+            end
+            taken = true
+          end
+        end
+        i += 1
+      end
+      placed << a_def unless taken
+    end
   end
 
   # The defs of a name in the order they were added, those since replaced too (the chain of `previous`).
@@ -2365,6 +2399,18 @@ pub class DeclarationOrder
     value.is_a?(NumberLiteral) && value.as(NumberLiteral) == number
   end
 
+  def self.writes_generic?(node : ASTNode?) : Bool
+    return writes_generic?(node.name) if node.is_a?(Metaclass)
+    return node.types.any? { |member| writes_generic?(member) } if node.is_a?(Union)
+    node.is_a?(Generic)
+  end
+
+  private def self.make_written(written : ASTNode, owner : ModuleType, vars : Array(String)?) : Nil
+    return if writes_free?(written, vars) || writes_underscore?(written)
+    owner.program.lookup_type_node?(written, owner)
+    nil
+  end
+
   # Hosted looks a written instance up to compare two defs of a name (restrictions.cr Path#restriction_of?(Generic),
   # Generic#restriction_of?(Path) and (Generic)), which makes it a subclass of its generic: a macro's listing of
   # subclasses has it from then on, and is refused (MacroTypeLinks.subclass_nodes).
@@ -2385,6 +2431,8 @@ pub class DeclarationOrder
 
   private def self.note_instance(written : ASTNode, owner : ModuleType, vars : Array(String)?) : Nil
     return if writes_underscore?(written)
+    # Placing the defs once instances can be made (ModuleType#compare_as_added) makes the one looked up.
+    make_written(written, owner, vars) if owner.program.making_compared?
     params = owner.generic_type_vars
     if vars
       params = params ? vars + params : vars
@@ -6553,6 +6601,10 @@ pub class SemanticProgram < NonGenericModuleType
   # hosted's does (ModuleType#names_union_alias?); resolve_declared_types places them again.
   @alias_placed_owners : Array(ModuleType) = [] of ModuleType
   @alias_placed_names : Array(String) = [] of String
+  # The overloads that write a generic, whose comparisons make instances (ModuleType#compare_as_added).
+  @generic_compared : Array({ModuleType, String}) = [] of {ModuleType, String}
+  # Set while those comparisons are made again.
+  getter? making_compared : Bool = false
   # The classes define_default_new_single has completed once (by object id; a type lives as long as its
   # program): a later run finds their `new`s in place and copies only what is missing.
   @new_defaults_done : Set(UInt64)
@@ -7284,6 +7336,18 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
+  # The comparisons of *owner*'s defs of *name* that make instances, now where they can be made and else once they can.
+  def compare_generics(owner : ModuleType, name : String) : Nil
+    if @merge_hook
+      @making_compared = true
+      owner.compare_as_added(name)
+      @making_compared = false
+    elsif !@generic_compared.any? { |held| held[0].object_id == owner.object_id && held[1] == name }
+      @generic_compared << {owner, name}
+    end
+    nil
+  end
+
   # iyi: the declaration pass resolves a generic type node to its base only, since no type system is
   # installed while the program is declared. Installing one (TypeSystem.new) calls this to resolve the
   # lib funs again through it, in the scope and imports of the file that declared each one, so
@@ -7293,6 +7357,10 @@ pub class SemanticProgram < NonGenericModuleType
     @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }
     @alias_placed_owners.clear
     @alias_placed_names.clear
+    @making_compared = true
+    @generic_compared.each { |held| held[0].compare_as_added(held[1]) }
+    @making_compared = false
+    @generic_compared.clear
     saved = @current_imports
     @early_alias_sites.each do |site|
       @current_imports = site.imports

@@ -561,6 +561,17 @@ pub class CallMatch
     copy
   end
 
+  # *param* as it meets an argument of type *given*: without the generic classes the program never made
+  # (ArgRestriction.made_part), nil when its restriction names nothing else. A NoReturn argument meets any.
+  def self.made_param(ts : TypeSystem, defining : ModuleType, param : Arg, given : Type, owner : Type, free : Array(String), bound : Hash(String, Type), self_type : Type?) : Arg?
+    written = param.restriction
+    return param if written.nil? || given.is_a?(NoReturnType)
+    made = ArgRestriction.made_part(ts, defining, written.as(ASTNode), owner, free, bound, self_type)
+    return nil if made.nil?
+    return param if made.object_id == written.object_id
+    Arg.new(param.name, param.default_value, made, param.external_name).at(param).as(Arg)
+  end
+
   def self.attempt_in_order(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil, preset : Hash(String, Type)? = nil) : MatchAttempt
     free_names = definition.free_vars || NO_NAMES
     count = definition.args.size
@@ -684,8 +695,10 @@ pub class CallMatch
     narrowed = false
     i = 0
     while i < given && i < prefix
-      arg = definition.args[i]
       arg_type = signature.arg_types[i]
+      param = CallMatch.made_param(ts, defining, definition.args[i], arg_type, owner, match_free, bound, self_type)
+      return MatchAttempt.none if param.nil?
+      arg = param.as(Arg)
       written = arg.restriction
       if written && (FreeBindings.mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType))
         if CallMatch.two_free_names_in_union?(written.as(ASTNode), match_free, opened)
@@ -783,6 +796,10 @@ pub class CallMatch
       while i < given
         element = signature.arg_types[i]
         if element_restriction
+          param = CallMatch.made_param(ts, defining, definition.args[splat.as(Int32)], element, owner, match_free, bound, self_type)
+          return MatchAttempt.none if param.nil?
+          splat_param = param.as(Arg)
+          splat_restriction = splat_param.restriction
           if CallMatch.two_free_names_in_union?(splat_restriction.as(ASTNode), match_free, opened)
             return MatchAttempt.hard(ErrorSites.looked_up(splat_restriction.as(ASTNode), "can't specify more than one free var in union restriction"))
           end
@@ -800,7 +817,7 @@ pub class CallMatch
             i += 1
             next
           end
-          allowed_found = ArgRestriction.of_bound(ts, defining, definition.args[splat.as(Int32)], owner, bound, self_type)
+          allowed_found = ArgRestriction.of_bound(ts, defining, splat_param, owner, bound, self_type)
           if allowed_found.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, splat_restriction, element, owner, match_free, bound, self_type))
             return MatchAttempt.none if by_parts.type.nil?
             exact = false unless CallMatch.covers?(element, by_parts.type.as(Type))
@@ -859,7 +876,11 @@ pub class CallMatch
             if dsplat_collects
               dsplat_entries << NamedArgumentType.new(named_arg.name, named_arg.type)
             else
-              restriction = ArgRestriction.of_bound(ts, defining, dsplat.as(Arg), owner, bound, self_type)
+              param = CallMatch.made_param(ts, defining, dsplat.as(Arg), value, owner, match_free, bound, self_type)
+              return MatchAttempt.none if param.nil?
+              dsplat_param = param.as(Arg)
+              dsplat_restriction = dsplat_param.restriction
+              restriction = ArgRestriction.of_bound(ts, defining, dsplat_param, owner, bound, self_type)
               if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, dsplat_restriction, value, owner, match_free, bound, self_type))
                 return MatchAttempt.none if by_parts.type.nil?
                 exact = false unless CallMatch.covers?(value, by_parts.type.as(Type))
@@ -899,9 +920,12 @@ pub class CallMatch
         return MatchAttempt.none if splat && index == splat.as(Int32)
         return MatchAttempt.none if mandatory[index]
         mandatory[index] = true
+        param = CallMatch.made_param(ts, defining, definition.args[index], named_arg.type, owner, match_free, bound, self_type)
+        return MatchAttempt.none if param.nil?
+        named_param = param.as(Arg)
         # Hosted restricts a named argument as a positional one (method_lookup.cr:372): by the written restriction's own
         # rule, where that writes a free variable or the argument is a union's metaclass.
-        union_written = definition.args[index].restriction
+        union_written = named_param.restriction
         if union_written && (FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))
           answer = ArgRestriction.restrict_argument(ts, defining, union_written.as(ASTNode), named_arg.type, owner, match_free, bound, self_type)
           if answer.error
@@ -918,8 +942,8 @@ pub class CallMatch
           # A literal may still be cast to it.
           return MatchAttempt.none if named_arg.type.is_a?(UnionMetaclassType)
         end
-        restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
-        if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, definition.args[index].restriction, named_arg.type, owner, match_free, bound, self_type))
+        restriction = ArgRestriction.of_bound(ts, defining, named_param, owner, bound, self_type)
+        if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, named_param.restriction, named_arg.type, owner, match_free, bound, self_type))
           return MatchAttempt.none if by_parts.type.nil?
           exact = false unless CallMatch.covers?(named_arg.type, by_parts.type.as(Type))
           named_matched << NamedArgumentType.new(named_arg.name, by_parts.type.as(Type))
@@ -927,16 +951,16 @@ pub class CallMatch
           next
         end
         if restriction.error
-          return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)
+          return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, named_param.restriction, named_arg.type)
         end
         allowed = restriction.type
         value = named_arg.type
         cast_taken = false
-        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)
+        if refusal = CallMatch.union_metaclass_refusal(named_param.restriction, value)
           return MatchAttempt.refused(refusal)
         end
         if !allowed.nil?
-          written_named = definition.args[index].restriction
+          written_named = named_param.restriction
           by_written = ArgRestriction.restrict_named(ts, defining, written_named, value, allowed.as(Type), owner, match_free, bound, self_type)
           return MatchAttempt.failed(by_written.error.to_s) if by_written.error
           restricted = by_written.type

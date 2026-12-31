@@ -216,6 +216,11 @@ repaired (see Fixed).
   stood behind `def m(x : U)` written between the two, and `m("s")` ran the `U`
   one without a word. So did `g(x : K5.class)` beside an alias's `.class`, and a
   def written before its alias.
+- **A restriction on a generic class nothing made takes no value and makes no
+  class.** With `class G(T) < A`, looking at `def m(x : G(String))` made
+  `G(String)`, a subclass of `A` that a value held as `A` then met: a module's
+  or the parent's `m` was passed over without a word. A `forall` name written
+  after a fixed one (`Vr(Char, X)`) is bound by the instance the fixed one fits.
 - **What a generic class extends is read at each instance's arguments.** With
   `class K(T)` extending `C(T)` or `C(Int32)`, `K(Int32)` is a `C(Int32)` for
   an alias of it, for `def f(x : C(Int32))` and for `is_a?`, as in 0.22.0:

@@ -1624,7 +1624,7 @@ nil_answer_apart_port() {
 # shipped compiler reads the zero or the null that is there, so the port is held to the written answer.
 constant_cycle_port() {
   local fixtures="$REPO/bench/fixtures/compile_constant_cycle" name rc want
-  for name in main two itself in_task class_var; do
+  for name in main tasks two itself in_task beside class_var between; do
     rm -f "$WORK/iyi_cycle_$name$EXE"
     (cd "$fixtures" && "$COMPILE" "$name.iyi" -o "$WORK_NATIVE/iyi_cycle_$name$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_cycle_$name.log" 2>&1 || {
       printf '%s\n' "$name is refused: $(port_message "$WORK/iyi_cycle_$name.log")" > "$WORK/why"
@@ -1634,7 +1634,10 @@ constant_cycle_port() {
     # A compiler that lets a task wait for its maker leaves the program waiting for good.
     timeout -k 5 20 "$WORK/iyi_cycle_$name$EXE" > "$WORK/iyi_cycle_$name.out" 2> "$WORK/iyi_cycle_$name.err" || rc=$?
     want=1
-    if [ "$name" = main ]; then want=0; else head -n 1 "$WORK/iyi_cycle_$name.err" >> "$WORK/iyi_cycle_$name.out"; fi
+    case "$name" in
+      main | tasks) want=0 ;;
+      *) head -n 1 "$WORK/iyi_cycle_$name.err" >> "$WORK/iyi_cycle_$name.out" ;;
+    esac
     tr -d '\r' < "$WORK/iyi_cycle_$name.out" > "$WORK/iyi_cycle_$name.said"
     if [ "$rc" -ne "$want" ] || ! cmp -s "$WORK/iyi_cycle_$name.said" "$fixtures/$name.expected"; then
       printf '%s\n' "$name ended with rc=$rc and said: $(cat "$WORK/iyi_cycle_$name.said")" > "$WORK/why"
@@ -9398,8 +9401,28 @@ mutate_compiler_source "a constant that reads itself alone is no cycle" \
   -- check_port_fn constant_cycle_port
 mutate_compiler_source "a task the maker waits for waits for the maker" \
   "$REPO/src/iyi/concurrency.iyi" \
-  '          if awaited?(current)' \
-  '          if false' \
+  '      aside = holds_up?(fiber, first) if !aside && first != 0_u64' \
+  '      aside = false' \
+  -- check_port_fn constant_cycle_port
+mutate_compiler_source "every task of a group the holder has open goes without the turn" \
+  "$REPO/src/iyi/concurrency.iyi" \
+  '(opened.is_a?(Nil) || begun_before?(fiber, step[3], opened))' \
+  'true' \
+  -- check_port_fn constant_cycle_port
+mutate_compiler_source "a value another fiber is making needs itself" \
+  "$REPO/src/iyi/concurrency.iyi" \
+  'needed = !gone && holds_up?(current, flag.address)' \
+  'needed = !gone' \
+  -- check_port_fn constant_cycle_port
+mutate_compiler_source "a wait never gives up its thread" \
+  "$REPO/src/iyi/concurrency.iyi" \
+  '      if looks < SPINS || other == 0_u64 ||' \
+  '      if true ||' \
+  -- check_port_fn constant_cycle_port
+mutate_compiler_source "the turn stays with an initializer that panicked" \
+  "$REPO/src/iyi/concurrency.iyi" \
+  '      give_up(step[1]) unless made' \
+  '      made' \
   -- check_port_fn constant_cycle_port
 mutate_compiler_source "a thread-local class variable starts on the first thread alone" \
   "$REPO/src/compiler/lower/class_var.iyi" \

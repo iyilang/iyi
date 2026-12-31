@@ -1,0 +1,38 @@
+# A task of the initializer's group reads the value being made, and another task, started before it, waits to make its own: the panic names the value, and the program ends.
+def first : Int32
+  FIRST
+end
+
+def other : Int32
+  OTHER
+end
+
+def both : Int32
+  seen = 0
+  group do |g|
+    g.spawn(unit: :new) do
+      sleep(30)
+      other
+    end
+    seen = first
+  end
+  seen
+end
+
+def make_first : Int32
+  sleep(100)
+  group do |g|
+    g.spawn(unit: :new) { first }
+  end
+  1
+end
+
+def make_other : Int32
+  puts "made OTHER"
+  2
+end
+
+puts both
+
+FIRST = make_first
+OTHER = make_other

@@ -142,6 +142,15 @@ repaired (see Fixed).
   takes its first value from the class that declares it: `@@b : Int32 = @@a + 100`
   read the subclass's `@@a`. A generic class that includes a module with a class
   variable, and a first value that names its own variable, stopped the build.
+- **A lazy constant or class variable that tasks read while it is being made is
+  made once, and they wait for it.** 0.23.0-rc1 panicked with `a constant's or a
+  class variable's first value needs that value itself` where a task of a group
+  read what the group's owner was making, and let such a task make another value
+  beside it. A task goes ahead only where the value cannot be made without it,
+  and two tasks that each need what the other is making panic with both names.
+  A task on the maker's own thread no longer hangs the program, and a read after
+  an initializer's panic panics, where both waited for good in 0.22.0 too.
+
 - **A module built from its artifact reads its names as from source.** A
   generic, untyped or block method in it read a constant or a type of a module
   its file does not import (a module's private `LIM` in place of the
@@ -32806,7 +32815,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,335-line library and nothing else. Every other
+  written against iyi's own 38,563-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

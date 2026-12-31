@@ -1,0 +1,36 @@
+# Two tasks of one initializer, each making a value that needs the other's. All three are declared below the read that makes the first, so the tasks make theirs while the initializer that started them waits.
+def both_ways : Int32
+  PAIR
+end
+
+def left : Int32
+  LEFT
+end
+
+def right : Int32
+  RIGHT
+end
+
+def pair : Int32
+  group do |g|
+    g.spawn(unit: :new) { left }
+    g.spawn(unit: :new) { right }
+  end
+  1
+end
+
+def make_left : Int32
+  sleep(100)
+  right + 1
+end
+
+def make_right : Int32
+  sleep(400)
+  left + 1
+end
+
+puts both_ways
+
+PAIR  = pair
+LEFT  = make_left
+RIGHT = make_right

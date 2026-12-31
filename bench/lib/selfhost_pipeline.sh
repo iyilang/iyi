@@ -1249,16 +1249,16 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a class body's initialisers run before the program's code" "$COMPILER_SRC" \
       '      if Compiler.runs_in_class_body?(child)' '      if false' -- class_order_mutation_check lowglob_const_class_order || status=1
     prove_mutation "a class written in a module runs its initialisers before the module's own" "$COMPILER_SRC" \
-      $'        declarations.concat(annotations)\n        declarations << child unless Compiler.split_nested_type(child, declarations, runtime, flags, host_flags)' \
+      $'        declarations.concat(annotations)\n        declarations << child unless Compiler.split_nested_type(child, declarations, runtime, flags, host_flags, sites)' \
       $'        declarations.concat(annotations)\n        declarations << child' -- class_order_mutation_check lowunit_init_order || status=1
     prove_mutation "a class written at a file's top level runs its initialisers before the program's code" "$COMPILER_SRC" \
       '      if parts[1].empty?' '      if true' -- class_order_mutation_check lowglob_const_class_order || status=1
     prove_mutation "a constant a macro call writes in a class body runs before the program's code" "$COMPILER_SRC" \
-      '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' \
-      '      elsif false && (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
+      '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags, sites))' \
+      '      elsif false && (written = Compiler.expansion_parts(child, annotations, flags, host_flags, sites))' -- class_order_mutation_check lowglob_const_class_order || status=1
     prove_mutation "an annotated macro call in a class body runs what it writes before the program's code" "$COMPILER_SRC" \
-      '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' \
-      '      elsif annotations.empty? && (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
+      '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags, sites))' \
+      '      elsif annotations.empty? && (written = Compiler.expansion_parts(child, annotations, flags, host_flags, sites))' -- class_order_mutation_check lowglob_const_class_order || status=1
   else
     echo "  FAIL: a type's initialisers do not run in hosted's order"
     status=1

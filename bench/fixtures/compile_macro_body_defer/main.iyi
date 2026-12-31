@@ -1,0 +1,79 @@
+# A `defer` a macro writes as the whole of a body runs where the body ends.
+macro later(value)
+  defer puts {{ value }}
+end
+
+class A
+  later 1
+end
+
+struct S
+  later 2
+end
+
+class Outer
+  class Inner
+    later 3
+  end
+
+  puts 4
+end
+
+class Written
+  {{ "defer puts 5".id }}
+end
+
+module Looped
+  {% for x in [6, 7] %}
+    defer puts {{ x }}
+  {% end %}
+end
+
+class Flagged
+  {% if true %}
+    later 8
+  {% end %}
+end
+
+class Generic(T)
+  later 9
+end
+
+class Hooked
+  macro finished
+    defer puts 10
+  end
+end
+
+class Nested
+  macro again
+    later 11
+  end
+
+  again
+end
+
+Generic(Int32).new
+puts 12
+
+# A body that is one `{% %}` or `{{ }}` site runs where it is written, as any body does.
+struct Sited
+  {% begin %}
+    x = 13
+    puts x
+  {% end %}
+end
+
+module Told
+  {{ "puts 14".id }}
+end
+
+class Around
+  class Within
+    {% for x in [15, 16] %}
+      puts {{ x }}
+    {% end %}
+  end
+end
+
+puts 17

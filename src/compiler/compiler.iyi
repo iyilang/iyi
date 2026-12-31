@@ -15,7 +15,7 @@ import compiler/foundation/location::{MacroTexts}
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
-import compiler/syntax/ast::{AnnotationDef, AssocTypeDecl, CStructOrUnionDef, Extend, Include, InstanceVar, MacroLiteral, MacroVar, MacroVerbatim, TraitDef, UninitializedVar, Var}
+import compiler/syntax/ast::{AnnotationDef, AssocTypeDecl, CStructOrUnionDef, Defer, Extend, Include, InstanceVar, MacroLiteral, MacroVar, MacroVerbatim, TraitDef, UninitializedVar, Var}
 import compiler/semantic/top_level::{Deprecated, LinkAnnotationRecord, MacroTypeKeys, OperandWatch, SemanticProgram, TopLevelVisitor, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
@@ -1349,7 +1349,7 @@ pub class Compiler
             end
           end
         end
-        Compiler.classify_top(top, classes, funs, defs, libs, all_defs, runtime, flags, host_flags)
+        Compiler.classify_top(top, classes, funs, defs, libs, all_defs, runtime, flags, host_flags, typed.prog.nested_site_expansions)
       end
       runtime_by_unit[mod_info.filename] = runtime
     end
@@ -1372,7 +1372,7 @@ pub class Compiler
           end
           next
         end
-        Compiler.classify_top(top, classes, funs, defs, libs, all_defs, runtime, flags, host_flags)
+        Compiler.classify_top(top, classes, funs, defs, libs, all_defs, runtime, flags, host_flags, typed.prog.nested_site_expansions)
       end
       runtime.each { |node| top_level << node }
     end
@@ -1393,13 +1393,13 @@ pub class Compiler
 
   # One top-level node of a unit sorted into the declarations that are hoisted before the program's code and the
   # runtime nodes that stay where they are written (class_parts, module_parts, extract_declarations).
-  def self.classify_top(top : ASTNode, classes : Array(ClassDef), funs : Array(FunDef), defs : Hash(String, Def), libs : Array(LibDef), all_defs : Array(Def), runtime : Array(ASTNode), flags : Array(String), host_flags : Array(String)) : Nil
+  def self.classify_top(top : ASTNode, classes : Array(ClassDef), funs : Array(FunDef), defs : Hash(String, Def), libs : Array(LibDef), all_defs : Array(Def), runtime : Array(ASTNode), flags : Array(String), host_flags : Array(String), sites : Hash(UInt64, ASTNode)) : Nil
     if md = Compiler.top_module(top)
-      parts = Compiler.module_parts(md, flags, host_flags)
+      parts = Compiler.module_parts(md, flags, host_flags, sites)
       classes << ClassDef.new(md.name, Expressions.from(parts[0]), nil, md.type_vars, false, false)
-      runtime << ModuleDef.new(md.name, Expressions.from(parts[1])) unless parts[1].empty?
+      runtime << ModuleDef.new(md.name, Compiler.part_body(parts[1])) unless parts[1].empty?
     elsif cd = Compiler.top_class(top)
-      parts = Compiler.class_parts(cd, flags, host_flags)
+      parts = Compiler.class_parts(cd, flags, host_flags, sites)
       if parts[1].empty?
         classes << cd
       else
@@ -1460,7 +1460,7 @@ pub class Compiler
 
   # A file header is also a ModuleDef. Keep its declarations in the hoisted
   # class wrapper and its runtime nodes only in the source-position wrapper.
-  def self.module_parts(md : ModuleDef, flags : Array(String), host_flags : Array(String)) : {Array(ASTNode), Array(ASTNode)}
+  def self.module_parts(md : ModuleDef, flags : Array(String), host_flags : Array(String), sites : Hash(UInt64, ASTNode)) : {Array(ASTNode), Array(ASTNode)}
     declarations = [] of ASTNode
     runtime = [] of ASTNode
     annotations = [] of ASTNode
@@ -1478,7 +1478,7 @@ pub class Compiler
       end
       # A file required in the body: what it declares is the module's, and its code has variables of its own.
       if child.is_a?(Expressions) && (file = child.code_of)
-        parts = Compiler.module_parts(ModuleDef.new(md.name, Expressions.new(child.expressions)), flags, host_flags)
+        parts = Compiler.module_parts(ModuleDef.new(md.name, Expressions.new(child.expressions)), flags, host_flags, sites)
         declarations.concat(parts[0])
         runtime << Expressions.of_file(parts[1], file) unless parts[1].empty?
         next
@@ -1487,9 +1487,15 @@ pub class Compiler
       # (Loader.run_order): there is nothing of it to lower. Hosted generates the code a require loaded where it is
       # written, and nothing for one that loaded none.
       next if child.is_a?(Require)
-      # A body that is one inline macro site keeps the site (the declarations pass splices the sites of a list in place,
-      # and leaves the node of a one-statement body as written, which the main pass expands): its branch is not walked
-      # here, where it is the unexpanded macro text.
+      # A body that is one inline macro site (the declarations pass splices the sites of a list in place, and leaves
+      # the node of a one-statement body as written) is split by the expansion that pass made of it. With nothing that
+      # runs it stays the site, which the main pass expands: its branch is not walked here, where it is macro text.
+      if (child.is_a?(MacroIf) || child.is_a?(MacroFor) || child.is_a?(MacroExpression)) && (written = Compiler.expansion_parts(child, annotations, flags, host_flags, sites))
+        declarations.concat(written[0])
+        runtime.concat(written[1])
+        annotations.clear
+        next
+      end
       if child.is_a?(MacroIf)
         declarations.concat(annotations)
         declarations << child
@@ -1504,7 +1510,7 @@ pub class Compiler
       Compiler.extract_declarations(child, classes, funs, defs, libs, found, flags, host_flags)
       if found.empty?
         declarations.concat(annotations)
-        declarations << child unless Compiler.split_nested_type(child, declarations, runtime, flags, host_flags)
+        declarations << child unless Compiler.split_nested_type(child, declarations, runtime, flags, host_flags, sites)
       else
         runtime.concat(annotations)
         runtime.concat(found)
@@ -1521,14 +1527,14 @@ pub class Compiler
   # macro calls, nested types) go into the hoisted class the semantic pass visits before the program's code. A nested
   # class or module is split the same way, and so is the expansion of a macro call that writes something that runs
   # (hosted visits the expansion where the call is).
-  def self.class_parts(cd : ClassDef, flags : Array(String), host_flags : Array(String)) : {Array(ASTNode), Array(ASTNode)}
+  def self.class_parts(cd : ClassDef, flags : Array(String), host_flags : Array(String), sites : Hash(UInt64, ASTNode)) : {Array(ASTNode), Array(ASTNode)}
     declarations = [] of ASTNode
     runtime = [] of ASTNode
-    Compiler.split_class_body(cd.body, declarations, runtime, flags, host_flags)
+    Compiler.split_class_body(cd.body, declarations, runtime, flags, host_flags, sites)
     {declarations, runtime}
   end
 
-  def self.split_class_body(body : ASTNode, declarations : Array(ASTNode), runtime : Array(ASTNode), flags : Array(String), host_flags : Array(String)) : Nil
+  def self.split_class_body(body : ASTNode, declarations : Array(ASTNode), runtime : Array(ASTNode), flags : Array(String), host_flags : Array(String), sites : Hash(UInt64, ASTNode)) : Nil
     annotations = [] of ASTNode
     children = [] of ASTNode
     Compiler.unit_tops(body, children)
@@ -1540,30 +1546,35 @@ pub class Compiler
       if Compiler.runs_in_class_body?(child)
         runtime.concat(annotations)
         runtime << child
-      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))
+      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags, sites))
         declarations.concat(written[0])
         runtime.concat(written[1])
       else
         declarations.concat(annotations)
-        declarations << child unless Compiler.split_nested_type(child, declarations, runtime, flags, host_flags)
+        declarations << child unless Compiler.split_nested_type(child, declarations, runtime, flags, host_flags, sites)
       end
       annotations.clear
     end
     declarations.concat(annotations)
   end
 
-  # The expansion of a macro call written in a class body, split as the body is, when some of it runs; nil for any
-  # other node, and for an expansion with nothing that runs, which stays one call. The annotations written before the
-  # call go before the expansion's first node, which hosted applies them to (top_level_visitor.cr @annotations).
-  def self.expansion_parts(node : ASTNode, annotations : Array(ASTNode), flags : Array(String), host_flags : Array(String)) : {Array(ASTNode), Array(ASTNode)}?
-    return nil unless node.is_a?(Call)
-    expansion = node.as(Call).expanded
+  # The expansion of a macro call written in a class body, or of a body that is one inline macro site (*sites*, the
+  # program's nested_site_expansions), split as the body is, when some of it runs; nil for any other node, and for an
+  # expansion with nothing that runs, which stays one node. The annotations written before the call go before the
+  # expansion's first node, which hosted applies them to (top_level_visitor.cr @annotations).
+  def self.expansion_parts(node : ASTNode, annotations : Array(ASTNode), flags : Array(String), host_flags : Array(String), sites : Hash(UInt64, ASTNode)) : {Array(ASTNode), Array(ASTNode)}?
+    expansion : ASTNode? = nil
+    if node.is_a?(Call)
+      expansion = node.as(Call).expanded
+    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+      expansion = sites[node.object_id]?
+    end
     return nil if expansion.nil?
     declarations = [] of ASTNode
     runtime = [] of ASTNode
     body = annotations.dup
     body << expansion.as(ASTNode)
-    Compiler.split_class_body(Expressions.from(body), declarations, runtime, flags, host_flags)
+    Compiler.split_class_body(Expressions.from(body), declarations, runtime, flags, host_flags, sites)
     return nil if runtime.empty?
     {declarations, runtime}
   end
@@ -1612,22 +1623,22 @@ pub class Compiler
   # A class or module written in a type body: its declarations go to *declarations* and what runs where it is
   # written to *runtime*, each in a wrapper of the same name (class_parts, module_parts). Answers whether *child* is
   # such a type. A type with nothing that runs stays one node.
-  def self.split_nested_type(child : ASTNode, declarations : Array(ASTNode), runtime : Array(ASTNode), flags : Array(String), host_flags : Array(String)) : Bool
+  def self.split_nested_type(child : ASTNode, declarations : Array(ASTNode), runtime : Array(ASTNode), flags : Array(String), host_flags : Array(String), sites : Hash(UInt64, ASTNode)) : Bool
     exp = child.is_a?(VisibilityModifier) ? child.as(VisibilityModifier).exp : child
     decl : ASTNode? = nil
     if exp.is_a?(ClassDef)
       cd = exp.as(ClassDef)
-      parts = Compiler.class_parts(cd, flags, host_flags)
+      parts = Compiler.class_parts(cd, flags, host_flags, sites)
       unless parts[1].empty?
         decl = Compiler.class_with_body(cd, parts[0])
         runtime << Compiler.class_with_body(cd, parts[1])
       end
     elsif exp.is_a?(ModuleDef)
       md = exp.as(ModuleDef)
-      parts = Compiler.module_parts(md, flags, host_flags)
+      parts = Compiler.module_parts(md, flags, host_flags, sites)
       unless parts[1].empty?
         decl = ModuleDef.new(md.name, Expressions.from(parts[0]), md.type_vars, md.splat_index).at(md)
-        runtime << ModuleDef.new(md.name, Expressions.from(parts[1]), md.type_vars, md.splat_index).at(md)
+        runtime << ModuleDef.new(md.name, Compiler.part_body(parts[1]), md.type_vars, md.splat_index).at(md)
       end
     elsif values = Compiler.enum_values(exp)
       runtime << values
@@ -1660,7 +1671,12 @@ pub class Compiler
 
   # A class of *cd*'s name and kind holding *body*: one part of a class body class_parts split.
   def self.class_with_body(cd : ClassDef, body : Array(ASTNode)) : ClassDef
-    ClassDef.new(cd.name, Expressions.from(body), cd.superclass, cd.type_vars, cd.abstract, cd.struct, cd.splat_index).at(cd)
+    ClassDef.new(cd.name, Compiler.part_body(body), cd.superclass, cd.type_vars, cd.abstract, cd.struct, cd.splat_index).at(cd)
+  end
+
+  # One part of a split body. A `defer` alone, as a macro writes it, stays in a list, where the main visitor lowers it.
+  def self.part_body(body : Array(ASTNode)) : ASTNode
+    body.size == 1 && body[0].is_a?(Defer) ? Expressions.new(body) : Expressions.from(body)
   end
 
   # --- Helper utilities ---

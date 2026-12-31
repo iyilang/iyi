@@ -103,6 +103,12 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **What a class or module body that is one `{% %}` or `{{ }}` site runs, runs
+  where it is written, as in 0.22.0.** `puts 0` above `module M` holding only
+  `{{ "puts 1".id }}` printed `1` before `0`: the statements of such a body ran
+  before the program's own.
+- **A `defer` a macro writes as the whole of a class body builds**, as in 0.22.0.
+  A build refused it ("visit(Defer) is not ported yet").
 - **A block that yields a proc meets a written proc type as in 0.22.0.**
   `def f(& : -> (-> Int32?))` takes `{ -> { nil } }`, which a build refused
   ("expected block to return"), and `-> (-> Nil)` refuses `{ -> { 1 } }`, which

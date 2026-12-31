@@ -1248,10 +1248,10 @@ class X64Isel
           m.uses << Operand.new(OperandKind::FrameSlot, slot, loc.offset)
           emit(m)
         end
-        read = load_aggregate(slot, t)
+        loaded = load_aggregate(slot, t)
         k = 0
-        while k < read.size
-          regs[k] = read[k]
+        while k < loaded.size
+          regs[k] = loaded[k]
           k = k + 1
         end
       else

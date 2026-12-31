@@ -28,3 +28,5 @@ completion app.iyi:34:8
 prepareTypeHierarchy letters.iyi:*
 signatureHelp letters.iyi:*
 completion app.iyi:24:21
+# 0.23.0 removed `--crystal`: the port's "undefined method" sentence does not send a user to it, the hosted compiler's does.
+didChange typing.session:15

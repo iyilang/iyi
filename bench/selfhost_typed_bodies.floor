@@ -2,7 +2,7 @@
 # All four counts equal the hosted measurement; a host-specific row overrides the common row.
 sem_bodies_alias_instance_receiver.iyi	prelude	28	28	34	16
 sem_bodies_alias_members.iyi	bare	25	25	17	10
-sem_bodies_array_literal_restriction.iyi	bare	8	8	10	10
+sem_bodies_array_literal_restriction.iyi	bare	8	8	14	14
 sem_bodies_array_new.iyi	bare	8	8	19	12
 sem_bodies_bare_splat.iyi	bare	18	18	8	8
 sem_bodies_block_context.iyi	bare	14	14	19	13

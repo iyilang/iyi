@@ -663,7 +663,15 @@ module std/int
         # 4_u16 << -1    # => 2
         # ```
         def <<(count : Int32) : {{ name.id }}
-          count < 0 ? self >> (0 - count) : (count >= {{ bits }} ? 0_{{ suffix.id }} : unsafe_shl(count))
+          return unsafe_shl(count) if count >= 0 && count < {{ bits }}
+          return 0_{{ suffix.id }} if count >= 0
+          back = 0 - count
+          return unsafe_shr(back) if back < {{ bits }}
+          {% if signed %}
+            self < 0 ? -1_{{ suffix.id }} : 0_{{ suffix.id }}
+          {% else %}
+            0_{{ suffix.id }}
+          {% end %}
         end
 
         # The value shifted right by *count* bits. A signed value brings in
@@ -679,10 +687,15 @@ module std/int
         # 4_u16 >> -1    # => 8
         # ```
         def >>(count : Int32) : {{ name.id }}
+          return unsafe_shr(count) if count >= 0 && count < {{ bits }}
+          if count < 0
+            back = 0 - count
+            return back >= {{ bits }} ? 0_{{ suffix.id }} : unsafe_shl(back)
+          end
           {% if signed %}
-            count < 0 ? self << (0 - count) : (count >= {{ bits }} ? (self < 0 ? -1_{{ suffix.id }} : 0_{{ suffix.id }}) : unsafe_shr(count))
+            self < 0 ? -1_{{ suffix.id }} : 0_{{ suffix.id }}
           {% else %}
-            count < 0 ? self << (0 - count) : (count >= {{ bits }} ? 0_{{ suffix.id }} : unsafe_shr(count))
+            0_{{ suffix.id }}
           {% end %}
         end
 

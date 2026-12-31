@@ -1,0 +1,4 @@
+# `import m::*` brings the names the unit exports: a `module` takes no `pub`, so it is none of them.
+import pipeline_check_exports/nested::*
+
+puts Helper.tell

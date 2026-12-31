@@ -1,0 +1,19 @@
+# Two overloads are compared as they are declared, and a `G(M)` compared with a name is made: a struct `G(T)` that
+# includes `M` and holds a `T` would hold itself, though nothing calls either def.
+module M
+end
+
+struct G(T)
+  include M
+
+  def initialize(@v : T)
+  end
+end
+
+def f(x : G(M) | String)
+end
+
+def f(x : Int32)
+end
+
+puts 1

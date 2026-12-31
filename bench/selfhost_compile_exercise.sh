@@ -5031,6 +5031,7 @@ refusal_parity "an instance variable declared in a proc" bench/fixtures/compile_
 refusal_parity "an instance variable in a proc of a class method" bench/fixtures/compile_proc_metaclass_ivar_refused.iyi
 refusal_parity "too many type arguments in a restriction" bench/fixtures/compile_argument_count_refused.iyi
 refusal_parity "a name only a file a module requires imported" bench/fixtures/compile_required_import_refused.iyi
+refusal_parity "a G(M) that would hold itself, compared with another overload" bench/fixtures/compile_unsized_overload_refused.iyi
 refusal_parity "a super of an initialize the superclass's module writes" bench/fixtures/compile_super_initialize_refused.iyi
 refusal_parity "an instance variable assigned a parameter the initialize assigned" bench/fixtures/compile_param_reassigned_refused.iyi
 refusal_parity "a new on a class value whose subclass a module gives its initialize" bench/fixtures/compile_module_initialize_refused.iyi
@@ -5551,6 +5552,9 @@ check_refusal() {
     compile_required_import_refused.iyi)
       expected="\`CompileRequiredImportRefused::Inventory\` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with \`pub import\` (SPEC.md R-1)"
       ;;
+    compile_unsized_overload_refused.iyi)
+      expected="recursive struct G(M) detected"
+      ;;
     compile_typed_generic_pointer_refused.iyi)
       expected="a proc pointer on this receiver is not ported yet: new"
       ;;
@@ -5929,6 +5933,7 @@ clean_must_pass "a free variable only the return type names refusal" check_refus
 clean_must_pass "too many type arguments in a restriction refusal" check_refusal "$REPO/bench/fixtures/compile_argument_count_refused.iyi" --prelude
 clean_must_pass "a super of an initialize the superclass's module writes refusal" check_refusal "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
 clean_must_pass "a name only a file a module requires imported refusal" check_refusal "$REPO/bench/fixtures/compile_required_import_refused.iyi" --prelude
+clean_must_pass "overloads that compare a G(M) with no size refusal" check_refusal "$REPO/bench/fixtures/compile_unsized_overload_refused.iyi" --prelude
 clean_must_pass "a generic's proc pointer with parameter types refusal" check_refusal "$REPO/bench/fixtures/compile_typed_generic_pointer_refused.iyi" --prelude
 clean_must_pass "a new on a class value whose subclass a module gives its initialize refusal" check_refusal "$REPO/bench/fixtures/compile_module_initialize_refused.iyi" --prelude
 clean_must_pass "a variable of a root type refusal" check_refusal "$REPO/bench/fixtures/compile_root_variable_refused.iyi" --prelude
@@ -11027,6 +11032,16 @@ mutate_compiler_source "a generic's proc pointer with parameter types is expande
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || (obj.is_a?(Generic) && node.args.empty?)' \
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Generic)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typed_generic_pointer_refused.iyi" --prelude
+mutate_compiler_source "overloads are compared without the G(M) that would hold itself being made" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        DeclarationOrder.compared_generics(a_def, l[at], self, @program.compared_generics)' \
+  '        DeclarationOrder.compared_generics(a_def, a_def, self, @program.compared_generics)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_unsized_overload_refused.iyi" --prelude
+mutate_compiler_source "every alternative of a union is looked up as overloads are compared" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        break unless restriction_of?(member, second, owner, first_vars, second_vars)' \
+  '        break if owner.nil?' \
+  -- check_port_fn typing_port unmade_generic
 mutate_compiler_source "a proc pointer on a generic is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || (obj.is_a?(Generic) && node.args.empty?)' \

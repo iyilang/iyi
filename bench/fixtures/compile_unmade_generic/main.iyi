@@ -157,3 +157,14 @@ def text_left(x : G(M) | String = "s")
 end
 
 puts left, text_left
+
+# A union's alternatives are compared in turn: nothing after the one that settles it is looked up.
+def kept(x : G(M))
+  "G(M)"
+end
+
+def kept(x : G(Int32) | String)
+  "G(Int32) | String"
+end
+
+puts kept(G(Int32).new(1)), kept("a")

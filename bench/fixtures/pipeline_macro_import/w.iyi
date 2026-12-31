@@ -1,0 +1,7 @@
+module w
+
+puts "init w"
+
+pub def why : String
+  "w"
+end

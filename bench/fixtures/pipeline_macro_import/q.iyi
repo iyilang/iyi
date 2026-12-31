@@ -1,5 +1,0 @@
-module q
-
-pub macro fetch
-  import d::{four}
-end

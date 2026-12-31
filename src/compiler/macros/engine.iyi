@@ -37,6 +37,8 @@ pub class MacroReport
   property failure : MacroFailure?
   # The output's location pragmas (LocMark), in the order of their bytes.
   property marks : Array(LocMark) = [] of LocMark
+  # Whether a call's expansion asked what only the program knows (MacroInterpreter#asked_program).
+  property asked_program : Bool = false
 
   def initialize(@sites : Array(MacroSite), @output : String, @skipped : Bool, @failure : MacroFailure?)
   end
@@ -202,6 +204,7 @@ pub class MacroEngine
 
     rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
     rep.marks = interp.marks
+    rep.asked_program = interp.asked_program
     rep
   end
 

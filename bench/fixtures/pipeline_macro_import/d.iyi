@@ -1,7 +1,0 @@
-module d
-
-puts "init d"
-
-pub def four : String
-  "4"
-end

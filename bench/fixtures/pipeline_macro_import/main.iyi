@@ -1,11 +1,11 @@
-# Every `import` of `a`, `b`, `c` and `d` is written by a macro a module body calls: one of this body's own that writes it
-# through another (`outer`), one an import brings (`bring`), one of a module another re-exports (`Q.fetch`) and one of a
-# nested module's own (`more`). The loader expands each such call, so the file reaches what they import (R-1) and each
-# imported module's initialiser runs.
+# Every `import` of `a`, `b` and `c` is written by a macro a module body calls: one of this body's own that writes it
+# through another (`outer`), one an import brings (`bring`) and one of a nested module's own (`more`). The loader expands
+# each such call, so the file reaches what they import (R-1) and each imported module's initialiser runs. Nothing imports
+# `w`, so its initialiser runs never: `register` asks `@type`, which only the declarations pass answers, and `M.setup` is
+# the def below, not the macro `setup` of `m`.
 module main
 
-import m::{bring}
-import k
+import m::{bring, setup}
 
 macro pull(name, brought)
   import {{name.id}}::{ {{brought.id}} }
@@ -13,6 +13,19 @@ end
 
 macro outer
   pull a, one
+end
+
+macro register
+  {% if @type.name == "Main" %}
+    MAIN = "main"
+  {% else %}
+    import w::{why}
+  {% end %}
+end
+
+module M
+  def self.setup : Nil
+  end
 end
 
 module In
@@ -30,5 +43,6 @@ end
 puts "start"
 outer
 bring
-Q.fetch
-puts one + two + In.go + four
+register
+M.setup
+puts one + two + In.go + MAIN

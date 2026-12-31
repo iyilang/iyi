@@ -106,8 +106,10 @@ repaired (see Fixed).
 - **An `import` a macro writes in a `module` file counts.** With
   `import e::{h}` in `macro imp`, the call `imp` in a `module` file was refused
   by 0.23.0-rc1, as naming a module the file does not reach. 0.22.0 did not
-  have this. A macro that reads a constant to say what to import is still
-  refused: pass the name as the call's argument.
+  have this. Still refused, where 0.22.0 builds them: a macro that reads a
+  constant or `@type` to say what to import (pass the name as the call's
+  argument), and one called with a path, `M.imp`, from a module body or through
+  an import (import its name, `import m::{imp}`, and write `imp`).
 
 - **What a class or module body that is one `{% %}` or `{{ }}` site runs, runs
   where it is written, as in 0.22.0.** `puts 0` above `module M` holding only

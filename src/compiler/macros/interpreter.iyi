@@ -139,6 +139,9 @@ pub class MacroInterpreter
   # Whether what the macro prints is dropped: the loader reads a site for the files it names, and the site is expanded again
   # once the program is declared.
   property silent : Bool = false
+  # Whether the expansion asked what only the program knows (a type, `@type`, `@top_level`, `resolve`). An interpreter
+  # given no program answers some of it all the same (`resolve?` is nil), so such an expansion is no more than a guess.
+  getter asked_program : Bool = false
   # The call of the macro being expanded, what `@caller` holds.
   @call : Call? = nil
   # Whether what a macro's `puts` writes is dropped: a language server's standard output is its client's.
@@ -1368,6 +1371,7 @@ pub class MacroInterpreter
     end
     if node.is_a?(Path)
       path = node.as(Path)
+      @asked_program = true
       if path.names.size == 1
         if bound = @free_bindings[path.names[0]]?
           return resolve_free_binding(bound)
@@ -1413,6 +1417,7 @@ pub class MacroInterpreter
 
     if node.is_a?(InstanceVar)
       iv = node.as(InstanceVar)
+      @asked_program = true if iv.name == "@type" || iv.name == "@top_level"
       if iv.name == "@type"
         # Inside a class, `@type` is the class's TypeNode. At the top of a file it is the program (hosted
         # interpreter.cr:736-738: `TypeNode.new(@scope.instance_type)` of the Program, a module), which prints as
@@ -1548,6 +1553,7 @@ pub class MacroInterpreter
       end
       # The type a written type names, for a macro that reads the types it was given.
       if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && written_type?(receiver)
+        @asked_program = true
         return NilLiteral.new if cl.name == "resolve?" && !resolves?(receiver)
         return resolve_written_type(receiver)
       end
@@ -2054,6 +2060,7 @@ pub class MacroInterpreter
   # can count them. A union prints with its members sorted, and `size` is
   # refused on it, as the hosted interpreter refuses it.
   def evaluate_generic_type(g : Generic) : ASTNode
+    @asked_program = true
     base = generic_base_name(g.name)
     known : TypeNode? = nil
     if base.nil? || !MacroAnswers.builtin_type?(base)

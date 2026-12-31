@@ -10380,8 +10380,8 @@ fi
 
 # pipeline_macro_import: an `import` a macro writes in a module body. The loader expands the call, so the file reaches the
 # module and its initialiser runs; the port read no macro and no call in a module body, and refused the `import` as naming
-# a module the file does not reach. broken: another file's `private macro` is expanded for nobody. Each mutation puts one
-# part back.
+# a module the file does not reach. What the loader cannot know it leaves alone: an expansion that asks `@type`, and a
+# call with a path. broken: another file's `private macro` is expanded for nobody. Each mutation puts one part back.
 mkdir -p "$WORK/pipeline_macro_import"
 macro_import_refusal="\`A\` is not imported here"
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
@@ -10404,11 +10404,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    false' -- \
     closure_run_refusal_check pipeline_macro_import/main || status=1
   prove_mutation "an import brings the loader no macro" "$REPO/src/compiler/loader.iyi" \
-    '          unless @unit_macros.empty?' '          if @unit_macros.empty?' -- \
+    '            brought << {decl, clean_res}' '            brought.size' -- \
     closure_run_refusal_check pipeline_macro_import/main || status=1
-  prove_mutation "a re-exported module's macros are not reached" "$REPO/src/compiler/loader.iyi" \
-    'into << MacroImport.new(decl, file, path) if @unit_macros.has_key?(file)' \
-    'into << MacroImport.new(decl, file, path) if decl && @unit_macros.has_key?(file)' -- \
+  prove_mutation "an expansion that asked the program is kept" "$REPO/src/compiler/loader.iyi" \
+    '    return written if report.failure || report.skipped || unaided && report.asked_program' \
+    '    return written if report.failure || report.skipped' -- \
+    closure_run_refusal_check pipeline_macro_import/main || status=1
+  prove_mutation "a call with a path expands an imported macro" "$REPO/src/compiler/loader.iyi" \
+    '    return nil if call.obj' '    return nil if false' -- \
     closure_run_refusal_check pipeline_macro_import/main || status=1
 else
   host_limited "selfhost_pipeline: the run check of pipeline_macro_import needs a host that runs the programs it builds"

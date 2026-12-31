@@ -215,7 +215,11 @@ fi
 echo
 echo "== a wasm32 build is refused with a sentence"
 printf 'import std/region::{Region}\nRegion.new.alloc(16_u64)\n' >"$WORK/refused.iyi"
-if "$IYI" build --target wasm32-wasi --cross-compile -o "$WORK/refused" "$WORK/refused.iyi" >"$WORK/refused.log" 2>&1; then
+# Windows' LLVM carries x86 and AArch64 only, so there the compiler refuses the target before the module is read
+# (as in bench/std_weak_ref_exercise.sh).
+if [ -n "$WINDOWS" ]; then
+  echo "  skipped: this compiler's LLVM has no WebAssembly back end"
+elif "$IYI" build --target wasm32-wasi --cross-compile -o "$WORK/refused" "$WORK/refused.iyi" >"$WORK/refused.log" 2>&1; then
   echo "  the module BUILT for wasm32 (it should have refused)"
   status=1
 elif grep -q "Error: std/region takes its chunks from iyi's own collector" "$WORK/refused.log"; then

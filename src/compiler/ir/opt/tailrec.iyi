@@ -112,7 +112,10 @@ def read_each_way(builder : Builder, load : Inst, phi : Inst, block : Block) : I
   while k < phi.arg_count
     arg = phi.args[k].as(Inst)
     from = phi.targets[k]
-    if arg.op == Op::Phi
+    # A switch may come in twice from one block, with one value both times.
+    if earlier = made.targets.index(from)
+      made.add_incoming(made.args[earlier], from)
+    elsif arg.op == Op::Phi
       made.add_incoming(read_each_way(builder, load, arg, from), from)
     else
       way = from.insts.pop

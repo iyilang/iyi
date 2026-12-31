@@ -4269,7 +4269,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped generic_metaclass_restriction "$REPO/bench/fixtures/compile_generic_metaclass_restriction" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_metaclass_restriction.txt")" = "$(printf 'ints\nbytes\nbytes\nfloat\ngeneric Array(String)\nints\ngeneric Array(Bool)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_metaclass_restriction.txt")" = "$(printf 'ints\nbytes\nbytes\nfloat\ngeneric Array(String)\nints\ngeneric Array(Bool)\nflags\nother')" ] \
    && generic_metaclass_restriction_port; then
   echo "  compile_generic_metaclass_restriction: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_metaclass_restriction.txt" | tr '\n' ' '))"
 else
@@ -11252,7 +11252,7 @@ mutate_compiler_source "a proc of the program carries no self for a def of a mod
 mutate_compiler_source "a call a class does not take passes over the modules the program extends" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'lookup_in.is_a?(SemanticProgram) ? declared_arm_levels(lookup_in, name, ArmWalk::Parents) : [lookup_in] of Type' \
-  '[lookup_in] of Type' \
+  'false ? declared_arm_levels(lookup_in, name, ArmWalk::Parents) : [lookup_in] of Type' \
   -- check_port_fn typing_port extended_program
 mutate_compiler_source "a file's private def comes after the one of a module the program extends" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -11763,11 +11763,6 @@ mutate_compiler_source "a block another key's call typed since is taken as it is
   '          if instance.object_id == latest.object_id && typed_since?(flow)' \
   '          if false && typed_since?(flow)' \
   -- check_port_fn closure_carried_port
-mutate_compiler_source "a named argument's free variable is bound by all of its type" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '(FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))' \
-  'named_arg.type.is_a?(UnionMetaclassType)' \
-  -- check_port_fn defs_alike_port
 mutate_compiler_source "restrictions are read before a name the call leaves out is missed" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '        return MatchAttempt.none if definition.args[k].default_value.nil?

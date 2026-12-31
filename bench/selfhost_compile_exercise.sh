@@ -1974,7 +1974,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="dead_capture macro_listings generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again"
+TYPING_FIXTURES="dead_capture macro_listings macro_written_merge generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -1999,7 +1999,9 @@ macro_listing_refusals_port() {
     && macro_listing_refused superclass '`subclasses` of G(Int32) has no answer here' \
     && macro_listing_refused class_object '`subclasses` of Base.class has no answer here' \
     && macro_listing_refused class_above "'TypeNode#superclass' is not ported" \
-    && macro_listing_refused class_ancestors "'TypeNode#ancestors' is not ported"
+    && macro_listing_refused class_ancestors "'TypeNode#ancestors' is not ported" \
+    && macro_listing_refused compared '`subclasses` of Base has no answer here' \
+    && macro_listing_refused merged_instance 'which types `(First | Second)` merges into is not known'
 }
 # A block's result meets a written `C(Int32)` by hosted's walk too (compile_generic_module_walk).
 GMW_DIR="$REPO/bench/fixtures/compile_generic_module_walk"
@@ -8442,7 +8444,7 @@ mutate_compiler_source "a macro merges the classes of a union it is asked for" \
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a union as an argument names both classes to a macro" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '    resolved = written_type_node(node, true) || resolved if node.is_a?(Union)' \
+  '    resolved = written_type_node(node, true) || typed(resolved) if node.is_a?(Union)' \
   '    nil' \
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a written union holds hierarchies to a macro" \
@@ -11077,6 +11079,64 @@ mutate_compiler_source "the ancestors of a class object hold the generic's" \
   '    return nil if found.any? { |ancestor| generic_class_object?(ancestor) }' \
   '' \
   -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "comparing two defs of a name writes no instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    note_compared(first, second, owner, first_vars, second_vars)' \
+  '' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "an alias's union is read as it is written" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if value = written_instance?(found.as(AliasType)) || written_merge(found.as(AliasType))' \
+  '        if value = written_instance?(found.as(AliasType))' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "what an alias writes is not merged" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          return typed(resolve_written_type(written))' \
+  '          return resolve_written_type(written)' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a union among a type's arguments keeps its classes" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    resolved = written_type_node(node, true) || typed(resolved) if node.is_a?(Union)' \
+  '    resolved = written_type_node(node, true) || resolved if node.is_a?(Union)' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a type argument is no hierarchy" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      made = typed(written_type?(arg) ? resolve_written_type(arg) : evaluate(arg))' \
+  '      made = written_type?(arg) ? resolve_written_type(arg) : evaluate(arg)' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a class object's union is not merged" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      instance = typed(resolve_written_type(node.name))' \
+  '      instance = resolve_written_type(node.name)' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a hierarchy is a class to a macro" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    facts.is_class = false
+    facts.is_struct = false
+    facts.annotation_of' \
+  '    facts.annotation_of' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "unrelated classes merge into Reference" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        return virtual_root?(step) ? step : nil if other.object_id == step.object_id' \
+  '        return step if other.object_id == step.object_id' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "an includer of a module stays beside it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return first if module?(first) && second.macro_implements?(first) == true
+    return second if module?(second) && first.macro_implements?(second) == true' \
+  '' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "two subclasses of one instance stay two" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          return nil if generic_merge?(other, names[j], type, written[i].name)' \
+  '' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "a written instance's class object is its generic's" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      facts.metaclass_of = -> : ASTNode? { written_class_node(node) } if facts.type_params' \
+  '' \
+  -- check_port_fn typing_port macro_written_merge
 mutate_compiler_source "a captured block in code that never runs closes over the variables it names" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                @dead_captured[blk] = literal_def if block_type.nil? && @dead_depth > 0 # dead-capture' \

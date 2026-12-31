@@ -1,0 +1,106 @@
+# What a macro reads of a union and of a type argument the program wrote, at the top level, before the program makes
+# instances: hosted's lookup takes each member's hierarchy and merges those of one (type_lookup.cr, type_merge.cr). An
+# alias's union and a union among a type's arguments are so merged; a written union's own `resolve` is not. A class with
+# subclasses reached so is its hierarchy: neither class nor struct.
+
+class Root
+end
+
+class Mid < Root
+end
+
+class Low < Mid
+end
+
+class Side < Root
+end
+
+class Alone
+end
+
+abstract struct Shape
+end
+
+struct Dot < Shape
+end
+
+struct Line < Shape
+end
+
+module Named
+end
+
+module Titled
+  include Named
+end
+
+class Card
+  include Named
+end
+
+alias Both = Side | Low
+alias Maybe = Side | Low | Nil
+alias Twice = Mid | Mid
+alias Wider = Both | Int32
+alias Again = Wider
+alias Flat = Dot | Line
+alias Apart = Root | Alone
+alias Loose = Side | Alone
+alias ByModule = Named | Card
+alias Modules = Titled | Named
+alias Listed = Array(Side | Low)
+alias Held = Array(Mid)
+alias Mixed = Array(Int32) | Side | Low
+alias Classes = (Side | Low).class
+alias Pair = Tuple(Both, Mid)
+alias Entry = Mid | Nil
+
+puts {{ Both.resolve.stringify }}
+puts {{ Both }}
+puts {{ Both.resolve.union? }}
+puts {{ Both.resolve.class? }}
+puts {{ Both.resolve.union_types.join(",").stringify }}
+puts {{ Both.resolve.subclasses.join(",").stringify }}
+puts {{ Both.resolve.ancestors.join(",").stringify }}
+puts {{ Both.resolve.superclass.stringify }}
+puts {{ Both.resolve == Root }}
+puts {{ Maybe.resolve.stringify }}
+puts {{ Maybe.resolve.union_types.map(&.class?) }}
+puts {{ Twice.resolve.class? }}
+puts {{ Mid.resolve.class? }}
+puts {{ Wider.resolve.stringify }}
+puts {{ Again.resolve.union_types.join(",").stringify }}
+puts {{ Flat.resolve.stringify }}
+puts {{ Flat.resolve.struct? }}
+puts {{ Apart.resolve.union_types.map(&.class?) }}
+puts {{ Loose.resolve.stringify }}
+puts {{ ByModule.resolve.stringify }}
+puts {{ Modules.resolve.stringify }}
+puts {{ Listed.resolve.stringify }}
+puts {{ Listed.resolve.type_vars.map(&.class?) }}
+puts {{ Array(Side | Low).resolve.stringify }}
+puts {{ Array(Both).resolve.type_vars.join(",").stringify }}
+puts {{ Held.resolve.type_vars.map(&.class?) }}
+puts {{ Array(Mid).resolve.type_vars.map(&.class?) }}
+puts {{ Mixed.resolve.stringify }}
+puts {{ Mixed.resolve.class.stringify }}
+puts {{ Classes.resolve.stringify }}
+puts {{ Held.resolve.class.stringify }}
+puts {{ Held.resolve.class.instance.stringify }}
+puts {{ Pair.resolve.stringify }}
+puts {{ Entry.resolve.union_types.join(",").stringify }}
+
+macro read(type)
+  puts {{ type.resolve.stringify }}
+end
+
+read(Both)
+read(Array(Side | Low))
+
+def inside
+  puts {{ Both.resolve.stringify }}
+  puts {{ Maybe.resolve.union_types.map(&.class?) }}
+  puts {{ Held.resolve.type_vars.map(&.class?) }}
+end
+
+inside

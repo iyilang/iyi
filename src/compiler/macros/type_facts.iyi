@@ -112,6 +112,10 @@ pub class MacroTypeFacts
   property type_params : Array(String)? = nil
   # Hosted TypeNode#includers (methods.cr:2584-2594): the types that include the module, in the order they did.
   property includers_of : Proc(Array(ASTNode)?)? = nil
+  # What hosted's lookup gives where a written type is this one as a type argument, an alias's union or a metaclass
+  # (type_lookup.cr): a class with subclasses as its hierarchy, a union with those of one hierarchy merged. The node it
+  # is asked of, itself where nothing differs; nil where the port cannot tell yet.
+  property typed_of : Proc(ASTNode, ASTNode?)? = nil
   # Hosted TypeNode#constants and #constant (methods.cr:2756-2775): the names the type's own types table holds
   # (constants and nested types, in declaration order), and one entry's value or type (a Nil literal for a name the
   # table lacks). Both answer nil when the port cannot answer as hosted does: an entry declared after a top-level site,

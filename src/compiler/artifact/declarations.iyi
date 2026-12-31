@@ -72,6 +72,10 @@ pub class Declarations
       line("end")
     end
     artifact.reopened.each { |declaration| add_type(declaration, "", declaration.name) }
+    if @whole && (behind = artifact.held_claims[IyiMod.claim_key("", IyiMod::REORDERED)]?)
+      line("")
+      @io << behind
+    end
     # Last, so that everything it can name is declared.
     unless artifact.initialiser.empty?
       line("")
@@ -199,11 +203,17 @@ pub class Declarations
 
   # *path* is its type's, as add_type names it.
   private def add_class_var(class_var : ClassVarDecl, indent : String, path : String) : Nil
+    return if moved?(path, class_var.name)
     if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)
       line("#{indent}#{claim}")
     end
     class_var.annotations.each { |source| line("#{indent}#{source}") }
     line("#{indent}#{IyiMod.render_class_var(class_var)}")
+  end
+
+  # Whether the value of *name* of the type at *path* is given behind the types (ModuleCollector#keep_initializer_order).
+  private def moved?(path : String, name : String) : Bool
+    @whole && @artifact.held_claims.has_key?(IyiMod.claim_key(path, "#{IyiMod::MOVED}#{name}"))
   end
 
   private def add_type(declaration : TypeDecl, indent : String, path : String, in_lib : Bool = false) : Nil
@@ -220,11 +230,13 @@ pub class Declarations
     declaration.macros.each { |source| source.each_line { |text| line("#{inner}#{text}") } }
     declaration.assoc_types.each { |name| line("#{inner}type #{name}") }
     declaration.fields.each do |field|
-      if @whole && (written = @artifact.held_claims[IyiMod.claim_key(path, field[0])]?)
+      # A value said behind the types takes what stands above its declaration with it.
+      moved = moved?(path, field[0])
+      if @whole && !moved && (written = @artifact.held_claims[IyiMod.claim_key(path, field[0])]?)
         written.split("\n").each { |text| line("#{inner}#{text}") }
       end
       name = in_lib ? IyiMod.drop_prefix(field[0], "@") : field[0]
-      line("#{inner}#{name} : #{field[1]}#{field[2].empty? ? "" : " = #{field[2]}"}")
+      line("#{inner}#{name} : #{field[1]}#{field[2].empty? || moved ? "" : " = #{field[2]}"}")
     end
     if declaration.kind == "enum"
       note_enum(declaration, path)

@@ -404,8 +404,27 @@ These build with both releases and print something else. Most were faults.
 | a `@[ThreadLocal]` number worked out at the start, on another thread | `0` | `5` |
 | `2 &* big`, `big` an `Int64` of 5,000,000,000, with `std/int` | `1410065408` | `10000000000` |
 | `100 &+ a`, `a` an `Int8` of 100, with `std/int` | `200` | `-56` |
+| `a == b`, both `1_u32` (or `Int8` and so on), without `std/int`; `includes?` follows | `false` | `true` |
+| `Set` `-`, `&`, `^`, `superset_of?`, `disjoint?` with a set of another number type | equal numbers do not match | they match |
+| `1.5.hash`, a collection's `hash` | one number | another |
+| `h.dup[key]` after the array used as `key` was changed | the value | `nil` |
+| `[0.0 / 0.0, 2.0, 1.0].sorted` | `[NaN, 1.0, 2.0]` | `[1.0, 2.0, NaN]` |
+| `HTTP.content_length("3000000000")` | `2147483648` | `3000000000` |
+| `receive` on a `UdpSocket` with no address yet, another task sending from it later | the reply | a panic: bind it, or send first |
+| an HTTP server that sends more than 5 interim (1xx) answers | the answer | an `HTTPError` |
 | `{{ "1a" =~ /^[[:digit:]]/ }}`, a POSIX class in a macro's pattern | `false` | `true` |
 
+- **The library's own answers.** `Array#sort_in_place` panics where its block
+  changes the array. `Iterator#reduce?` keeps a `nil` its block answers instead
+  of starting again. `NamedTuple#clone` copies the arrays and hashes it holds.
+  A `File.tempfile` block sees its file, and `File.touch?` answers `false` where
+  it panicked. `DnsError#to_s` is the message, not the type's name; two error
+  texts of `Base64` and `OcspResponse` are reworded. `Params.new` with keys and
+  values of different length panics, `OptionParser` no longer takes `-qx` as an
+  optional value, and `Mail::Address.new` panics on a line break. An XML
+  document that declares no encoding says `UTF-8`, and a node's `name=`,
+  `prefix=`, `parent=` and `children=` move it in the tree. The walks of
+  `std/indexable` no longer read an element their own block removed.
 - **Tasks that share a counter.** A plain `g.spawn` whose block changes a class
   variable now runs on its spawner's thread: the count is right, and the work is
   not parallel. `iyi check --explain-spawn` lists where each task runs.

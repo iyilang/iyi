@@ -46,7 +46,7 @@ triple_check() {
 prove_mutation "a class method through the bare generic name names its scope without type variables" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    "#{full_name}(#{printed.join(", ")})"' '    full_name' -- lower_calls_check || status=1
 prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \
-  '              return MacroId.new(bare)' '              return MacroId.new(name)' -- lower_calls_check || status=1
+  "              return MacroId.new(bare.includes?(\"+\") ? bare.split('+').join(\"\") : bare)" '              return MacroId.new(name)' -- lower_calls_check || status=1
 prove_mutation "a lib call omits the unreachable after NoReturn" "$REPO/src/compiler/lower/call.iyi" \
   "    low.builder.unreachable
     low.last = llvm_nil(low)

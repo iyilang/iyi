@@ -5295,19 +5295,52 @@ pub class MainVisitor < TypeNodeHost
   # initializer to every type that wrote an `include` of it, and on to that
   # type's includers (add_instance_var_initializer), so a class that includes a
   # module both directly and through another runs its initializer twice.
-  def collect_initializer_modules(type : Type, owners : Hash(UInt64, Int32), bindings : Hash(UInt64, GenericModuleInstanceType)) : Nil
+  #
+  # Each module is walked once and its paths are added up afterwards, the types before what they include: a walk
+  # per path doubles with every level of a diamond. A count stops at a million, past which no program is built.
+  def collect_initializer_modules(parents : Array(Type), owners : Hash(UInt64, Int32), bindings : Hash(UInt64, GenericModuleInstanceType)) : Nil
+    seen = Set(UInt64).new
+    found = [] of Type
+    paths = Hash(UInt64, Int32).new
+    parents.each do |parent|
+      walk_initializer_modules(parent, seen, found, bindings)
+      paths[parent.object_id] = (paths[parent.object_id]? || 0) + 1
+    end
+    at = found.size - 1
+    while at >= 0
+      mod = found[at]
+      at -= 1
+      count = paths[mod.object_id]
+      id = mod.is_a?(GenericModuleInstanceType) ? mod.as(GenericModuleInstanceType).generic_type.object_id : mod.object_id
+      owners[id] = initializer_paths(owners[id]? || 0, count)
+      included_in(mod).each { |parent| paths[parent.object_id] = initializer_paths(paths[parent.object_id]? || 0, count) }
+    end
+    nil
+  end
+
+  # The modules under *type* not met before, each after everything it includes. The first instance of a generic
+  # module met is the one its initializer is read with.
+  private def walk_initializer_modules(type : Type, seen : Set(UInt64), found : Array(Type), bindings : Hash(UInt64, GenericModuleInstanceType)) : Nil
+    return unless type.is_a?(GenericModuleInstanceType) || type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(TraitType)
+    return if seen.includes?(type.object_id)
+    seen.add(type.object_id)
     if type.is_a?(GenericModuleInstanceType)
       instance = type.as(GenericModuleInstanceType)
       id = instance.generic_type.object_id
-      owners[id] = (owners[id]? || 0) + 1
       bindings[id] = instance unless bindings[id]?
-      instance.parents.each { |parent| collect_initializer_modules(parent, owners, bindings) }
-    elsif type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(TraitType)
-      mod = type.as(ModuleType)
-      owners[mod.object_id] = (owners[mod.object_id]? || 0) + 1
-      mod.parents.each { |parent| collect_initializer_modules(parent, owners, bindings) }
     end
+    included_in(type).each { |parent| walk_initializer_modules(parent, seen, found, bindings) }
+    found << type
     nil
+  end
+
+  private def included_in(mod : Type) : Array(Type)
+    mod.is_a?(GenericModuleInstanceType) ? mod.as(GenericModuleInstanceType).parents : mod.as(ModuleType).parents
+  end
+
+  private def initializer_paths(had : Int32, more : Int32) : Int32
+    total = had + more
+    total > 1_000_000 ? 1_000_000 : total
   end
 
   # Hosted copies a module's variable initializer to every type that includes the module and types the copy in that
@@ -5472,12 +5505,12 @@ pub class MainVisitor < TypeNodeHost
       if type.is_a?(GenericClassInstanceType)
         instance = type.as(GenericClassInstanceType)
         owners[instance.generic_type.object_id] = 1
-        instance.parents.each { |parent| collect_initializer_modules(parent, owners, bindings) }
+        collect_initializer_modules(instance.parents, owners, bindings)
         meta = instance.metaclass
       else
         cls = type.as(NonGenericClassType)
         owners[cls.object_id] = 1
-        cls.parents.each { |parent| collect_initializer_modules(parent, owners, bindings) }
+        collect_initializer_modules(cls.parents, owners, bindings)
         meta = cls.metaclass
       end
       visible : Hash(String, Type)? = nil

@@ -2020,7 +2020,7 @@ free_union_virtual_port() {
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends; what is asked of a jump that typing gives
 # a type.
-TYPING_FIXTURES="dead_capture macro_listings macro_written_merge generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls alias_argument_again arrow_parts macro_union_merged"
+TYPING_FIXTURES="dead_capture macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls alias_argument_again arrow_parts macro_union_merged"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -8617,8 +8617,8 @@ mutate_compiler_source "a type parameter inside a written type is unbound to a m
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a macro merges the classes of a union it is asked for" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    return lookup_type_node?(written, scope) unless hook && written.is_a?(Union)' \
-  '    return lookup_type_node?(written, scope) unless false && hook && written.is_a?(Union)' \
+  '    return lookup_type_node?(written, scope) unless written.is_a?(Union)' \
+  '    return lookup_type_node?(written, scope) unless false && written.is_a?(Union)' \
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a union as an argument names both classes to a macro" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
@@ -11062,6 +11062,38 @@ mutate_compiler_source "a macro's union written as a generic is not merged" \
   '        return merged.to_s == union.to_s ? union : merged' \
   '        return union' \
   -- check_port_fn typing_port macro_union_merged
+mutate_compiler_source "a macro's union is merged before its aliases are read through" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        member = remove_alias?(member)
+        return nil if member.nil?' \
+  '        return nil if member.nil?' \
+  -- check_port_fn typing_port macro_alias_union
+mutate_compiler_source "a macro's union member answers for its generic, not the instance written" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  'instance.sized, instance.facts || member.facts, instance.member_facts)' \
+  'instance.sized, member.facts, member.member_facts)' \
+  -- check_port_fn typing_port macro_alias_union
+mutate_compiler_source "a macro's generic instance with a class below it answers as a class in a union" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        hierarchy_instance(instance)' \
+  '        hierarchy_instance(instance) if halted?' \
+  -- check_port_fn typing_port macro_alias_union
+mutate_compiler_source "a union's name without its arguments keeps the mark of a hierarchy" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  "bare.includes?(\"+\") ? bare.split('+').join(\"\") : bare" \
+  'bare' \
+  -- check_port_fn typing_port macro_alias_union
+mutate_compiler_source "a macro's hierarchy is private where its class is" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    facts.is_private = false
+    facts.has_method_of' \
+  '    facts.has_method_of' \
+  -- check_port_fn typing_port macro_alias_union
+mutate_compiler_source "a macro's generic instance is private where its generic is" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      facts.is_private = false unless facts.is_private.nil?' \
+  '      facts.is_private = facts.is_private' \
+  -- check_port_fn typing_port macro_alias_union
 mutate_compiler_source "a yielded block's result is not walked to the written output" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'expected_ret.is_a?(VoidType) || (bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret))' \

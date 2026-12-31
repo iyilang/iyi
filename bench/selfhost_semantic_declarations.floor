@@ -30,15 +30,15 @@ samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 2
 samples/iyi/workers.iyi 10
 # file shrank: the file holds 135 declarations and every one agrees; this row was 136 while the file held more
-src/compiler/artifact/collect.iyi 135
-src/compiler/artifact/declarations.iyi 43
+src/compiler/artifact/collect.iyi 163
+src/compiler/artifact/declarations.iyi 44
 # file shrank: the file holds 469 declarations and every one agrees; this row was 471 while the file held more
-src/compiler/artifact/iyimod.iyi 476
+src/compiler/artifact/iyimod.iyi 478
 src/compiler/artifact/shelf.iyi 26
 src/compiler/artifact/travel.iyi 30
 src/compiler/artifact/travelling_text.iyi 26
 src/compiler/artifact/write.iyi 31
-src/compiler/artifact/written.iyi 18
+src/compiler/artifact/written.iyi 21
 # file shrank: the file holds 7 declarations and every one agrees; this row was 19 while the file held more
 src/compiler/backend/backend.iyi 7
 src/compiler/backend/llvm/emit.iyi 15
@@ -264,7 +264,7 @@ src/compiler/macros/coverage.iyi 20
 src/compiler/macros/engine.iyi 58
 # t17 batch: t16-batch 127 (the same one declaration disagrees with the oracle); t17-macro-gaps +2 = 129; t17-file-names deleted the pragma text reader (emit_macro_text, read_location_pragma, hex_digit, MacroLocation) = -9: 120, measured 120 of 121
 # the count of a site's runs left the file (-2 declarations): 141 of 142; the one that differs is the bare entry's refusal
-src/compiler/macros/interpreter.iyi 162
+src/compiler/macros/interpreter.iyi 165
 # file shrank: the file holds 51 declarations and every one agrees; this row was 55 while the file held more
 src/compiler/macros/methods.iyi 56
 src/compiler/macros/nodes.iyi 22
@@ -439,7 +439,7 @@ src/compiler/semantic/macro_bindings.iyi 34
 # t13 batch + allocate: 812 -> 813 measured; expected 811 (master 809 + allocate 2); the extra +2 is from the batch branches' main_visitor declarations whose own floors were not raised (not attributed per branch)
 # 1410 -> 1401: what a block typed twice kept is taken back (c44c84f59b): the file went from 1428 to 1419 declarations, and 18 differ as before
 # 0.23.0-rc1: what the proof mends deleted was one matched declaration (1639 to 1638), and 18 differ as before
-src/compiler/semantic/main_visitor.iyi 1622
+src/compiler/semantic/main_visitor.iyi 1625
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/match.iyi 121
 # file shrank: the file holds 64 declarations and every one agrees; this row was 67 while the file held more
@@ -453,7 +453,7 @@ src/compiler/semantic/owner_trace.iyi 50
 src/compiler/semantic/reach_proof.iyi 370
 src/compiler/semantic/recursive_struct_checker.iyi 21
 # file shrank: the file holds 76 declarations and every one agrees; this row was 77 while the file held more
-src/compiler/semantic/restrictions.iyi 91
+src/compiler/semantic/restrictions.iyi 90
 # file shrank: the file holds 65 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/share.iyi 135
 src/compiler/semantic/share_boundary.iyi 23

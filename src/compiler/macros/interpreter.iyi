@@ -1858,7 +1858,7 @@ pub class MacroInterpreter
   private def typed(node : ASTNode) : ASTNode
     return node unless node.is_a?(TypeNode) && (facts = node.facts) && (lookup = facts.typed_of)
     found = lookup.call(node)
-    return found if found
+    return told_apart?(found, node) ? found : Nop.new if found
     fail_at(node, "which types `#{node.name}` merges into is not known before the program's generic instances are made: ask in a method, or name the types")
     Nop.new
   end
@@ -2124,6 +2124,8 @@ pub class MacroInterpreter
     end
     if facts = node.facts
       facts.instance_of = -> : ASTNode? { node }
+      # An instance is never private to hosted, whatever its generic is.
+      facts.is_private = false unless facts.is_private.nil?
       # Before the program makes instances these facts are the generic's, whose class object is not the instance's.
       node.name_class_object if facts.type_params
       # These three print their arguments whatever they are asked (hosted to_s_with_options).
@@ -2144,6 +2146,20 @@ pub class MacroInterpreter
   # The node of a union as the program holds it. Before the program makes instances, it holds a member written `Array(String)`
   # as its generic, `Array(T)`: the member is named as it is written.
   def written_union_node(given : Array(ASTNode)) : TypeNode?
+    node = union_node_of(given)
+    node.nil? || told_apart?(node, given[0]) ? node : nil
+  end
+
+  # A union holds no type twice. Where its members say one does, the port has not told the instances apart (generic
+  # instances nested through aliases), and the macro fails.
+  private def told_apart?(node : ASTNode, at : ASTNode) : Bool
+    return true unless node.is_a?(TypeNode) && (facts = node.facts) && (members = facts.union_members)
+    return true if members.map { |member| member.name }.uniq.size == members.size
+    fail_at(at, "the union `#{node.name}` of generic instances written through aliases is not ported to macros")
+    false
+  end
+
+  private def union_node_of(given : Array(ASTNode)) : TypeNode?
     written = [] of ASTNode
     given.each { |type| add_union_member(bound_names(type), written) }
     node = written_type_node(Union.new(written))
@@ -2166,14 +2182,36 @@ pub class MacroInterpreter
     members.each do |member|
       shown = made.select { |instance| member.name.starts_with?("#{instance.name[0, instance.name.index('(') || 0]}(") }
       named << member if shown.empty?
-      shown.sorted_by { |instance| instance.name }.each { |instance| named << MacroMemberNode.new(instance.name, instance.type_args, instance.sized, member.facts, member.member_facts) }
+      # The member the program holds is the generic's: what `instance` and `type_vars` answer is the written instance's.
+      shown.sorted_by { |instance| instance.name }.each do |instance|
+        hierarchy_instance(instance)
+        named << MacroMemberNode.new(instance.name, instance.type_args, instance.sized, instance.facts || member.facts, instance.member_facts)
+      end
     end
     facts.union_members = named
     renamed = TypeNode.new("(#{named.map { |member| member.name }.sorted.reject { |name| name == "Nil" }.join(" | ")}#{named.any? { |member| member.name == "Nil" } ? " | Nil" : ""})")
     facts.bare_name = renamed.name
     renamed.facts = facts
     renamed.name_class_object
+    facts.instance_of = -> : ASTNode? { renamed }
     renamed
+  end
+
+  # A generic instance beside others in a union is a hierarchy to hosted where classes are below it or it is abstract:
+  # neither a class nor a struct, with no type arguments. Where the program cannot tell which is below it yet, neither is
+  # answered.
+  private def hierarchy_instance(instance : TypeNode) : Nil
+    facts = instance.facts
+    return nil if facts.nil?
+    lookup = facts.subclasses_of
+    return nil if lookup.nil?
+    below = lookup.call(false)
+    return nil if below && below.empty? && facts.abstract != true
+    facts.is_class = below ? false : nil
+    facts.is_struct = below ? false : nil
+    facts.type_var_members = below ? [] of MacroMemberNode : nil
+    facts.type_var_lookup = nil
+    facts.type_params = nil
   end
 
   # Adds the members *type* writes: those of a union, and the instance an alias or an arrow stands for.

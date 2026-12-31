@@ -30,15 +30,15 @@ samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 0
 samples/iyi/workers.iyi 8
 # file shrank: the file holds 117 declarations and every one agrees; this row was 118 while the file held more
-src/compiler/artifact/collect.iyi 117
-src/compiler/artifact/declarations.iyi 36
+src/compiler/artifact/collect.iyi 143
+src/compiler/artifact/declarations.iyi 37
 # file shrank: the file holds 609 declarations and every one agrees; this row was 611 while the file held more
-src/compiler/artifact/iyimod.iyi 616
+src/compiler/artifact/iyimod.iyi 618
 src/compiler/artifact/shelf.iyi 22
 src/compiler/artifact/travel.iyi 24
 src/compiler/artifact/travelling_text.iyi 24
 src/compiler/artifact/write.iyi 23
-src/compiler/artifact/written.iyi 12
+src/compiler/artifact/written.iyi 14
 # file shrank: the file holds 7 declarations and every one agrees; this row was 18 while the file held more
 src/compiler/backend/backend.iyi 7
 src/compiler/backend/llvm/emit.iyi 0
@@ -263,8 +263,8 @@ src/compiler/macros/confinement.iyi 31
 src/compiler/macros/coverage.iyi 19
 # file shrank: the file holds 60 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/macros/engine.iyi 60
-src/compiler/macros/interpreter.iyi 188
-src/compiler/macros/interpreter.iyi@windows 186
+src/compiler/macros/interpreter.iyi 191
+src/compiler/macros/interpreter.iyi@windows 189
 # file shrank: the file holds 50 declarations and every one agrees; this row was 54 while the file held more
 src/compiler/macros/methods.iyi 55
 src/compiler/macros/nodes.iyi 22
@@ -438,7 +438,7 @@ src/compiler/semantic/local_flow.iyi 104
 src/compiler/semantic/local_table.iyi 56
 # file shrank: the file holds 33 declarations and every one agrees; this row was 34 while the file held more
 src/compiler/semantic/macro_bindings.iyi 33
-src/compiler/semantic/main_visitor.iyi 1642
+src/compiler/semantic/main_visitor.iyi 1645
 # file shrank: the file holds 122 declarations and every one agrees; this row was 123 while the file held more
 src/compiler/semantic/match.iyi 123
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -452,7 +452,7 @@ src/compiler/semantic/owner_trace.iyi 39
 src/compiler/semantic/reach_proof.iyi 327
 src/compiler/semantic/recursive_struct_checker.iyi 15
 # file shrank: the file holds 74 declarations and every one agrees; this row was 75 while the file held more
-src/compiler/semantic/restrictions.iyi 89
+src/compiler/semantic/restrictions.iyi 88
 # file shrank: the file holds 51 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/semantic/share.iyi 108
 src/compiler/semantic/share_boundary.iyi 22

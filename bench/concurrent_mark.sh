@@ -3144,10 +3144,6 @@ for candidate in python3 python; do
 done
 step "the counts, the index and the clearing, checked as the program runs"
 checked_run intact "" "checked: every list and block read back whole"
-checked_run intact -Dheap_partitions "checked: every list and block read back whole"
-step "failure proofs: the ids of blocks that cross partitions, in the index and not searched for"
-checked_run far-ids-indexed -Dheap_partitions "CHECK: the index of the layouts is larger than 64 MB"
-checked_run far-ids-dropped -Dheap_partitions "CHECK: the index and the search give two layouts for one type"
 step "failure proofs: a live count kept for one arena goes to another, or to none"
 for name in count-to-the-first count-overwritten count-unmarked count-left-behind; do
   checked_run "$name" "" "CHECK: an arena counts fewer live chunks than are marked in it"

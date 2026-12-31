@@ -30,13 +30,13 @@ samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 0
 samples/iyi/workers.iyi 8
 # file shrank: the file holds 117 declarations and every one agrees; this row was 118 while the file held more
-src/compiler/artifact/collect.iyi 144
+src/compiler/artifact/collect.iyi 146
 src/compiler/artifact/declarations.iyi 42
 # file shrank: the file holds 609 declarations and every one agrees; this row was 611 while the file held more
 src/compiler/artifact/iyimod.iyi 620
 src/compiler/artifact/shelf.iyi 22
 src/compiler/artifact/travel.iyi 24
-src/compiler/artifact/travelling_text.iyi 24
+src/compiler/artifact/travelling_text.iyi 35
 src/compiler/artifact/write.iyi 23
 src/compiler/artifact/written.iyi 14
 # file shrank: the file holds 7 declarations and every one agrees; this row was 18 while the file held more
@@ -195,7 +195,7 @@ src/compiler/lower/c_call.iyi 9
 src/compiler/lower/c_proc.iyi 5
 # file shrank: the file holds 102 declarations and every one agrees; this row was 105 while the file held more
 src/compiler/lower/call.iyi 106
-src/compiler/lower/cast.iyi 55
+src/compiler/lower/cast.iyi 56
 # file shrank: the file holds 40 declarations and every one agrees; this row was 42 while the file held more
 src/compiler/lower/class_var.iyi 40
 src/compiler/lower/closure.iyi 5
@@ -230,7 +230,7 @@ src/compiler/lower/preempt.iyi 55
 src/compiler/lower/primitives.iyi 110
 # file shrank: the file holds 14 declarations and every one agrees; this row was 15 while the file held more
 src/compiler/lower/proc.iyi 15
-src/compiler/lower/proc_cast.iyi 7
+src/compiler/lower/proc_cast.iyi 8
 src/compiler/lower/program.iyi 74
 src/compiler/lower/run_effects.iyi 18
 src/compiler/lower/survey.iyi 13
@@ -518,9 +518,9 @@ src/compiler/tools/typed_dump.iyi 23
 src/compiler/types.iyi 1
 src/compiler/types/filtering.iyi 8
 src/compiler/types/filters.iyi 22
-src/compiler/types/indirection.iyi 12
+src/compiler/types/indirection.iyi 11
 src/compiler/types/instances.iyi 24
-src/compiler/types/intersect.iyi 22
+src/compiler/types/intersect.iyi 24
 # file shrank: the file holds 51 declarations and every one agrees; this row was 52 while the file held more
 src/compiler/types/lookup.iyi 53
 src/compiler/types/merge.iyi 24

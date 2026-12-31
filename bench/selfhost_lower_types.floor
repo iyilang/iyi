@@ -6,7 +6,7 @@ src/compiler/artifact/declarations.iyi 5
 src/compiler/artifact/iyimod.iyi 29
 src/compiler/artifact/shelf.iyi 3
 src/compiler/artifact/travel.iyi 3
-src/compiler/artifact/travelling_text.iyi 3
+src/compiler/artifact/travelling_text.iyi 4
 src/compiler/artifact/write.iyi 3
 src/compiler/artifact/written.iyi 2
 src/compiler/backend/backend.iyi 4

@@ -5665,6 +5665,7 @@ class IyiScheduler
     # A deadlock found while this fiber waited in a group's join: that join
     # is a cleanup already off the list, and it is finished here as a
     # panicking owner's, its tasks cancelled and their cleanups run.
+    IyiOnce.abandon(fiber)
     group = fiber.joining
     fiber.joining = nil
     group.join(true) if group.is_a?(IyiGroup) && !again
@@ -5728,6 +5729,7 @@ class IyiScheduler
       Std::Observe.abandon_frames
     {% end %}
     fiber = current
+    IyiOnce.abandon(fiber)
     drain_defers(fiber)
     g = fiber.group
     IyiSchedLock.lock
@@ -8339,25 +8341,13 @@ class IyiOnce
         claimed = IyiAtomic.cmpxchg(flag, 0_u8, MAKING, :acquire, :monotonic)[1]
         link(at, flag, current, name.as(Void*).address) if claimed
         IyiChanLock.unlock(lock_word)
-        return making(flag, initializer, at) if claimed
+        if claimed
+          make(flag, initializer)
+          unlink(at)
+          return
+        end
       end
       wait_for(flag, name, current)
-    end
-
-    private def self.making(flag : Pointer(UInt8), initializer : Void*, step : Pointer(UInt64)) : Nil
-      made = false
-      defer ended(step, made)
-      make(flag, initializer)
-      made = true
-    end
-
-    # An `exit` ends the process with the value still being made.
-    private def self.ended(step : Pointer(UInt64), made : Bool) : Nil
-      return if !made && IyiScheduler.exiting?
-      unlink(step)
-      # Unwound out of the initializer: nothing the holder was making comes
-      # to an end, and whoever waits for the turn goes on.
-      give_up(step[1]) unless made
     end
 
     # The turn let go of, when the fiber at *fiber* has it.
@@ -8588,6 +8578,34 @@ class IyiOnce
       @@making = outer
     end
   {% end %}
+
+  # *fiber* unwinds, by a panic or a cancel's stop, and nothing it was
+  # making comes to an end: its steps are off the list before its cleanups
+  # run, and the turn let go of, so whoever waits for either goes on. Not by
+  # a `defer` around the initializer: one typed from `__iyi_once` had the
+  # hosted compiler's warm and cold builds of one program name their
+  # temporaries apart (`bench/stale_rg9.py`).
+  def self.abandon(fiber : IyiFiber) : Nil
+    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+      me = fiber.as(Void*).address
+      IyiChanLock.lock(lock_word)
+      at = @@steps
+      newer = 0_u64
+      while at != 0_u64
+        step = Pointer(UInt64).new(at)
+        if step[1] != me
+          newer = at
+        elsif newer == 0_u64
+          @@steps = step[4]
+        else
+          Pointer(UInt64).new(newer)[4] = step[4]
+        end
+        at = step[4]
+      end
+      IyiChanLock.unlock(lock_word)
+      give_up(me)
+    {% end %}
+  end
 
   private def self.make(flag : Pointer(UInt8), initializer : Void*) : Nil
     # A proc is its function and its closure; this one closes over

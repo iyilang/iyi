@@ -84,13 +84,13 @@ pub class TypeIntersect
       return base_descendent(t1, t2)
     end
 
-    # Hosted's union metaclass (a GenericClassInstanceMetaclassType over the union) meets a plain metaclass only
-    # through its generic type's own (`Union.class`), and `Class` is none of them, so `typeof(x).is_a?(Class)` is
-    # false there (type_intersect.cr 113-123).
-    if t1.is_a?(UnionMetaclassType) && TypeQueries.class_itself?(t2)
-      return nil
-    end
-    if t2.is_a?(UnionMetaclassType) && TypeQueries.class_itself?(t1)
+    # Hosted's union metaclass is a GenericClassInstanceMetaclassType over the union, no MetaclassType: another
+    # metaclass meets it only as `Union.class`, its generic type's, never by the members, and `Class` not at all, so
+    # `typeof(x).is_a?(Class)` is false there (type_intersect.cr 113-123).
+    if (t1.is_a?(UnionMetaclassType) && metaclass_or_class?(t2)) || (t2.is_a?(UnionMetaclassType) && metaclass_or_class?(t1))
+      union_class = program.types["Union"].as(ModuleType).metaclass
+      return t1 if t1 == t2 || t2 == union_class
+      return t2 if t1 == union_class
       return nil
     end
     # Hosted's generic instance metaclasses are no MetaclassType, so two of them meet by the base rule (`implements?`
@@ -408,6 +408,10 @@ pub class TypeIntersect
 
   def self.module_like?(t : Type) : Bool
     TypeQueries.module_like?(t)
+  end
+
+  def self.metaclass_or_class?(t : Type) : Bool
+    t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType) || generic_metaclass?(t) || TypeQueries.class_itself?(t)
   end
 
   def self.generic_metaclass?(t : Type) : Bool

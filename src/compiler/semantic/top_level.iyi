@@ -553,6 +553,32 @@ pub abstract class Type
     false
   end
 
+  # Hosted Type#restriction_of? against a class. A generic class's instance above self answers with its own generic alone
+  # (GenericClassInstanceType#restriction_of?(GenericClassType)), so `Z5 < Z3(Int32)` is no restriction of `Z0` though
+  # `Z3(T) < Z0(T)`, and two such defs keep their written order.
+  def restriction_subtype_of?(other : Type) : Bool
+    return subtype_of?(other) unless other.is_a?(GenericClassType)
+    return true if self == other
+    return @program.remove_alias(self).restriction_subtype_of?(other) if self.is_a?(AliasType)
+    return self.as(UnionType).union_types.all? { |member| member.restriction_subtype_of?(other) } if self.is_a?(UnionType)
+    type = devirtualize
+    return true if type == other
+    if base = type.generic_base
+      return base == other
+    end
+    while type.is_a?(ClassType)
+      above = type.as(ClassType).superclass
+      return false if above.nil?
+      parent = above.as(Type)
+      return parent == other if parent.is_a?(GenericClassType)
+      if base = parent.generic_base
+        return base == other
+      end
+      type = parent
+    end
+    false
+  end
+
   def subtype_of?(other : Type) : Bool
     walk = @program.begin_subtype_walk
     answer = subtype_of?(other, walk)
@@ -2488,6 +2514,25 @@ pub class DeclarationOrder
     value.is_a?(NumberLiteral) && value.as(NumberLiteral) == number
   end
 
+  # Whether *node* writes a name nothing declares yet, which hosted's lookup_type? of a generic fails on: `Kid(AB)` with
+  # `alias AB` further down is then ordered as the generic `Kid` is.
+  def self.writes_undeclared?(node : ASTNode, owner : ModuleType) : Bool
+    if node.is_a?(Path)
+      path = node.as(Path)
+      if path.names.size == 1 && !path.global
+        if vars = owner.generic_type_vars
+          return false if vars.includes?(path.names[0])
+        end
+      end
+      return path_lookup(path, owner).nil?
+    end
+    return writes_undeclared?(node.name, owner) if node.is_a?(Metaclass)
+    return node.types.any? { |member| writes_undeclared?(member, owner) } if node.is_a?(Union)
+    return false unless node.is_a?(Generic)
+    generic = node.as(Generic)
+    writes_undeclared?(generic.name, owner) || generic.type_vars.any? { |arg| writes_undeclared?(arg, owner) }
+  end
+
   def self.writes_generic?(node : ASTNode?) : Bool
     return writes_generic?(node.name) if node.is_a?(Metaclass)
     return node.types.any? { |member| writes_generic?(member) } if node.is_a?(Union)
@@ -2568,7 +2613,7 @@ pub class DeclarationOrder
         return true if second_free
         second_type = path_type(other, owner)
         return true if second_type.nil?
-        return first_type.as(Type).subtype_of?(second_type.as(Type))
+        return first_type.as(Type).restriction_subtype_of?(second_type.as(Type))
       end
       if second.is_a?(Union)
         return false if first_free
@@ -2630,12 +2675,12 @@ pub class DeclarationOrder
             # An instance of a class is a restriction of its own generic alone (GenericClassInstanceType#restriction_of?):
             # `Sub(Int32)` keeps its place after a `Base` written before it. `Sub(T)` and `Sub(_)` name no instance and go first,
             # T being the class's own too in a class method, which has none of its class's parameters.
-            unread = writes_free?(generic, first_vars) || writes_underscore?(generic) || (owner.is_a?(MetaclassType) && writes_free?(generic, owner.generic_type_vars))
+            unread = writes_free?(generic, first_vars) || writes_underscore?(generic) || (owner.is_a?(MetaclassType) && writes_free?(generic, owner.generic_type_vars)) || writes_undeclared?(generic, owner)
             if base.is_a?(GenericClassType) && other_type.is_a?(GenericClassType) && !unread
               return base == other_type
             end
             if base && other_type && (base.is_a?(GenericClassType) || base.is_a?(GenericModuleType) || base.is_a?(GenericTraitType))
-              return base.as(Type).subtype_of?(other_type.as(Type))
+              return base.as(Type).restriction_subtype_of?(other_type.as(Type))
             end
           end
         end
@@ -3215,7 +3260,7 @@ pub class RestrictionResolver
     end
     return meta_implements?(a, b) if a.meta? || b.meta?
     if a.plain?
-      return a.base.subtype_of?(b.base) if b.plain?
+      return a.base.restriction_subtype_of?(b.base) if b.plain?
       if b.instance?
         # GenericClassType#restriction_of?(GenericClassInstanceType) is false; any other type
         # reaches an instance through its parents (Type#restriction_of?).

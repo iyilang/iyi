@@ -1,0 +1,80 @@
+# Two answers the port gave otherwise than hosted without a word. A union's class object (`(Twig | Int32).class`, written
+# out or named by an alias) is met by no class of its members, and a class below a generic class's instance
+# (`Shoot < Stalk(Int32)` with `Stalk(T) < Stem(T)`) is no restriction of `Stem`, so two such defs keep their written order.
+class Twig
+end
+
+class Bud < Twig
+end
+
+class Tip < Twig
+end
+
+class Stem(T)
+end
+
+class Stalk(T) < Stem(T)
+end
+
+class Shoot < Stalk(Int32)
+end
+
+class Sprig(T) < Stalk(T)
+end
+
+class Leaf < Stem(Int32)
+end
+
+alias Either = Twig | Int32
+
+# A generic written with a name declared further down is ordered as its generic is, in front of what is above that.
+def late(x : Stalk)
+  "stalk"
+end
+
+def late(x : Sprig(Later))
+  "sprig"
+end
+
+alias Later = Bud | Tip
+
+def which(x : Stem)
+  "stem"
+end
+
+def which(x : Shoot)
+  "shoot"
+end
+
+def loose(x : Stem)
+  "stem"
+end
+
+def loose(x : Sprig(T)) forall T
+  "sprig"
+end
+
+def near(x : Stem)
+  "stem"
+end
+
+def near(x : Leaf)
+  "leaf"
+end
+
+thing = [Twig, Int32][0]
+other = [Twig, Bud][1]
+puts thing.is_a?((Twig | Int32).class)
+puts thing.is_a?(Either.class)
+puts other.is_a?((Twig | Int32).class)
+case thing
+when Either.class
+  puts "either #{thing}"
+else
+  puts "neither #{thing}"
+end
+puts thing.as?(Either.class).nil?
+puts which(Shoot.new)
+puts loose(Sprig(Int32).new)
+puts near(Leaf.new)
+puts late(Sprig(Twig).new)

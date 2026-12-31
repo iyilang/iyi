@@ -1058,6 +1058,11 @@ alias_unstored_port() {
 tuple_hierarchy_port() {
   prelude_port tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi
 }
+# A union's class object is met by no class of its members, and a class below a generic instance is no restriction of
+# the generic class above that instance's own.
+union_class_and_chain_order_port() {
+  prelude_port union_class_and_chain_order "$REPO/bench/fixtures/compile_union_class_and_chain_order" main.iyi
+}
 # The class variables of a file another one imports, declared with a class and with an alias.
 imported_class_var_port() {
   prelude_port imported_class_var "$REPO/bench/fixtures/compile_imported_class_var" main.iyi
@@ -3657,6 +3662,15 @@ if prelude_shipped tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy
   echo "  compile_tuple_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_tuple_hierarchy diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_class_and_chain_order "$REPO/bench/fixtures/compile_union_class_and_chain_order" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_class_and_chain_order.txt")" = "$(printf 'false\nfalse\nfalse\nneither Twig\ntrue\nstem\nstem\nleaf\nsprig')" ] \
+   && union_class_and_chain_order_port; then
+  echo "  compile_union_class_and_chain_order: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_class_and_chain_order.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_union_class_and_chain_order diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7819,6 +7833,21 @@ mutate_compiler_source "a static array of any size is what an alias asks for" \
   $'    return nil if mine.is_a?(StaticArrayInstanceType) && other.is_a?(StaticArrayInstanceType) && mine.size_literal != other.size_literal\n' \
   '' \
   -- check_port_fn alias_array_size_port
+mutate_compiler_source "a union's class object is met by the classes of its members" \
+  "$REPO/src/compiler/types/intersect.iyi" \
+  '    if (t1.is_a?(UnionMetaclassType) && metaclass_or_class?(t2)) || (t2.is_a?(UnionMetaclassType) && metaclass_or_class?(t1))' \
+  '    if false' \
+  -- check_port_fn union_class_and_chain_order_port
+mutate_compiler_source "a class below a generic instance is a restriction of every generic class above" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return subtype_of?(other) unless other.is_a?(GenericClassType)' \
+  '    return subtype_of?(other)' \
+  -- check_port_fn union_class_and_chain_order_port
+mutate_compiler_source "a generic written with a name declared further down is ordered as one that was looked up" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' || writes_undeclared?(generic, owner)' \
+  '' \
+  -- check_port_fn union_class_and_chain_order_port
 mutate_compiler_source "two tuples that print alike share one def instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   $'    marks = hierarchy_marks(true)\n    marks.empty? ? full_name : full_name + marks' \

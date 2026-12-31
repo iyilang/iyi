@@ -7106,13 +7106,13 @@ require "./file"
           IyiHeap.write64(cell &+ 8_u64, IyiHeap.read64(cell &+ 8_u64) &+ 1_u64)
           return
         end
-        if held == 0_u64
-          IyiHeap.write64(w &+ W_LIVE_MASK, IyiHeap.read64(w &+ W_LIVE_MASK) | 1_u64.unsafe_shl(slot))
-        else
+        if held != 0_u64
           add_live(held, IyiHeap.read64(cell &+ 8_u64))
         end
+        # The cell is whole before its bit says it is in use.
         IyiHeap.write64(cell, arena)
         IyiHeap.write64(cell &+ 8_u64, 1_u64)
+        IyiHeap.write64(w &+ W_LIVE_MASK, IyiHeap.read64(w &+ W_LIVE_MASK) | 1_u64.unsafe_shl(slot)) if held == 0_u64
       end
 
       # Every count on this worker's page added to its arena, the slots
@@ -7436,7 +7436,7 @@ require "./file"
       def self.line_text(w : UInt64, line : UInt64, text : String) : UInt64
         bytes = text.to_unsafe
         index = 0
-        while index < text.bytesize && line < w + 4096_u64
+        while index < text.bytesize && line < w + W_LIVE_TABLE
           IyiHeap.write8(line, bytes[index].to_u64)
           line = line + 1_u64
           index = index + 1
@@ -7450,7 +7450,7 @@ require "./file"
         while value.unsafe_div(scale) >= 10_u64
           scale = scale * 10_u64
         end
-        while scale > 0_u64 && line < w + 4096_u64
+        while scale > 0_u64 && line < w + W_LIVE_TABLE
           IyiHeap.write8(line, 48_u64 + value.unsafe_div(scale).unsafe_mod(10_u64))
           line = line + 1_u64
           scale = scale.unsafe_div(10_u64)

@@ -11609,6 +11609,11 @@ mutate_compiler_source "a read of what never comes back leaves its block open be
   '  elsif low.current_fun.behind_jump' \
   '  elsif false' \
   -- check_port_fn typing_port dead_jump
+mutate_compiler_source "a splat of what never comes back is given a def to call" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  ' || !splatted_unmade(low, arg).nil? }' \
+  ' }' \
+  -- check_port_fn typing_port dead_jump
 mutate_compiler_source "comparing two defs of a name writes no instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    note_compared(first, second, owner, first_vars, second_vars)' \

@@ -77,12 +77,12 @@ import compiler/lower/typer::{passed_by_value?, primitive_bytes, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{codegen_pointerof_instance_var, instance_var_pointer, self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
-import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, HashLiteral, If, NamedArgument, NamedTupleLiteral, StringInterpolation, TupleLiteral}
+import compiler/syntax/ast::{DoubleSplat, ReadInstanceVar, Splat, ArrayLiteral, Assign, HashLiteral, If, NamedArgument, NamedTupleLiteral, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, FileModule, MetaTypeVar, TypeParameterType}
 import compiler/lower/run_effects::{RunEffects}
 import compiler/lower/helpers::{primitive_name}
 import compiler/lower/primitives::{lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
-import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, TupleInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
+import compiler/types/types::{NamedTupleInstanceType, MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, TupleInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/lib_call::{LibCallTarget}
 import compiler/semantic/main_visitor::{DispatchTarget}
@@ -201,10 +201,26 @@ def never_made_call?(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Bool
   if obj = node.obj
     return true if low.analysed.type_of?(obj).is_a?(NoReturnType)
   end
-  return true if node.args.any? { |arg| low.analysed.type_of?(arg).is_a?(NoReturnType) }
+  return true if node.args.any? { |arg| low.analysed.type_of?(arg).is_a?(NoReturnType) || !splatted_unmade(low, arg).nil? }
   if named = node.named_args
     return true if named.any? { |arg| low.analysed.type_of?(arg.value).is_a?(NoReturnType) }
   end
+  false
+end
+
+# The tuple `*t` or `**t` would take apart, when it holds what never comes back (`t = {(return x), y}`): there is no value
+# of it, and typing gives the call no target.
+def splatted_unmade(low : Lowerer, arg : ASTNode) : ASTNode?
+  splatted = arg.is_a?(Splat) ? arg.exp : (arg.is_a?(DoubleSplat) ? arg.exp : nil)
+  return nil if splatted.nil?
+  t = low.analysed.type_of?(splatted)
+  t && holds_no_return?(t) ? splatted : nil
+end
+
+def holds_no_return?(t : Type) : Bool
+  return true if t.is_a?(NoReturnType)
+  return t.tuple_types.any? { |held| holds_no_return?(held) } if t.is_a?(TupleInstanceType)
+  return t.entries.any? { |held| holds_no_return?(held.type) } if t.is_a?(NamedTupleInstanceType)
   false
 end
 
@@ -215,6 +231,12 @@ def lower_never_made_call(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
     return if lower_never_made_operand(low, obj)
   end
   node.args.each do |arg|
+    if splatted = splatted_unmade(low, arg)
+      lower_never_made_operand(low, splatted)
+      low.builder.unreachable unless block_ended?(low)
+      low.last = llvm_nil(low)
+      return
+    end
     return if lower_never_made_operand(low, arg)
   end
   if named = node.named_args

@@ -75,7 +75,17 @@ def beside(c : Bool) : Int32
   {(return 10), c ? 1 : 2}[1]
 end
 
-puts held(true), kept(true), beside(true)
+def told(a, b)
+  b
+end
+
+# A splat of such a tuple finds no def to call.
+def spread(c : Bool) : Int32
+  t = {(return 21), c ? 1 : 2}
+  told(*t)
+end
+
+puts held(true), kept(true), beside(true), spread(true)
 puts returned(3)
 puts parted(2)
 i = 0

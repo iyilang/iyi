@@ -352,10 +352,12 @@ if b' is up to date' not in build():
 if sys.platform != 'darwin':
     # A PE image has no build ID to stand for its content, nor an ELF one this compiler linked: the content is read, and
     # the file's time says nothing. A new file takes its place: the old one can be busy for a moment after its run, while
-    # something else on the machine reads that process (ETXTBSY).
+    # something else on the machine reads that process (ETXTBSY). Windows can refuse to replace an image just run
+    # (WinError 5) but lets it be renamed, so the old one is moved aside first.
     changed = candidate.with_name('changed' + sys.argv[3])
     changed.write_bytes(candidate.read_bytes() + b'\0')
     os.chmod(changed, os.stat(sys.argv[1]).st_mode)
+    os.replace(candidate, candidate.with_name('ran' + sys.argv[3]))
     os.replace(changed, candidate)
 else:
     stamp = candidate.stat().st_mtime

@@ -6269,8 +6269,11 @@ jobs:
     # bench/selfhost_gates.weights had 2,427 for a median runner. The limit is
     # 240, as on Windows: these jobs run one gate at a time while the shards
     # are dealt for two, and by the seconds of run 51672095643 the longest
-    # shard needs 150 minutes on the Mac; it was 180.
-    timeout-minutes: 240
+    # shard needs 150 minutes on the Mac; it was 180. GitHub's macos-15, with
+    # 3 cores and 7 GB, gets 300: a fork's shard 11 had spent 236 minutes and
+    # still had three short gates to run when 240 cut it off (job
+    # 163330145529), against 82 minutes for that shard on a project Mac.
+    timeout-minutes: ${{ needs.plan.outputs.darwin_runner == '"macos-15"' && 300 || 240 }}
     strategy:
       fail-fast: false
       matrix:

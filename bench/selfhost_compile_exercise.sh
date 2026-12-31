@@ -1309,6 +1309,10 @@ endless_blocks_port() {
   printf '%s\n' "endless_blocks is told otherwise: $(port_message "$log.log") (the shipped compiler: $(cat "$WORK/msg_cr_endless_blocks.txt"))" > "$WORK/why"
   return 1
 }
+# Variables and initialisers that included modules bring.
+include_paths_port() {
+  prelude_port include_paths "$REPO/bench/fixtures/compile_include_paths" main.iyi
+}
 # A generic module included twice, with two arguments.
 module_twice_port() {
   prelude_port module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi
@@ -3743,6 +3747,15 @@ if prelude_shipped include_names "$REPO/bench/fixtures/compile_include_names" ma
   echo "  compile_include_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_include_names.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_include_names diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped include_paths "$REPO/bench/fixtures/compile_include_paths" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_include_paths.txt")" = "$(printf 'two, one, root\nz\nz\na\nm z q a late own \nchild, mid, zed\n0\n8\n10\n32\n40\nz\na\na late z last \nz\na\na late held z box \nMain::Mid\nMain::Zed\nMain::Aaa\nMain::Base\nMain::Mid\nMain::Zed\nReference\nObject\n-- lower\ndeep\ndeep\ndeep\ndeep \n-- grown\ndeep\ndeep \n-- twice\ndeep\ndeep ')" ] \
+   && include_paths_port; then
+  echo "  compile_include_paths: identical stdout ($(tr -d '\r' < "$WORK/out_cr_include_paths.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_include_paths diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8369,6 +8382,16 @@ mutate_compiler_source "a class variable has no type declared below it" \
   ' || (@program.merge_hook.nil? && @program.names_later_type?(node.declared_type, @current_type))' \
   '' \
   -- check_port_fn include_names_port
+mutate_compiler_source "a module's initialiser runs once however many includes lead to it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        times.times { entries << InstanceVarInitializer.new(entry.owner, entry.name, value) }' \
+  '        entries << InstanceVarInitializer.new(entry.owner, entry.name, value) if times > 0' \
+  -- check_port_fn include_paths_port
+mutate_compiler_source "a module's variables stand where its include put them" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '  return table if holders.empty? && (own.nil? || stands_in_order?(table, inherited, own.as(Array(String))))' \
+  '  return table' \
+  -- check_port_fn include_paths_port
 mutate_compiler_source "super in a generic module has no self" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   ' || inst.is_a?(GenericModuleInstanceType) || inst.is_a?(GenericModuleType)

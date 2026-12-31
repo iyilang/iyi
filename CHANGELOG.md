@@ -114,6 +114,11 @@ repaired (see Fixed).
   `iyi run x.iyi >&-`, 0.23.0-rc1 printed nothing, ended 0 and wrote what the
   program printed into a file of its cache; `tool format -`,
   `check --stdin-filename` and `iyi mcp` took a closed input for an empty one.
+- **The variables of included modules stand in the order 0.22.0 has them.** A
+  class that included `N`, then `M`, listed `@type.instance_vars` (and so wrote
+  its JSON, `inspect` and layout) in another order than by the modules' names.
+  A module's `@x = expression` also ran once where several `include`s lead to
+  it; it runs once for each.
 - **A module built from its artifact reads its names as from source.** A
   generic, untyped or block method in it read a constant or a type of a module
   its file does not import (a module's private `LIM` in place of the

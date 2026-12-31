@@ -14,6 +14,7 @@ import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/semantic/share::{ShareFacts}
+import compiler/semantic/top_level::{hosted_ivar_table}
 import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
 import compiler/syntax/ast::{Annotation, Arg, ASTNode, Assign, Call, ClassDef, Def, EnumDef, ImplDef, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVerbatim, ModuleDef, NilLiteral, Path, Primitive, TraitDef, Visibility}
 import compiler/syntax/lexer::{Lexer}
@@ -1087,11 +1088,8 @@ pub class ModuleCollector
     return fields if type.is_a?(EnumType) || !type.is_a?(ModuleType)
     defaults = @written.defaults(type)
     variables = type.as(ModuleType).instance_vars
-    names = [] of String
-    declared_order(type.as(ModuleType), variables, names)
-    variables.each_key { |name| names << name unless names.includes?(name) }
-    names.each do |name|
-      variable = variables[name]
+    # In the order the type's table has them, where hosted declares them.
+    hosted_ivar_table(@program, type.as(ModuleType), type.as(ModuleType).parents, 0, variables).each do |name, variable|
       resolved = variable.type?
       fields << {name, resolved ? type_name(resolved, type) : "?", (defaults ? defaults[name]? : nil) || ""}
       hold_annotations(type.as(ModuleType), variable, name) if @held
@@ -1119,16 +1117,6 @@ pub class ModuleCollector
   private def hold_annotations(type : ModuleType, variable : MetaTypeVar, name : String) : Nil
     written = MacroBindings.written_annotations(type, variable, name)
     @held_claims[IyiMod.claim_key(path_in_module(type), name)] = written.map { |one| one.to_s }.join("\n") unless written.empty?
-  end
-
-  # Hosted declares the variables of the modules a type includes in it before its own.
-  private def declared_order(type : ModuleType, variables : Hash(String, MetaTypeVar), names : Array(String)) : Nil
-    type.parents.each do |parent|
-      holder = parent.is_a?(GenericInstanceType) ? parent.as(GenericInstanceType).generic_type : parent
-      declared_order(holder.as(ModuleType), variables, names) if holder.is_a?(ModuleType) && holder.module?
-    end
-    order = @program.hosted_ivar_order[type.full_name]?
-    order.each { |name| names << name if variables.has_key?(name) && !names.includes?(name) } if order
   end
 
   private def fields_written_here(type : Type) : Array({String, String, String})

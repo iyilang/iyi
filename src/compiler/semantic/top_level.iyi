@@ -778,6 +778,74 @@ pub abstract class NamedType < Type
   end
 end
 
+# *table*, the instance variables of *link*, in hosted's order. Its first *inherited* names are the superclass's. Hosted
+# copies a module's variables into each type that includes it as it declares them, the declaring types sorted by name
+# (type_declaration_processor.cr sort_types_by_depth): behind the superclass's stand the variables of the included
+# modules, by the modules' names and in no order of the `include`s, then the class's own. A module's own are declared
+# in its turn among them.
+pub def hosted_ivar_table(program : SemanticProgram, link : ModuleType, included : Array(Type), inherited : Int32, table : Hash(String, MetaTypeVar)) : Hash(String, MetaTypeVar)
+  holders = [] of ModuleType
+  unless included.empty?
+    seen = [] of UInt64
+    included.each { |parent| collect_ivar_holders(program, parent, holders, seen) }
+  end
+  own = program.hosted_ivar_order[link.full_name]?
+  return table if holders.empty? && (own.nil? || stands_in_order?(table, inherited, own.as(Array(String))))
+  if own && link.module? && !link.is_a?(ClassType)
+    holders << link
+    own = nil
+  end
+  ordered = Hash(String, MetaTypeVar).new
+  table.each { |name, var| ordered[name] = var if ordered.size < inherited }
+  holders.sorted { |a, b| a.to_s < b.to_s ? -1 : (b.to_s < a.to_s ? 1 : 0) }.each do |holder|
+    program.hosted_ivar_order[holder.full_name].each do |name|
+      if var = table[name]?
+        ordered[name] = var
+      end
+    end
+  end
+  if names = own
+    names.each do |name|
+      if var = table[name]?
+        ordered[name] = var
+      end
+    end
+  end
+  table.each { |name, var| ordered[name] = var }
+  ordered
+end
+
+# The modules among *type* and what it includes that declare variables.
+def collect_ivar_holders(program : SemanticProgram, type : Type, holders : Array(ModuleType), seen : Array(UInt64)) : Nil
+  base = type.generic_base || type
+  return nil unless base.is_a?(ModuleType) && !base.is_a?(ClassType)
+  holder = base.as(ModuleType)
+  return nil if seen.includes?(holder.object_id)
+  seen << holder.object_id
+  if names = program.hosted_ivar_order[holder.full_name]?
+    holders << holder unless names.empty?
+  end
+  holder.parents.each { |parent| collect_ivar_holders(program, parent, holders, seen) }
+  nil
+end
+
+# Whether the names of *order* that *table* holds behind its first *inherited* lead there, in that order.
+def stands_in_order?(table : Hash(String, MetaTypeVar), inherited : Int32, order : Array(String)) : Bool
+  at = 0
+  place = 0
+  table.each do |name, _|
+    if place >= inherited && at < order.size
+      while at < order.size && !table.has_key?(order[at])
+        at = at + 1
+      end
+      return false if at < order.size && order[at] != name
+      at = at + 1
+    end
+    place = place + 1
+  end
+  true
+end
+
 pub class MetaTypeVar
   property name : String
   property var_type : Type?
@@ -1076,6 +1144,7 @@ pub abstract class ModuleType < NamedType
     @instance_vars.each do |k, v|
       all_ivars[k] = v
     end
+    all_ivars = hosted_ivar_table(@program, self, @parents, inherited ? inherited.size : 0, all_ivars)
     memo[object_id] = all_ivars
     all_ivars
   end

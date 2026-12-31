@@ -1,0 +1,156 @@
+# A module's variables stand in a type by the module's name, and no `include` order; a module's initialiser runs once
+# for each `include` that leads to it; a module included again keeps the place it had.
+module main
+
+def told(s : String) : Int8
+  puts s
+  1i8
+end
+
+def listed(x : T) : String forall T
+  s = ""
+  {% for v in T.instance_vars %}
+    s += "{{v.name}} "
+  {% end %}
+  s
+end
+
+module Zed
+  @z : Int8 = told("z")
+
+  def who : String
+    "zed"
+  end
+end
+
+module Mid
+  include Zed
+  @m : Int64 = 2i64
+
+  def who : String
+    "mid, #{super}"
+  end
+end
+
+module Aaa
+  @a : Int8 = told("a")
+
+  def set_late : Nil
+    @late = 1
+  end
+
+  def who : String
+    "aaa, #{super}"
+  end
+end
+
+class Base
+  @q : Int8 = 3i8
+  include Mid
+end
+
+class Child < Base
+  @own : Int8 = 4i8
+  include Aaa
+  include Mid
+  include Aaa
+
+  def who : String
+    "child, #{super}"
+  end
+end
+
+struct Flat
+  include Zed
+  include Aaa
+  @last : Int8 = 5i8
+end
+
+module Held(T)
+  @held : T? = nil
+end
+
+class Boxed(T)
+  include Zed
+  @box : T? = nil
+  include Held(T)
+  include Aaa
+end
+
+module Deep
+  @deep : Int8 = told("deep")
+end
+
+module Over
+  include Deep
+end
+
+class Upper
+  include Deep
+end
+
+class Lower < Upper
+  include Deep
+  include Over
+end
+
+module Early
+end
+
+class Grown
+  include Early
+end
+
+module Early
+  include Deep
+end
+
+class Twice
+  include Deep
+  include Deep
+end
+
+module One
+  def name : String
+    "one, #{super}"
+  end
+end
+
+module Two
+  def name : String
+    "two, #{super}"
+  end
+end
+
+class Root
+  def self.name : String
+    "root"
+  end
+end
+
+class Extended < Root
+  extend One
+  extend Two
+  extend One
+end
+
+puts Extended.name
+child = Child.new
+puts listed(child)
+puts child.who
+puts offsetof(Child, @m)
+puts offsetof(Child, @z)
+puts offsetof(Child, @a)
+puts offsetof(Child, @own)
+puts instance_sizeof(Child)
+puts listed(Flat.new)
+puts listed(Boxed(Int32).new)
+{% for a in Child.ancestors %}
+  puts {{a.stringify}}
+{% end %}
+puts "-- lower"
+puts listed(Lower.new)
+puts "-- grown"
+puts listed(Grown.new)
+puts "-- twice"
+puts listed(Twice.new)

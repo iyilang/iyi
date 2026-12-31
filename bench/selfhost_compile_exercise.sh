@@ -1076,6 +1076,10 @@ tuple_hierarchy_port() {
 union_class_and_chain_order_port() {
   prelude_port union_class_and_chain_order "$REPO/bench/fixtures/compile_union_class_and_chain_order" main.iyi
 }
+# What `typeof` names of a proc around a loop, of a narrowed value beside an instance only named, and of a cast with no type.
+typeof_rows_port() {
+  prelude_port typeof_rows "$REPO/bench/fixtures/compile_typeof_rows" main.iyi
+}
 # The class variables of a file another one imports, declared with a class and with an alias.
 imported_class_var_port() {
   prelude_port imported_class_var "$REPO/bench/fixtures/compile_imported_class_var" main.iyi
@@ -3730,6 +3734,15 @@ if prelude_shipped union_class_and_chain_order "$REPO/bench/fixtures/compile_uni
   echo "  compile_union_class_and_chain_order: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_class_and_chain_order.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_union_class_and_chain_order diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped typeof_rows "$REPO/bench/fixtures/compile_typeof_rows" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_typeof_rows.txt")" = "$(printf 'Proc((Int32 | Nil))\n2\n(Proc((Int32 | Nil)) | Proc(Nil))\n(Proc((Int32 | Nil)) | Proc(Nil))\n(Proc((Int32 | Nil)) | Proc(Nil) | Nil)\n(Proc((Int32 | Nil)) | Proc(Nil))\nSub(Char)\nother\nother\nLeaf(Char)\npanicked\nWide(Char)')" ] \
+   && typeof_rows_port; then
+  echo "  compile_typeof_rows: identical stdout ($(tr -d '\r' < "$WORK/out_cr_typeof_rows.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_typeof_rows diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7975,6 +7988,36 @@ mutate_compiler_source "a generic written with a name declared further down is o
   ' || writes_undeclared?(generic, owner)' \
   '' \
   -- check_port_fn union_class_and_chain_order_port
+mutate_compiler_source "a loop keeps what it learned from a read narrower than the closed-over variable" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @loop_hints[id] = settled unless stale' \
+  '    @loop_hints[id] = settled' \
+  -- check_port_fn typeof_rows_port
+mutate_compiler_source "the passes of a list with closed-over variables keep no loop hint" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @loop_hints.clear if @loop_hint_depth == 0 && @closured_lists == 0' \
+  '    @loop_hints.clear if @loop_hint_depth == 0' \
+  -- check_port_fn typeof_rows_port
+mutate_compiler_source "a proc is not read as a union it is a member of" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  if from_type.is_a?(ProcInstanceType) && to_type.is_a?(MixedUnionType) && from_type.implements?(to_type)' \
+  '  if false' \
+  -- check_port_fn typeof_rows_port
+mutate_compiler_source "an instance nothing allocates has a test typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $' &&\n          @program.allocated_classes.includes?(sub.object_id)' \
+  '' \
+  -- check_port_fn typeof_rows_port
+mutate_compiler_source "an instance is made of an alias declared below the def that names it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' && !owner.program.unlooked_generics.includes?(written.object_id)' \
+  '' \
+  -- check_port_fn typeof_rows_port
+mutate_compiler_source "a cast nothing of the object is yet has the generic for its type" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  return false if filtered.nil? && (bare_generic_trait?(to_type)' \
+  '  return false if false && (bare_generic_trait?(to_type)' \
+  -- check_port_fn typeof_rows_port
 mutate_compiler_source "a recursive alias met in its own value is looked up again" \
   "$REPO/src/compiler/types/lookup.iyi" \
   '    if alias_type.resolving?' \

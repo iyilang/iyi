@@ -901,6 +901,12 @@ pub def downcast_distinct(low : Lowerer, value : Value, to_type : Type, from_typ
       return value
     end
   end
+  # A proc read as a union it is a member of: the loop around a `break` keeps the type the literal had before the local
+  # it closes over was given another one (`pr = -> { x }` then `x = 2`: Proc(Int32 | Nil) | Proc(Nil)), while every
+  # write of `pr` is of the one. The read holds the stored proc as that member.
+  if from_type.is_a?(ProcInstanceType) && to_type.is_a?(MixedUnionType) && from_type.implements?(to_type)
+    return union_temp(low, to_type, from_type, value)
+  end
   if from_type.is_a?(TupleInstanceType) && to_type.is_a?(TupleInstanceType)
     return downcast_tuple(low, value, to_type.as(TupleInstanceType), from_type.as(TupleInstanceType))
   end

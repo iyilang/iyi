@@ -1139,7 +1139,7 @@ body_prove prove_mutation "a block in a loop-yielding def is typed again, and it
   $'    revisit = false\n    if ctx = callee_context_vars' \
   $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- block_local_init_at_expected || status=1
 body_prove prove_mutation "a block typed again starts from no entry it learned" "$MAIN_VISITOR" \
-  "    close_loop_hint(blk.object_id, entry_now)" \
+  "    close_loop_hint(blk.object_id, entry_now, stale_hint)" \
   "    @loop_hint_depth -= 1" -- nested_blocks_bounded_at_expected bodies_block_entry_nested || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse_untyped_block(anchor)' \

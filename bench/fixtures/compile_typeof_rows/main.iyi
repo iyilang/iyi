@@ -1,0 +1,113 @@
+# `typeof` names a type as 0.22.0 does. 0.23.0-rc1 named another in each of these, without a word.
+
+def once(&)
+  yield
+end
+
+# A closed-over local is widened and a loop with a `break` comes after: the loop keeps nothing of the earlier type.
+def written_first(c : Bool) : Nil
+  once do
+    x = nil
+    pr = -> { x }
+    x = 2
+    while c
+      break
+    end
+    puts typeof(pr)
+    puts pr.call.inspect
+  end
+end
+
+# The loop comes before the write: the proc keeps both types, in a block that reads it and behind it.
+def loop_in_block(c : Bool) : Nil
+  x = nil
+  y = nil
+  pr = -> { x }
+  once do
+    y = pr
+    while c
+      break
+    end
+    puts typeof(pr)
+  end
+  x = 2
+  puts typeof(pr)
+  puts typeof(y)
+end
+
+def loop_first(c : Bool) : Nil
+  x = nil
+  pr = -> { x }
+  while c
+    break
+  end
+  x = 2
+  puts typeof(pr)
+end
+
+written_first(false)
+loop_in_block(false)
+loop_first(false)
+
+# An instance that only a `when` below names: nothing is made of it, and the test above does not name it.
+class Top(T)
+end
+
+class Sub(T) < Top(T)
+end
+
+things = [Top(Int32 | String).new, Sub(Char).new]
+things.each do |thing|
+  if thing.is_a?(Sub)
+    puts typeof(thing)
+  end
+end
+things.each do |thing|
+  case thing
+  when Sub(Int32 | String) then puts "named"
+  else                          puts "other"
+  end
+end
+
+# A restriction that names an alias declared further down makes no instance, ordered beside another or not.
+class Root(T)
+end
+
+class Leaf(T) < Root(T)
+end
+
+def pick(x : Root)
+end
+
+def pick(x : Leaf(Char) | Leaf(Later))
+end
+
+alias Later = Int32 | Bool
+
+roots = [Root(Later).new, Leaf(Char).new]
+roots.each do |root|
+  if root.is_a?(Leaf)
+    puts typeof(root)
+  end
+end
+
+# A cast to a generic class nothing of which the object is yet has no type, whatever is made below.
+class Kept(T)
+end
+
+class Wide(T) < Kept(T)
+end
+
+held = Kept(Char).new.as(Kept(Char))
+group do |g|
+  task = g.spawn(unit: :same) do
+    puts typeof(held.as(Wide))
+    0
+  end
+  case answer = task.value
+  in Int32     then puts answer
+  in Panicked  then puts "panicked"
+  in Cancelled then puts "cancelled"
+  end
+end
+puts Wide(Char).new.class

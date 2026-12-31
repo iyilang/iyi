@@ -63,6 +63,13 @@
 
 ### Changed
 
+- **The collector's marker keeps its live counts on its worker's own page,
+  and reads an object's layout from an index.** Each object a mark blackens
+  is counted in its arena. A worker kept one pending count and added it,
+  atomically, at every change of arena, and that add was the hottest function
+  of the compiler building itself. A worker now keeps a count for each of up
+  to 64 arenas and adds each once (#473, @jwaldrip).
+
 - **`iyi test` answers a test from its last pass while nothing it was built
   from has changed (self-hosted compiler).** A plain run now does what
   `--cached` did, `--json` included, and a receipt keeps the named cases, so

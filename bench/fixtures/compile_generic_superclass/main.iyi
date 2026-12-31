@@ -43,3 +43,27 @@ show(Plate(Int32).new)
 show(Bowl(String).new)
 show(Cup(Int32).new)
 show(Dish.new)
+
+# A generic superclass with no instance anywhere: a value narrowed to it has the def typed for `Pan(T)` itself, where `T`
+# is the class its own parameter names.
+class Pot
+end
+
+class Pan(T) < Pot
+  def tell : String
+    T.class.to_s
+  end
+end
+
+class Wok(T) < Pan(T)
+end
+
+def lift(pot : Pot) : Nil
+  if pot.is_a?(Pan)
+    puts pot.tell
+  else
+    puts "a pot"
+  end
+end
+
+lift(Pot.new)

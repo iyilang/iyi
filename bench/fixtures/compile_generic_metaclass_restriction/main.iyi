@@ -40,3 +40,16 @@ puts source.read(Float64)
 puts source.read(Array(String))
 puts Late.new.read(Array(Int32))
 puts Late.new.read(Array(Bool))
+
+# An alias of the metaclass itself is looked up as a type.
+alias BoolList = Array(Bool).class
+
+def told(t : BoolList) : String
+  "flags"
+end
+
+def told(t) : String
+  "other"
+end
+
+puts told(Array(Bool)), told(Array(Int32))

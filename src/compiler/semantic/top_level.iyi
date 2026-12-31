@@ -592,9 +592,10 @@ pub abstract class Type
     # Hosted types.cr:421-433 unwraps virtual restriction types before checking parents.
     target = other.devirtualize
     return subtype_of?(target, walk) unless target == other
-    # The class object of a generic's instance has its generic's for a parent, which knows no arguments: Low(Int32).class is below
-    # Up(Int32).class as Low(Int32) is below Up(Int32).
-    if self.is_a?(MetaclassType) && other.is_a?(MetaclassType)
+    # A written restriction of what a block answers or a proc returns takes the class object of a generic's instance as it
+    # takes the instance: `G(Int32).class` for `-> Mo(Int32).class` where G(T) includes Mo(T). No variable, return type or
+    # kept block does (SemanticProgram#written_restriction?).
+    if @program.written_restriction? && self.is_a?(MetaclassType) && other.is_a?(MetaclassType)
       held = self.as(MetaclassType).instance_type
       return true if held.generic_base && other.instance_type.generic_base && held.subtype_of?(other.instance_type)
     end
@@ -8869,6 +8870,10 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
   end
+
+  # Set while a yield's result or an arrow's return type is asked of the restriction written for it, which hosted answers
+  # with `restrict` (by the instance types) and not `implements?`. An alias written there names a type and is not one.
+  property? written_restriction : Bool = false
 
   # The type a written *path* names. Hosted lookup_path (path_lookup.cr:53-58) does not find an item after the first
   # that is private, and every type position then refuses the path (Path#raise_undefined_constant,

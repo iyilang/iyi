@@ -1,8 +1,9 @@
 module where/moved
 
-import where/other::{plain_names}
+import where/other::{plain_names, Kind}
 
 #<loc:"magic_names/virtual/m.iyi",5,1>
 pub def moved_names : Nil
   plain_names
+  Kind.told
 end

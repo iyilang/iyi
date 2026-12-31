@@ -3,6 +3,7 @@
 
 module compiler/command/source_tools
 
+import compiler/foundation/standard_streams::{read_source_input}
 import compiler/lower/program::{TypedProgram}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, FunDef, Global, Macro, MacroExpression, MacroFor, MacroIf, Path, StringLiteral, SymbolLiteral, TypeDeclaration, UninitializedVar, Var}
 import compiler/syntax/parser::{Parser}
@@ -19,7 +20,7 @@ pub class FlagsTool < Visitor
     tool = FlagsTool.new
     paths.each do |path|
       if path == "-"
-        tool.read(read_input, path)
+        tool.read(read_source_input, path)
       elsif File.file?(path)
         tool.read(File.read(path), path)
       elsif Dir.exists?(path)

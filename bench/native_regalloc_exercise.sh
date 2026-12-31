@@ -1526,11 +1526,11 @@ print("reload reuse: GPR and FPR caches respect redefinitions and clobbers")
 PY
 }
 
-# An exclusive store's status register must be neither its value nor its address register (Arm ARM: a status
-# register that is also a source is CONSTRAINED UNPREDICTABLE, and LLVM's assembler refuses it). The allocator keeps
-# the inputs of Stxr and Stlxr live through their definition; this reads every exclusive store the selector emits for
-# the atomic fixtures, after the reference and the linear allocator, from the driver's own MIR dump. Apple silicon ran
-# the shared-register copy without a wrong answer, so the hosted twins cannot see it on any host.
+# An exclusive loop is one instruction until the encoder expands it (CasLoop, RmwLoop), and the loaded word is written
+# before the other operands are read again: each of its results must be a register apart from every operand (the status
+# of the store is the encoder's own x16). The allocator keeps the inputs live through the definition; this reads every
+# loop the selector emits for the atomic fixtures, after the reference and the linear allocator, from the driver's own
+# MIR dump. Apple silicon runs a shared register without a fault often enough, so the hosted twins cannot see it.
 check_exclusive_status() {
   local drv=$1
   [ -x "$drv" ] || return 2
@@ -1544,7 +1544,7 @@ from pathlib import Path
 drv, directory = sys.argv[1:]
 errors = []
 defects = []
-stores = 0
+loops = 0
 for name in ("atomics.ir", "rmw.ir", "narrow_cmpxchg.ir"):
     path = Path(directory) / name
     try:
@@ -1564,32 +1564,32 @@ for name in ("atomics.ir", "rmw.ir", "narrow_cmpxchg.ir"):
                 errors.append(f"{name} {function} {alloc}: invalid MIR: {result.stderr.strip()}")
                 continue
             for line in result.stdout.splitlines():
-                match = re.match(r"^  (Stl?xr)/\d+ ([xw]\d+), (.*)$", line)
+                match = re.match(r"^  (CasLoop|RmwLoop)/\d+ (.*)$", line)
                 if not match:
                     continue
-                stores += 1
-                status = int(match.group(2)[1:])
-                sources = [int(reg[1:]) for reg in re.findall(r"\b[xw]\d+\b", match.group(3))]
-                if len(sources) != 2:
+                loops += 1
+                results = 2 if match.group(1) == "CasLoop" else 1
+                regs = [int(reg[1:]) for reg in re.findall(r"\b[xw]\d+\b", match.group(2))]
+                if len(regs) != results + (3 if results == 2 else 2):
                     errors.append(f"{name} {function} {alloc}: unexpected operands: {line.strip()}")
-                elif status in sources:
+                elif len(set(regs[:results])) != results or set(regs[:results]) & set(regs[results:]):
                     defects.append(f"{name} {function} {alloc}: {line.strip()}")
-if stores < 20:
-    errors.append(f"only {stores} exclusive stores were read")
+if loops < 20:
+    errors.append(f"only {loops} exclusive loops were read")
 for problem in errors:
     print("INVALID: " + problem)
 for problem in defects:
-    print("decisive: the status register is also a source: " + problem)
+    print("decisive: a result of the loop is also an operand: " + problem)
 if errors:
     sys.exit(2)
 if defects:
     sys.exit(1)
-print(f"exclusive stores: {stores} read, each status register apart from its value and address")
+print(f"exclusive loops: {loops} read, each result apart from the operands")
 PY
 }
 
-echo "== 5c. an exclusive store's status register is neither its value nor its address"
-check_exclusive_status "$DRV" || fail "an exclusive store shares its status register with a source"
+echo "== 5c. an exclusive loop's results are registers apart from its operands"
+check_exclusive_status "$DRV" || fail "an exclusive loop writes a register it reads"
 
 # Exercise literal motion, rematerialization, scratch-pool ordering, and scratch pinning.
 check_mir_constants() {
@@ -2466,7 +2466,7 @@ prove_mutation "copy merge: keep the identity copies it rewrote" \
   '      next if identity
       insts[kept] = inst' \
   '      insts[kept] = inst'
-prove_mutation "exclusive store: the status register may be the value's or the address's register" \
+prove_mutation "exclusive loop: a result may be an operand's register" \
   src/compiler/native/regalloc_linear.iyi check_exclusive_status \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \
   '        use_end = pos'

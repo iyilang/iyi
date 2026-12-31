@@ -413,6 +413,26 @@ check_build_named_as_link() {
   [ "$kept" -eq 1 ]
 }
 
+# A stream the compiler was started without stays closed for the program it runs, and no file of its own takes the number:
+# `run x.iyi >&-` ended 0 with what the program printed written into the build record's lock. A closed standard input
+# is refused where the compiler reads a source from it.
+check_closed_streams() {
+  local rc
+  rm -rf "$WORK/closed-cache"
+  printf 'puts "printed to a closed stream"\n' >"$WORK/closed.iyi"
+  IYI_CACHE_DIR="$WORK_NATIVE/closed-cache" run_stage1 run "$WORK/closed.iyi" 2>"$WORK/stderr" >&-
+  rc=$?
+  : >"$WORK/stdout"
+  [ "$rc" -eq 1 ] && grep -q 'write failed' "$WORK/stderr" ||
+    { show_failure "run with standard output closed exited $rc"; return 1; }
+  ! grep -rqs 'printed to a closed stream' "$WORK/closed-cache" --include='*.lock' ||
+    { echo "  FAIL: the program printed into a lock of the cache"; return 1; }
+  run_stage1 tool format - <&- >"$WORK/stdout" 2>"$WORK/stderr"
+  rc=$?
+  [ "$rc" -eq 1 ] && grep -qx 'Error: cannot read standard input' "$WORK/stderr" ||
+    { show_failure "format of a closed standard input exited $rc"; return 1; }
+}
+
 check_invalid_sources() {
   printf 'def broken(\n' >"$WORK/parse_error.iyi"
   printf 'unknown_stage_one_name_xyz\n' >"$WORK/name_error.iyi"
@@ -1148,6 +1168,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
       host_limited "an output on Windows ends in .exe, so none has the name of the link's file"
     else
       case_run "the link leaves what is at its file's name after the rename" check_build_named_as_link
+      case_run "a closed standard stream stays closed" check_closed_streams
     fi
     case_run "accepted options and empty prelude" check_accepted_options
     case_run "programs and objects of the three targets" check_targets
@@ -1327,6 +1348,13 @@ check_taken_name_regresses() {
   return 0
 }
 
+check_closed_streams_regresses() {
+  build_mutant || return 2
+  [ "$run_ok" -eq 1 ] || { echo "  run baseline failed; mutation detection is unproven"; return 2; }
+  check_closed_streams >"$WORK/closed.log" || return 1
+  return 0
+}
+
 check_targets_regress() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
@@ -1404,6 +1432,14 @@ if [ "$STAGE1_FLOOR" = run ]; then
     if prove_mutation "the link deletes what is at its file's name after the rename" "$REPO/src/compiler/lower/program.iyi" \
       $'    File.rename(temp, output)\n    renamed = true' $'    File.rename(temp, output)\n    renamed = false' \
       -- check_named_as_link_regresses; then
+      mutations_caught=$((mutations_caught + 1))
+    else
+      status=1
+    fi
+    mutations_run=$((mutations_run + 1))
+    if prove_mutation "a closed standard stream is not held" "$REPO/src/compiler/stage1.iyi" \
+      $'\nhold_closed_streams\n' $'\n' \
+      -- check_closed_streams_regresses; then
       mutations_caught=$((mutations_caught + 1))
     else
       status=1

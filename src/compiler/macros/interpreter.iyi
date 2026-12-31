@@ -21,7 +21,6 @@ import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/collections::{MacroCollections}
 import compiler/macros/nodes::{MacroNodes}
 import compiler/macros/strings::{MacroStrings}
-import std/regex::{Regex}
 import std/semantic_version::{SemanticVersion}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunResult, MacroRunProblem}
@@ -651,20 +650,16 @@ pub class MacroInterpreter
       return Nop.new
     end
     block = call.block.as(Block)
-    built = StringBuilder.new
-    at = 0
-    text.scan(regex).each do |match|
+    built = regex.gsub(text) do |match|
       groups = [] of ASTNode
       match.size.times { |group| groups << MacroStrings.group_text(match[group]?) }
-      value = run_block(block, StringLiteral.new(match[0]), ArrayLiteral.new(groups))
+      value = run_block(block, StringLiteral.new(match[0]?.as(String)), ArrayLiteral.new(groups))
       return Nop.new if halted?
-      built << text[at, match.byte_begin(0) - at] << MacroStrings.macro_id(value)
-      at = match.byte_end(0)
+      MacroStrings.macro_id(value)
     end
-    built << text[at, text.bytesize - at]
-    return MacroId.new(built.to_s) if receiver.is_a?(MacroId)
-    return SymbolLiteral.new(built.to_s) if receiver.is_a?(SymbolLiteral)
-    StringLiteral.new(built.to_s)
+    return MacroId.new(built) if receiver.is_a?(MacroId)
+    return SymbolLiteral.new(built) if receiver.is_a?(SymbolLiteral)
+    StringLiteral.new(built)
   end
 
   # The nodes a range yields where `map` or `to_a` walks it, or nil after the failure of an end that is read there

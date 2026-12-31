@@ -1,0 +1,22 @@
+# A constant whose value makes, through a def between, an object whose `initialize` reads the constant: the def was typed
+# while the object's `new` still was, and kept a call that had no type there.
+class E
+  getter n : Int32
+
+  def initialize(@n : Int32)
+    puts M.size
+  end
+end
+
+def element(n)
+  E.new(n) if n > 0
+end
+
+def asks(n)
+  -> { element(n) }
+end
+
+puts E.new(2).n
+M = [asks(1)]
+made = M[0].call
+puts made.n if made

@@ -75,3 +75,26 @@ def bound(*items : *T, key : U) : String forall T, U
 end
 
 puts same(1, 2_i64), bound(1, 'c', key: "s"), bound(key: 1)
+
+# What a block answers or a proc returns meets a written metaclass of a module's instance by the instance types, as a
+# parameter does; a variable or a return type of that metaclass takes none of these.
+module Held(T)
+end
+
+class Holding(T)
+  include Held(T)
+end
+
+class HeldLow(T) < Holding(T)
+end
+
+def held_block(& : -> Held(Int32).class)
+  yield
+end
+
+def held_proc(p : -> Held(Int32).class)
+  p.call
+end
+
+puts held_block { Holding(Int32) }
+puts held_proc(-> { HeldLow(Int32) })

@@ -38,49 +38,51 @@ wrong number, without a message. Without `--release` all runs were right, and
 
   | Seconds you wait, Linux (Intel Core i5-14400F) | 0.22.0 | 0.23.0 |
   |---|---|---|
-  | `hello`, `--release` | 2.7 | 0.64 |
-  | 618 lines, `--release` | 5.4 | 1.6 |
-  | a small web app, `--release` | 18.2 | 10.5 |
-  | the same, processor time | 173 | 25 |
-  | 618 lines, first build | 0.54 | 0.49 |
-  | a small web app, first build | 2.8 | 2.4 |
-  | 618 lines, build after one edit | 0.40 | 0.42 |
-  | a small web app, build after one edit | 2.0 | 2.0 |
-  | 618 lines, `iyi check` | 0.25 | 0.28 |
-  | a small web app, `iyi check` | 1.4 | 1.5 |
-  | iyi-web's `hello` example, `iyi check` | 1.4 | 1.5 |
-  | size of `hello`, plain / `--release` | 447 / 523 KB | 328 / 264 KB |
+  | `hello`, `--release` | 2.1 | 0.55 |
+  | 618 lines, `--release` | 4.4 | 1.4 |
+  | iyi-web's `json_api` example, `--release` | 13.6 | 8.8 |
+  | the same, processor time | 143 | 21 |
+  | 618 lines, first build | 0.47 | 0.46 |
+  | `json_api`, first build | 2.4 | 2.1 |
+  | 618 lines, build after one edit | 0.33 | 0.40 |
+  | `json_api`, build after one edit | 1.7 | 1.8 |
+  | 618 lines, `iyi check` | 0.20 | 0.26 |
+  | `json_api`, `iyi check` | 1.22 | 1.32 |
+  | iyi-web's `hello` example, `iyi check` | 1.21 | 1.29 |
+  | size of `hello`, plain / `--release` | 449 / 524 KB | 328 / 265 KB |
 
-  <!-- 30 December, best of five, the machine at a load of 8 on 16 threads, t23-rc2 415f79fd98 -->
+  <!-- 31 December, 16 threads, nothing else running, least of seven (`--release`: of five), t23-rc2 91213405c8 -->
 
-- **`iyi check` takes a little longer**, up to 1.4 times as long on what was
-  measured: about the same on a hello and on iyi-web's examples
-  (`sessions_and_csrf` 1.26 s → 1.29 s), 1.1 to 1.3 on a 618-line program and
-  1.2 to 1.4 on kilim's (`smoke_access` 1.55 → 2.1 s). 0.22.0 was compiled by
+- **`iyi check` takes longer**, up to 1.4 times as long as with 0.22.0 on what
+  was measured: 1.05 to 1.15 on a hello and on iyi-web's examples
+  (`sessions_and_csrf` 1.23 s → 1.39 s), 1.3 on a 618-line program and 1.25 to
+  1.4 on kilim's (`smoke_access` 1.46 → 2.04 s). 0.22.0 was compiled by
   LLVM and kept the machine code LLVM had made; this compiler is compiled by
   itself. A build with nothing changed is skipped by both, in about 0.01 s.
 - **Some programs run slower.** Built with `--release`, 26 programs that stress
   one thing each take on average as long as with 0.22.0, whose code LLVM
-  optimized, and single ones up to 1.4 times as long. Measure yours before you
-  move a program that has to be fast:
+  optimized, and single ones up to 1.3 times as long. The cases of kilim's
+  `bench/core` take 17% longer than with 0.22.0 on average; the worst, at 10,000
+  rows a colour transition on every row and fifty keystrokes, and a resize of a
+  Markdown view of 1,000 paragraphs, take 1.47 times as long. Measure yours
+  before you move a program that has to be fast:
 
   | Seconds, `--release` | 0.22.0 | 0.23.0 |
   |---|---|---|
-  | binary trees | 0.64 | 0.87 |
-  | reverse complement of DNA | 0.81 | 0.95 |
-  | Base64, decoding | 0.87 | 0.99 |
-  | pancake flips in small arrays | 2.25 | 2.52 |
-  | JSON, writing | 1.53 | 1.70 |
-  | a Brainfuck interpreter | 1.22 | 1.35 |
-  | JSON, reading | 0.35 | 0.34 |
-  | matrix product | 0.49 | 0.43 |
-  | Mandelbrot | 1.34 | 0.88 |
+  | binary trees | 0.65 | 0.85 |
+  | reverse complement of DNA | 0.79 | 0.91 |
+  | pancake flips in small arrays | 2.07 | 2.36 |
+  | Base64, decoding | 0.87 | 0.98 |
+  | JSON, writing | 1.38 | 1.52 |
+  | matrix product | 0.43 | 0.43 |
+  | JSON, reading | 0.35 | 0.32 |
+  | a Brainfuck interpreter | 1.22 | 1.14 |
+  | Mandelbrot | 1.19 | 0.86 |
 
-  <!-- 30 December, least of seven, t23-rc2 415f79fd98 -->
+  <!-- 31 December, least of nine, t23-rc2 91213405c8 -->
 
-  Built without flags, the same 26 take 0.87 of 0.22.0's time on average. The
-  exceptions: binary trees take 11% longer, Fannkuch 5%, and a loop that builds a
-  long string by appending 1.6 s instead of 1.1 s.
+  Built without flags, the same 26 take two thirds of 0.22.0's time on average;
+  binary trees are the one that takes longer, by 10%.
 
 - **`iyi build --target`** writes programs for Linux, macOS and Windows from any
   of the three.
@@ -402,6 +404,7 @@ These build with both releases and print something else. Most were faults.
 | a `@[ThreadLocal]` number worked out at the start, on another thread | `0` | `5` |
 | `2 &* big`, `big` an `Int64` of 5,000,000,000, with `std/int` | `1410065408` | `10000000000` |
 | `100 &+ a`, `a` an `Int8` of 100, with `std/int` | `200` | `-56` |
+| `{{ "1a" =~ /^[[:digit:]]/ }}`, a POSIX class in a macro's pattern | `false` | `true` |
 
 - **Tasks that share a counter.** A plain `g.spawn` whose block changes a class
   variable now runs on its spawner's thread: the count is right, and the work is

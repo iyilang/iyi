@@ -1109,6 +1109,10 @@ pub class ClosureWalk < Visitor
       literal.accept(self)
       return false
     end
+    if proc_def = @visitor.dead_captured[node]?
+      walk_proc(proc_def)
+      return false
+    end
     # One that ends in a variable a test left no value has no type, and is lowered up to there (`if k > 1 && (w.is_a?(String))`
     # over an Int32).
     return false unless @visitor.type_of?(node) || @visitor.type_of?(node.body) || TypedPart.in?(@visitor, node.body)
@@ -1127,7 +1131,11 @@ pub class ClosureWalk < Visitor
   end
 
   def visit(node : ProcLiteral) : Bool
-    proc_def = node.def
+    walk_proc(node.def)
+    false
+  end
+
+  def walk_proc(proc_def : Def) : Nil
     frame = @facts.add_frame(FrameKind::Proc, proc_def, @frame)
     frame.unpacked = proc_def.unpacked
     frame.made_order = @facts.tick
@@ -1146,11 +1154,12 @@ pub class ClosureWalk < Visitor
     end
     proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))
     frame.finish(@visitor.program)
-    false
+    nil
   end
 end
 
-# Whether the typing gave any part of a node a type; it gives none to code it never entered.
+# Whether the typing entered a node: it gave some part of it a type, or a reason it has none (a read a test left no value).
+# It does neither for code it never entered. Hosted closes over the variables of a block it typed, whatever their types.
 class TypedPart < Visitor
   getter found : Bool = false
 
@@ -1164,7 +1173,7 @@ class TypedPart < Visitor
   end
 
   def visit_any(node : ASTNode) : Bool
-    @found = true if @visitor.type_of?(node)
+    @found = true if @visitor.type_of?(node) || @visitor.untyped_reasons[node]? # entered-block
     !@found
   end
 end

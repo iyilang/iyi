@@ -5,7 +5,7 @@
 **`iyi` is written in iyi.** The compiler of this release is a program in its
 own language. It writes machine code for x86-64, arm64 and WebAssembly itself
 and links it, with no LLVM, no C compiler and, on Windows, no Visual Studio. The
-Linux download is 15 MB; 0.22.0's was 87. A `--release` build takes a fraction
+Linux download is 16 MB; 0.22.0's was 87. A `--release` build takes a fraction
 of the time it took. The compiler of the releases before, built on Crystal and
 LLVM, is gone, and what only it did with it.
 
@@ -18,11 +18,14 @@ the answer.
 write, what answers differently, what is left out, and the known faults.
 
 **What is slower than 0.22.0.** `iyi check` takes up to 1.4 times as long on
-what was measured: about the same on a hello and on iyi-web's examples, 1.1 to
-1.3 times on a 618-line program and 1.2 to 1.4 on kilim's (`smoke_access`
-1.55 → 2.1 s). Some programs built with `--release` run slower, since LLVM
-optimized them before: binary trees take 1.4 times as long, and 26 programs on
-average as long as before. The guide has the seconds.
+what was measured: 1.05 to 1.15 times on a hello and on iyi-web's examples, 1.3
+times on a 618-line program and 1.25 to 1.4 on kilim's (`smoke_access`
+1.46 → 2.04 s). A build of the 618-line program after one edit takes 0.40 s
+where it took 0.33. Some programs built with `--release` run slower, since LLVM
+optimized them before: binary trees take 1.3 times as long, while 26 programs on
+average take as long as before, and the cases of kilim's `bench/core` take 17%
+longer than with 0.22.0 on average, the worst 1.47 times as long. The guide has
+the seconds.
 
 **Also repaired, faults 0.22.0 has:** on Linux, `Process.run` or
 `Process.spawn` in a task of the pool could hang the program or run its other
@@ -86,7 +89,7 @@ repaired (see Fixed).
 ### Changed
 
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
-  than 0.22.0's did; `hello` is a quarter smaller, with `--release` less than half.
+  than 0.22.0's did; `hello` is a quarter smaller than 0.22.0's, with `--release` half its size.
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.
@@ -101,6 +104,29 @@ repaired (see Fixed).
   artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
   the name the `defer`'s flag carried in the artifact, and refused the program
   ("variable '__temp_6' is captured").
+- **A restriction that writes no `*` takes a splat generic as 0.22.0 did.**
+  Against a `V(Int32, String)` of `class V(*T)`, `x : V(_)`, `x : V(Int32)` and
+  `x : V(X) forall X` are matched by the arguments written, the others unread.
+  0.23.0-rc1 passed such an overload over without a word and ran the next one.
+- **`iyi doc` and `iyi mod context` answer for a module the compiler reads
+  twice.** 0.23.0-rc1 said it `does not compile alone: can't find module` of
+  the module asked about, and `doc --json` of a package that holds one failed;
+  14 files of iyi-web were such modules.
+- **`+` and `-` of an enum take an integer wider than its base again**, as
+  `Color::Red + 1` where `enum Color : UInt8`. The rule of two integer types had
+  refused `std/enum`'s own line. The answer and the panic are 0.22.0's, for
+  every base and every integer type.
+- **A program run with a standard stream closed finds it closed.** With
+  `iyi run x.iyi >&-`, 0.23.0-rc1 printed nothing, ended 0 and wrote what the
+  program printed into a file of its cache; `tool format -`,
+  `check --stdin-filename` and `iyi mcp` took a closed input for an empty one.
+- **A regular expression in a macro matches what 0.22.0 matched.** The new
+  compiler read a macro's pattern with `std/regex`, whose `\w`, `\d`, `\s` and
+  `\b` are ASCII's, whose `$` is the end alone and which steps past an empty
+  match elsewhere: `{{ "é" =~ /\w/ }}` was `false`. A macro's `upcase` of `ǅ`,
+  its `lines` of a text that ends with `\r` and a `Float32` floor division by a
+  `Float64` answer as 0.22.0 did again. A POSIX class (`[[:alpha:]]`) is now
+  read as one, which 0.22.0 did not do. None of these said a word.
 - **A module built from its artifact reads its names as from source.** A
   generic, untyped or block method in it read a constant or a type of a module
   its file does not import (a module's private `LIM` in place of the
@@ -871,6 +897,11 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   was refused for a text with "variable 'a' cannot be typed"; a block or a `defer`
   under `while w.is_a?(String)`, with `w` a number, ended in a "BUG:" text.
 
+- **A constant whose value makes, through a method between, an object that reads it
+  is taken, in the self-hosted compiler.** `ALL = [one(1)]`, where `one` makes a
+  proc that calls a method with `Item.new` in it and `initialize` reads `ALL`, was
+  refused with "BUG: the analysed program has no type for the call to new"; kilim
+  did not build for Windows with it.
 - **A constant whose value makes, through two methods, an object that reads it is
   taken, in the self-hosted compiler.** `BOTH = [one, 1, two]`, where `one` and
   `two` each make a proc with `Item.new` in it and `initialize` reads `BOTH`, was
@@ -1125,8 +1156,8 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   its first object late.** A web app that keeps its own types in a request's
   store (sessions, dependencies, `env.set`) was read, declared and typed
   twice. The defs such an object changes are typed again on the spot, and
-  `iyi check` of `iyi-web`'s sessions example takes less than half the
-  processor time.
+  `iyi check` of `iyi-web`'s sessions example takes about half the processor
+  time it took in 0.23.0-rc1 (1.58 s for 2.97; 0.22.0: 1.41).
 
 - **The self-hosted compiler types a test file once where a block in a test
   writes a variable of the test.** `seen = nil` in an `it` or a `test`, written
@@ -1152,7 +1183,7 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **`--release` programs that index arrays or work on floats' bits run faster, in
   the self-hosted compiler.** The way of an index counted from the end is moved
   out of the line a common index runs in, so an array-heavy Sudoku solver takes
-  about a fifth less time. A size checked once is not checked again behind a
+  a tenth less time than with 0.23.0-rc1, and 14% less than with 0.22.0. A size checked once is not checked again behind a
   second look at it. A float read as its bits, as `Math.exp` does, no longer
   goes through memory.
 

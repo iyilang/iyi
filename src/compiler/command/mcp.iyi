@@ -4,6 +4,7 @@
 module compiler/command/mcp
 
 import compiler/command/driver::{CommandDriver}
+import compiler/foundation/standard_streams::{refuse_unread_input}
 import std/json::{Any, JSON}
 import std/process::{Process, ProcessResult, ProcessError}
 
@@ -89,6 +90,7 @@ pub class McpServer
       next if line.strip.empty?
       break unless serve(line)
     end
+    refuse_unread_input
     0
   end
 

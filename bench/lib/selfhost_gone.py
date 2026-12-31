@@ -25,14 +25,26 @@ OTHERWISE = [
 ]
 
 
+def wrapped(literal):
+    """*literal* as a pattern that also meets it where a console broke its lines."""
+    return r"\n?".join(map(re.escape, literal))
+
+
 SAID = [
-    (r'\(SPEC\.md III\.1\)\. (`iyi doc [^`]*` lists what it has); `iyi build --crystal` gives a program Crystal\'s library instead \(README\.md, "The library a program has"\)\.',
-     r'(SPEC.md, "0.1.0", item 3). \1.'),
+    # A `no method` on a type of the prelude: in JSON with its quotes escaped, on a console broken across lines.
+    (wrapped("(S") + r"(\n?)" + wrapped("PEC.md III.1). `iyi doc ") + r"([^`]*)" +
+     wrapped("` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, ") +
+     r'\n?(\\?)"\n?' + wrapped("The library a program has") + r'\n?\\?"\n?\)\n?\.',
+     r'(S\1PEC.md, \3"0.1.0\3", item 3). `iyi doc \2` lists what it has.'),
+    # A JSON diagnostic names the sections its message cites by number, and that one now cites none.
+    (r'(item 3\)\. `iyi doc [^`]*` lists what it has\.")\s*,\s*"spec":\s*\["III\.1"\]', r"\1"),
     (r"There is no standard library to require: the prelude is what a program gets, and README\.md says what is in it\. `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal",
      "The standard library has no module of that name: `iyi guide std` lists what it and the prelude have"),
     (r"\. `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal", ""),
     (r"This is the prelude `--crystal` gives a program: .*?IYI_PATH can name that directory",
      "The compiler builds a program with iyi's own prelude, or with none (`--prelude empty`)"),
+    (r"Please use 'shards': '(\S+) deps' has been removed",
+     r"Error: `\1 deps` is not a command: `\1 get` adds a requirement, and `\1 mod tidy` drops unused ones"),
 ]
 
 

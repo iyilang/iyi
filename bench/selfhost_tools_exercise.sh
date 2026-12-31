@@ -569,6 +569,11 @@ prove_mutation "doc takes a type's name for a module's" "$COMMAND/doc.iyi" \
   -- asks "doc String" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a module typed again is looked for beside the entry" "$REPO/src/compiler/compiler.iyi" \
+  '    made.given_root = old.given_root' '    nil' \
+  -- asks "the surface of a module typed twice" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "what a facade hands on is not in the pack" "$COMMAND/context.iyi" \
   '        next if !edge.exported || seen.includes?(edge.module_name)' '        next if edge.exported' \
   -- asks "the surface of a module" || status=1

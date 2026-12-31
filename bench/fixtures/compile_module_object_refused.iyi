@@ -1,0 +1,12 @@
+# The class object of a generic module's instance is no class object of a module that one includes.
+module compile_module_object_refused
+
+module Two(T)
+end
+
+module One(T)
+  include Two(T)
+end
+
+kind : Two(Int32).class = One(Int32)
+puts kind

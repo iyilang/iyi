@@ -190,7 +190,8 @@ pub class MacroNumbers
   def self.floor_quotient(left : NumberLiteral, right : NumberLiteral) : ASTNode | String
     kind = computed_kind(left, right)
     quotient = operand(left, kind) / operand(right, kind)
-    quotient = quotient.to_f32.to_f64 if kind == NumberKind::F32
+    # A single receiver's quotient is a single before it is floored, whatever it was divided by.
+    quotient = quotient.to_f32.to_f64 if kind == NumberKind::F32 || left.kind == NumberKind::F32
     quotient = quotient.floor
     return float_literal(quotient, left.kind) if float?(left.kind)
     return OVERFLOW unless quotient > -1.8e38 && quotient < 3.5e38

@@ -1542,6 +1542,7 @@ pipeline_check_import_unexported|PipelineCheckExports::Lib does not export `Inne
 pipeline_check_or_no_error|`.or` has no error to recover: no member of Int32 implements `Error`. `.or` is for a union with an error member — see SPEC.md III.1.3
 pipeline_check_bang_no_error|`!` has no error to propagate: no member of Int32 implements `Error`. `!` is for a union with an error member — see SPEC.md III.1
 pipeline_check_import_reopened_late|undefined constant Late
+pipeline_import_glob_module_broken|undefined constant Helper
 pipeline_macro_annotation_hidden|does not export
 pipeline_macro_env_broken|wrong number of arguments for macro '::env' (given 0, expected 1)
 pipeline_macro_env_arity_broken|wrong number of arguments for macro '::env' (given 2, expected 1)
@@ -1592,7 +1593,7 @@ else
 fi
 prove_mutation "a unit's exports are its types that are not private" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return exported_name?(unit, name) if unit.iyi_unit' '    return !found.private? if unit.iyi_unit' -- \
-  builds_mutation_check pipeline_import_reopened_pub "does not export \`Shown\`, \`Mode\`" || status=1
+  after_typing_mutation_check pipeline_import_glob_module_broken 'undefined constant Helper' || status=1
 prove_mutation "a \`pub\` reopening makes a private type public again" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if (vis = node.visibility) && !type.private?' '    if vis = node.visibility' -- \
   after_typing_mutation_check pipeline_check_import_reopened_late "undefined constant Late" || status=1
@@ -4187,10 +4188,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/lower/cast.iyi" \
     $'  return if to.is_a?(UnionType) && to.as(UnionType).union_types.any? { |member| TypeIndirection.one_form?(member, from) }\n' '' -- \
     builds_mutation_check pipeline_union_metaclass_value "store of the union metaclass" || status=1
-  prove_mutation "a union holding a union's metaclass is restricted as a whole" \
-    "$REPO/src/compiler/types/restrictions.iyi" \
-    'if type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) }' 'if false' -- \
-    closure_run_mutation_check pipeline_union_metaclass_value || status=1
   prove_mutation "a union's metaclass is restricted by the common descendent, not hosted's Type#restrict" \
     "$REPO/src/compiler/types/restrictions.iyi" \
     $'    if type.is_a?(UnionMetaclassType)\n      return union_metaclass_restricted' $'    if false\n      return union_metaclass_restricted' -- \
@@ -4894,11 +4891,12 @@ fi
 # A call that evaluates a private type's path in an overload's restriction (pipeline_private_restriction_refused) or in
 # a defaulted parameter's (pipeline_private_default_refused), in a restricted splat's elements
 # (pipeline_private_splat_refused), or in a generic's arguments for a subclass of one of its instances
-# (pipeline_private_generic_parent_refused) is refused with hosted's sentence, although another
+# (pipeline_private_generic_parent_refused), or in a metaclass's instance for a union with a class object among its
+# members (pipeline_private_union_element_refused) is refused with hosted's sentence, although another
 # overload would match: hosted raises at the path (restrictions.cr 923-975), it does not try the next def.
 PRIVATE_RESTRICTION_REFUSAL="private constant Shelf::Inn referenced"
 for stem in pipeline_private_restriction_refused pipeline_private_default_refused pipeline_private_splat_refused \
-  pipeline_private_generic_parent_refused; do
+  pipeline_private_generic_parent_refused pipeline_private_union_element_refused; do
   if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$PRIVATE_RESTRICTION_REFUSAL" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $PRIVATE_RESTRICTION_REFUSAL"
@@ -4956,10 +4954,11 @@ prove_mutation "a generic restriction's private argument is evaluated for an arg
   "$REPO/src/compiler/semantic/match.iyi" \
   '      return CallMatch.restrict_sim(ts, defining, owner, arg_type.devirtualize, node.as(ASTNode)) != 0' '      return true' -- \
   builds_mutation_check pipeline_private_restriction_unprobed "$PRIVATE_RESTRICTION_REFUSAL" || status=1
-prove_mutation "a metaclass restriction's private instance is evaluated for an argument that is no metaclass" \
+prove_mutation "a metaclass restriction's private instance is not evaluated for a union with a class object in it" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '      return arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)' '      return true' -- \
-  builds_mutation_check pipeline_private_restriction_unprobed "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+  '    return arg_type.is_a?(ProcInstanceType) if node.is_a?(ProcNotation)' \
+  $'    return arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType) if node.is_a?(Metaclass)\n    return arg_type.is_a?(ProcInstanceType) if node.is_a?(ProcNotation)' -- \
+  refuses_with_mutation_check pipeline_private_union_element_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 # A captured block that its unbound output cannot take (pipeline_block_free_unmatched) or that binds the output's free
 # variable to two types (pipeline_block_free_conflict) is refused by both, with hosted's sentence.
 BLOCK_UNMATCHED_REFUSAL="expected block to return Array(R) | ::Nil, not Int32"
@@ -7961,11 +7960,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a typed declaration receiver is the declared copy" "$REPO/src/compiler/lower/lower.iyi" \
     '  declared_address = low.address_node == node.object_id' '  declared_address = false' \
     -- prelude_mutation pipeline_receiver_address || status=1
-  # GB(T) < GA(T) makes the unbound GA(T), which answers `m`: kept, the filter is GA(T)+, which has no type ids.
-  prove_mutation "responds_to? keeps an unbound generic instance that answers" "$REPO/src/compiler/types/filtering.iyi" \
-    '      if !sub.is_a?(GenericClassType) && !TypeQueries.unbound?(sub) && has_def?(sub, name)' \
-    '      if !sub.is_a?(GenericClassType) && has_def?(sub, name)' \
-    -- prelude_mutation pipeline_responds_unbound || status=1
   # A bare call asks the class it is on, then the scope around it (hosted call.cr lookup_matches_in_type).
   prove_mutation "a subclass that declares nothing runs the program's def for a bare call" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      found = silent ? @no_arms : lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, !first_pass)' \
@@ -10027,7 +10021,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    target = target ? target.as(Type) : nil' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a class body is typed in the type its name looks up to from where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    t = declared_scope_in_file(node, node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?\n    # Unit assembly uses' \
+    $'    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?\n    # Unit assembly uses' \
     $'    t = @program.lookup_type_path_any?(node.name, @current_type)\n    # Unit assembly uses' -- \
     decl_path_crash_mutation_check pipeline_decl_path_prefix 'BUG: the analysed program has no type for the call to puts' || status=1
   prove_mutation "a generic superclass's types are not found through a later name of a path" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -10042,11 +10036,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' \
     $'      holder = parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
-  # The lookup as the file that wrote the definition sees names (declared_scope_in_file): without it the definitions of the
+  # The declaration's own lookup, made again where no note was made (declared_scope): without it the definitions of the
   # imported files, a site's expansion among them, name no declared type and the typed pipeline refuses the program.
   prove_mutation "a definition the declarations pass noted no type of is not looked up where it is met" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    found = @program.declared_type_of?(name, owner)' \
-    '    found = nil' -- \
+    '    @program.declared_scopes[name]? || @program.declared_type_of?(name, owner)' \
+    '    @program.declared_scopes[name]?' -- \
     closure_run_refusal_check pipeline_decl_path_macro_site || status=1
   prove_mutation "the prefix of an enum's wrapper is not looked up where the wrapper is met" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      scope = lookup_type_def_path(prefix, base)\n      scope = remove_alias_if_simple(scope.as(Type)) if scope\n    end\n    return nil unless scope.is_a?(ModuleType)' \

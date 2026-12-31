@@ -5189,7 +5189,7 @@ pub class MacroTypeLinks
     end
     merged = types
     if hook = program.merge_hook
-      whole : Type = hook.merge_members(types.map { |type| hook.virtual_of(type) })
+      whole : Type = hook.merge_members(types.map { |type| hook.virtual_of(type).as(Type) })
       merged = whole.is_a?(UnionType) ? whole.union_types.map(&.devirtualize) : [whole.devirtualize] of Type
     else
       combined = combine(types, held)

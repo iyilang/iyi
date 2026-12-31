@@ -50,3 +50,32 @@ class Store
 end
 
 puts Store.new.show
+
+# A `_` in the proc type or among the alternatives an output writes names no type: what the block gives is restricted by it.
+def inner(& : -> (-> _)) : Int32
+  yield.call
+end
+
+def kept(&block : -> (-> _)) : String
+  "#{block.call.call}"
+end
+
+def takes(& : -> (_ -> Int32)) : Int32
+  yield.call(1)
+end
+
+def both(& : -> (_ -> _)) : Int32
+  yield.call(4)
+end
+
+def each_from(x : T, & : T -> (-> _)) forall T
+  yield(x).call
+end
+
+def some(& : -> Array(_) | Nil)
+  yield
+end
+
+puts inner { -> { 1 } }, kept { -> { "kept" } }, takes { ->(x : Int32) { x + 1 } }
+puts both { ->(x : Int32) { x * 2 } }, each_from(2) { |i| -> { "from #{i}" } }
+puts some { [1] }, some { nil }.nil?

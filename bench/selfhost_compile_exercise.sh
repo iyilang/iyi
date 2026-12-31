@@ -11604,6 +11604,11 @@ mutate_compiler_source "a value asked of what never comes back is lowered in no 
   '  resume_after_jump(low, node) if wants && at_terminator?(low)' \
   '' \
   -- check_port_fn typing_port dead_jump
+mutate_compiler_source "a tuple that would hold what never comes back is lowered behind the jump" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  return if t.nil? || never_made?(t.as(Type))' \
+  '  return if t.nil? || t.is_a?(NoReturnType)' \
+  -- check_port_fn typing_port dead_jump
 mutate_compiler_source "comparing two defs of a name writes no instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    note_compared(first, second, owner, first_vars, second_vars)' \

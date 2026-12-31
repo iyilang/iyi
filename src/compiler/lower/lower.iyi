@@ -667,12 +667,21 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   low.builder.set_debug_loc(around) if low.module.debug
 end
 
+# Whether no value of *t* is ever made: NoReturn, or a tuple that would hold one (`{(return x), y}`). Nothing is lowered
+# behind the jump for such a node: what reads it would convert the NoReturn it never got.
+def never_made?(t : Type) : Bool
+  return true if t.is_a?(NoReturnType)
+  return t.tuple_types.any? { |held| never_made?(held) } if t.is_a?(TupleInstanceType)
+  return t.entries.any? { |held| never_made?(held.type) } if t.is_a?(NamedTupleInstanceType)
+  false
+end
+
 # A value asked of what never comes back, though its type says it does: typing gives a yield the type of a block that is
 # `break q if true; q`, and `yield(x) &+ 1` is typed over it. Hosted's builder drops whatever follows a jump
 # (IyiLLVMBuilder, `@end`). Here the parts around it are lowered in a block nothing enters, with no value made.
 def resume_after_jump(low : Lowerer, node : ASTNode) : Nil
   t = low.analysed.type_of?(node)
-  return if t.nil? || t.is_a?(NoReturnType)
+  return if t.nil? || never_made?(t.as(Type))
   low.builder.position_at_end(low.new_block("dead"))
   low.last = if t.is_a?(NilType) || t.is_a?(VoidType)
                llvm_nil(low)

@@ -11601,8 +11601,8 @@ mutate_compiler_source "the ancestors of a class object hold the generic's" \
   -- check_port_fn macro_listing_refusals_port
 mutate_compiler_source "a value asked of what never comes back is lowered in no block" \
   "$REPO/src/compiler/lower/lower.iyi" \
-  '  resume_after_jump(low, node) if wants && at_terminator?(low)' \
-  '' \
+  '    resume_after_jump(low, node) if wants' \
+  '    nil' \
   -- check_port_fn typing_port dead_jump
 mutate_compiler_source "a read of what never comes back leaves its block open behind the jump" \
   "$REPO/src/compiler/lower/lower.iyi" \

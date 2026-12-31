@@ -749,10 +749,8 @@ if "$IYI" build -o "$WORK_NATIVE/never-host$EXE" "$WORK_NATIVE/never-operand.iyi
    check_never_operand; then
   : > "$WORK/never.baseline"
   prove_mutation 'a never-made call skips preceding operand side effects' "$REPO/src/compiler/lower/call.iyi" \
-    '  node.args.each do |arg|
-    return if lower_never_made_operand(low, arg)' \
-    '  node.args.each do |arg|
-    next if node.name == "consume" && !low.analysed.type_of?(arg).is_a?(NoReturnType)
+    '    return if lower_never_made_operand(low, arg)' \
+    '    next if node.name == "consume" && !low.analysed.type_of?(arg).is_a?(NoReturnType)
     return if lower_never_made_operand(low, arg)' -- check_never_operand || status=1
 else
   echo 'FAIL: never-made-call operand baseline did not match hosted output A'

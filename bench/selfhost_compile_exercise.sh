@@ -12137,6 +12137,11 @@ mutate_compiler_source "a restriction on a generic class nothing made makes none
   $'    ts.instances.unmade_met += 1\n    true\n' \
   $'    false\n' \
   -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "an instance nothing made is met by the walk of the argument" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'ArgRestriction.never_made?(ts, scope, node, owner, free, bound, self_type)\n      return ArgRestriction.restrict_generic_parents(ts, scope, node.as(Generic), arg_type, owner, free, bound, self_type)' \
+  $'ArgRestriction.never_made?(ts, scope, node, owner, free, bound, self_type)\n      return RestrictResult.no_match' \
+  -- check_port_fn typing_port unmade_instances
 mutate_compiler_source "comparing overloads makes the instances it looks up" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        @program.compare_generics(self, a_def.name)' \
@@ -12265,8 +12270,8 @@ mutate_compiler_source "a name another file imported is every file's" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_required_import_refused.iyi" --prelude
 mutate_compiler_source "the elements of a restricted splat bind no free variable" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '          if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
-  '          if false && FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
+  '          if walked || FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
+  '          if walked || false && FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
   -- check_port_fn typing_port written_restrictions
 mutate_compiler_source "a pass thrown away takes back the writes of an instance it keeps" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

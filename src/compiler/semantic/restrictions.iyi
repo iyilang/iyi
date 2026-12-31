@@ -358,41 +358,10 @@ pub class ArgRestriction
     TypeMerge.merge_all(ts.program, members)
   end
 
-  # *written* without the generic classes the program never made (`G(String)` with no value of it anywhere): no argument is
-  # one, and hosted matches such a restriction by walking the argument's type, which makes none, where the lookup of it here
-  # would make a new subclass that a restriction met by each subclass in turn (a virtual argument) then takes. *written*
-  # itself when all it names was made, nil when nothing is left of it.
-  def self.made_part(ts : TypeSystem, scope : ModuleType, written : ASTNode, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : ASTNode?
-    union : Union? = nil
-    if written.is_a?(Union)
-      union = written
-    elsif written.is_a?(Generic)
-      union = ArgRestriction.written_union?(written)
-    end
-    if alternatives = union
-      kept : Array(ASTNode)? = nil
-      alternatives.types.each_with_index do |alternative, index|
-        part = ArgRestriction.made_part(ts, scope, alternative, owner, free, bound, self_type)
-        unchanged = !part.nil? && part.object_id == alternative.object_id
-        next if unchanged && kept.nil?
-        parts = kept
-        if parts.nil?
-          parts = [] of ASTNode
-          index.times { |i| parts << alternatives.types[i] }
-          kept = parts
-        end
-        parts << part.as(ASTNode) unless part.nil?
-      end
-      parts = kept
-      return written if parts.nil?
-      return nil if parts.empty?
-      return Union.new(parts).at(written).as(ASTNode)
-    end
-    ArgRestriction.never_made?(ts, scope, written, owner, free, bound, self_type) ? nil : written
-  end
-
-  # Whether *node* names an instance of a generic class the program never made, itself or among its arguments. False for
-  # what the lookup cannot resolve, which the lookup tells.
+  # Whether *node* names an instance of a generic class the program never made (`G(String)` with no value of it anywhere),
+  # itself, among its arguments or among a union's members. Such a restriction is met by walking the argument's type, as
+  # hosted meets every one, which makes no instance: the lookup of it here would make a new subclass that a restriction met
+  # by each subclass in turn (a virtual argument) then takes. False for what the lookup cannot resolve, which it tells.
   def self.never_made?(ts : TypeSystem, scope : ModuleType, node : ASTNode, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : Bool
     return ArgRestriction.never_made?(ts, scope, node.name, owner, free, bound, self_type) if node.is_a?(Metaclass)
     return node.types.any? { |member| ArgRestriction.never_made?(ts, scope, member, owner, free, bound, self_type) } if node.is_a?(Union)
@@ -700,8 +669,9 @@ pub class ArgRestriction
     return ArgRestriction.restrict_alternatives(ts, scope, node, arg_type, owner, bound, free, self_type) if node.is_a?(Union)
     # As restrict_named has it.
     return RestrictResult.no_match if node.is_a?(Generic) && arg_type.is_a?(TypeDefType)
-    # Before the lookup, which would make it (made_part): an alternative of a union that writes free names comes here.
-    return RestrictResult.no_match if node.is_a?(Generic) && !arg_type.is_a?(NoReturnType) && ArgRestriction.never_made?(ts, scope, node, owner, free, bound, self_type)
+    if node.is_a?(Generic) && !arg_type.is_a?(NoReturnType) && ArgRestriction.never_made?(ts, scope, node, owner, free, bound, self_type)
+      return ArgRestriction.restrict_generic_parents(ts, scope, node.as(Generic), arg_type, owner, free, bound, self_type)
+    end
     found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
     if found.is_a?(LookupError)
       # A generic of what no value holds (`{Number, Int32}`) is met by an instance's members or a type's parents, no other way.
@@ -1144,11 +1114,11 @@ pub class ArgRestriction
     members.each { |_| taken << false }
     pieces = [] of Type
     node.types.each do |alternative|
-      next if !argument.is_a?(NoReturnType) && ArgRestriction.never_made?(ts, scope, alternative, owner, free, bound, self_type)
-      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)
+      unmade = !argument.is_a?(NoReturnType) && ArgRestriction.never_made?(ts, scope, alternative, owner, free, bound, self_type)
+      found = unmade ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)
       # What names no type of its own (`_`, `Int32 -> _`, `Box -> Int32`, `H(Int)`, `H(Value) | B`, `H(Int).class`) takes the
       # argument part by part.
-      by_parts = found.is_a?(LookupError) && (alternative.is_a?(ProcNotation) || alternative.is_a?(Generic) || alternative.is_a?(Union) || alternative.is_a?(Metaclass) || alternative.is_a?(Underscore))
+      by_parts = unmade || (found.is_a?(LookupError) && (alternative.is_a?(ProcNotation) || alternative.is_a?(Generic) || alternative.is_a?(Union) || alternative.is_a?(Metaclass) || alternative.is_a?(Underscore)))
       return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError) && !by_parts
       allowed = found.is_a?(Type) ? ArgRestriction.unwrap_alias(ts, found) : nil
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)

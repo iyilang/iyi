@@ -212,3 +212,30 @@ end
 qs = [QR.new, QS.new]
 qs.each { |r| puts r.q((qs.size > 9 ? nil : Bb.new.as(A))) }
 puts W(String).new.class
+
+# A restriction that names an instance nothing made still takes what the walk of the argument's type fits it to: each
+# argument of an instance by itself, so `Array(Al)` takes an Array(Bb) and `Ge(A)` a Ge(Bb).
+alias Al = Bb | C
+
+def listed(x : A.class)
+  "class"
+end
+
+def listed(x : Array(Al))
+  "array"
+end
+
+class Ge(T) < A
+end
+
+def ge(x : Ge(A))
+  "Ge(A)"
+end
+
+def ge(x)
+  "other"
+end
+
+puts listed([Bb.new])
+puts ge(Ge(Bb).new)
+puts ge(Ge(Bb).new.as(A))

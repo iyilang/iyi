@@ -1542,6 +1542,7 @@ pipeline_check_import_unexported|PipelineCheckExports::Lib does not export `Inne
 pipeline_check_or_no_error|`.or` has no error to recover: no member of Int32 implements `Error`. `.or` is for a union with an error member — see SPEC.md III.1.3
 pipeline_check_bang_no_error|`!` has no error to propagate: no member of Int32 implements `Error`. `!` is for a union with an error member — see SPEC.md III.1
 pipeline_check_import_reopened_late|undefined constant Late
+pipeline_import_glob_module_broken|undefined constant Helper
 pipeline_macro_annotation_hidden|does not export
 pipeline_macro_env_broken|wrong number of arguments for macro '::env' (given 0, expected 1)
 pipeline_macro_env_arity_broken|wrong number of arguments for macro '::env' (given 2, expected 1)
@@ -1592,7 +1593,7 @@ else
 fi
 prove_mutation "a unit's exports are its types that are not private" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return exported_name?(unit, name) if unit.iyi_unit' '    return !found.private? if unit.iyi_unit' -- \
-  builds_mutation_check pipeline_import_reopened_pub "does not export \`Shown\`, \`Mode\`" || status=1
+  after_typing_mutation_check pipeline_import_glob_module_broken 'undefined constant Helper' || status=1
 prove_mutation "a \`pub\` reopening makes a private type public again" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if (vis = node.visibility) && !type.private?' '    if vis = node.visibility' -- \
   after_typing_mutation_check pipeline_check_import_reopened_late "undefined constant Late" || status=1

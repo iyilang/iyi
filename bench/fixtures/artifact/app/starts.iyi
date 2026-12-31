@@ -7,6 +7,11 @@ lib ::LibStarted
   SEVEN = 7
   type Handle = Void*
 
+  enum Mode
+    Off
+    On
+  end
+
   struct Pair
     a : Int32
     b : Int32
@@ -108,7 +113,7 @@ end
 def pair : Int32
   held = LibStarted::Pair.new(a: -3, b: LibStarted::SEVEN)
   LibStarted.free(Pointer(Void).new(0_u64).as(LibStarted::Handle))
-  LibStarted.abs(held.a) &+ held.b &+ Own.upper(Own::LETTER)
+  LibStarted.abs(held.a) &+ held.b &+ LibStarted::Mode::On.value &+ Own.upper(Own::LETTER)
 end
 
 pub def sum(extra : T) : Int32 forall T

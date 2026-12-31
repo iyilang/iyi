@@ -380,7 +380,7 @@ if inits_alone "$PORT"; then echo "  and initialisers run in the order the sourc
 # started_alone TOOL: what runs as the program starts, statements, constants and class variables' first values, in the order
 # from source, and the libs a module writes outside itself, from TOOL's artifacts.
 started_alone() {
-  local ran='early late mix hidden deep wrap string own mid last main mix late 96'
+  local ran='early late mix hidden deep wrap string own mid last main mix late 97'
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/starting" -o "$WORK/first" app/started.iyi) || return 1
   "$WORK/first" 2>&1 | diff <(printf '%s\n' "$ran") - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/starting" -o "$WORK/second" app/started.iyi) || return 1

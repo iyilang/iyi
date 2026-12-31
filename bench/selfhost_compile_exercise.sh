@@ -1963,7 +1963,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="macro_listings generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names"
+TYPING_FIXTURES="dead_capture macro_listings generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -10993,6 +10993,16 @@ mutate_compiler_source "the ancestors of a class object hold the generic's" \
   '    return nil if found.any? { |ancestor| generic_class_object?(ancestor) }' \
   '' \
   -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "a captured block in code that never runs closes over the variables it names" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                @dead_captured[blk] = literal_def if block_type.nil? && @dead_depth > 0 # dead-capture' \
+  '                nil # dead-capture' \
+  -- check_port_fn typing_port dead_capture
+mutate_compiler_source "a block typed to no type at all is walked for what it closes over" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    @found = true if @visitor.type_of?(node) || @visitor.untyped_reasons[node]? # entered-block' \
+  '    @found = true if @visitor.type_of?(node) # entered-block' \
+  -- check_port_fn typing_port dead_capture
 mutate_compiler_source "a variable a test left no type is none the body of a defer's handler introduced" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        unless before_body.has_key?(name) || before_untyped.has_key?(name)' \

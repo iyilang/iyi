@@ -1,0 +1,67 @@
+# A captured block in code that never runs, whose body comes to no type: no proc is made of it, but it closes over the
+# variables it names, so each has every value assigned to it at every read, as the shipped compiler's has. So does a
+# block yielded to inside it or inside a proc literal there.
+def lz(&block : -> T) forall T
+  block
+end
+
+def y(&)
+  yield
+end
+
+def w(a : Array(Int32))
+  "narrow"
+end
+
+def w(a : Array(Int32?))
+  "wide"
+end
+
+def direct(c)
+  res = nil
+  while c > 0
+    c -= 1
+    next if res.nil?
+    lz { res }
+  end
+  res = 1
+  puts w([res])
+end
+
+def around(c)
+  res = nil
+  while c > 0
+    c -= 1
+    next if res.nil?
+    y { lz { res } }
+  end
+  res = 1
+  puts w([res])
+end
+
+def within(c)
+  res = nil
+  while c > 0
+    c -= 1
+    next if res.nil?
+    lz { y { res } }
+  end
+  res = 1
+  puts w([res])
+end
+
+def in_proc(c)
+  res = nil
+  while c > 0
+    c -= 1
+    next if res.nil?
+    -> { y { res } }
+  end
+  res = 1
+  puts w([res])
+end
+
+direct(2)
+around(2)
+within(2)
+in_proc(2)

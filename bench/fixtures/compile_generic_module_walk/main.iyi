@@ -200,3 +200,27 @@ def by_alias(x)
 end
 
 puts by_alias(Via.new)
+
+# An includer's instance made as a superclass, before the generic's `include` is resolved, is an includer all the same.
+module Kind(T)
+  def kind : String
+    "kind of #{self.class}"
+  end
+end
+
+class Plain
+  include Kind(Int32)
+end
+
+class Wide(T)
+  include Kind(T)
+end
+
+class Low < Wide(Int32)
+end
+
+def kinds(&block : -> Kind(Int32))
+  puts block.call.kind, block.call.class
+end
+
+kinds { Plain.new }

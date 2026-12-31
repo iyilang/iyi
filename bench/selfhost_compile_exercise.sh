@@ -10985,7 +10985,7 @@ mutate_compiler_source "an instance made records no include for what its generic
   -- check_port_fn typing_port generic_extend
 mutate_compiler_source "an instance made before the extend was resolved records no include for it" \
   "$REPO/src/compiler/types/instances.iyi" \
-  $'      record_extending(cached.as(GenericClassInstanceType)) if cached.is_a?(GenericClassInstanceType)\n' \
+  $'      record_extending(cached.as(GenericClassInstanceType))\n' \
   $'\n' \
   -- check_port_fn typing_port generic_extend
 mutate_compiler_source "a parameter that restricts its argument by a written G(M) looks it up as a type first" \
@@ -11063,6 +11063,11 @@ mutate_compiler_source "a yield's output union asks the import wall" \
   '                  @program.walls_lifted = !out_node.is_a?(Path)' \
   '                  @program.walls_lifted = false' \
   -- check_port_fn typing_port required_imports
+mutate_compiler_source "an instance made as a superclass is no includer of what its generic includes" \
+  "$REPO/src/compiler/types/instances.iyi" \
+  '      cached.as(GenericClassInstanceType).included_modules' \
+  '      cached.as(GenericClassInstanceType)' \
+  -- check_port_fn typing_port generic_module_walk
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

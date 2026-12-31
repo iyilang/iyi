@@ -39,6 +39,8 @@ pub class TypeUnification
       return type.as(NoReturnType).metaclass
     end
     return type.as(TypeDefType).metaclass if type.is_a?(TypeDefType)
+    # A recursive alias stays itself as a type, so its value's `typeof`, `A.class` and `A == A` take the alias's own.
+    return type.as(AliasType).alias_metaclass if type.is_a?(AliasType) && !type.as(AliasType).simple?
     nil
   end
 

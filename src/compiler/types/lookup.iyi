@@ -367,7 +367,11 @@ pub class TypeLookup
     if imports = program.written_imports(alias_type.value)
       program.current_imports = imports
     end
-    resolved = lookup(scope, alias_type.value)
+    if endless = program.endless_alias_in(alias_type.value, scope)
+      resolved = LookupError.new("infinite recursive definition of alias #{endless.to_s}")
+    else
+      resolved = lookup(scope, alias_type.value)
+    end
     program.current_imports = saved
     resolved
   end

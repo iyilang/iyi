@@ -1,0 +1,2 @@
+alias A = Int32 | A?
+puts 1

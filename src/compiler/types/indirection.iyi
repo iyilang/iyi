@@ -35,7 +35,8 @@ pub class TypeIndirection
 
   def self.remove_indirection(type : Type) : Type
     if type.is_a?(AliasType)
-      return remove_indirection(type.as(AliasType).process_value)
+      aliased = type.as(AliasType).process_value
+      return aliased.object_id == type.object_id ? type : remove_indirection(aliased)
     end
     if type.is_a?(GenericClassType)
       members = [] of Type

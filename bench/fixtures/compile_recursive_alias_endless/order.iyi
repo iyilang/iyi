@@ -1,0 +1,4 @@
+# Refused where the alias that only writes the other in a generic argument is read first: the other names it bare.
+alias A = Array(B)
+alias B = A?
+puts 1

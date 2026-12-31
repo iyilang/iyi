@@ -1,0 +1,83 @@
+# A recursive alias named inside its own value in a union (`A?`, `A | Nil`) stands in that union until it is resolved.
+
+# What a value holds of such a union answers calls as the types the alias stands for.
+alias Shallow = Int32 | Array(Shallow?)
+
+# The same in the other places a type argument takes: a hash, a union written as a generic, a proc type, a class object.
+alias Keyed = Int32 | Hash(String, Keyed?)
+alias Text = Int32 | Union(Array(Text?), String)
+alias Called = Int32 | Proc(Called?, Nil)
+alias Metas = Int32 | Array(Metas.class)
+
+# A cycle through two aliases: the one the other names only inside a generic argument is the type it names.
+alias Val = Int32 | Lst
+alias Lst = Array(Val)
+
+# A cycle through a bare name.
+alias Named = Pointed
+alias Pointed = Array(Named)
+
+# A class object of a recursive alias is a value of its own and answers a restriction written with the alias.
+alias Leaf = Int32 | Array(Leaf)
+
+def kind(x : Leaf.class)
+  "class"
+end
+
+def kind(x : Leaf)
+  "value"
+end
+
+def take(x : Shallow?)
+  x.inspect
+end
+
+def over(x : Int32) : String
+  "int"
+end
+
+def over(x : Nil) : String
+  "nil"
+end
+
+def over(x : Array) : String
+  "array"
+end
+
+a = [] of Shallow?
+a << 1
+a << nil
+puts a
+puts a[0].inspect, a[1].inspect
+puts a == a.dup, a.includes?(1), a.includes?(nil)
+a.each { |e| puts e.to_s }
+a.each { |e| puts over(e) }
+a.each { |e| puts take(e) }
+puts take(a)
+x = a[0]
+puts typeof(a), typeof(x), typeof(x || 5), x || 5
+if x
+  puts typeof(x), x.class, x
+end
+puts x.is_a?(Int32), x.is_a?(Array), x.is_a?(Shallow), x.nil?
+puts a.map(&.class), a.compact.size
+
+h = {} of String => Keyed?
+h["a"] = 1
+h["b"] = nil
+puts h.size, typeof(h["a"])
+t = [1, "s", nil] of Text?
+puts t.size, typeof(t[1])
+calls = [] of Called?
+calls << 7
+puts calls
+m = [] of Metas.class
+puts m.size, typeof(m), Metas
+
+l = [1, [2] of Val] of Val
+v : Val = l
+puts v, typeof(v), v.is_a?(Lst), typeof([] of Lst), typeof([] of Val), Lst, Val
+puts typeof([] of Named), typeof([] of Pointed), Named, Pointed
+
+puts kind(Leaf), kind(1), kind([] of Leaf)
+puts Leaf, Leaf.to_s, "#{Leaf}", Leaf == Leaf, Leaf.class, typeof(Leaf)

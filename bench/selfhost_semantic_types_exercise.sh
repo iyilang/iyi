@@ -319,8 +319,8 @@ prove_mutation "a module with includers stands for itself" "$REPO/src/compiler/t
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an alias is not followed by remove_indirection" "$REPO/src/compiler/types/indirection.iyi" \
-  "    return remove_indirection(type.as(AliasType).process_value)" \
-  "    return type" \
+  "      return aliased.object_id == type.object_id ? type : remove_indirection(aliased)" \
+  "      return type" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

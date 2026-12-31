@@ -608,12 +608,14 @@ pub abstract class Type
   def subtype_of?(other : Type, walk : SubtypeWalk) : Bool
     return true if self == other
     # A recursive alias stays a type of its own (Type#remove_alias_if_simple); hosted's implements? goes through the type it
-    # stands for, on either side.
+    # stands for, on either side. One whose value is still being read stands for itself, and its parents are asked.
     if other.is_a?(AliasType)
-      return subtype_of?(@program.remove_alias(other), walk)
+      target = @program.remove_alias(other)
+      return subtype_of?(target, walk) unless target.object_id == other.object_id
     end
     if self.is_a?(AliasType)
-      return @program.remove_alias(self).subtype_of?(other, walk)
+      target = @program.remove_alias(self)
+      return target.subtype_of?(other, walk) unless target.object_id == self.object_id
     end
     # Hosted types.cr:421-433 unwraps virtual restriction types before checking parents.
     target = other.devirtualize
@@ -4556,9 +4558,12 @@ pub class AliasType < NamedType
     "alias"
   end
 
+  # An alias met again while its own value is being read stays itself (hosted AliasType#process_value answers
+  # nothing the second time, and remove_alias answers the alias): `A?` in `alias A = Int32 | Hash(String, A?)`.
   def process_value : Type
     if @resolving_value
-      refuse_port("infinite recursive definition of alias #{@name}")
+      mark_recursive
+      return self
     end
     @resolving_value = true
     defer @resolving_value = false
@@ -4573,6 +4578,9 @@ pub class AliasType < NamedType
         @program.current_imports = imports
       end
       scope = @namespace || @program
+      if endless = @program.endless_alias_in(@value, scope)
+        refuse_port("infinite recursive definition of alias #{endless.to_s}")
+      end
       if @value.is_a?(Generic) && @program.merge_hook.nil?
         # Before the type system is installed this is only a display name, not
         # a resolved alias: caching the generic base loses its arguments.
@@ -4617,6 +4625,12 @@ pub class AliasType < NamedType
         @aliased_type = hook.resolve_node(@value, scope)
       else
         t = @program.lookup_type_node(@value, scope)
+        # Hosted's lookup of a name removes a simple alias (type_lookup.cr:176): in a cycle through a bare name (`alias V = L`,
+        # `alias L = Array(V)`) V is Array(V), not L.
+        if t.is_a?(AliasType) && !@program.merge_hook.nil? && !@program.recursive_alias_now?(t)
+          t.as(AliasType).process_value
+          t = @program.remove_alias(t) if !@simple && t.as(AliasType).simple?
+        end
         # An alias of a generic type itself prints with its parameters, `Box(T)`.
         generic_base = t.is_a?(GenericClassType) || t.is_a?(GenericModuleType)
         # Before the type system is installed a union is merged without virtualizing its members and with its generic
@@ -7470,8 +7484,19 @@ pub class SemanticProgram < NonGenericModuleType
 
   # Records the site of an alias's value (visit(Alias)), for `record_top_level_alias`.
   def record_alias_site(alias_type : AliasType, site : TypeDeclarationSite) : Nil
+    site.alias_type = alias_type
     @alias_sites[alias_type.object_id] = site
     nil
+  end
+
+  # An alias that reaches itself is resolved as the alias, not as its value alone: what its value names inside it is
+  # met while it is being read, as in hosted's walk (`alias A = B | Int32` with `alias B = Array(A)` leaves B simple,
+  # and the other order of the two lines is refused). False for any other site.
+  private def resolve_recursive_alias(site : TypeDeclarationSite) : Bool
+    alias_type = site.alias_type
+    return false if alias_type.nil? || @total_mode || !RestrictionResolver.new(self).recursive_alias?(alias_type)
+    alias_type.process_value
+    true
   end
 
   # The comparisons of *owner*'s defs of *name* that make instances, now where they can be made and else once they can.
@@ -7498,6 +7523,7 @@ pub class SemanticProgram < NonGenericModuleType
     @generic_compared.clear
     saved = @current_imports
     @early_alias_sites.each do |site|
+      next if resolve_recursive_alias(site)
       @current_imports = site.imports
       site.types.each { |written| lookup_type_node?(written, site.owner) }
     end
@@ -7508,6 +7534,7 @@ pub class SemanticProgram < NonGenericModuleType
     # instances are made here first, in the recorded order; the loops find them made. A fun's result is looked
     # up only when each of its parameters resolved, as the fun loop does.
     @type_declaration_sites.each do |site|
+      next if resolve_recursive_alias(site)
       @current_imports = site.imports
       resolved = true
       site.types.each do |written|
@@ -7801,7 +7828,7 @@ pub class SemanticProgram < NonGenericModuleType
     return type unless type.is_a?(AliasType)
     first = type.as(AliasType)
     current = first.process_value
-    return current unless current.is_a?(AliasType)
+    return current if !current.is_a?(AliasType) || current.object_id == first.object_id
     seen = Set(UInt64).new
     seen.add(first.object_id)
     while current.is_a?(AliasType)
@@ -7812,8 +7839,30 @@ pub class SemanticProgram < NonGenericModuleType
       seen.add(id)
       chained = current.as(AliasType)
       current = chained.process_value
+      break if current.object_id == chained.object_id
     end
     current
+  end
+
+  # The alias that *value*, an alias's, names outside every type argument and proc part while that alias's own value
+  # is being read, which leaves it no type: hosted lookup(Path) refuses it there (type_lookup.cr:170-175), so
+  # `alias A = A?` and `alias A = B` with `alias B = A | Int32` are refused, `alias A = Array(A?)` is not.
+  def endless_alias_in(value : ASTNode, scope : ModuleType) : AliasType?
+    if value.is_a?(Path)
+      found = lookup_type_path_any?(value.as(Path), scope)
+      return found.as(AliasType) if found.is_a?(AliasType) && found.as(AliasType).resolving?
+    elsif value.is_a?(Union)
+      value.as(Union).types.each do |member|
+        if found = endless_alias_in(member, scope)
+          return found
+        end
+      end
+    elsif value.is_a?(Metaclass)
+      return endless_alias_in(value.as(Metaclass).name, scope)
+    elsif value.is_a?(Generic)
+      return endless_alias_in(value.as(Generic).name, scope)
+    end
+    nil
   end
 
   # An alias named while it is being resolved (by either lookup) is recursive: it is marked and stays itself there.
@@ -8809,6 +8858,8 @@ pub class SemanticProgram < NonGenericModuleType
         base.as(TypeParameterType).metaclass
       elsif base.is_a?(UnionType)
         base.as(UnionType).metaclass
+      elsif base.is_a?(AliasType)
+        base.as(AliasType).alias_metaclass
       elsif hook = @merge_hook
         # A generic instance's (`Array(Int32).class`) is the type system's to make.
         hook.resolve_node(node, current_type)
@@ -8982,6 +9033,8 @@ pub class SemanticProgram < NonGenericModuleType
           base.as(TypeParameterType).metaclass
         elsif base.is_a?(UnionType)
           base.as(UnionType).metaclass
+        elsif base.is_a?(AliasType)
+          base.as(AliasType).alias_metaclass
         elsif hook = @merge_hook
           # A generic instance's (`self.class` in a generic class) is the type system's to make.
           hook.resolve_node?(node, current_type)
@@ -9780,6 +9833,8 @@ pub class TypeDeclarationSite
   getter imports : Hash(String, Type)
   getter types : Array(ASTNode)
   getter result : ASTNode?
+  # The alias whose value the site is, for an alias's.
+  property alias_type : AliasType? = nil
 
   def initialize(@owner : ModuleType, @imports : Hash(String, Type), @types : Array(ASTNode), @result : ASTNode?)
   end

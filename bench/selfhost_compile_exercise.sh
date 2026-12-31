@@ -927,6 +927,14 @@ class_bodies_port() {
 recursive_alias_port() {
   prelude_port recursive_alias "$REPO/bench/fixtures/compile_recursive_alias" main.iyi
 }
+# A recursive alias named in a union inside its own value (`A?`), and the same alias named bare, which is refused.
+recursive_alias_union_port() {
+  local file
+  prelude_port recursive_alias_union "$REPO/bench/fixtures/compile_recursive_alias_union" main.iyi || return 1
+  for file in nilable through order; do
+    refusal_port "recursive_alias_endless_$file" "$REPO/bench/fixtures/compile_recursive_alias_endless" "$file.iyi" prelude || return 1
+  done
+}
 # A struct that holds itself through a trait, an abstract struct, a tuple or an alias has no size; through an array it has.
 RS_DIR="$REPO/bench/fixtures/compile_recursive_struct"
 recursive_struct_port() {
@@ -3400,6 +3408,19 @@ if prelude_shipped recursive_alias "$REPO/bench/fixtures/compile_recursive_alias
   echo "  compile_recursive_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_recursive_alias.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_recursive_alias diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+endless_ok=1
+for f in nilable through order; do
+  refusal_shipped "recursive_alias_endless_$f" "$REPO/bench/fixtures/compile_recursive_alias_endless" "$f.iyi" prelude || endless_ok=0
+done
+if prelude_shipped recursive_alias_union "$REPO/bench/fixtures/compile_recursive_alias_union" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_alias_union.txt")" = "$(printf '[1, nil]\n1\nnil\ntrue\ntrue\ntrue\n1\n\nint\nnil\n1\nnil\n[1, nil]\nArray(Array(Shallow | Nil) | Int32 | Nil)\n(Array(Shallow | Nil) | Int32 | Nil)\n(Array(Shallow | Nil) | Int32)\n1\n(Array(Shallow | Nil) | Int32)\nInt32\n1\ntrue\nfalse\ntrue\nfalse\n[Int32, Nil]\n1\n2\n(Hash(String, Keyed | Nil) | Int32 | Nil)\n3\n(Array(Text | Nil) | Int32 | String | Nil)\n[7]\n0\nArray(Metas.class)\nMetas\n[1, [2]]\nArray(Val)\ntrue\nArray(Array(Val))\nArray(Val)\nArray(Val)\nVal\nArray(Named)\nArray(Array(Named))\nNamed\nArray(Named)\nclass\nvalue\nvalue\nLeaf\nLeaf\nLeaf\ntrue\nClass\nClass')" ] \
+   && [ "$endless_ok" -eq 1 ] && recursive_alias_union_port; then
+  echo "  compile_recursive_alias_union: identical stdout, the three endless aliases refused in hosted's words"
+else
+  echo "  FAIL: compile_recursive_alias_union diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7589,6 +7610,36 @@ mutate_compiler_source "what a splat collects loses its alias" \
   'splat && splat_restriction.is_a?(Splat) ? splat : nil)' \
   'nil)' \
   -- check_port_fn recursive_alias_port
+mutate_compiler_source "an alias met while its value is read is endless" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      mark_recursive\n      return self' \
+  $'      refuse_port("infinite recursive definition of alias #{@name}")' \
+  -- check_port_fn recursive_alias_union_port
+mutate_compiler_source "a union with an alias in it has no methods" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'(hosted lookup_matches_in(AliasType)).\n        member = @program.remove_alias(member) if member.is_a?(AliasType)' \
+  '(hosted lookup_matches_in(AliasType)).' \
+  -- check_port_fn recursive_alias_union_port
+mutate_compiler_source "an alias that names itself bare is a type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        refuse_port("infinite recursive definition of alias #{endless.to_s}")' \
+  '        endless.mark_recursive' \
+  -- check_port_fn recursive_alias_union_port
+mutate_compiler_source "a recursive alias is resolved as its value alone" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return false if alias_type.nil? || @total_mode' \
+  '    return false if true || alias_type.nil? || @total_mode' \
+  -- check_port_fn recursive_alias_union_port
+mutate_compiler_source "a recursive alias has no class object" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      set_type(node, t.as(AliasType).alias_metaclass)' \
+  '      set_type(node, t)' \
+  -- check_port_fn recursive_alias_union_port
+mutate_compiler_source "a class object of a recursive alias is no argument for the alias's name" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    if instance.is_a?(AliasType) && node.name.is_a?(Path)' \
+  '    if false' \
+  -- check_port_fn recursive_alias_union_port
 # Hosted recursive_struct_checker.cr walks a module's includers and a virtual type's subtypes.
 mutate_compiler_source "a struct that holds itself through a trait has a size" \
   "$REPO/src/compiler/semantic/recursive_struct_checker.iyi" \

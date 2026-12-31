@@ -6982,6 +6982,9 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, meta)
     elsif @in_type_args == 0 && t.is_a?(TypeDefType)
       set_type(node, t.as(TypeDefType).metaclass)
+    elsif @in_type_args == 0 && t.is_a?(AliasType)
+      # `puts A` of a recursive alias: the value is its class object, not one of the types it stands for.
+      set_type(node, t.as(AliasType).alias_metaclass)
     elsif @in_type_args == 0 && t.is_a?(VirtualType) && (meta = type_node_metaclass(t.as(VirtualType).base_type))
       # A virtual type there (`alias AW = Square | Circle` merges to `Shape+`) names its base's metaclass: hosted
       # `check_type_in_type_args(type).devirtualize` (main_visitor.cr:249-261).
@@ -17937,6 +17940,9 @@ pub class MainVisitor < TypeNodeHost
     if receiver.is_a?(UnionType)
       result = [] of Match
       receiver.as(UnionType).union_types.each do |member|
+        # `A | Nil` as `Array(A?)` holds it inside `alias A = Int32 | Array(A?)`: the alias was not resolved yet where
+        # the union was made, and stands in it. What it stands for is asked (hosted lookup_matches_in(AliasType)).
+        member = @program.remove_alias(member) if member.is_a?(AliasType)
         # `G(T)`, which a generic class's instances hold where `class K(T) < G(T)` names it: no value is one, and a
         # method typed for it has `T` unbound. `.class` alone is asked of it, as hosted numbers its metaclass there.
         next if node.name != "class" && member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member)

@@ -850,6 +850,11 @@ pub class ArgRestriction
     end
     return RestrictResult.no_match unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
     instance = TypeQueries.instance_type(arg_type)
+    # The class object of a recursive alias (`f(A)`) against the alias's own name: the types are compared first.
+    if instance.is_a?(AliasType) && node.name.is_a?(Path)
+      named = ArgRestriction.lookup_free(ts, scope, node.name, owner, bound, self_type)
+      return RestrictResult.matched(arg_type) if !named.is_a?(LookupError) && named.as(Type) == instance
+    end
     inner = ArgRestriction.restrict_argument(ts, scope, node.name, instance, owner, free, bound, self_type)
     return inner if inner.error
     restricted = inner.type

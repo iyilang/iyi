@@ -103,6 +103,14 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A recursive alias named in a union inside its own value builds, as in
+  0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a
+  `Union(...)`, a proc type or `Tree.class`, was refused as an "infinite
+  recursive definition of alias Tree". Also built now: `puts Tree` of a recursive
+  alias, `x : Tree.class` given `Tree`, and two aliases that name each other
+  (`alias Val = Int32 | Lst` with `alias Lst = Array(Val)`), where the compiler
+  reported a fault of its own. As in 0.22.0, such a pair is refused where the
+  alias that names the other only in a type argument comes first.
 - **An `import` a macro writes in a `module` file counts.** With
   `import e::{h}` in `macro imp`, the call `imp` in a `module` file was refused
   by 0.23.0-rc1, as naming a module the file does not reach. 0.22.0 did not

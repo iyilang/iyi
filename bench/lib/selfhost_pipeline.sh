@@ -6852,8 +6852,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return type unless resolved.simple?' '    nil' -- \
     closure_run_refusal_check pipeline_recursive_alias || status=1
   prove_mutation "the metaclass of a recursive alias's value is its own" \
-    "$REPO/src/compiler/semantic/type_nodes.iyi" \
-    '  if type.is_a?(AliasType) && !type.as(AliasType).simple?' '  if false' -- \
+    "$REPO/src/compiler/types/unification.iyi" \
+    '    return type.as(AliasType).alias_metaclass if type.is_a?(AliasType) && !type.as(AliasType).simple?' '    nil' -- \
     closure_run_refusal_check pipeline_recursive_alias || status=1
   prove_mutation "a generic argument written with a recursive alias keeps it" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -6861,7 +6861,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_recursive_alias || status=1
   prove_mutation "an instance is a subtype of the recursive alias it is a member of" \
     "$REPO/src/compiler/types/types.iyi" \
-    $'    return subtype_of?(@program.remove_alias(other)) if other.is_a?(AliasType)\n' '' -- \
+    $'      return subtype_of?(stands) unless stands.object_id == other.object_id\n' '' -- \
     closure_run_refusal_check pipeline_recursive_alias || status=1
   prove_mutation "a call on a value typed as a recursive alias looks the union up" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \

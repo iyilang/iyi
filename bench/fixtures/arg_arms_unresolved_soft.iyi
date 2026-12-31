@@ -2,10 +2,6 @@ def consume(value : Pointer(MissingType)) : Int32
   1
 end
 
-def consume(value : NamedTuple(a: MissingType)) : Int32
-  2
-end
-
 def consume(value : Int32) : Int32
   value
 end

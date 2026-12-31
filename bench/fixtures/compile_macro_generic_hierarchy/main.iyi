@@ -1,0 +1,110 @@
+# Where a macro reads an instance of a generic as a hierarchy: a written type (an alias of a union, a type argument, a
+# variable's declaration, `G(L).class`) holds `G(L)+` where `GS < G(K)`, or `G` is abstract, and a union a macro writes
+# holds the instance. A hierarchy is neither class nor struct and has no type arguments.
+class K
+end
+
+class L
+end
+
+class B
+end
+
+class G(T)
+end
+
+class GS < G(K)
+end
+
+abstract class A(T)
+end
+
+abstract struct AS(T)
+end
+
+struct SS < AS(K)
+end
+
+abstract struct Alone(T)
+end
+
+class Base
+end
+
+class D < Base
+end
+
+class Under(T) < Base
+end
+
+class P(T)
+end
+
+class Q(T) < P(T)
+end
+
+macro each_of(list)
+  {% for m in list.resolve.union_types %}
+    puts {{ [m.stringify, m.class?, m.struct?, m.type_vars, m.abstract?, m.instance.class?, m.superclass.stringify].stringify }}
+  {% end %}
+end
+
+alias Leaf = G(L) | Int32
+alias Sub = G(K) | String
+alias Abs = A(L) | Int32
+alias Str = AS(L) | Int32
+alias One = Alone(L) | Int32
+alias Maybe = G(L)?
+alias Below = P(L) | Int32
+alias Written = Union(G(L), Int32)
+alias Single = G(L)
+alias Argument = Array(G(L))
+alias Pair = Tuple(A(L), Alone(L), B)
+alias Meta = G(L).class
+
+class H
+  @x : G(L) | Int32 = 1
+  @y : Array(AS(L))? = nil
+
+  def m
+    puts {{ @type.instance_vars[0].type.union_types.map { |t| [t.stringify, t.class?, t.type_vars] }.stringify }}
+    puts {{ @type.instance_vars[1].type.union_types[0].type_vars.map { |t| [t.stringify, t.struct?, t.type_vars] }.stringify }}
+  end
+end
+
+def free(x : T) forall T
+  puts {{ T.union_types.map { |t| [t.stringify, t.class?, t.type_vars] }.stringify }}
+  puts {{ T.type_vars.map { |t| [t.stringify, t.class?, t.type_vars] }.stringify }}
+end
+
+def made
+  each_of(Leaf)
+  each_of(Sub)
+  each_of(Abs)
+  each_of(Str)
+  each_of(One)
+  each_of(Maybe)
+  each_of(Below)
+  puts {{ [Written.resolve.union_types.map(&.class?), Single.resolve.class?, Single.resolve.type_vars].stringify }}
+  puts {{ [Union(G(L), Int32).union_types.map(&.class?), Union(G(L), Int32).union_types.map(&.type_vars)].stringify }}
+  puts {{ [Union(A(L), Int32).union_types.map(&.class?), Union(AS(L), Int32).union_types.map(&.struct?)].stringify }}
+  puts {{ parse_type("G(K) | Int32").resolve.union_types.map { |t| [t.stringify, t.class?, t.type_vars] }.stringify }}
+  {% begin %}
+    {% x = Argument.resolve.type_vars[0] %}
+    puts {{ [x.class?, x.type_vars, x.instance.class?, x == x.instance, x <= G, x.name(generic_args: false), x.class.stringify].stringify }}
+  {% end %}
+  {% for t in Pair.resolve.type_vars %}
+    puts {{ [t.stringify, t.class?, t.struct?, t.type_vars].stringify }}
+  {% end %}
+  puts {{ [Meta.resolve.stringify, Meta.resolve.superclass.stringify, Meta.resolve.instance.class?].stringify }}
+  # Below a class, or one generic below another: the classes are merged.
+  puts {{ [Union(Under(Int32), D), Union(Under(Int32), D).union_types].stringify }}
+  puts {{ [Union(Q(B), P(B)), Union(Q(B), P(B), Int32).union_types].stringify }}
+end
+
+G(L).new
+made
+H.new.m
+free(1 || G(L).new)
+free(Array(G(L)).new)
+puts "done"

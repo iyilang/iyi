@@ -5277,12 +5277,26 @@ pub class MacroTypeLinks
     node
   end
 
+  # Whether *type* is an instance of a generic class or struct, as `G(L)` is (hosted GenericClassInstanceType).
+  private def self.class_instance(type : Type) : GenericClassType?
+    type.virtual? ? nil : type.generic_base.as?(GenericClassType)
+  end
+
+  # Whether hosted's virtual_type of *type* is a hierarchy (types.cr): a class that is abstract or has a class below it,
+  # a struct that is both. An instance of a generic asks the generic what is below: `G(L)` is one where `GS < G(K)`.
   private def self.hierarchy?(type : Type, scope : ModuleType?) : Bool
-    return false unless type.is_a?(NonGenericClassType)
-    return true if type.abstract?
+    if type.is_a?(NonGenericClassType)
+      below = type.macro_subclasses
+    elsif generic = class_instance(type)
+      below = generic.macro_subclasses
+    else
+      return false
+    end
+    return false if type.struct? && !type.abstract?
+    return true if type.abstract? && !type.struct?
     # A class whose body holds a top-level site is not yet among its superclass's subclasses for hosted.
     open = open_types(scope)
-    type.macro_subclasses.any? { |sub| open.nil? || !open.any? { |held| held.object_id == sub.object_id } }
+    below.any? { |sub| open.nil? || !open.any? { |held| held.object_id == sub.object_id } }
   end
 
   # Hosted's lookup of a union (type_lookup.cr lookup(Union)) merges its members' hierarchies (type_merge.cr): classes of
@@ -5301,10 +5315,16 @@ pub class MacroTypeLinks
       types << made.devirtualize
       next unless made.is_a?(GenericClassType)
       generics = true
-      # An instance beside others is a hierarchy to hosted where its generic has subclasses, which is no class: unknown.
-      unless made.as(GenericClassType).subclasses.empty?
+      # An instance the program has not made is held as its generic. Where it is a hierarchy to hosted, what tells the
+      # two apart is not answered: neither a class nor a struct, and with no type arguments.
+      generic = made.as(GenericClassType)
+      leaf = generic.subclasses.empty?
+      if generic.struct? ? generic.abstract? && !leaf : generic.abstract? || !leaf
         member.facts.is_class = nil
         member.facts.is_struct = nil
+        member.facts.type_var_members = nil
+        member.facts.type_var_lookup = nil
+        member.facts.type_params = nil
       end
     end
     merged = types
@@ -5321,8 +5341,8 @@ pub class MacroTypeLinks
     return asked if same && !merged.any? { |type| hierarchy?(type, scope) }
     shapes = merged.map do |type|
       at = types.index { |was| was.object_id == type.object_id }
-      # A generic instance keeps what it was written as.
-      next held[at] if at && type.is_a?(GenericClassType)
+      # A generic, or an instance of one that is no hierarchy, keeps what it was written as.
+      next held[at] if at && (type.is_a?(GenericClassType) || (!class_instance(type).nil? && !hierarchy?(type, scope)))
       shape = hierarchy_node(type, scope)
       MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
     end
@@ -5439,6 +5459,13 @@ pub class MacroTypeLinks
   # has no def, no annotation and no table of its own (hosted types.cr VirtualType, which leaves Type#defs and #parents nil).
   def self.virtual(base : Type, facts : MacroTypeFacts) : Nil
     facts.hierarchy = true
+    if class_instance(base)
+      facts.type_var_members = [] of MacroMemberNode
+      facts.type_var_lookup = nil
+      facts.type_params = nil
+    end
+    # `instance` of `A+` is `A+`.
+    facts.instance_of = -> : ASTNode? { hierarchy_node(base, nil) }
     # `A+` is no private type to hosted, whatever A is.
     facts.is_private = false
     facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) { [] of Def }
@@ -5467,6 +5494,8 @@ pub class MacroTypeLinks
       facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { add_inherited_methods(meta, [] of Def, top_site) }
     end
     facts.superclass_of = -> : ASTNode? { NilLiteral.new }
+    # `A+.class.instance` is `A+`.
+    facts.instance_of = -> : ASTNode? { hierarchy_node(base, nil) }
     found
   end
 
@@ -5474,7 +5503,7 @@ pub class MacroTypeLinks
     if bare = type.name_without_arguments
       facts.bare_name = bare
     end
-    if type.is_a?(NonGenericClassType)
+    if type.is_a?(NonGenericClassType) || !class_instance(type).nil?
       facts.typed_of = ->(asked : ASTNode) : ASTNode? { hierarchy?(type, scope) ? hierarchy_node(type, scope) : asked }
     end
     if pointers = type.program.macro_pointers

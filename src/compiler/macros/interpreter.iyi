@@ -1381,7 +1381,9 @@ pub class MacroInterpreter
       if lookup = @path_lookup
         if constant = lookup.call(path)
           return constant unless constant.is_a?(TypeNode) && (written = constant.written)
-          return typed(resolve_written_type(written))
+          # An alias of a written union holds its hierarchies (hosted lookup(Union)); one of a generic, `Union(B, C)`
+          # among them, holds what that writes.
+          return written.is_a?(Generic) ? resolve_written_type(written) : typed(resolve_written_type(written))
         end
       end
       if path.names.size == 1 && MacroAnswers.builtin_type?(path.names[0])
@@ -2219,7 +2221,6 @@ pub class MacroInterpreter
         replaced = true if own.empty?
         # The member the program holds is the generic's: what `instance` and `type_vars` answer is the written instance's.
         shown.sorted_by { |instance| instance.name }.each do |instance|
-          hierarchy_instance(instance)
           named << MacroMemberNode.new(instance.name, instance.type_args, instance.sized, instance.facts || member.facts, instance.member_facts)
         end
       end
@@ -2238,23 +2239,6 @@ pub class MacroInterpreter
     renamed.name_class_object
     facts.instance_of = -> : ASTNode? { renamed }
     renamed
-  end
-
-  # A generic instance beside others in a union is a hierarchy to hosted where classes are below it or it is abstract:
-  # neither a class nor a struct, with no type arguments. Where the program cannot tell which is below it yet, neither is
-  # answered.
-  private def hierarchy_instance(instance : TypeNode) : Nil
-    facts = instance.facts
-    return nil if facts.nil?
-    lookup = facts.subclasses_of
-    return nil if lookup.nil?
-    below = lookup.call(false)
-    return nil if below && below.empty? && facts.abstract != true
-    facts.is_class = below ? false : nil
-    facts.is_struct = below ? false : nil
-    facts.type_var_members = below ? [] of MacroMemberNode : nil
-    facts.type_var_lookup = nil
-    facts.type_params = nil
   end
 
   # Whether *name* and *other* print two instances, or the generic itself, of one generic.

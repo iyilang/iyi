@@ -103,6 +103,13 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A macro reads a generic's instance as 0.22.0 does where the generic has a
+  class below it, or is abstract.** Written as a type (an alias of a union, a
+  type argument, a variable's declaration) it is a hierarchy, neither a class nor
+  a struct and with no `type_vars`; in a union a macro writes it is the instance.
+  0.23.0-rc1 answered `class?` true or the type arguments where 0.22.0 has none,
+  without a word. Before the program makes the instance such a question is
+  refused.
 - **A recursive alias named in a union inside its own value builds, as in
   0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a
   `Union(...)`, a proc type or `Tree.class`, was refused as an "infinite

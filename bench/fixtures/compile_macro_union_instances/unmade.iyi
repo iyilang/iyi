@@ -1,0 +1,11 @@
+# Before the program makes instances, one it holds as its generic is not told apart from the hierarchy 0.22.0 reads there
+# (`G(L)+` of an abstract generic): what would tell them is refused.
+class L
+end
+
+abstract class G(T)
+end
+
+alias Both = G(L) | Int32
+
+{% puts Both.resolve.union_types.map(&.class?) %}

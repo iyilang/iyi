@@ -1,0 +1,273 @@
+# A name a `defer` cleanup in a type body introduces is there behind it only when the cleanup assigns it before it
+# types an `if` (a `case`, `&&`, `||`), ends a loop or types a `typeof` (an array literal): hosted goes on in another
+# table of variables there, and keeps the one the cleanup began with.
+def once(&)
+  yield
+end
+
+macro written
+  list = [1]
+  wrote = 6
+end
+
+class T0
+  defer begin
+    [1].each { block = 5 }
+    block = 6
+  end
+end
+
+block = nil if 1 > 7
+puts block.inspect
+
+class T1
+  defer begin
+    if 1 > 0
+    end
+    test = 6
+  end
+end
+
+test = nil if 1 > 7
+puts test.inspect
+
+class T2
+  defer begin
+    if 1 > 0
+      branch = 6
+    end
+  end
+end
+
+branch = nil if 1 > 7
+puts branch.inspect
+
+class T3
+  defer begin
+    ahead = 6
+    if 1 > 0
+    end
+  end
+end
+
+ahead = nil if 1 > 7
+puts ahead.inspect
+
+class T4
+  defer begin
+    i = 0
+    while i < 1
+      turn = 6
+      i += 1
+    end
+  end
+end
+
+turn = nil if 1 > 7
+puts turn.inspect
+
+class T5
+  defer begin
+    j = 0
+    while j < 1
+      j += 1
+    end
+    turned = 6
+  end
+end
+
+turned = nil if 1 > 7
+puts turned.inspect
+
+class T6
+  defer begin
+    k = 0
+    until k > 0
+      till = 6
+      k += 1
+    end
+  end
+end
+
+till = nil if 1 > 7
+puts till.inspect
+
+struct T7
+  defer begin
+    list = [1]
+    lit = 6
+  end
+end
+
+lit = nil if 1 > 7
+puts lit.inspect
+
+module T8
+  defer begin
+    case 1
+    when 1
+    end
+    moded = 6
+  end
+end
+
+moded = nil if 1 > 7
+puts moded.inspect
+
+class T9
+  defer begin
+    defer begin
+      inner = 6
+    end
+    1
+  end
+end
+
+inner = nil if 1 > 7
+puts inner.inspect
+
+class T10
+  defer begin
+    if 1 > 0
+    end
+    defer begin
+      shut = 6
+    end
+    1
+  end
+end
+
+shut = nil if 1 > 7
+puts shut.inspect
+
+class T11
+  defer begin
+    defer begin
+      if 1 > 0
+      end
+    end
+    within = 6
+  end
+end
+
+within = nil if 1 > 7
+puts within.inspect
+
+class T12
+  defer begin
+    once { yielded = 5 }
+    yielded = 6
+  end
+end
+
+yielded = nil if 1 > 7
+puts yielded.inspect
+
+class T13
+  defer begin
+    f = -> { 1 > 0 ? 1 : 2 }
+    proced = 6
+  end
+end
+
+proced = nil if 1 > 7
+puts proced.inspect
+
+class T14
+  defer begin
+    written
+  end
+end
+
+wrote = nil if 1 > 7
+puts wrote.inspect
+
+def scoped(flag)
+  if flag
+    defer begin
+      list = [1]
+      scope = 6
+    end
+  end
+  scope = nil if 1 > 7
+  puts scope.inspect
+end
+
+scoped(true)
+
+was = 1
+
+class Held
+  defer begin
+    list = [1]
+    was = 6
+  end
+end
+
+puts was.inspect
+
+# A loop or a call with a block gives every entry of the cleanup's table anew, and the table also has the names the blocks
+# behind the `defer` assigned as their own.
+def looped
+  begin
+    defer begin
+      while 1 > 7
+      end
+      after = 6
+    end
+    defer begin
+      [1].each { after = 5 }
+    end
+  end
+  after = nil if 1 > 7
+  puts after.inspect
+end
+
+looped
+
+def typed
+  begin
+    defer begin
+      while 1 > 7
+      end
+      after = 6
+    end
+    defer begin
+      [1].each { after : Int32 = 5 }
+    end
+  end
+  after = nil if 1 > 7
+  puts after.inspect
+end
+
+typed
+
+# A `defer` within the cleanup hands its loop on where it ends.
+class Deep
+  defer begin
+    begin
+      defer begin
+        while 1 > 7
+        end
+      end
+    end
+    if 1 > 0
+    end
+    deep = 6
+  end
+  [1].each { deep = 5 }
+end
+
+deep = nil if 1 > 7
+puts deep.inspect
+
+# A `typeof` puts the other table in place at its end: what it assigns is in the first.
+class Counted
+  defer begin
+    typeof(counted = 1)
+    counted = 6
+  end
+end
+
+counted = nil if 1 > 7
+puts counted.inspect

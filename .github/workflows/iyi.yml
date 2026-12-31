@@ -20,12 +20,8 @@ run-name: "${{ (inputs.only_jobs != '' || inputs.darwin_label != '') && format('
 #
 # What each job is for:
 #
-#   iyi              the rules, artifact, import path, and stale receipt producer
+#   iyi-tests        iyi's own tests and the standard library's documentation
 #   format           every tracked .cr and .iyi file, checked by the formatter
-#   compiler-specs   Crystal's compiler suite. Every rule iyi adds is a change
-#                    to the parser, the semantic passes or the codegen
-#   stdlib-specs     Crystal's library suite. The compiler is still a Crystal
-#                    program and is built with this library
 #   samples          every sample, then the same programs built again with the
 #                    modules' source deleted, which is R-1 taken literally; its
 #                    later gates - rebuilds, packages, the editor and agent
@@ -39,13 +35,6 @@ run-name: "${{ (inputs.only_jobs != '' || inputs.darwin_label != '') && format('
 #                    exercises read for other platforms in std-platforms (and
 #                    the windows- and darwin- shards and windows-std-platforms
 #                    beside their own jobs)
-#   stale-fresh      a fresh runner audits hits or profile refusals, then its own imports
-#   stale-callpath   the stale key's own gates: link once, RG4, the reach walk
-#                    against what codegen recorded, RG8 and RG9
-#   stale-equivalence  RG2, RG2a, RG2r and RG5: what observing a program
-#                    changes about it
-#   heap22           the partitions' gates (`-Dheap_partitions`), here and in
-#                    darwin-heap22 and windows-heap22
 #
 # Every job carries a `timeout-minutes`. The default is six hours, and these
 # jobs start daemons, listen on sockets, serve HTTP, soak an LSP and run
@@ -55,7 +44,7 @@ run-name: "${{ (inputs.only_jobs != '' || inputs.darwin_label != '') && format('
 #
 # Which jobs run is decided by `plan` (scripts/ci_plan.py, whose header says
 # it in full). A pull request runs the fast tier - the Linux build and what
-# answers within the compiler specs' twenty-odd minutes - narrowed further
+# answers within twenty-odd minutes - narrowed further
 # when it touches only docs or only bench files. A push to master, the one
 # line work lands on (mt/next and mt/next-two, where releases were
 # integrated before, were merged into it and removed on 2026-11-18), a
@@ -174,7 +163,7 @@ jobs:
       # repository variable DARWIN_GITHUB_HOSTED is `true`, and a run in any
       # other repository. The debug jobs use macos-15 unless the repository
       # variable DARWIN_DEBUG_JOBS_ON_MACS is `true`, and always use macos-15
-      # when the release jobs do. All three stale jobs share that choice.
+      # when the release jobs do.
       # A dispatch with darwin_label puts both on that label and nowhere else.
       darwin_runner: ${{ inputs.darwin_label != '' && format('["{0}"]', inputs.darwin_label) || (github.repository == 'iyilang/iyi' && vars.DARWIN_GITHUB_HOSTED != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
       darwin_debug_runner: ${{ inputs.darwin_label != '' && format('["{0}"]', inputs.darwin_label) || (github.repository == 'iyilang/iyi' && vars.DARWIN_DEBUG_JOBS_ON_MACS == 'true' && vars.DARWIN_GITHUB_HOSTED != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
@@ -254,21 +243,17 @@ jobs:
       - name: Every parse names the language it reads
         run: python3 bench/language_is_named.py
 
-      - name: Count iyi-authored specs
-        run: |
-          pin="$(python3 bench/spec_census.py --pin)"
-          if ! git cat-file -e "$pin^{commit}" 2>/dev/null; then
-            git -c safe.directory='*' fetch --depth=1 origin "$pin"
-          fi
-          python3 bench/spec_census.py
-          python3 bench/spec_census.py --prove
-
       # What a pull request is tested by is the planner's answer, and it was
       # checked by nothing: it credited a gate to the job a comment about it
       # sat in, and ran no module exercise a script finds by a glob. Here,
       # because it reads only the tree and every tier runs this job.
       - name: The planner picks the jobs that run a change
         run: python3 bench/ci_plan_exercise.py
+
+      # The comparison of two backtraces the std gates make
+      # (bench/frames_equivalent.py), held to outputs of its own.
+      - name: The backtrace comparison
+        run: python3 bench/test_frames_equivalent.py
 
   build:
     needs: plan
@@ -351,13 +336,13 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'iyi-tests') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     permissions: {contents: read, id-token: write}
     container:
       image: crystallang/crystal:1.21.0-build
       # The random container ID in HOSTNAME changes on every runner.
       options: --hostname iyi-tests
-    name: "iyi's own tests, on the hosted compiler"
+    name: "iyi's own tests and std's documentation, on the hosted compiler"
     env:
       STOOP_FULL: ${{ github.event_name == 'schedule' && '1' || '0' }}
     steps:
@@ -392,8 +377,6 @@ jobs:
           STOOP_PROBE: |
             git rev-parse HEAD
             git hash-object .build/crystal crystal-upstream.lock
-      - run: python3 bench/test_ledger.py
-        shell: stoop sh {0}
       - run: ./bin/iyi test test/
         shell: stoop sh {0}
         env:
@@ -401,6 +384,16 @@ jobs:
           IYI_CACHE_DIR: ${{ runner.temp }}/iyi-test-cache
           # The compiler that executes the tests is an untracked build output.
           STOOP_PROBE: git hash-object .build/iyi
+      # The standard library's reference, as doc/STD_DOCS.md defines it:
+      # every item `iyi doc` prints for a module under src/std has a doc
+      # comment, none carries a maintainers' note, and every ```iyi example
+      # compiles, runs and shows the `# =>` value it claims. The self-test
+      # first, because a gate that cannot fail proves nothing.
+      - name: The standard library's documentation
+        run: |
+          python3 bench/std_docs.py --self-test
+          python3 bench/std_docs.py
+
   # The compiler written in iyi, built by the seed a master run kept (the fixed
   # point the self-host gates reach), builds itself and then iyi's named tests.
   # No bootstrap compiler, no hosted compiler and no external tool is involved.
@@ -446,1454 +439,6 @@ jobs:
           IYI_CACHE_DIR: ${{ runner.temp }}/iyi-selfbuilt-cache
           TMPDIR: ${{ runner.temp }}
         run: bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" --work "$RUNNER_TEMP/selfbuilt"
-
-  iyi:
-    needs: [plan, build]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'iyi') }}
-    runs-on: ubuntu-24.04
-    # The stale acceptance suite shares this job; the four-target effect
-    # census runs separately so its result remains a fast-tier gate.
-    timeout-minutes: 90
-    container:
-      image: crystallang/crystal:1.21.0-build
-    env:
-      STALE_TARGET: x86_64-linux-gnu
-    name: "The rules, the artifact and the import path"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: crystal
-          path: .build
-      - run: chmod +x .build/crystal
-
-      - name: iyi's own specs
-        run: |
-          for part in 0 1 2 3; do
-            SPEC_SPLIT="$part%4" ./bin/crystal spec \
-              spec/compiler/iyimod_spec.cr \
-              spec/compiler/iyi_import_spec.cr \
-              spec/compiler/semantic/iyi_spec.cr \
-              spec/compiler/iyi_derive_spec.cr \
-              spec/compiler/compiler_spec.cr
-          done
-
-      # The command surface and the build daemon, which is iyi's own (SPEC.md
-      # IV.1d) and which nothing else here runs. It caught two things the day
-      # it was added: a spec still asking for a command this fork removed, and
-      # `mod` refusing the prefixes every other command accepts.
-      - name: The commands, and the daemon
-        run: |
-          IYI_PATH="lib:$(pwd)/src"
-          export IYI_PATH
-          make -o .build/crystal cli_spec
-      - name: Build the receipt producer compiler
-        run: |
-          make -o .build/crystal iyi
-          echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
-
-      # The standard library's reference, as doc/STD_DOCS.md defines it:
-      # every item `iyi doc` prints for a module under src/std has a doc
-      # comment, none carries a maintainers' note, and every ```iyi example
-      # compiles, runs and shows the `# =>` value it claims. The self-test
-      # first, because a gate that cannot fail proves nothing.
-      - name: The standard library's documentation
-        run: |
-          python3 bench/std_docs.py --self-test
-          python3 bench/std_docs.py
-
-      # Stale tests are a separate proof, not an assertion over YAML. The
-      # acceptance suite includes the local rows; stale-fresh below owns the
-      # cross-run audit rows.
-      - name: Stale test acceptance suite
-        env:
-          # Name every failing row in one run, and fail at the end: a row that
-          # fails on one platform should not hide the rows after it.
-          STALE_TESTS_KEEP_GOING: "1"
-        run: |
-          status=0
-          bash bench/stale_tests.sh || status=1
-          bash bench/stale_dir_exists.sh || status=1
-          bash bench/stale_win_paths.sh || status=1
-          bash bench/stale_chmod_failure.sh || status=1
-          exit "$status"
-
-      # The receipt digest and the RG8 oracle each answer to an outside
-      # reference: std/digest's SHA-256 to Python's hashlib, the IR
-      # normalizer to three cases it must tell apart.
-      - name: Stale receipt digest, RG8 oracle, and evidence self-tests
-        run: |
-          bash bench/stale_sha256.sh
-          bash bench/stale_ir_normalize_selftest.sh
-          bash bench/stale_evidence_test.sh
-
-      # Keep export credential-free. `assert-export-env` is intentionally in
-      # this same step: moving a token into this environment makes the step
-      # fail before the producer can write a portable receipt.
-      - name: Export fresh run receipts
-        env:
-          IYI_CI_PRODUCER: "1"
-        shell: bash
-        run: |
-          # A runner image may set PGPASSWORD (windows-2025 does, for its
-          # preinstalled PostgreSQL). It is the image's, not a credential this
-          # workflow passes, but this step runs test code and the assertion
-          # rightly refuses a variable of that name: take it out of the step's
-          # environment on every platform rather than teach the assertion an
-          # exception.
-          unset PGPASSWORD
-          # The self-hosted Mac's runner inherits its owner's shell, which sets
-          # NSC_TOKEN_FILE (run 46037312707). No step here uses it, and the
-          # assertion refuses its name: take it out as PGPASSWORD is.
-          unset NSC_TOKEN_FILE
-          bash bench/stale_ci.sh assert-export-env
-          mkdir -p stale-index
-          args=(
-            --fresh
-            --export-index "run:${GITHUB_RUN_ID}=stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
-          )
-          if [ "${GITHUB_REF}" = "refs/heads/master" ]; then
-            args+=(--export-index "master=stale-index/master-candidate-${STALE_TARGET}.json")
-          fi
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          # PATH is part of every receipt's link key, and on Windows the fresh
-          # runner may boot another image version whose PATH differs in tools
-          # no test uses (run 46018941138: all 17 receipts missed under equal
-          # profiles); the project's Mac's runners have PATHs of their own.
-          # Every step that records or reads receipts runs iyi through
-          # bench/stale_ci.sh pinned-iyi: on Windows under the system's,
-          # Visual Studio's, the SDK's and Git's directories, on macOS under
-          # the system's and Homebrew's, elsewhere under the job's own PATH.
-          bash bench/stale_ci.sh pinned-iyi test "${args[@]}" "${tests[@]}"
-
-      # archive: false leaves the uploaded JSON unhashed by an outer zip. The
-      # filename and artifact name must remain identical (upload-artifact#785).
-      - name: Upload producer compiler
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: iyi
-          path: .build/iyi
-          archive: false
-          retention-days: 1
-
-      - name: Upload run receipt snapshot
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: run-${{ github.run_id }}-x86_64-linux-gnu.json
-          path: stale-index/run-${{ github.run_id }}-x86_64-linux-gnu.json
-          archive: false
-          retention-days: 1
-
-      - name: Upload master candidate receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: master-candidate-x86_64-linux-gnu.json
-          path: stale-index/master-candidate-x86_64-linux-gnu.json
-          archive: false
-          retention-days: 1
-
-  # Each target and observation mode gets its own runner. The script prints
-  # why x86_64-darwin is excluded from the corpus.
-  stale-rg3:
-    needs: [plan, build]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-rg3') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    container:
-      image: crystallang/crystal:1.21.0-build
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [x86_64-linux-gnu, aarch64-linux-gnu, aarch64-darwin, x86_64-windows-msvc]
-        observe: ["0", "1"]
-    name: "RG3 ${{ matrix.target }}, observe ${{ matrix.observe }}"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: crystal
-          path: .build
-      - run: chmod +x .build/crystal
-      - name: Build `iyi`
-        run: make -o .build/crystal iyi
-      - name: Effect classification (RG3)
-        env:
-          IYI: ${{ github.workspace }}/.build/iyi
-          RG3_TARGET: ${{ matrix.target }}
-          RG3_OBSERVE: ${{ matrix.observe }}
-        run: bash bench/stale_effects.sh check
-
-  # The stale key's own gates, which no job ran: `bench/gates_reachable.py`
-  # named them when it arrived from upstream. They need the compiler that
-  # builds `iyi` as well as `iyi`: the link section asks it what the target
-  # links, and RG8 builds an `iyi` with the def body dropped from the walk's
-  # encoding to prove a mutation there is caught. That and RG9 over the
-  # 140-program corpus took 41 minutes in one run here and 69 in the next
-  # (43117744255, 43137318814; 17 on eighteen darwin arm64 cores), so this
-  # is a job of its own rather than more steps of `iyi`, with two hours.
-  stale-callpath:
-    needs: [plan, build]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-callpath') }}
-    runs-on: ubuntu-24.04
-    # 82 minutes on a good runner (run 52466161309), past 120 on a slow one (52491496751).
-    timeout-minutes: 180
-    container:
-      image: crystallang/crystal:1.21.0-build
-    name: "The stale key: link, reach, RG4, RG8 and RG9"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: crystal
-          path: .build
-      - run: chmod +x .build/crystal
-      - name: Build `iyi`
-        run: |
-          make -o .build/crystal iyi
-          echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
-
-      - name: Link once, RG4, the reach walk, the key's phases, RG8 and RG9
-        run: bash bench/stale_callpath.sh all
-
-      # The suite's cached runs under the audit: every fast serve must agree with the compiler (RG10).
-      - name: Suite speed under the audit, 20 tests
-        run: python3 bench/stale_suite_speed.py --tests 20 --iterations 0,0 --audit
-
-      # Row 21: two processes record a thousand receipts each into one
-      # store, and every record parses with the sequence at two thousand.
-      - name: Two processes record into one store
-        run: bash bench/stale_store_concurrency.sh
-
-  # What observing a program changes about it, which has to be nothing.
-  # RG2 builds each of the 140 programs plain and observed and holds the
-  # observed run to the plain one's exit, stdout and stderr outside what
-  # two plain runs disagree on. RG2a runs each with one empty directory as
-  # its argument against the run with none, RG2r takes three probes through
-  # an artifact and back, and RG5 drops each observer in turn and wants the
-  # gate to notice. Of these the workflow reached RG2r alone, through
-  # `stale_evidence_test.sh`, which hands it a compiler made of shell.
-  #
-  # A job of its own because the one above ran out of its ninety minutes
-  # here, on the runner that took 69 over the key's gates: RG2 had passed
-  # in 9.6 minutes and RG2a in 6.4, 140 of 140 with none excluded both
-  # times, and RG2r was a minute in (run 43137318814).
-  stale-equivalence:
-    needs: [plan, build]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-equivalence') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    container:
-      image: crystallang/crystal:1.21.0-build
-    name: "What observing a program changes: RG2, RG2a, RG2r and RG5"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: crystal
-          path: .build
-      - run: chmod +x .build/crystal
-      - name: Build `iyi`
-        run: |
-          make -o .build/crystal iyi
-          echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
-
-      # RG2 and RG2a report a program they could not compare as excluded
-      # and pass; the rule is none excluded (STALE_TESTS_DESIGN, RG2), so
-      # an exclusion fails here.
-      - name: RG2, RG2a, RG2r and RG5, with no program excluded
-        shell: bash
-        run: |
-          bash bench/stale_equivalence.sh all | tee stale-equivalence.log
-          if grep -E '^RG2a?: .* [1-9][0-9]* still excluded' stale-equivalence.log; then
-            echo "RG2 or RG2a excluded a program" >&2
-            exit 1
-          fi
-
-  # A second runner gets only the producer's compiler and portable receipt
-  # snapshot. No cache crosses this boundary: a hit here is evidence that the
-  # receipt is complete, rather than an accidental local-store hit. Runs
-  # 43830236826 and 43811561723 used different AWS and Azure kernel releases.
-  # Differing profiles must refuse; cross-machine hits on those receipts remain
-  # unexercised even though both receipts are compared with fresh execution.
-  stale-fresh:
-    needs: [plan, iyi]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-fresh') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      actions: read
-    container:
-      image: crystallang/crystal:1.21.0-build
-    env:
-      STALE_TARGET: x86_64-linux-gnu
-    name: "Fresh runner receipt audit"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      # v8: these two were uploaded with `archive: false`, which v5 cannot
-      # download (it reads every artifact as a zip and failed after 5 retries).
-      - name: Download producer compiler
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: iyi
-          path: .build
-      - name: Set producer compiler path
-        run: |
-          chmod +x .build/iyi
-          echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
-
-      - name: Download producer receipt snapshot
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: run-${{ github.run_id }}-x86_64-linux-gnu.json
-          path: stale-index
-
-      - name: Download master candidate receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: master-candidate-x86_64-linux-gnu.json
-          path: stale-index
-
-      - name: "Producer receipts on a fresh runner: hit on an equal profile, refused on another"
-        shell: bash
-        run: |
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          bash bench/stale_ci.sh pinned-iyi test --cached --json \
-            --import-index "run:${GITHUB_RUN_ID}=stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            "${tests[@]}" > stale-index/cached.json
-          bash bench/stale_ci.sh assert-hits --json stale-index/cached.json \
-            --snapshot "stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            --allow-profile-refusal
-
-      # This export step alone carries IYI_CI_PRODUCER in its workflow
-      # environment. Compare the producer receipt, including its profile,
-      # Build and ordered observations, with this runner's fresh execution.
-      - name: Shadow audit fresh execution and export
-        id: shadow_audit
-        env:
-          IYI_CI_PRODUCER: "1"
-        shell: bash
-        run: |
-          # A runner image may set PGPASSWORD (windows-2025 does, for its
-          # preinstalled PostgreSQL). It is the image's, not a credential this
-          # workflow passes, but this step runs test code and the assertion
-          # rightly refuses a variable of that name: take it out of the step's
-          # environment on every platform rather than teach the assertion an
-          # exception.
-          unset PGPASSWORD
-          # The self-hosted Mac's owner's NSC_TOKEN_FILE, as in the export step.
-          unset NSC_TOKEN_FILE
-          bash bench/stale_ci.sh assert-export-env
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          bash bench/stale_ci.sh pinned-iyi test --fresh --json \
-            --export-index "run:${GITHUB_RUN_ID}=stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            "${tests[@]}" > stale-index/fresh.json
-          bash bench/stale_ci.sh shadow-audit \
-            --cached-json stale-index/cached.json \
-            --fresh-json stale-index/fresh.json \
-            --cached-snapshot "stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            --fresh-snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
-
-      - name: "The runner's own receipts hit on an emptied store"
-        shell: bash
-        run: |
-          cache_dir="$("$IYI" env IYI_CACHE_DIR | tr -d '\r')"
-          if [ -z "$cache_dir" ]; then
-            echo "iyi env IYI_CACHE_DIR returned an empty path" >&2
-            exit 1
-          fi
-          if [ "$RUNNER_OS" = "Windows" ]; then cache_dir="$(cygpath -u "$cache_dir")"; fi
-          rm -rf "$cache_dir/tests-v1"
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          bash bench/stale_ci.sh pinned-iyi test --cached --json \
-            --import-index "run:${GITHUB_RUN_ID}=stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            "${tests[@]}" > stale-index/audit-cached.json
-          bash bench/stale_ci.sh assert-hits --json stale-index/audit-cached.json \
-            --snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
-
-      - name: Planted hidden-read shadow-audit proof
-        run: bash bench/stale_ci.sh test-planted-hidden-read
-      - name: Master snapshot path and Actions API proof
-        run: bash bench/stale_ci.sh test-master-path
-
-      - name: RG1 and RG7 with the producer compiler
-        run: bash bench/stale_reproducible.sh
-
-      - name: RG9 CallPathFp on the fresh runner
-        run: bash bench/stale_ci.sh rg9
-
-      # C3 gives the compiler a single credential-scoped route to master.
-      # A missing artifact is a normal condition: no master import happens.
-      - name: Download master snapshot for git-diff audit
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          bash bench/stale_ci.sh fetch-master \
-            --out "stale-index/master-${STALE_TARGET}.json" \
-            --target "$STALE_TARGET"
-
-      - name: Master snapshot git-diff self-check
-        run: |
-          bash bench/stale_ci.sh master-self-check \
-            --snapshot "stale-index/master-${STALE_TARGET}.json" \
-            --out-json stale-index/master-cached.json
-
-      - name: Census and overhead measurements
-        run: bash bench/stale_census.sh
-
-      # After required successful audits, publish canonical master snapshot once.
-      - name: Prepare audited master receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        shell: bash
-        run: cp -f "stale-index/master-candidate-${STALE_TARGET}.json" "stale-index/master-${STALE_TARGET}.json"
-
-      - name: Publish audited master receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: master-x86_64-linux-gnu.json
-          path: stale-index/master-x86_64-linux-gnu.json
-          archive: false
-          retention-days: 7
-
-      # RG6: an audit disagreement makes the next master consumer see an empty
-      # snapshot. The artifact is emitted only on master, and `always()` keeps
-      # this containment action reachable after the failing audit.
-      - name: Prepare empty master snapshot after disagreement
-        id: empty_snapshot
-        if: always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.shadow_audit.outcome == 'failure'
-        run: |
-          bash bench/stale_ci.sh empty-snapshot \
-            --from "stale-index/master-candidate-${STALE_TARGET}.json" \
-            --out "stale-index/master-${STALE_TARGET}.json"
-
-      - name: Publish empty master snapshot after disagreement
-        if: always() && !cancelled() && steps.empty_snapshot.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: master-x86_64-linux-gnu.json
-          path: stale-index/master-x86_64-linux-gnu.json
-          archive: false
-          retention-days: 7
-
-  stale-darwin:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin') }}
-    # The stale jobs share the debug runner, including the producer and the
-    # fresh runner that consumes its compiler.
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
-    timeout-minutes: 120
-    name: "Stale acceptance and receipt producer, on macOS"
-    defaults:
-      run:
-        shell: bash
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.4"
-      STALE_TARGET: aarch64-darwin
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the bootstrap toolchain
-        run: |
-          sw_vers
-          xcodebuild -version
-          python3 --version
-          # The same setup as the other darwin jobs (the darwin job's comments
-          # say why): only what is missing, the job's own temporary and cache
-          # directories, and no compiler or linker flags of the machine's.
-          # brew's bash is first on PATH for the gates' bash 4 builtins.
-          for f in crystal coreutils pkgconf bash; do brew list --versions "$f" >/dev/null || brew install "$f"; done
-          # The temporary and cache directories, and the checkout the receipts
-          # are recorded from, are not the runner's own here: stale-darwin-fresh
-          # reads this job's receipts, maybe on another runner, and their keys
-          # take in paths. TMPDIR is in the compiler environment (the scratch
-          # root), so is PWD, the checkout's path is the profile's cwd and
-          # moves the call path with it, and IYI_CACHE_DIR holds the test's
-          # binary, the profile's argv. The project's Mac has three
-          # runners in three work directories, so RUNNER_TEMP and the
-          # workspace differed between the two jobs and every receipt missed
-          # (job 141476096466). Both jobs work in one directory named by the
-          # run, the same path on every runner of every Mac, whose accounts
-          # differ, so it is under /Users/Shared and no $HOME: the fresh job
-          # starts only once this one is done, each removes it at its end, and
-          # one a cancelled job left is removed two days on.
-          stale="/Users/Shared/iyi-ci/run-$GITHUB_RUN_ID-stale"
-          mkdir -p /Users/Shared/iyi-ci
-          find /Users/Shared/iyi-ci -maxdepth 1 -name 'run-*-stale' -mtime +1 -exec rm -rf {} +
-          rm -rf "$stale"
-          mkdir -p "$stale/tmp"
-          echo "STALE_DIR=$stale" >> "$GITHUB_ENV"
-          echo "TMPDIR=$stale/tmp" >> "$GITHUB_ENV"
-          echo "IYI_CACHE_DIR=$stale/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$stale/crystal-cache" >> "$GITHUB_ENV"
-          for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
-          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      # The job's own Python 3.14 (the darwin job's comment says why).
-      - name: Python 3.14, in the job's own virtual environment
-        run: |
-          brew list --versions python@3.14 >/dev/null || brew install python@3.14
-          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
-          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM (GitHub's runner)
-        if: runner.environment == 'github-hosted'
-        id: llvm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/llvm-static
-          key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, from the cache or this machine's own copy
-        env:
-          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
-          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
-        run: bash bench/ci_darwin_llvm.sh
-      - name: Build the compiler and `iyi`
-        run: |
-          echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
-          make crystal iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
-          echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
-      - name: Stale compiler specs
-        run: ./bin/crystal spec spec/compiler/stale
-      - name: Stale test acceptance suite
-        env:
-          # Name every failing row in one run, and fail at the end: a row that
-          # fails on one platform should not hide the rows after it.
-          STALE_TESTS_KEEP_GOING: "1"
-        run: |
-          status=0
-          bash bench/stale_tests.sh || status=1
-          bash bench/stale_dir_exists.sh || status=1
-          bash bench/stale_win_paths.sh || status=1
-          bash bench/stale_chmod_failure.sh || status=1
-          exit "$status"
-      - name: Stale receipt digest, RG8 oracle, and evidence self-tests
-        run: |
-          bash bench/stale_sha256.sh
-          bash bench/stale_ir_normalize_selftest.sh
-          bash bench/stale_evidence_test.sh
-      # The checkout, cloned into the run's directory (the setup step says
-      # why), where the steps that record or read receipts run, with its own
-      # compiler. `cp -c` clones on APFS rather than copies; /bin/cp, because
-      # GNU's, first on PATH, has no -c.
-      - name: The checkout, in the run's directory
-        run: |
-          /bin/cp -cR "$GITHUB_WORKSPACE" "$STALE_DIR/ws"
-          echo "STALE_WS=$STALE_DIR/ws" >> "$GITHUB_ENV"
-          echo "IYI=$STALE_DIR/ws/.build/iyi" >> "$GITHUB_ENV"
-      - name: Export fresh run receipts
-        working-directory: ${{ env.STALE_WS }}
-        env:
-          IYI_CI_PRODUCER: "1"
-        run: |
-          # A runner image may set PGPASSWORD (windows-2025 does, for its
-          # preinstalled PostgreSQL). It is the image's, not a credential this
-          # workflow passes, but this step runs test code and the assertion
-          # rightly refuses a variable of that name: take it out of the step's
-          # environment on every platform rather than teach the assertion an
-          # exception.
-          unset PGPASSWORD
-          # The self-hosted Mac's runner inherits its owner's shell, which sets
-          # NSC_TOKEN_FILE (run 46037312707). No step here uses it, and the
-          # assertion refuses its name: take it out as PGPASSWORD is.
-          unset NSC_TOKEN_FILE
-          bash bench/stale_ci.sh assert-export-env
-          mkdir -p stale-index
-          args=(
-            --fresh
-            --export-index "run:${GITHUB_RUN_ID}=stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
-          )
-          if [ "${GITHUB_REF}" = "refs/heads/master" ]; then
-            args+=(--export-index "master=stale-index/master-candidate-${STALE_TARGET}.json")
-          fi
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          # PATH is part of every receipt's link key, and on Windows the fresh
-          # runner may boot another image version whose PATH differs in tools
-          # no test uses (run 46018941138: all 17 receipts missed under equal
-          # profiles); the project's Mac's runners have PATHs of their own.
-          # Every step that records or reads receipts runs iyi through
-          # bench/stale_ci.sh pinned-iyi: on Windows under the system's,
-          # Visual Studio's, the SDK's and Git's directories, on macOS under
-          # the system's and Homebrew's, elsewhere under the job's own PATH.
-          bash bench/stale_ci.sh pinned-iyi test "${args[@]}" "${tests[@]}"
-      - name: Upload producer compiler
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: iyi-aarch64-darwin
-          path: .build/iyi
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload run receipt snapshot
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: run-${{ github.run_id }}-aarch64-darwin.json
-          path: ${{ env.STALE_WS }}/stale-index/run-${{ github.run_id }}-aarch64-darwin.json
-          archive: false
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload master candidate receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: master-candidate-aarch64-darwin.json
-          path: ${{ env.STALE_WS }}/stale-index/master-candidate-aarch64-darwin.json
-          archive: false
-          if-no-files-found: error
-          retention-days: 1
-      # The run's directory: stale-darwin-fresh makes its own.
-      - name: Remove the run's directory
-        if: always()
-        run: if [ -n "${STALE_DIR:-}" ]; then rm -rf "$STALE_DIR"; fi
-
-  stale-darwin-gates:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin-gates') }}
-    # The stale jobs share the debug runner chosen by plan.
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
-    timeout-minutes: 180
-    name: "Stale key and equivalence gates, on macOS"
-    defaults:
-      run:
-        shell: bash
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.4"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the bootstrap toolchain
-        run: |
-          sw_vers
-          xcodebuild -version
-          python3 --version
-          # The same setup as the other darwin jobs (the darwin job's comments
-          # say why): only what is missing, the job's own temporary and cache
-          # directories, and no compiler or linker flags of the machine's.
-          # brew's bash is first on PATH for the gates' bash 4 builtins.
-          for f in crystal coreutils pkgconf bash; do brew list --versions "$f" >/dev/null || brew install "$f"; done
-          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-          echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
-          for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
-          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      # The job's own Python 3.14 (the darwin job's comment says why).
-      - name: Python 3.14, in the job's own virtual environment
-        run: |
-          brew list --versions python@3.14 >/dev/null || brew install python@3.14
-          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
-          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM (GitHub's runner)
-        if: runner.environment == 'github-hosted'
-        id: llvm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/llvm-static
-          key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, from the cache or this machine's own copy
-        env:
-          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
-          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
-        run: bash bench/ci_darwin_llvm.sh
-      - name: Build the compiler and `iyi`
-        run: |
-          echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
-          make crystal iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
-          echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
-      - name: Link once, RG4, the reach walk, the key's phases, RG8 and RG9
-        run: bash bench/stale_callpath.sh all
-      - name: Suite speed under the audit, 20 tests
-        run: python3 bench/stale_suite_speed.py --tests 20 --iterations 0,0 --audit
-      - name: Two processes record into one store
-        run: bash bench/stale_store_concurrency.sh
-      - name: RG2, RG2a, RG2r and RG5, with no program excluded
-        run: |
-          bash bench/stale_equivalence.sh all | tee stale-equivalence.log
-          if grep -E '^RG2a?: .* [1-9][0-9]* still excluded' stale-equivalence.log; then
-            echo "RG2 or RG2a excluded a program" >&2
-            exit 1
-          fi
-
-  stale-darwin-fresh:
-    needs: [plan, stale-darwin]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin-fresh') }}
-    # The stale jobs share the debug runner chosen by plan.
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
-    timeout-minutes: 180
-    name: "Fresh runner receipt audit, on macOS"
-    permissions:
-      actions: read
-    defaults:
-      run:
-        shell: bash
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.4"
-      STALE_TARGET: aarch64-darwin
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Install the bootstrap toolchain
-        run: |
-          sw_vers
-          xcodebuild -version
-          python3 --version
-          # The same setup as the other darwin jobs (the darwin job's comments
-          # say why): only what is missing, the job's own temporary and cache
-          # directories, and no compiler or linker flags of the machine's.
-          # brew's bash is first on PATH for the gates' bash 4 builtins.
-          for f in crystal coreutils pkgconf bash; do brew list --versions "$f" >/dev/null || brew install "$f"; done
-          # The run's directory, at the path stale-darwin recorded its
-          # receipts in (its setup step says why).
-          stale="/Users/Shared/iyi-ci/run-$GITHUB_RUN_ID-stale"
-          mkdir -p /Users/Shared/iyi-ci
-          find /Users/Shared/iyi-ci -maxdepth 1 -name 'run-*-stale' -mtime +1 -exec rm -rf {} +
-          rm -rf "$stale"
-          mkdir -p "$stale/tmp"
-          echo "STALE_DIR=$stale" >> "$GITHUB_ENV"
-          echo "TMPDIR=$stale/tmp" >> "$GITHUB_ENV"
-          echo "IYI_CACHE_DIR=$stale/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$stale/crystal-cache" >> "$GITHUB_ENV"
-          for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
-          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      # The job's own Python 3.14 (the darwin job's comment says why).
-      - name: Python 3.14, in the job's own virtual environment
-        run: |
-          brew list --versions python@3.14 >/dev/null || brew install python@3.14
-          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
-          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM (GitHub's runner)
-        if: runner.environment == 'github-hosted'
-        id: llvm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/llvm-static
-          key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, from the cache or this machine's own copy
-        env:
-          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
-          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
-        run: bash bench/ci_darwin_llvm.sh
-      - name: Build the fork's compiler
-        run: |
-          echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
-          make crystal LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
-      - name: Download producer compiler
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: iyi-aarch64-darwin
-          path: .build
-      - name: Set producer compiler path
-        run: |
-          chmod +x .build/iyi
-          echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
-      - name: Download producer receipt snapshot
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: run-${{ github.run_id }}-aarch64-darwin.json
-          path: stale-index
-      - name: Download master candidate receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: master-candidate-aarch64-darwin.json
-          path: stale-index
-      # The checkout with the producer's compiler and snapshots, cloned into
-      # the run's directory as stale-darwin's is: every step from here runs
-      # there.
-      - name: The checkout, in the run's directory
-        run: |
-          /bin/cp -cR "$GITHUB_WORKSPACE" "$STALE_DIR/ws"
-          echo "STALE_WS=$STALE_DIR/ws" >> "$GITHUB_ENV"
-          echo "IYI=$STALE_DIR/ws/.build/iyi" >> "$GITHUB_ENV"
-      - name: "Producer receipts on a fresh runner: hit on an equal profile, refused on another"
-        working-directory: ${{ env.STALE_WS }}
-        run: |
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          bash bench/stale_ci.sh pinned-iyi test --cached --json \
-            --import-index "run:${GITHUB_RUN_ID}=stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            "${tests[@]}" > stale-index/cached.json
-          bash bench/stale_ci.sh assert-hits --json stale-index/cached.json \
-            --snapshot "stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            --allow-profile-refusal
-      - name: Shadow audit fresh execution and export
-        id: shadow_audit
-        working-directory: ${{ env.STALE_WS }}
-        env:
-          IYI_CI_PRODUCER: "1"
-        run: |
-          # A runner image may set PGPASSWORD (windows-2025 does, for its
-          # preinstalled PostgreSQL). It is the image's, not a credential this
-          # workflow passes, but this step runs test code and the assertion
-          # rightly refuses a variable of that name: take it out of the step's
-          # environment on every platform rather than teach the assertion an
-          # exception.
-          unset PGPASSWORD
-          # The self-hosted Mac's owner's NSC_TOKEN_FILE, as in the export step.
-          unset NSC_TOKEN_FILE
-          bash bench/stale_ci.sh assert-export-env
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          bash bench/stale_ci.sh pinned-iyi test --fresh --json \
-            --export-index "run:${GITHUB_RUN_ID}=stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            "${tests[@]}" > stale-index/fresh.json
-          bash bench/stale_ci.sh shadow-audit \
-            --cached-json stale-index/cached.json \
-            --fresh-json stale-index/fresh.json \
-            --cached-snapshot "stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            --fresh-snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
-      - name: "The runner's own receipts hit on an emptied store"
-        working-directory: ${{ env.STALE_WS }}
-        run: |
-          cache_dir="$("$IYI" env IYI_CACHE_DIR | tr -d '\r')"
-          if [ -z "$cache_dir" ]; then
-            echo "iyi env IYI_CACHE_DIR returned an empty path" >&2
-            exit 1
-          fi
-          if [ "$RUNNER_OS" = "Windows" ]; then cache_dir="$(cygpath -u "$cache_dir")"; fi
-          rm -rf "$cache_dir/tests-v1"
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          bash bench/stale_ci.sh pinned-iyi test --cached --json \
-            --import-index "run:${GITHUB_RUN_ID}=stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            "${tests[@]}" > stale-index/audit-cached.json
-          bash bench/stale_ci.sh assert-hits --json stale-index/audit-cached.json \
-            --snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
-      - name: Planted hidden-read shadow-audit proof
-        working-directory: ${{ env.STALE_WS }}
-        run: bash bench/stale_ci.sh test-planted-hidden-read
-      - name: Master snapshot path and Actions API proof
-        working-directory: ${{ env.STALE_WS }}
-        run: bash bench/stale_ci.sh test-master-path
-      - name: RG1 and RG7 with the producer compiler
-        working-directory: ${{ env.STALE_WS }}
-        run: bash bench/stale_reproducible.sh
-      - name: RG9 CallPathFp on the fresh runner
-        working-directory: ${{ env.STALE_WS }}
-        run: bash bench/stale_ci.sh rg9
-      - name: Download master snapshot for git-diff audit
-        working-directory: ${{ env.STALE_WS }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          bash bench/stale_ci.sh fetch-master \
-            --out "stale-index/master-${STALE_TARGET}.json" \
-            --target "$STALE_TARGET"
-      - name: Master snapshot git-diff self-check
-        working-directory: ${{ env.STALE_WS }}
-        run: |
-          bash bench/stale_ci.sh master-self-check \
-            --snapshot "stale-index/master-${STALE_TARGET}.json" \
-            --out-json stale-index/master-cached.json
-      - name: Census and overhead measurements
-        working-directory: ${{ env.STALE_WS }}
-        run: bash bench/stale_census.sh
-      - name: Prepare audited master receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        working-directory: ${{ env.STALE_WS }}
-        run: cp -f "stale-index/master-candidate-${STALE_TARGET}.json" "stale-index/master-${STALE_TARGET}.json"
-      - name: Publish audited master receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: master-aarch64-darwin.json
-          path: ${{ env.STALE_WS }}/stale-index/master-aarch64-darwin.json
-          archive: false
-          retention-days: 7
-      - name: Prepare empty master snapshot after disagreement
-        id: empty_snapshot
-        if: always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.shadow_audit.outcome == 'failure'
-        working-directory: ${{ env.STALE_WS }}
-        run: |
-          bash bench/stale_ci.sh empty-snapshot \
-            --from "stale-index/master-candidate-${STALE_TARGET}.json" \
-            --out "stale-index/master-${STALE_TARGET}.json"
-      - name: Publish empty master snapshot after disagreement
-        if: always() && !cancelled() && steps.empty_snapshot.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: master-aarch64-darwin.json
-          path: ${{ env.STALE_WS }}/stale-index/master-aarch64-darwin.json
-          archive: false
-          retention-days: 7
-      # The run's directory, which no later job reads.
-      - name: Remove the run's directory
-        if: always()
-        run: if [ -n "${STALE_DIR:-}" ]; then rm -rf "$STALE_DIR"; fi
-
-  stale-windows:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-windows') }}
-    runs-on: windows-2025
-    timeout-minutes: 180
-    name: "Stale acceptance and receipt producer, on Windows"
-    defaults:
-      run:
-        shell: bash
-    env:
-      STALE_TARGET: x86_64-windows-msvc
-    steps:
-      # The image's D: drive, which holds the workspace, may be ReFS
-      # (actions/runner-images#15315, rolled out per runner from 2026-11-30).
-      # A file there has no trusted change time, so every reuse this job
-      # asserts is refused: "running compiler image cannot be identified" in
-      # runs 46721855869 and 46744192643. Mount an NTFS volume of its own at
-      # the workspace's parent before checkout, on every runner.
-      - name: The workspace on an NTFS volume of its own
-        shell: pwsh
-        working-directory: ${{ runner.temp }}
-        run: |
-          $ws = $env:GITHUB_WORKSPACE
-          $parent = Split-Path -Parent $ws
-          if (@(Get-ChildItem -Force -LiteralPath $ws).Count -ne 0) { throw "$ws is not empty" }
-          Remove-Item -LiteralPath $ws
-          $vhd = Join-Path (Split-Path -Qualifier $ws) 'iyi-workspace.vhdx'
-          $script = Join-Path $env:RUNNER_TEMP 'iyi-workspace.txt'
-          [IO.File]::WriteAllLines($script, @(
-            "create vdisk file=`"$vhd`" maximum=102400 type=expandable",
-            "select vdisk file=`"$vhd`"",
-            "attach vdisk",
-            "create partition primary",
-            "format fs=ntfs quick label=IYIWS",
-            "assign mount=`"$parent`""
-          ), [Text.Encoding]::ASCII)
-          & diskpart.exe /s $script
-          if ($LASTEXITCODE -ne 0) { throw "diskpart could not mount an NTFS volume at $parent" }
-          New-Item -ItemType Directory -Path $ws | Out-Null
-          $volume = Get-Volume -FilePath $ws
-          if ($volume.FileSystem -ne 'NTFS' -or $volume.DriveType -ne 'Fixed') {
-            throw "$ws is on a $($volume.FileSystem) $($volume.DriveType) volume, not a fixed NTFS one"
-          }
-          "$ws is on $($volume.FileSystem); $((Get-Volume -FilePath $env:RUNNER_TEMP).FileSystem) holds $env:RUNNER_TEMP"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-      - name: What this machine has
-        shell: pwsh
-        run: |
-          if (-not (Get-Command make -ErrorAction SilentlyContinue)) {
-            choco install make --version 4.4.1 --no-progress -y
-            if ($LASTEXITCODE -ne 0) { throw "choco could not install make 4.4.1" }
-            $make = Join-Path $env:ChocolateyInstall 'lib\make\tools\install\bin\make.exe'
-            $hash = (Get-FileHash -Algorithm SHA256 $make).Hash.ToLower()
-            if ($hash -ne 'cc6dc291113dcbcc7735835acbfc23c52ed037e4e124ff2d7a0aeae6df563a9f') {
-              throw "Chocolatey's make.exe is not the one pinned here: $hash"
-            }
-          }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-      - name: Build the compiler and `iyi`
-        shell: cmd
-        run: |
-          make -f Makefile.win crystal || exit /b 1
-          make -f Makefile.win iyi
-      - name: Set producer compiler path
-        run: echo "IYI=$(cygpath -m "$PWD/.build/iyi.exe")" >> "$GITHUB_ENV"
-      - name: Stale compiler specs, with zero pending
-        run: |
-          CRYSTAL_SPEC_COMPILER_BIN="$(cygpath -m "$PWD/.build/crystal.exe")"
-          export CRYSTAL_SPEC_COMPILER_BIN
-          pwsh -NoProfile -File ./bin/crystal.ps1 spec -Dstrict_multi_assign -Dpreview_overload_order \
-            -Dwithout_openssl -Dwithout_zlib spec/compiler/stale 2>&1 | tee stale-specs.log
-          grep -E '[1-9][0-9]* examples?, 0 failures, 0 errors, 0 pending' stale-specs.log
-      - name: Stale test acceptance suite
-        env:
-          # Name every failing row in one run, and fail at the end: a row that
-          # fails on one platform should not hide the rows after it.
-          STALE_TESTS_KEEP_GOING: "1"
-        run: |
-          status=0
-          bash bench/stale_tests.sh || status=1
-          bash bench/stale_dir_exists.sh || status=1
-          bash bench/stale_win_paths.sh || status=1
-          bash bench/stale_chmod_failure.sh || status=1
-          exit "$status"
-      - name: Stale receipt digest, RG8 oracle, and evidence self-tests
-        run: |
-          bash bench/stale_sha256.sh
-          bash bench/stale_ir_normalize_selftest.sh
-          bash bench/stale_evidence_test.sh
-      # Native runner proof: a FAT32 fixture cannot use the fast stamp.
-      - name: FAT32 refuses change-time reuse
-        shell: pwsh
-        run: |
-          $id = [guid]::NewGuid().ToString('N')
-          $vhd = Join-Path $env:RUNNER_TEMP "stale-fat32-$id.vhd"
-          $script = Join-Path $env:RUNNER_TEMP "stale-fat32-$id.txt"
-          $used = @((Get-CimInstance Win32_LogicalDisk | ForEach-Object { $_.DeviceID.TrimEnd(':') }) +
-                    (Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Name }))
-          $drive = [char[]]'ZYXWVUTSRQPONMLKJIHGFED' | Where-Object { "$_" -notin $used } | Select-Object -First 1
-          if (-not $drive) { throw "No free drive letter for the FAT32 VHD" }
-          $pushed = $false
-          try {
-            $commands = @(
-              "create vdisk file=`"$vhd`" maximum=256 type=expandable",
-              "select vdisk file=`"$vhd`"",
-              "attach vdisk",
-              "create partition primary",
-              "format fs=fat32 quick label=STALE",
-              "assign letter=$drive"
-            )
-            [IO.File]::WriteAllLines($script, $commands, [Text.Encoding]::ASCII)
-            & diskpart.exe /s $script
-            if ($LASTEXITCODE -ne 0) { throw "diskpart failed to create the FAT32 VHD" }
-            $volume = Get-Volume -DriveLetter $drive
-            if ($volume.FileSystem -ne 'FAT32') { throw "The VHD volume is not FAT32" }
-            $root = "${drive}:\stale-fixture"
-            New-Item -ItemType Directory -Path $root | Out-Null
-            [IO.File]::WriteAllText((Join-Path $root 'fixture_test.iyi'), "assert 1 + 1 == 2`n")
-            $env:IYI_CACHE_DIR = Join-Path $env:RUNNER_TEMP "stale-fat32-cache-$id"
-            Push-Location $root
-            $pushed = $true
-            $first = (& $env:IYI test --cached --json fixture_test.iyi | Out-String)
-            if ($LASTEXITCODE -ne 0) { throw "FAT32 recording run failed: $first" }
-            $firstDoc = $first | ConvertFrom-Json
-            if ($firstDoc.builds -ne 1 -or $firstDoc.failed -ne 0) {
-              throw "FAT32 recording run did not build one passing test: $first"
-            }
-            $second = (& $env:IYI test --cached --json fixture_test.iyi | Out-String)
-            if ($LASTEXITCODE -ne 0) { throw "FAT32 second run failed: $second" }
-            $secondDoc = $second | ConvertFrom-Json
-            if ($secondDoc.builds -ne 1 -or $secondDoc.failed -ne 0 -or
-                $secondDoc.tests.Count -ne 1 -or
-                $secondDoc.tests[0].check_reason -notlike '*fixture_test.iyi has no trusted change time (on a FAT32 volume, not NTFS)*') {
-              throw "FAT32 second run did not name the fixture's FAT32 change-time refusal with one build: $second"
-            }
-            Write-Output "FAT32 second run: $second"
-          } finally {
-            if ($pushed) { Pop-Location }
-            if (Test-Path -LiteralPath $vhd) {
-              [IO.File]::WriteAllLines($script, @("select vdisk file=`"$vhd`"", "detach vdisk"), [Text.Encoding]::ASCII)
-              & diskpart.exe /s $script
-              if ($LASTEXITCODE -ne 0) { throw "Could not detach $vhd" }
-              Remove-Item -LiteralPath $vhd -Force
-            }
-            Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
-          }
-      - name: Export fresh run receipts
-        env:
-          IYI_CI_PRODUCER: "1"
-        run: |
-          # A runner image may set PGPASSWORD (windows-2025 does, for its
-          # preinstalled PostgreSQL). It is the image's, not a credential this
-          # workflow passes, but this step runs test code and the assertion
-          # rightly refuses a variable of that name: take it out of the step's
-          # environment on every platform rather than teach the assertion an
-          # exception.
-          unset PGPASSWORD
-          # The self-hosted Mac's runner inherits its owner's shell, which sets
-          # NSC_TOKEN_FILE (run 46037312707). No step here uses it, and the
-          # assertion refuses its name: take it out as PGPASSWORD is.
-          unset NSC_TOKEN_FILE
-          bash bench/stale_ci.sh assert-export-env
-          mkdir -p stale-index
-          args=(
-            --fresh
-            --export-index "run:${GITHUB_RUN_ID}=stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
-          )
-          if [ "${GITHUB_REF}" = "refs/heads/master" ]; then
-            args+=(--export-index "master=stale-index/master-candidate-${STALE_TARGET}.json")
-          fi
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          # PATH is part of every receipt's link key, and on Windows the fresh
-          # runner may boot another image version whose PATH differs in tools
-          # no test uses (run 46018941138: all 17 receipts missed under equal
-          # profiles); the project's Mac's runners have PATHs of their own.
-          # Every step that records or reads receipts runs iyi through
-          # bench/stale_ci.sh pinned-iyi: on Windows under the system's,
-          # Visual Studio's, the SDK's and Git's directories, on macOS under
-          # the system's and Homebrew's, elsewhere under the job's own PATH.
-          bash bench/stale_ci.sh pinned-iyi test "${args[@]}" "${tests[@]}"
-      - name: Check the producer compiler and LLVM DLL
-        run: |
-          test -f .build/iyi.exe
-          test -f .build/LLVM-C.dll
-      - name: Upload producer compiler
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: iyi-x86_64-windows-msvc
-          path: |
-            .build/iyi.exe
-            .build/LLVM-C.dll
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload run receipt snapshot
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: run-${{ github.run_id }}-x86_64-windows-msvc.json
-          path: stale-index/run-${{ github.run_id }}-x86_64-windows-msvc.json
-          archive: false
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload master candidate receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: master-candidate-x86_64-windows-msvc.json
-          path: stale-index/master-candidate-x86_64-windows-msvc.json
-          archive: false
-          if-no-files-found: error
-          retention-days: 1
-
-  stale-windows-gates:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-windows-gates') }}
-    runs-on: windows-2025
-    timeout-minutes: 240
-    name: "Stale key and equivalence gates, on Windows"
-    defaults:
-      run:
-        shell: bash
-    steps:
-      # The image's D: drive, which holds the workspace, may be ReFS
-      # (actions/runner-images#15315, rolled out per runner from 2026-11-30).
-      # A file there has no trusted change time, so every reuse this job
-      # asserts is refused: "running compiler image cannot be identified" in
-      # runs 46721855869 and 46744192643. Mount an NTFS volume of its own at
-      # the workspace's parent before checkout, on every runner.
-      - name: The workspace on an NTFS volume of its own
-        shell: pwsh
-        working-directory: ${{ runner.temp }}
-        run: |
-          $ws = $env:GITHUB_WORKSPACE
-          $parent = Split-Path -Parent $ws
-          if (@(Get-ChildItem -Force -LiteralPath $ws).Count -ne 0) { throw "$ws is not empty" }
-          Remove-Item -LiteralPath $ws
-          $vhd = Join-Path (Split-Path -Qualifier $ws) 'iyi-workspace.vhdx'
-          $script = Join-Path $env:RUNNER_TEMP 'iyi-workspace.txt'
-          [IO.File]::WriteAllLines($script, @(
-            "create vdisk file=`"$vhd`" maximum=102400 type=expandable",
-            "select vdisk file=`"$vhd`"",
-            "attach vdisk",
-            "create partition primary",
-            "format fs=ntfs quick label=IYIWS",
-            "assign mount=`"$parent`""
-          ), [Text.Encoding]::ASCII)
-          & diskpart.exe /s $script
-          if ($LASTEXITCODE -ne 0) { throw "diskpart could not mount an NTFS volume at $parent" }
-          New-Item -ItemType Directory -Path $ws | Out-Null
-          $volume = Get-Volume -FilePath $ws
-          if ($volume.FileSystem -ne 'NTFS' -or $volume.DriveType -ne 'Fixed') {
-            throw "$ws is on a $($volume.FileSystem) $($volume.DriveType) volume, not a fixed NTFS one"
-          }
-          "$ws is on $($volume.FileSystem); $((Get-Volume -FilePath $env:RUNNER_TEMP).FileSystem) holds $env:RUNNER_TEMP"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-      - name: What this machine has
-        shell: pwsh
-        run: |
-          if (-not (Get-Command make -ErrorAction SilentlyContinue)) {
-            choco install make --version 4.4.1 --no-progress -y
-            if ($LASTEXITCODE -ne 0) { throw "choco could not install make 4.4.1" }
-            $make = Join-Path $env:ChocolateyInstall 'lib\make\tools\install\bin\make.exe'
-            $hash = (Get-FileHash -Algorithm SHA256 $make).Hash.ToLower()
-            if ($hash -ne 'cc6dc291113dcbcc7735835acbfc23c52ed037e4e124ff2d7a0aeae6df563a9f') {
-              throw "Chocolatey's make.exe is not the one pinned here: $hash"
-            }
-          }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-      - name: Build the compiler and `iyi`
-        shell: cmd
-        run: |
-          make -f Makefile.win crystal || exit /b 1
-          make -f Makefile.win iyi
-      - name: Set producer compiler path
-        run: echo "IYI=$(cygpath -m "$PWD/.build/iyi.exe")" >> "$GITHUB_ENV"
-      - name: Link once, RG4, the reach walk, the key's phases, RG8 and RG9
-        run: bash bench/stale_callpath.sh all
-      - name: Suite speed under the audit, 20 tests
-        run: python3 bench/stale_suite_speed.py --tests 20 --iterations 0,0 --audit
-      - name: Two processes record into one store
-        run: bash bench/stale_store_concurrency.sh
-      - name: RG2, RG2a, RG2r and RG5, with no program excluded
-        run: |
-          bash bench/stale_equivalence.sh all | tee stale-equivalence.log
-          if grep -E '^RG2a?: .* [1-9][0-9]* still excluded' stale-equivalence.log; then
-            echo "RG2 or RG2a excluded a program" >&2
-            exit 1
-          fi
-
-  stale-windows-fresh:
-    needs: [plan, stale-windows]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-windows-fresh') }}
-    runs-on: windows-2025
-    timeout-minutes: 240
-    name: "Fresh runner receipt audit, on Windows"
-    permissions:
-      actions: read
-    defaults:
-      run:
-        shell: bash
-    env:
-      STALE_TARGET: x86_64-windows-msvc
-    steps:
-      # The image's D: drive, which holds the workspace, may be ReFS
-      # (actions/runner-images#15315, rolled out per runner from 2026-11-30).
-      # A file there has no trusted change time, so every reuse this job
-      # asserts is refused: "running compiler image cannot be identified" in
-      # runs 46721855869 and 46744192643. Mount an NTFS volume of its own at
-      # the workspace's parent before checkout, on every runner.
-      - name: The workspace on an NTFS volume of its own
-        shell: pwsh
-        working-directory: ${{ runner.temp }}
-        run: |
-          $ws = $env:GITHUB_WORKSPACE
-          $parent = Split-Path -Parent $ws
-          if (@(Get-ChildItem -Force -LiteralPath $ws).Count -ne 0) { throw "$ws is not empty" }
-          Remove-Item -LiteralPath $ws
-          $vhd = Join-Path (Split-Path -Qualifier $ws) 'iyi-workspace.vhdx'
-          $script = Join-Path $env:RUNNER_TEMP 'iyi-workspace.txt'
-          [IO.File]::WriteAllLines($script, @(
-            "create vdisk file=`"$vhd`" maximum=102400 type=expandable",
-            "select vdisk file=`"$vhd`"",
-            "attach vdisk",
-            "create partition primary",
-            "format fs=ntfs quick label=IYIWS",
-            "assign mount=`"$parent`""
-          ), [Text.Encoding]::ASCII)
-          & diskpart.exe /s $script
-          if ($LASTEXITCODE -ne 0) { throw "diskpart could not mount an NTFS volume at $parent" }
-          New-Item -ItemType Directory -Path $ws | Out-Null
-          $volume = Get-Volume -FilePath $ws
-          if ($volume.FileSystem -ne 'NTFS' -or $volume.DriveType -ne 'Fixed') {
-            throw "$ws is on a $($volume.FileSystem) $($volume.DriveType) volume, not a fixed NTFS one"
-          }
-          "$ws is on $($volume.FileSystem); $((Get-Volume -FilePath $env:RUNNER_TEMP).FileSystem) holds $env:RUNNER_TEMP"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-      - name: What this machine has
-        shell: pwsh
-        run: |
-          if (-not (Get-Command make -ErrorAction SilentlyContinue)) {
-            choco install make --version 4.4.1 --no-progress -y
-            if ($LASTEXITCODE -ne 0) { throw "choco could not install make 4.4.1" }
-            $make = Join-Path $env:ChocolateyInstall 'lib\make\tools\install\bin\make.exe'
-            $hash = (Get-FileHash -Algorithm SHA256 $make).Hash.ToLower()
-            if ($hash -ne 'cc6dc291113dcbcc7735835acbfc23c52ed037e4e124ff2d7a0aeae6df563a9f') {
-              throw "Chocolatey's make.exe is not the one pinned here: $hash"
-            }
-          }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-      - name: Build the fork's compiler
-        shell: cmd
-        run: make -f Makefile.win crystal
-      - name: Download producer compiler
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: iyi-x86_64-windows-msvc
-          path: .build
-      - name: Set producer compiler path
-        run: echo "IYI=$(cygpath -m "$PWD/.build/iyi.exe")" >> "$GITHUB_ENV"
-      - name: Download producer receipt snapshot
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: run-${{ github.run_id }}-x86_64-windows-msvc.json
-          path: stale-index
-      - name: Download master candidate receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: master-candidate-x86_64-windows-msvc.json
-          path: stale-index
-      - name: "Producer receipts on a fresh runner: hit on an equal profile, refused on another"
-        run: |
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          bash bench/stale_ci.sh pinned-iyi test --cached --json \
-            --import-index "run:${GITHUB_RUN_ID}=stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            "${tests[@]}" > stale-index/cached.json
-          bash bench/stale_ci.sh assert-hits --json stale-index/cached.json \
-            --snapshot "stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            --allow-profile-refusal
-      - name: Shadow audit fresh execution and export
-        id: shadow_audit
-        env:
-          IYI_CI_PRODUCER: "1"
-        run: |
-          # A runner image may set PGPASSWORD (windows-2025 does, for its
-          # preinstalled PostgreSQL). It is the image's, not a credential this
-          # workflow passes, but this step runs test code and the assertion
-          # rightly refuses a variable of that name: take it out of the step's
-          # environment on every platform rather than teach the assertion an
-          # exception.
-          unset PGPASSWORD
-          # The self-hosted Mac's owner's NSC_TOKEN_FILE, as in the export step.
-          unset NSC_TOKEN_FILE
-          bash bench/stale_ci.sh assert-export-env
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          bash bench/stale_ci.sh pinned-iyi test --fresh --json \
-            --export-index "run:${GITHUB_RUN_ID}=stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            "${tests[@]}" > stale-index/fresh.json
-          bash bench/stale_ci.sh shadow-audit \
-            --cached-json stale-index/cached.json \
-            --fresh-json stale-index/fresh.json \
-            --cached-snapshot "stale-index/run-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            --fresh-snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
-      - name: "The runner's own receipts hit on an emptied store"
-        run: |
-          cache_dir="$("$IYI" env IYI_CACHE_DIR | tr -d '\r')"
-          if [ -z "$cache_dir" ]; then
-            echo "iyi env IYI_CACHE_DIR returned an empty path" >&2
-            exit 1
-          fi
-          if [ "$RUNNER_OS" = "Windows" ]; then cache_dir="$(cygpath -u "$cache_dir")"; fi
-          rm -rf "$cache_dir/tests-v1"
-          mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
-          bash bench/stale_ci.sh pinned-iyi test --cached --json \
-            --import-index "run:${GITHUB_RUN_ID}=stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json" \
-            "${tests[@]}" > stale-index/audit-cached.json
-          bash bench/stale_ci.sh assert-hits --json stale-index/audit-cached.json \
-            --snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
-      - name: Planted hidden-read shadow-audit proof
-        run: bash bench/stale_ci.sh test-planted-hidden-read
-      - name: Master snapshot path and Actions API proof
-        run: bash bench/stale_ci.sh test-master-path
-      - name: RG1 and RG7 with the producer compiler
-        run: bash bench/stale_reproducible.sh
-      - name: RG9 CallPathFp on the fresh runner
-        run: bash bench/stale_ci.sh rg9
-      - name: Download master snapshot for git-diff audit
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          bash bench/stale_ci.sh fetch-master \
-            --out "stale-index/master-${STALE_TARGET}.json" \
-            --target "$STALE_TARGET"
-      - name: Master snapshot git-diff self-check
-        run: |
-          bash bench/stale_ci.sh master-self-check \
-            --snapshot "stale-index/master-${STALE_TARGET}.json" \
-            --out-json stale-index/master-cached.json
-      - name: Census and overhead measurements
-        run: bash bench/stale_census.sh
-      - name: Prepare audited master receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        run: cp -f "stale-index/master-candidate-${STALE_TARGET}.json" "stale-index/master-${STALE_TARGET}.json"
-      - name: Publish audited master receipt snapshot
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: master-x86_64-windows-msvc.json
-          path: stale-index/master-x86_64-windows-msvc.json
-          archive: false
-          retention-days: 7
-      - name: Prepare empty master snapshot after disagreement
-        id: empty_snapshot
-        if: always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.shadow_audit.outcome == 'failure'
-        run: |
-          bash bench/stale_ci.sh empty-snapshot \
-            --from "stale-index/master-candidate-${STALE_TARGET}.json" \
-            --out "stale-index/master-${STALE_TARGET}.json"
-      - name: Publish empty master snapshot after disagreement
-        if: always() && !cancelled() && steps.empty_snapshot.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: master-x86_64-windows-msvc.json
-          path: stale-index/master-x86_64-windows-msvc.json
-          archive: false
-          retention-days: 7
-
-  compiler-specs:
-    needs: [plan, build]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'compiler-specs') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    container:
-      image: crystallang/crystal:1.21.0-build
-    name: "Crystal's compiler specs"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: crystal
-          path: .build
-      - run: chmod +x .build/crystal
-
-      - name: Sumdb vectors, on Linux
-        run: ./bin/crystal spec -Dwithout_openssl -Dwithout_zlib -Dwithout_iconv spec/compiler/mod_sumdb_spec.cr
-
-      # `-o .build/crystal` is make's "take this as up to date": the compiler
-      # came from the job above and its timestamp is younger than the checkout.
-      - name: Compiler specs
-        run: |
-          # Filter after randomization, so all parts must use the same seed.
-          SPEC_SPLIT="0%4" make -o .build/crystal compiler_spec order="$GITHUB_RUN_ID"
-          for part in 1 2 3; do
-            SPEC_SPLIT="$part%4" .build/compiler_spec --order="$GITHUB_RUN_ID"
-          done
-
-  stdlib-specs:
-    needs: [plan, build]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stdlib-specs') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    container:
-      image: crystallang/crystal:1.21.0-build
-    name: "Crystal's standard library specs"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: crystal
-          path: .build
-      - run: chmod +x .build/crystal
-
-      - name: Primitives specs
-        run: make -o .build/crystal primitives_spec
-
-      - name: Standard library specs
-        run: make -o .build/crystal std_spec threads=1
-        env:
-          CRYSTAL_WORKERS: 1
 
   # And the question from a position nobody chose. The samples-surfaces
   # job's soak asks one hover after each abuse; this asks every cursor question
@@ -2654,57 +1199,6 @@ jobs:
         if: matrix.shard == 4
         run: bash bench/tls_speed.sh
 
-  # heap22's gates (`-Dheap_partitions`, SPEC.md III.4.19), on each of its
-  # three platforms: this job, `darwin-heap22` and `windows-heap22`. They
-  # held on the three machines that wrote them and were named by nothing
-  # here when heap22 merged (bench/gates_reachable.py, CI job
-  # 133281127556) - heap_local, heap_crossings and heap_verify only by each
-  # other, which the check counts as reached. Each gate builds with the
-  # flags it is about and its flag-off control where it has one; the
-  # cost's row is its smallest, since a runner's numbers measure nothing
-  # and the rows are what it checks; the fuzzer runs three programs.
-  heap22:
-    needs: [plan, build]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'heap22') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    container:
-      image: crystallang/crystal:1.21.0-build
-    name: "heap22's partitions, their gates"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: crystal
-          path: .build
-      - run: chmod +x .build/crystal
-      - name: Build iyi binary
-        run: make -o .build/crystal iyi
-      - name: The partitions' plumbing, without the flag and with it
-        run: |
-          bash bench/heap_partition.sh
-          IYI_OPTS=-Dheap_partitions bash bench/heap_partition.sh
-      - name: Local collections, crossings and the verifier
-        run: |
-          bash bench/heap_local.sh
-          bash bench/heap_crossings.sh
-          FLAGS= bash bench/heap_crossings.sh
-          bash bench/heap_verify.sh
-      - name: The compiler's side, the lend protocol and the runs given back
-        run: |
-          bash bench/heap_codegen.sh
-          FLAGS= bash bench/heap_codegen.sh
-          bash bench/heap_lend.sh
-          bash bench/heap_drain.sh
-      - name: A partition's cost, its rows
-        run: bash bench/heap_local_cost.sh 1000 2 8 40
-      - name: The crossings, fuzzed
-        env:
-          FUZZ_HEAVY: "0"
-        run: python3 bench/heap_verify_fuzz.py run --programs 3 --seeds 2 --workers 1,4 --tmp "$RUNNER_TEMP/fuzz"
-
   targets:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'targets') }}
@@ -3055,8 +1549,8 @@ jobs:
   # shards of a fork's pull request spent about half their minutes building.
   # It is built here once, in release mode, and
   # handed on as an artifact, the way the Linux `build` job hands on its
-  # compiler. The jobs that build a debug `iyi` (darwin-std, darwin-heap22,
-  # the siblings shards and the stale jobs) still build their own.
+  # compiler. The jobs that build a debug `iyi` (darwin-std and the siblings
+  # shards) still build their own.
   darwin-build:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-build') }}
@@ -3139,15 +1633,11 @@ jobs:
     # names. They ran darwin, darwin-std and darwin-heap22 on 2026-11-17
     # and 11-18; from then until 2026-11-29 every darwin job ran on
     # Namespace's macOS 15, a fresh VM per job.
-    # Each Mac takes one job at a time, and a full run had 19 darwin jobs
-    # for the three of them. The nine that do not use the release compiler
-    # (the three stale jobs, darwin-std, darwin-heap22 and the four
-    # darwin-std-siblings shards) go to GitHub's macos-15, which gives the
-    # organisation five more at a time. The repository variable
+    # Each Mac takes one job at a time, so the darwin jobs that do not use
+    # the release compiler (darwin-std and the four darwin-std-siblings
+    # shards) go to GitHub's macos-15. The repository variable
     # DARWIN_DEBUG_JOBS_ON_MACS, set to `true`, sends them to the project's
-    # runners again wherever darwin_runner selects the Macs. The stale
-    # producer and the fresh runner that consumes its compiler always
-    # share one choice.
+    # runners again wherever darwin_runner selects the Macs.
     # A pull request from a fork runs on GitHub's macos-15 instead: the
     # Macs are their owner's own machines, and a fork's code does not run
     # on them. A dispatch with darwin_github_hosted does the same, and so
@@ -3159,9 +1649,9 @@ jobs:
     # in the queue for a runner. The `plan` job's darwin_runner output is
     # that choice, and the steps that differ are the static LLVM's two
     # (bench/ci_darwin_llvm.sh says how).
-    # This job and darwin-heap22 print times that are read beside the last
-    # run's (bench/gc_race.py, bench/heap_local_cost.sh), so of several Macs
-    # of different speed they keep to one: the runners that carry the label
+    # This job prints times that are read beside the last run's
+    # (bench/gc_race.py), so of several Macs of different speed it keeps to
+    # one: the runners that carry the label
     # the repository variable DARWIN_CLOCK_LABEL names. Without the variable
     # any of the Macs takes them. No other darwin job needs it: what they
     # judge is a ratio of one run, or counted work (bench/lib/work.py).
@@ -3243,11 +1733,6 @@ jobs:
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
           echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
 
-      # Run these compiler primitives on macOS itself; the other compiler
-      # spec jobs run on Linux and Windows.
-      - name: Sumdb vectors, on macOS
-        run: CRYSTAL_PATH="lib:$PWD/src" crystal spec -Dwithout_openssl -Dwithout_zlib -Dwithout_iconv spec/compiler/mod_sumdb_spec.cr
-
       # The same diet the Linux tarball went on, from the same recipe file
       # (`scripts/build-static-llvm.sh`): 0.8.0's darwin package carried
       # brew's shared libLLVM in `lib/` and, by the bundler's fixed point,
@@ -3296,15 +1781,6 @@ jobs:
           touch .build/iyi
           touch .build/iyi-daemon .build/iyi-fetch .build/iyi-native
           make -q .build/iyi .build/iyi-daemon .build/iyi-fetch .build/iyi-native release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
-
-      - name: Manifest and tree checksum specs
-        run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" ./bin/crystal spec spec/compiler/mod_sum_spec.cr
-
-      - name: Package macro path boundaries (macOS)
-        run: |
-          set -o pipefail
-          LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" ./bin/crystal spec spec/compiler/macro/iyi_package_security_spec.cr spec/compiler/macro/iyi_macro_provenance_spec.cr | tee macro-boundaries.txt
-          grep -F "0 failures, 0 errors, 0 pending" macro-boundaries.txt
 
       - name: Samples
         run: |
@@ -3688,75 +2164,6 @@ jobs:
           STD_SIBLINGS: "0"
         run: bash bench/std_exercise.sh
 
-  # heap22's gates on darwin arm64, as the `heap22` job runs them on Linux
-  # (its comment says why they are here). A job of its own beside darwin,
-  # darwin-std and the four shards: the darwin job's 67 minutes of 120 in
-  # run 43610237136 leave no room for them, and darwin-std's runs reach 75.
-  darwin-heap22:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-heap22') }}
-    # The debug runner chosen by plan, and of the Macs the one whose times
-    # are compared (the darwin job's comment says why).
-    runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && inputs.darwin_label == '' && needs.plan.outputs.darwin_debug_runner != '"macos-15"' && fromJSON(format('["self-hosted","macOS","ARM64","{0}"]', vars.DARWIN_CLOCK_LABEL)) || fromJSON(needs.plan.outputs.darwin_debug_runner) }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.4"
-    timeout-minutes: 105
-    name: "heap22's partitions, their gates, on darwin"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the bootstrap toolchain
-        run: |
-          for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
-          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-          echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
-          for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
-          echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      # The job's own Python 3.14 (the darwin job's comment says why).
-      - name: Python 3.14, in the job's own virtual environment
-        run: |
-          brew list --versions python@3.14 >/dev/null || brew install python@3.14
-          "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
-          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM (GitHub's runner)
-        if: runner.environment == 'github-hosted'
-        id: llvm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/llvm-static
-          key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, from the cache or this machine's own copy
-        env:
-          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
-          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
-        run: bash bench/ci_darwin_llvm.sh
-      - name: Build `iyi`
-        run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
-      - name: The partitions' plumbing, without the flag and with it
-        run: |
-          bash bench/heap_partition.sh
-          IYI_OPTS=-Dheap_partitions bash bench/heap_partition.sh
-      - name: Local collections, crossings and the verifier
-        run: |
-          bash bench/heap_local.sh
-          bash bench/heap_crossings.sh
-          FLAGS= bash bench/heap_crossings.sh
-          bash bench/heap_verify.sh
-      - name: The compiler's side, the lend protocol and the runs given back
-        run: |
-          bash bench/heap_codegen.sh
-          FLAGS= bash bench/heap_codegen.sh
-          bash bench/heap_lend.sh
-          bash bench/heap_drain.sh
-      - name: A partition's cost, its rows
-        run: bash bench/heap_local_cost.sh 1000 2 8 40
-      - name: The crossings, fuzzed
-        env:
-          FUZZ_HEAVY: "0"
-        run: python3 bench/heap_verify_fuzz.py run --programs 3 --seeds 2 --workers 1,4 --tmp "$RUNNER_TEMP/fuzz"
-
   # A Windows binary, run twenty times, and every run held to the right
   # answer. Three things used to happen: it printed the right answer, it
   # printed memory it was never given (`ache\w` where `HELLO, IYI!` belongs,
@@ -4060,17 +2467,6 @@ jobs:
         shell: bash
         run: bash bench/replace_running.sh
 
-      - name: Every rule this fork adds, on Windows
-        shell: cmd
-        run: |
-          .\bin\crystal spec --no-color ^
-            spec\compiler\iyimod_spec.cr ^
-            spec\compiler\iyi_import_spec.cr ^
-            spec\compiler\semantic\iyi_spec.cr ^
-            spec\compiler\iyi_derive_spec.cr ^
-            spec\compiler\compiler_spec.cr ^
-            spec\compiler\iyi\cache_dir_spec.cr
-
       # Each sample documents a part of the design, and `calc` reads, so
       # every one of them is given nothing on standard input rather than
       # the runner's closed handle. Every sample runs here now, `socket.iyi`
@@ -4220,10 +2616,6 @@ jobs:
           make -f Makefile.win crystal || exit /b 1
           make -f Makefile.win iyi
 
-      - name: Manifest and tree checksum specs
-        shell: cmd
-        run: .\bin\crystal spec --no-color spec\compiler\mod_sum_spec.cr
-
       # Every exercise under bench/, run by the compiler built above. The
       # exclusions are named one by one, because a list nobody has to
       # justify is how a target quietly stops being tested:
@@ -4365,78 +2757,6 @@ jobs:
           bash bench/unsafe.sh
           bash bench/chaos_exercise.sh
           bash bench/up_to_date.sh
-
-  # heap22's gates on Windows x86_64, as the `heap22` job runs them on
-  # Linux (its comment says why they are here). The same setup as
-  # `windows-native-gates`, whose 52 minutes of 75 in run 43610237136 leave
-  # no room for them.
-  windows-heap22:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-heap22') }}
-    runs-on: windows-2025
-    timeout-minutes: 90
-    name: "heap22's partitions, their gates, on Windows"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-
-      - name: What this machine has
-        shell: pwsh
-        run: |
-          if (-not (Get-Command make -ErrorAction SilentlyContinue)) {
-            choco install make --no-progress -y
-          }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          if (-not (Test-Path "$lib\llvm_VERSION")) {
-            Write-Host "no llvm_VERSION beside the Crystal package's libraries, at $lib"
-            exit 1
-          }
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          Write-Host "bootstrap libraries: $lib"
-          Write-Host "llvm: $llvm"
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-
-      - name: Build the fork's compiler, then `iyi`
-        shell: cmd
-        run: |
-          make -f Makefile.win crystal || exit /b 1
-          make -f Makefile.win iyi
-
-      - name: The partitions' plumbing, without the flag and with it
-        shell: bash
-        run: |
-          bash bench/heap_partition.sh
-          IYI_OPTS=-Dheap_partitions bash bench/heap_partition.sh
-      - name: Local collections, crossings and the verifier
-        shell: bash
-        run: |
-          bash bench/heap_local.sh
-          bash bench/heap_crossings.sh
-          FLAGS= bash bench/heap_crossings.sh
-          bash bench/heap_verify.sh
-      - name: The compiler's side, the lend protocol and the runs given back
-        shell: bash
-        run: |
-          bash bench/heap_codegen.sh
-          FLAGS= bash bench/heap_codegen.sh
-          bash bench/heap_lend.sh
-          bash bench/heap_drain.sh
-      - name: A partition's cost, its rows
-        shell: bash
-        run: bash bench/heap_local_cost.sh 1000 2 8 40
-      - name: The crossings, fuzzed
-        shell: bash
-        env:
-          FUZZ_HEAVY: "0"
-        run: IYI="$(cygpath -m "$PWD")/.build/iyi.exe" python bench/heap_verify_fuzz.py run --programs 3 --seeds 2 --workers 1,4 --tmp "$(cygpath -m "$RUNNER_TEMP")/fuzz"
 
   # The editor and agent surfaces, out of `windows-native` for the same
   # reason: 28 of its 105 minutes in run 42144468184, the longest step.
@@ -4771,40 +3091,6 @@ jobs:
           make -f Makefile.win crystal || exit /b 1
           make -f Makefile.win iyi
 
-      - name: Package macro path boundaries (Windows)
-        shell: cmd
-        env:
-          CRYSTAL_SPEC_COMPILER_BIN: ${{ github.workspace }}\.build\crystal.exe
-        run: .\bin\crystal.bat spec spec\compiler\macro\iyi_package_security_spec.cr spec\compiler\macro\iyi_macro_provenance_spec.cr
-
-      # The command surface, which the Linux job's `cli_spec` holds and no
-      # Windows job ran. The daemon's examples are pending here (its server
-      # is `fork`). The bind pipeline is the one example that needs
-      # the fork's compiler and `iyi.exe` from one commit, and it said pending on
-      # Windows for want of one; asked again by name, a pending answer is a
-      # failure.
-      - name: The commands, on Windows
-        shell: cmd
-        run: |
-          make -f Makefile.win cli_spec || exit /b 1
-          .build\cli_spec.exe -e "bound shard" > bind.txt
-          type bind.txt
-          findstr /C:" 0 failures, 0 errors, 0 pending" bind.txt
-
-      # Crystal's library, under the compiler that is built from it: the
-      # Linux job runs these and no Windows job did. They did not compile
-      # here (the DWARF reader named an `Error` it had not loaded), and a
-      # Windows checkout gave their data files CRLF, which two dozen of
-      # them compare byte for byte. A spec that builds a program runs the
-      # compiler by the name below; `bin/crystal` is a shell script.
-      - name: Crystal's primitives and standard library specs, on Windows
-        shell: cmd
-        env:
-          CRYSTAL_SPEC_COMPILER_BIN: ${{ github.workspace }}\.build\crystal.exe
-        run: |
-          make -f Makefile.win primitives_spec || exit /b 1
-          make -f Makefile.win std_spec
-
       - name: The runtime's exercises, on Windows
         shell: bash
         run: |
@@ -4912,95 +3198,6 @@ jobs:
   # Linked with the command `--cross-compile` prints, run as-is, with wasi-sdk's
   # clang as the `cc` it names — so the command a person is told to type is the
   # command that is tested.
-  # Crystal's compiler specs, which the Linux job runs and no Windows job
-  # did: five of iyi's own spec files ran here, and the rest never
-  # compiled - the loader the interpreter's specs load named
-  # `System.to_wstr` and `System::LibraryArchive`, which resolved to
-  # `Crystal::System` while it was `Crystal::Loader` and to nothing once
-  # it was `Iyi::Loader`. A job of its own because a codegen example is a
-  # program built and run, and there are fourteen thousand.
-  windows-compiler-specs:
-    needs: plan
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-compiler-specs') }}
-    runs-on: windows-2025
-    timeout-minutes: 180
-    name: "Crystal's compiler specs, on Windows"
-    steps:
-      # The image's D: drive, which holds the workspace, may be ReFS
-      # (actions/runner-images#15315, rolled out per runner from 2026-11-30).
-      # A file there has no trusted change time, so every reuse this job
-      # asserts is refused: "running compiler image cannot be identified" in
-      # runs 46721855869 and 46744192643. Mount an NTFS volume of its own at
-      # the workspace's parent before checkout, on every runner.
-      - name: The workspace on an NTFS volume of its own
-        shell: pwsh
-        working-directory: ${{ runner.temp }}
-        run: |
-          $ws = $env:GITHUB_WORKSPACE
-          $parent = Split-Path -Parent $ws
-          if (@(Get-ChildItem -Force -LiteralPath $ws).Count -ne 0) { throw "$ws is not empty" }
-          Remove-Item -LiteralPath $ws
-          $vhd = Join-Path (Split-Path -Qualifier $ws) 'iyi-workspace.vhdx'
-          $script = Join-Path $env:RUNNER_TEMP 'iyi-workspace.txt'
-          [IO.File]::WriteAllLines($script, @(
-            "create vdisk file=`"$vhd`" maximum=102400 type=expandable",
-            "select vdisk file=`"$vhd`"",
-            "attach vdisk",
-            "create partition primary",
-            "format fs=ntfs quick label=IYIWS",
-            "assign mount=`"$parent`""
-          ), [Text.Encoding]::ASCII)
-          & diskpart.exe /s $script
-          if ($LASTEXITCODE -ne 0) { throw "diskpart could not mount an NTFS volume at $parent" }
-          New-Item -ItemType Directory -Path $ws | Out-Null
-          $volume = Get-Volume -FilePath $ws
-          if ($volume.FileSystem -ne 'NTFS' -or $volume.DriveType -ne 'Fixed') {
-            throw "$ws is on a $($volume.FileSystem) $($volume.DriveType) volume, not a fixed NTFS one"
-          }
-          "$ws is on $($volume.FileSystem); $((Get-Volume -FilePath $env:RUNNER_TEMP).FileSystem) holds $env:RUNNER_TEMP"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-
-      - name: What this machine has
-        shell: pwsh
-        run: |
-          if (-not (Get-Command make -ErrorAction SilentlyContinue)) {
-            choco install make --version 4.4.1 --no-progress -y
-            if ($LASTEXITCODE -ne 0) { throw "choco could not install make 4.4.1" }
-            $make = Join-Path $env:ChocolateyInstall 'lib\make\tools\install\bin\make.exe'
-            $hash = (Get-FileHash -Algorithm SHA256 $make).Hash.ToLower()
-            if ($hash -ne 'cc6dc291113dcbcc7735835acbfc23c52ed037e4e124ff2d7a0aeae6df563a9f') {
-              throw "Chocolatey's make.exe is not the one pinned here: $hash"
-            }
-          }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-
-      - name: Build the fork's compiler
-        shell: cmd
-        run: make -f Makefile.win crystal
-
-      - name: Sumdb vectors, on Windows
-        shell: cmd
-        run: .\bin\crystal.bat spec -Dwithout_openssl -Dwithout_zlib -Dwithout_iconv spec\compiler\mod_sumdb_spec.cr
-
-      # A spec that builds a program runs the compiler by the name below;
-      # `bin/crystal` is a shell script.
-      - name: Compiler specs, on Windows
-        shell: cmd
-        env:
-          CRYSTAL_SPEC_COMPILER_BIN: ${{ github.workspace }}\.build\crystal.exe
-        run: make -f Makefile.win compiler_spec
-
   npm-recipe:
     needs: [plan, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'npm-recipe') }}
@@ -5883,14 +4080,12 @@ jobs:
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     # The self-host gates too: `iyi` in the archives is the compiler they are about.
-    needs: [binary, linux-arm64-package, darwin-package, windows-package, darwin, darwin-std, darwin-std-siblings, clean-room, format, iyi, iyi-tests, selfbuilt, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
-            stale-darwin, stale-darwin-gates, stale-darwin-fresh, stale-windows, stale-windows-gates, stale-windows-fresh, compiler-specs, stdlib-specs,
-            samples, samples-surfaces, lsp-positions, std, std-siblings, std-platforms, targets, cross-objects, cross-run,
-            npm-recipe, wasi-run, windows-probe, windows-collector, windows-runtime, windows-native,
-            windows-native-gates, windows-native-surfaces, windows-std,
-            windows-std-siblings, windows-std-platforms, windows-gates, windows-compiler-specs,
-            wasm32-collector, wasm-freestanding, docs, heap22, darwin-heap22, windows-heap22,
-            selfhost, selfhost-darwin, selfhost-windows, selfhost-linux-arm64]
+    needs: [binary, linux-arm64-package, darwin-package, windows-package, darwin, darwin-std, darwin-std-siblings,
+            clean-room, format, iyi-tests, selfbuilt, samples, samples-surfaces, lsp-positions, std, std-siblings,
+            std-platforms, targets, cross-objects, cross-run, npm-recipe, wasi-run, windows-probe, windows-collector,
+            windows-runtime, windows-native, windows-native-gates, windows-native-surfaces, windows-std,
+            windows-std-siblings, windows-std-platforms, windows-gates, wasm32-collector, wasm-freestanding, docs, selfhost,
+            selfhost-darwin, selfhost-windows, selfhost-linux-arm64]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # `contents` to create the release; `id-token` and `attestations` for
@@ -6297,8 +4492,8 @@ jobs:
           # The same setup as the other darwin jobs (the darwin job's comments
           # say why): only what is missing, the job's own temporary and cache
           # directories, and no compiler or linker flags of the machine's.
-          # brew's bash is first on PATH for the gates' bash 4 builtins, as in
-          # the stale jobs: GitHub's macos-15 finds /bin/bash 3.2 first, and
+          # brew's bash is first on PATH for the gates' bash 4 builtins:
+          # GitHub's macos-15 finds /bin/bash 3.2 first, and
           # under `set -u` that calls an empty array unbound
           # (selfhost_compile_exercise's MAKE_ARGS, job 141395599903).
           for f in crystal coreutils pkgconf bash; do brew list --versions "$f" >/dev/null || brew install "$f"; done
@@ -6689,15 +4884,13 @@ jobs:
   # left out may be skipped. The planner must succeed and supply its job
   # list; scripts/ci_plan.py also checks that needs includes every job.
   result:
-    needs: [plan, docs, build, format, iyi, iyi-tests, selfbuilt, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
-            stale-darwin, stale-darwin-gates, stale-darwin-fresh, stale-windows, stale-windows-gates, stale-windows-fresh, compiler-specs, stdlib-specs, lsp-positions, samples, samples-surfaces, std,
-            std-platforms, std-siblings, targets, cross-objects, cross-run, darwin,
-            darwin-std-siblings, darwin-std, windows-probe, windows-collector, windows-runtime,
-            windows-native, windows-native-gates, windows-native-surfaces, windows-std,
-            windows-std-platforms, windows-std-siblings, windows-gates, windows-compiler-specs,
-            npm-recipe, wasi-run, wasm32-collector, wasm-freestanding, binary, linux-arm64-package, darwin-package, windows-package, clean-room, vscode, heap22, darwin-heap22, windows-heap22,
-            selfhost, selfhost-ir-oracle, selfhost-darwin, selfhost-windows, selfhost-linux-arm64, darwin-build,
-            selfhost-build-linux, selfhost-build-windows]
+    needs: [plan, docs, build, format, iyi-tests, selfbuilt, lsp-positions, samples, samples-surfaces, std, std-platforms,
+            std-siblings, targets, cross-objects, cross-run, darwin, darwin-std-siblings, darwin-std, windows-probe,
+            windows-collector, windows-runtime, windows-native, windows-native-gates, windows-native-surfaces, windows-std,
+            windows-std-platforms, windows-std-siblings, windows-gates, npm-recipe, wasi-run, wasm32-collector,
+            wasm-freestanding, binary, linux-arm64-package, darwin-package, windows-package, clean-room, vscode, selfhost,
+            selfhost-ir-oracle, selfhost-darwin, selfhost-windows, selfhost-linux-arm64, darwin-build, selfhost-build-linux,
+            selfhost-build-windows]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

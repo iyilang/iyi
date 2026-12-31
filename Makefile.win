@@ -165,13 +165,7 @@ else # hosted
 ## Build and install crystal package
 ##   $ make -f Makefile.win build && sudo make -f Makefile.win install
 ## Run tests
-##   $ make -f Makefile.win test
-## Run stdlib tests
-##   $ make -f Makefile.win std_spec
-## Run compiler tests
-##   $ make -f Makefile.win compiler_spec
-## Run generators (Unicode, SSL config, ...)
-##   $ make -B generate_data
+##   $ make -f Makefile.win hosted=1 test
 
 CRYSTAL ?= crystal ## which previous crystal compiler use
 
@@ -180,12 +174,9 @@ stats              ?= ## Enable statistics output
 progress           ?= ## Enable progress output
 threads            ?= ## Maximum number of threads to use
 debug              ?= ## Add symbolic debug info
-verbose            ?= ## Run specs in verbose mode
-junit_output       ?= ## Path to output junit results
 static             ?= ## Enable static linking
 target             ?= ## Cross-compilation target
 check              ?= ## Enable only check when running format
-order              ?= random## Enable order for spec execution (values: "default" | "random" | seed number)
 sequential_codegen ?= ## Enforce sequential codegen in compiler builds.
 
 MAKEFLAGS += --no-builtin-rules
@@ -219,11 +210,8 @@ RMDIR      = if exist $1 rd /S /Q $1
 
 O            := .build
 SOURCES      := $(call GLOB,src\\*.cr)
-SPEC_SOURCES := $(call GLOB,spec\\*.cr)
 override FLAGS += -D strict_multi_assign -D preview_overload_order $(if $(release),--release )$(if $(stats),--stats )$(if $(progress),--progress )$(if $(threads),--threads $(threads) )$(if $(debug),-d )$(if $(static),--static )$(if $(LDFLAGS),--link-flags="$(LDFLAGS)" )$(if $(target),--cross-compile --target $(target) )
 override COMPILER_FLAGS +=  -Dwithout_openssl -Dwithout_zlib$(if $(sequential_codegen), -Dwithout_mt,)
-SPEC_WARNINGS_OFF           := --exclude-warnings spec\std --exclude-warnings spec\compiler --exclude-warnings spec\primitives --exclude-warnings src\float\printer
-SPEC_FLAGS                  := $(if $(verbose),-v )$(if $(junit_output),--junit_output $(junit_output) )$(if $(order),--order=$(order) )
 ifndef CRYSTAL_VERSION
 	CRYSTAL_VERSION := $(shell type src\VERSION)
 endif
@@ -241,8 +229,7 @@ export_vars       = $(eval export SOURCE_DATE_EPOCH)
 # binary unpacked beside a `share\iyi` finds that instead. `crystal.exe` was
 # given `CRYSTAL_CONFIG_*`, which the compiler stopped reading when it was
 # renamed: it carried no commit and no path, found no prelude run from
-# anywhere, and the bind spec, which asks both binaries for one commit,
-# never ran here.
+# anywhere.
 collector                   ?= ## iyi: link the owned collector into `iyi` itself
 IYI_CONFIG_BUILD_COMMIT     := $(shell git rev-parse --short HEAD)
 IYI_CONFIG_PATH             := $$ORIGIN\..\share\iyi\src;$$ORIGIN\..\share\iyi\crystal;$$ORIGIN\..\src
@@ -291,34 +278,8 @@ check_llvm_config = $(eval \
 all: crystal
 
 .PHONY: test
-test: spec ## Run tests
-
-.PHONY: spec
-spec: std_spec primitives_spec compiler_spec
-
-.PHONY: std_spec
-std_spec: $(O)\std_spec.exe ## Run standard library specs
-	$(O)\std_spec $(SPEC_FLAGS)
-
-.PHONY: compiler_spec
-compiler_spec: $(O)\compiler_spec.exe ## Run compiler specs
-	$(O)\compiler_spec $(SPEC_FLAGS)
-
-.PHONY: primitives_spec
-primitives_spec: $(O)\primitives_spec.exe ## Run primitives specs
-	$(O)\primitives_spec $(SPEC_FLAGS)
-
-.PHONY: cli_spec
-cli_spec: $(O)\cli_spec.exe ## Run compiler CLI specs
-	$(O)\cli_spec $(SPEC_FLAGS)
-
-.PHONY: smoke_test
-smoke_test: ## Build specs as a smoke test
-smoke_test: $(O)\std_spec.exe $(O)\compiler_spec.exe $(O)\crystal.exe
-
-.PHONY: all_spec
-all_spec: $(O)\all_spec.exe ## Run all specs (note: this builds a huge program; `test` recipe builds individual binaries and is recommended for reduced resource usage)
-	$(O)\all_spec $(SPEC_FLAGS)
+test: $(O)\iyi.exe ## Run tests
+	$(O)\iyi.exe test test
 
 .PHONY: crystal
 crystal: $(O)\crystal.exe ## Build the compiler [default]
@@ -349,11 +310,7 @@ llvm_ext: $(DEPS)
 
 .PHONY: format
 format: ## Format sources
-	.\bin\crystal tool format$(if $(check), --check) src spec samples scripts
-
-.PHONY: generate_data
-generate_data: ## Run generator scripts for Unicode, SSL config, ...
-	$(MAKE) -B -f scripts/generate_data.mk
+	.\bin\crystal tool format$(if $(check), --check) src samples scripts
 
 .PHONY: install
 install: ## Install the crystal compiler package at prefix
@@ -382,31 +339,6 @@ uninstall_compiler:
 
 	$(call RM,"$(BINDIR)\crystal.exe")
 	$(call RM,"$(BINDIR)\crystal.pdb")
-
-$(O)\all_spec.exe: $(DEPS) $(SOURCES) $(SPEC_SOURCES)
-	$(call check_llvm_config)
-	@$(call MKDIR,"$(O)")
-	$(call export_vars)
-	.\bin\crystal build $(FLAGS) $(SPEC_WARNINGS_OFF) -o "$@" spec\all_spec.cr
-
-$(O)\std_spec.exe: $(DEPS) $(SOURCES) $(SPEC_SOURCES)
-	$(call check_llvm_config)
-	@$(call MKDIR,"$(O)")
-	.\bin\crystal build $(FLAGS) $(SPEC_WARNINGS_OFF) -o "$@" spec\std_spec.cr
-
-$(O)\compiler_spec.exe: $(DEPS) $(SOURCES) $(SPEC_SOURCES)
-	$(call check_llvm_config)
-	@$(call MKDIR,"$(O)")
-	$(call export_vars)
-	.\bin\crystal build $(FLAGS) $(COMPILER_FLAGS) $(SPEC_WARNINGS_OFF) -o "$@" spec\compiler_spec.cr --release
-
-$(O)\primitives_spec.exe: $(O)\crystal.exe $(DEPS) $(SOURCES) $(SPEC_SOURCES)
-	@$(call MKDIR,"$(O)")
-	.\bin\crystal build $(FLAGS) $(SPEC_WARNINGS_OFF) -o "$@" spec\primitives_spec.cr
-
-$(O)\cli_spec.exe: $(O)\crystal.exe $(DEPS) $(SOURCES) $(SPEC_SOURCES)
-	@$(call MKDIR,"$(O)")
-	.\bin\crystal build $(FLAGS) $(SPEC_WARNINGS_OFF) -o "$@" spec\cli_spec.cr
 
 $(O)\crystal.exe: $(DEPS) $(SOURCES) $(O)\crystal.res
 	$(call check_llvm_config)
@@ -469,11 +401,6 @@ $(LLVM_EXT_OBJ): $(LLVM_EXT_DIR)\llvm_ext.cc
 	@rem - warning C4624: '...': destructor was implicitly defined as deleted
 	$(CXX) /nologo /c $(CXXFLAGS) /WX /wd4244 /wd4624 /wd4530 "/Fo$@" "$<" $(if $(LLVM_CONFIG),$(shell $(LLVM_CONFIG) --cxxflags))
 endif
-$(O)\crystal-pu.exe: spec\support\process-utils.cr $(SOURCES)
-	@$(call MKDIR,"$(O)")
-	$(call export_vars)
-	.\bin\crystal build $(FLAGS) -o $@ $<
-
 .PHONY: clean
 clean: clean_crystal ## Clean up built directories and files
 	$(call RM,"$(LLVM_EXT_OBJ)")

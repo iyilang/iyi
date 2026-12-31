@@ -20,8 +20,7 @@ def check(ok : Bool, what : String) : Nil
   raise "text scale: #{what}" unless ok
 end
 
-# A sequence of so many kilobytes, the letters of a genome and a separator. An argument that is no number asks for nothing:
-# bench/stale_equivalence.sh gives every exercise a directory.
+# A sequence of so many kilobytes, the letters of a genome and a separator. An argument that is no number asks for nothing.
 asked = (first = Program.args[0]?) ? first.to_i? : nil
 size = asked || 8192
 unit = "acgtACGT-"

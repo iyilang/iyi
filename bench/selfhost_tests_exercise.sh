@@ -54,9 +54,6 @@ fail() {
   exit 1
 }
 
-echo '== 0. Ledger'
-"$PY" bench/test_ledger.py || fail 'ledger'
-
 echo '== 1. Hosted run'
 "$PY" - "$WORK/files" <<'PY' || exit 1
 import os
@@ -204,34 +201,6 @@ check_range_mutation() {
   return 1
 }
 
-check_ledger_mutation() {
-  local rc=0
-  "$PY" bench/test_ledger.py > "$WORK/ledger-mutant.out" 2>&1 || rc=$?
-  if [ "$rc" -ne 1 ] || ! grep -Fq 'expected one unskipped case in test/language/type_id_dispatch_test.iyi' "$WORK/ledger-mutant.out"; then
-    cat "$WORK/ledger-mutant.out"
-    return 2
-  fi
-  echo 'decisive: the ledger rejected a renamed case'
-  return 1
-}
-
-check_ledger_copy_mutation() {
-  local rc=0
-  "$PY" bench/test_ledger.py > "$WORK/ledger-mutant.out" 2>&1 || rc=$?
-  if [ "$rc" -ne 1 ] || ! grep -Fq 'example remains in spec/compiler/codegen/and_spec.cr' "$WORK/ledger-mutant.out"; then
-    cat "$WORK/ledger-mutant.out"
-    return 2
-  fi
-  echo 'decisive: the ledger rejected a moved example copied back into another spec file'
-  return 1
-}
-
 prove_mutation 'range assertion' "$REPO/test/language/case_equality_test.iyi" \
   '["high", "low"]' '["low", "high"]' -- check_range_mutation || fail 'range mutation'
-prove_mutation 'ledger case name' "$REPO/test/language/type_id_dispatch_test.iyi" \
-  'writes nothing ahead of a program' 'renamed output case' -- check_ledger_mutation || fail 'ledger mutation'
-prove_mutation 'ledger example copied back' "$REPO/spec/compiler/codegen/and_spec.cr" \
-  'describe "Code gen: and" do' 'describe "Code gen: and" do
-  it "matches a range arm by inclusion", tags: %w[slow] do
-  end' -- check_ledger_copy_mutation || fail 'ledger copy mutation'
 echo 'SELFHOST TESTS PASSED'

@@ -42,7 +42,7 @@ HOSTED = ("src/**/*.cr", "src/VERSION", "src/IYI_VERSION", "Makefile", "shard.ym
           "crystal-upstream.lock", "scripts/crystal-upstream.sh", "bench/lib/host.sh", "bench/lib/limits.sh")
 PRELUDE = "src/iyi/prelude.iyi"
 # A path in code: from a known top directory, a variable or glob standing for any part.
-TOP = ("bench", "src", "test", "samples", "lib", "scripts", "spec", "tools", "proof", "etc", "doc", "editors")
+TOP = ("bench", "src", "test", "samples", "lib", "scripts", "tools", "proof", "etc", "doc", "editors")
 PATH_TOKEN = re.compile(r"(?<![A-Za-z0-9_.-])((?:%s)/[A-Za-z0-9_./*${}@:+-]*)" % "|".join(TOP))
 NAME_TOKEN = re.compile(r"(?<![A-Za-z0-9_/.-])([A-Za-z0-9_*${}][A-Za-z0-9_*${}.-]*\.(?:sh|py|iyi|cr|ir|c|go|mjs|floor|weights|memory|known|json|tsv|txt|lock))\b")
 VARIABLE = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$\([^)]*\)")

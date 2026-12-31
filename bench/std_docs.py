@@ -439,7 +439,7 @@ def check_anchors(module: str, source: pathlib.Path, base: str, report: Report) 
     after = source.read_text()
     name = relative.removeprefix("src/")
     missing: dict[str, str] = {}
-    gates = [*REPO.glob("bench/**/*.sh"), *REPO.glob("bench/**/*.py"), *REPO.glob("spec/**/*.cr")]
+    gates = [*REPO.glob("bench/**/*.sh"), *REPO.glob("bench/**/*.py")]
     for gate in gates:
         if not gate.is_file():
             continue

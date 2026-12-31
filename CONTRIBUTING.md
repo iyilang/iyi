@@ -27,7 +27,7 @@ $ make iyi-native         # .build/iyi-native, iyi built by it
 ```
 
 With `hosted=1`, `make` puts the files listed in `crystal-upstream.lock` into
-`src/` and `spec/` from the pinned upstream commit. `./bin/crystal` does the same
+`src/` from the pinned upstream commit. `./bin/crystal` does the same
 when its upstream state is missing. Git ignores these files. To change one, run
 `sh scripts/crystal-upstream.sh adopt path/to/file`, then `git add path/to/file`.
 To discard an edit, run `sh scripts/crystal-upstream.sh restore path/to/file`.
@@ -37,17 +37,15 @@ A full clone has the commit locally. For an offline build, set
 
 `./bin/iyi` runs whichever compiler was built last. `./bin/crystal` is Crystal's
 own wrapper around the compiler written in Crystal: it compiles `.cr` files, and
-it is what the specs and some of the benches use.
+it is what some of the benches use.
 
 ## What has to pass
 
 One workflow, `.github/workflows/iyi.yml`, and it is the whole of CI:
 
 ```console
-$ ./bin/crystal tool format --check src spec
-$ ./bin/crystal spec spec/compiler/iyimod_spec.cr spec/compiler/iyi_import_spec.cr \
-    spec/compiler/semantic/iyi_spec.cr spec/compiler/compiler_spec.cr
-$ make compiler_spec primitives_spec std_spec
+$ make format check=1
+$ ./bin/iyi test test/
 $ bash bench/samples_roundtrip.sh
 ```
 
@@ -70,7 +68,7 @@ table and exits non-zero while the front-end target is unmet. SPEC.md records
 what was measured and what was thrown away for the reason it records; a claim
 without a measurement does not go in it.
 
-**A sample or a spec, where the change is about the language.** The programs in
+**A sample or a test, where the change is about the language.** The programs in
 `samples/iyi` each document one part of the design, and they run in CI. The
 prelude grows only when one of them needs something, which is why `basics.iyi`
 exists: it is the first half hour, written down.

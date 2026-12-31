@@ -12,8 +12,7 @@
 # compiled with `iyi build --no-codegen`; nothing is run.
 #
 #   1. A proc call is followed to the literals it may run (R6), in the
-#      runtime's own shapes, which `spec/compiler/semantic/iyi_spec.cr`
-#      cannot write without the prelude: a `defer` (and one whose state
+#      runtime's own shapes: a `defer` (and one whose state
 #      holds only a number, refused as well: the rule asks the type, not
 #      what is stored), a block spawned `unit: :same` inside the unit, a
 #      proc handed to a spawn, an `IyiDeferNode` pushed, a `Hash`'s

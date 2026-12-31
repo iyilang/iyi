@@ -4,15 +4,14 @@
     python3 scripts/generate_unicode_std.py
 
 The source is `src/unicode/data.cr`, the table of the Unicode Character
-Database that `scripts/generate_unicode_data.cr` downloads and writes for the
-compatibility library, and `src/unicode/unicode.cr`, which names the UCD
+Database written for the compatibility library, and `src/unicode/unicode.cr`, which names the UCD
 version it was written from. The repository already carries that data, and
 both libraries answering from one table is what lets
 `bench/std_unicode_exercise.sh` diff them.
 
 Some properties are not in it, because the compatibility library has no
 use for them, and are read from the UCD files of the same release, fetched
-from unicode.org as `scripts/generate_unicode_data.cr` fetches the rest:
+from unicode.org:
 
 * Cased and Case_Ignorable, which decide the final sigma, from
   `DerivedCoreProperties.txt`. Before they were generated, the module

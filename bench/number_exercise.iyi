@@ -379,7 +379,7 @@ assert_true(7_u8.odd? && 254_u8.even? && 18446744073709551615_u64.odd? && 0_u64.
 # Integer arithmetic took the left operand's type, so `2 * big` was an
 # `Int32` that panicked with "arithmetic overflow" where `big * 2` was the
 # `Int64` (#320). Two typed operands of different types are a compile error
-# now, which `spec/compiler/semantic/iyi_spec.cr` holds; this is the answer.
+# now; this is the answer.
 big = 3_000_000_000_i64
 assert_str("#{typeof(2 * big)}", "Int64", "number: a literal on the left takes the right's type")
 assert_true(2 * big == 6_000_000_000_i64, "number: 2 * big does not overflow")

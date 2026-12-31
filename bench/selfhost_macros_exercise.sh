@@ -310,8 +310,7 @@ def line_col(node : Iyi::ASTNode) : String
 end
 
 
-# One confinement case (section 2c). The package context is the one package_macro
-# in spec/compiler/macro/iyi_package_security_spec.cr builds.
+# One confinement case (section 2c).
 # The name a compile gives a file: File.expand_path's, which writes `\` on a Windows host however the path was spelled
 # on the command line. The port spells a site the same way (MacroInterpreter.absolute_name), so the oracle's driver
 # names the files it parses as a compile does; on the other hosts the name stays as given.

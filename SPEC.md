@@ -79,7 +79,7 @@ own reference accepts.
 | hosted compiler | 159,274 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
-| what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
+| what runs in CI | iyi's tests, the self-host gates, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
 
 `python3 bench/incremental.py` and `python3 bench/build_speed.py` print the
 first four rows and refuse to time programs that do not agree on their output.
@@ -1246,7 +1246,7 @@ Checking it moved two things and left the shape alone.
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 159,274 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 38,552-line own prelude + 162,888 in std |
-| Specs | 21,146 lines | 20,164 for iyi |
+| Tests in the language | 21,146 lines of specs | 2,710 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
 | Own status line | *"pre-alpha: we are still designing the language"* | design largely settled, 0.2.0 released, a language written in it |
@@ -10448,7 +10448,7 @@ it in pieces, allocating nothing.
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-110 marked programs of 256, and none of `samples/iyi`'s 28 programs
+102 marked programs of 246, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -10476,7 +10476,7 @@ module of its own, the way Rust crates isolate theirs. Counted at
 2f070a01e by reading the sources, blocks (`unsafe { }`) would have
 wrapped 2,338 runs of lines in src/std, 900 in src/iyi and 607 in bench,
 and a mark per declaration 1,535, 469 and 258 defs, against 88, 15 and
-110 module marks.
+102 module marks.
 
 ### III.14 When a call reads its receiver and its arguments: **the behaviour DECIDED by the owner on 2026-12-26 and BUILT in the self-hosted compiler; this wording PROPOSED**
 

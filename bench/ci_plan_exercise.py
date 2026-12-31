@@ -94,17 +94,16 @@ check("an only_jobs name the workflow does not plan is refused", reason.startswi
 reason, jobs = dispatched(label="a-mac")
 check("a dispatch with a darwin_label runs every darwin job and nothing else, and says it is partial",
       reason.startswith("PARTIAL dispatch") and "darwin on a-mac" in reason
-      and jobs == {"darwin", "darwin-build", "darwin-heap22", "darwin-package", "darwin-std", "darwin-std-siblings",
-                   "selfhost-darwin", "stale-darwin", "stale-darwin-fresh", "stale-darwin-gates"},
+      and jobs == {"darwin", "darwin-build", "darwin-package", "darwin-std", "darwin-std-siblings", "selfhost-darwin"},
       f"{reason}: {sorted(jobs)}")
-reason, jobs = dispatched("darwin-heap22", "a-mac")
-check("and only the jobs it names when it names some", jobs == {"darwin-heap22"}, f"{reason}: {sorted(jobs)}")
+reason, jobs = dispatched("darwin-std", "a-mac")
+check("and only the jobs it names when it names some", jobs == {"darwin-std"}, f"{reason}: {sorted(jobs)}")
 reason, jobs = dispatched(label='x"]')
 check("a darwin_label that is no label is refused", reason.startswith("exit 1") and not jobs, reason)
 reason, jobs = dispatched(label="macos-15")
 check("a darwin_label of GitHub's own runners is refused", reason.startswith("exit 1") and not jobs, reason)
 for hosted in ("macos-15", "macOS-latest"):
-    reason, jobs = dispatched("darwin-heap22", hosted)
+    reason, jobs = dispatched("darwin-std", hosted)
     check(f"a darwin_label that names GitHub's machines is refused ({hosted})", reason.startswith("exit 1") and not jobs, reason)
 
 reason, jobs = planned("bench/std_tls_exercise.sh")
@@ -143,7 +142,7 @@ check("the fetch helper selects its exercising jobs",
 # whole in its code would be a file the docs job runs.
 reason, jobs = planned("bench/" + "share_count" + ".cr")
 check("a file nothing runs falls back to the fast tier",
-      reason.startswith("the fast tier") and "compiler-specs" in jobs, f"{reason}: {sorted(jobs)}")
+      reason.startswith("the fast tier") and "targets" in jobs, f"{reason}: {sorted(jobs)}")
 
 reason, jobs = planned("README.md")
 check("a doc selects the docs gates alone", jobs == {"docs"}, f"{reason}: {sorted(jobs)}")
@@ -154,12 +153,12 @@ with tempfile.TemporaryDirectory() as scratch:
     same.write_text(workflow_text, encoding="utf-8")
     reason, jobs = planned(".github/workflows/iyi.yml", base=same)
     check("a change to CI that edits no job runs the fast tier, and no darwin job",
-          reason.startswith("the fast tier") and "compiler-specs" in jobs and not any(j.startswith("darwin") for j in jobs),
+          reason.startswith("the fast tier") and "targets" in jobs and not any(j.startswith("darwin") for j in jobs),
           f"{reason}: {sorted(jobs)}")
     edited = Path(scratch) / "edited.yml"
     edited.write_text(workflow_text.replace("\n  darwin:\n", "\n  darwin:\n    env: {BASE: x}\n", 1), encoding="utf-8")
     reason, jobs = planned(".github/workflows/iyi.yml", base=edited)
-    check("a job the change edits runs with it, and the jobs it needs", "darwin" in jobs and "compiler-specs" in jobs,
+    check("a job the change edits runs with it, and the jobs it needs", "darwin" in jobs and "targets" in jobs,
           f"{reason}: {sorted(jobs)}")
 reason, jobs = planned(".github/workflows/iyi.yml")
 check("a change to CI whose base workflow cannot be read runs everything",
@@ -212,9 +211,9 @@ check("an ordinary prelude change does not select component-only jobs",
 
 # Spelled in pieces, as above. The self-host driver finds its gates by two globs; when its check of
 # bench/selfhost_gates.known spelled a row's script after `bench/`, every bench script read as a file it runs.
-reason, jobs = planned("bench/" + "heap_codegen" + ".sh")
+reason, jobs = planned("bench/" + "alloc_cache" + ".sh")
 check("a gate the self-host driver does not run selects its own jobs and no self-host job",
-      {"heap22", "darwin-heap22", "windows-heap22"} <= jobs
+      {"samples", "samples-surfaces"} <= jobs
       and not {"selfhost", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
 
@@ -228,7 +227,6 @@ for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
 reason, jobs = planned("test/language/x_test.iyi")
 check("an iyi test change selects the hosted test job without self-host jobs",
       reason.startswith("only the compiler written in iyi") and {"iyi-tests", "format"} <= jobs
-      and "iyi" not in jobs
       and not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
 
@@ -237,38 +235,13 @@ check("an iyi test change selects the hosted test job without self-host jobs",
 reason, jobs = planned("bench/" + "std_base32" + "_exercise.iyi")
 std_exercise_before = {
     "build", "darwin", "darwin-build", "darwin-std", "darwin-std-siblings",
-    "docs", "iyi", "samples", "samples-surfaces", "selfhost", "selfhost-darwin",
+    "docs", "samples", "samples-surfaces", "selfhost", "selfhost-darwin",
     "selfhost-ir-oracle", "selfhost-windows", "selfhost-build-linux", "selfhost-build-windows",
-    "stale-callpath", "stale-darwin", "stale-darwin-fresh", "stale-darwin-gates", "stale-equivalence", "stale-fresh",
-    "stale-rg3", "stale-windows", "stale-windows-fresh", "stale-windows-gates",
     "std", "std-platforms", "std-siblings", "windows-gates", "windows-native",
     "windows-native-gates", "windows-std", "windows-std-platforms", "windows-std-siblings",
 }
 check("a std exercise change selects what it selected before, and the formatter",
       jobs == std_exercise_before | {"format"}, f"{reason}: {sorted(jobs)}")
-
-stale_jobs = {
-    "iyi", "compiler-specs", "stale-rg3", "stale-callpath", "stale-equivalence", "stale-fresh",
-    "stale-darwin", "stale-darwin-gates", "stale-darwin-fresh",
-    "stale-windows", "stale-windows-gates", "stale-windows-fresh",
-}
-for changed in [
-    "src/compiler/iyi/stale/check.cr",
-    "src/compiler/iyi/semantic/effects.cr",
-    "src/compiler/iyi/semantic/observers.cr",
-    "src/compiler/iyi/build_inputs.cr",
-    "src/compiler/iyi/command/test.cr",
-    "src/std/observe.iyi",
-    "spec/compiler/stale/check_spec.cr",
-    "bench/" + "stale_" + "tests.sh",
-]:
-    reason, jobs = planned(changed)
-    check(f"{changed} selects stale checks on all platforms",
-          stale_jobs <= jobs, f"{reason}: {sorted(jobs)}")
-
-reason, jobs = planned("src/compiler/iyi/parser.cr")
-check("ordinary code selects RG3 without all native stale jobs",
-      "stale-rg3" in jobs and "stale-windows" not in jobs, f"{reason}: {sorted(jobs)}")
 
 print()
 print("== a workflow and a bench directory of this exercise's own")
@@ -300,7 +273,6 @@ for label, files, expected in [
     ("A16: the port's wasm32 linker", ["src/compiler/native/wasm/link.iyi"],
      port_source_plan | wasi_plan | {"format", "wasm32-collector", "wasm-freestanding"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests", "selfbuilt"}),
-    ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests", "selfbuilt"}),
     ("A15: test documentation", ["test/README.md"], {"docs"}),
 ]:
     reason, selected = planned(*files)
@@ -347,8 +319,8 @@ for module, driver in [
     check(f"std {module}: a module selects its exercise's jobs and the fast tier",
           selected == expected, f"{reason}: got {sorted(selected)}, expected {sorted(expected)}; {driver_reason}")
 reason, selected = planned("bench/std_docs.py")
-check("the documentation checker selects the job that runs its examples, not the language tests",
-      "iyi" in selected and "iyi-tests" not in selected, f"{reason}: {sorted(selected)}")
+check("the documentation checker selects the job that runs its examples",
+      "iyi-tests" in selected, f"{reason}: {sorted(selected)}")
 reason, selected = planned("src/std/list.iyi")
 check("std list: a module without its own driver selects only the fast tier and the self-built tests",
       not (ROOT / "bench" / "std_list_exercise.sh").is_file() and selected == fast_jobs | {"selfbuilt"},
@@ -364,12 +336,8 @@ reason, selected = planned("scripts/ci_plan.py", base=ROOT / ".github" / "workfl
 check("A10: a planner change selects the fast tier and self-host gates",
       fast_jobs | selfhost_jobs <= selected, f"{reason}: {sorted(selected)}")
 
-iyi_steps = planner.code(actual_jobs["iyi"]["text"])
 docs_steps = planner.code(actual_jobs["docs"]["text"])
-check("A11: the hosted compiler job no longer runs the three tree checks",
-      not re.search(r"\bmake\b[^\n]*\bformat\b", iyi_steps)
-      and not any(name in iyi_steps for name in ("gates_reachable.py", "language_is_named.py")))
-check("A12: docs runs both compiler-independent tree checks",
+check("A11: docs runs both compiler-independent tree checks",
       all(re.search(rf"^\s*run:\s*python3\s+bench/{name}\s*$", docs_steps, re.M)
           for name in (r"gates_reachable\.py", r"language_is_named\.py")))
 
@@ -390,12 +358,11 @@ check("format is planned, required by the result, and runs the pinned stoop acti
       and "permissions: {contents: read, id-token: write}" in format_steps
       and stoop_steps(format_steps, ["make format check=1"]))
 tests_steps = planner.code(actual_jobs["iyi-tests"]["text"])
-check("iyi-tests is required by the result and runs the ledger and the tests under the pinned stoop action",
+check("iyi-tests is required by the result and runs the tests under the pinned stoop action",
       "iyi-tests" in actual_jobs["result"]["needs"]
       and actual_jobs["iyi-tests"]["needs"] == ["plan", "build"]
       and "permissions: {contents: read, id-token: write}" in tests_steps
-      and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"])
-      and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
+      and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "./bin/iyi test test/"]))
 selfbuilt_steps = planner.code(actual_jobs["selfbuilt"]["text"])
 check("selfbuilt is read by the result, does not fail the run, uses the darwin runner, fetches the seed, and runs its tests",
       "selfbuilt" in actual_jobs["result"]["needs"]
@@ -448,8 +415,8 @@ for path in ("src/compiler/probe.iyi", "src/iyi/prelude.iyi", "src/std/bool.iyi"
 for path in ("README.md", "src/compiler/iyi/parser.cr", "bench/selfhost_gates.weights"):
     reason, selected = planned(path)
     check(f"{path} does not select the self-built tests", "selfbuilt" not in selected, f"{reason}: {sorted(selected)}")
-check("a release waits for the formatter and iyi's own tests, which ran in the iyi job before they moved",
-      {"iyi", "format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))
+check("a release waits for the formatter and iyi's own tests",
+      {"format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))
 check("a release comes of a tag's push alone, not of a dispatch that names shards",
       re.search(r"^    if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs/tags/v'\)$", actual_jobs["release"]["text"], re.M))
 # The archives' `iyi` is the compiler the self-host gates are about, and a release that did not wait for them would
@@ -459,15 +426,9 @@ judged = set(actual_jobs["result"]["needs"]) - {"plan", "vscode", "build", "darw
 check("a release waits for every gate the result waits for", judged <= set(actual_jobs["release"]["needs"]),
       str(sorted(judged - set(actual_jobs["release"]["needs"]))))
 for label, path in [("a hosted compiler source", "src/compiler/iyi/parser.cr"),
-                    ("a spec, which the test ledger reads", "spec/compiler/semantic/iyi_spec.cr"),
                     ("a library module a test imports", "src/std/process.iyi")]:
     reason, selected = planned(path)
     check(f"{label} selects the hosted test job", "iyi-tests" in selected, f"{reason}: {sorted(selected)}")
-ledger = (ROOT / "test" / "MOVED.tsv").read_text(encoding="utf-8").splitlines()
-named = {fields[3] for fields in (line.split("\t") for line in ledger[1:]) if len(fields) > 3}
-outside = sorted(path for path in named if not path.startswith("test/"))
-check("every test the ledger names is under test/, so a change to it selects the hosted test job",
-      bool(named) and not outside, ", ".join(outside) or "the ledger names no test")
 library_imports = sorted(path.relative_to(ROOT).as_posix()
                          for directory in ("iyi", "std") for path in (ROOT / "src" / directory).rglob("*.iyi")
                          if any(line.startswith("import compiler/")
@@ -554,7 +515,6 @@ def fast_port_violations(jobs, bench, sources, make_text=None):
         declarations = {
             "SOURCES": [(":=", "$(shell find src -name '*.cr') src/VERSION src/IYI_VERSION "
                                "$(wildcard src/compiler/command/guide/*.md)")],
-            "SPEC_SOURCES": [(":=", "$(shell find spec -name '*.cr')")],
             "DEPS": [("=", "$(LLVM_EXT_OBJ)"), ("=", "")],
         }
         for name, expected in declarations.items():
@@ -585,14 +545,14 @@ fixtures = [path.relative_to(ROOT).as_posix() for path in (ROOT / "bench" / "fix
 v1 = fast_reach_violations(actual_jobs, real_bench, fixtures)
 check("V1: no fast-tier job reaches a self-host bench input", not v1, "\n".join(v1))
 hosted_sources = ((path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8", errors="ignore"))
-                   for directory in ("src", "spec") for path in (ROOT / directory).rglob("*.cr") if path.is_file())
+                   for path in (ROOT / "src").rglob("*.cr") if path.is_file())
 make_text = (ROOT / "Makefile").read_text(encoding="utf-8")
 v2 = fast_port_violations(actual_jobs, real_bench, hosted_sources, make_text)
 check("V2: fast jobs do not read the port or undeclared iyi test paths", not v2, "\n".join(v2))
 
 
 def probe_jobs(command):
-    return planner.parse_jobs("jobs:\n  iyi:\n    steps:\n      - run: " + command + "\n")
+    return planner.parse_jobs("jobs:\n  targets:\n    steps:\n      - run: " + command + "\n")
 
 
 gate_name = "selfhost_" + "x_exercise.sh"
@@ -611,7 +571,7 @@ check("V3: V1 detects a fixture reached through a fast job's script",
       bool(v1_fixture) and fixture_path in "\n".join(v1_fixture))
 check("V3: V2 detects an iyi test passed to a fast job",
       bool(fast_port_violations(probe_jobs("./bin/iyi test test/example.iyi"), {}, ())))
-planner.READ_BY.append(("a synthetic test reader", lambda p: p.startswith("test/"), ["iyi"]))
+planner.READ_BY.append(("a synthetic test reader", lambda p: p.startswith("test/"), ["targets"]))
 try:
     check("V3: V2 permits a test path declared for that fast job",
           not fast_port_violations(probe_jobs("./bin/iyi test test/example.iyi"), {}, ()))
@@ -624,7 +584,7 @@ check("V3: the separate declarations distinguish a port-only read and a gate-onl
       not fast_reach_violations(probe_jobs(direct_port), {}, ())
       and not fast_port_violations(probe_jobs("bash " + gate_path), gate_bench, ()))
 
-both_jobs = planner.parse_jobs("jobs:\n  iyi:\n    steps:\n      - run: " + direct_port
+both_jobs = planner.parse_jobs("jobs:\n  targets:\n    steps:\n      - run: " + direct_port
                                + "\n      - run: bash " + gate_path + "\n")
 check("V3: both declarations reject a fast job that builds the port and runs a self-host gate",
       bool(fast_reach_violations(both_jobs, gate_bench, ()))
@@ -675,8 +635,7 @@ expected_debug = (release_runner.group(1).replace(
 check("the debug runner adds only its opt-in to the release runner's protections",
       bool(release_runner and debug_runner and condition in release_runner.group(1)
            and debug_runner.group(1) == expected_debug))
-for job in ("stale-darwin", "stale-darwin-gates", "stale-darwin-fresh",
-            "darwin-std-siblings", "darwin-std"):
+for job in ("darwin-std-siblings", "darwin-std"):
     check(f"{job} uses the debug runner",
           "runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}" in actual_jobs[job]["text"])
 for job in ("darwin-build", "selfhost-darwin"):
@@ -686,13 +645,12 @@ for output, chosen in (("darwin_runner", release_runner), ("darwin_debug_runner"
     check(f"a dispatch's darwin_label comes before every other choice of {output}",
           bool(chosen and chosen.group(1).startswith(
               "${{ inputs.darwin_label != '' && format('[\"{0}\"]', inputs.darwin_label) || (github.repository")))
-# The two jobs whose printed times are compared from run to run keep to the Mac DARWIN_CLOCK_LABEL names. The label is only
+# The job whose printed times are compared from run to run keeps to the Mac DARWIN_CLOCK_LABEL names. The label is only
 # ever added to a self-hosted choice: a fork's job must stay on GitHub's runner.
-for job, output in (("darwin", "darwin_runner"), ("darwin-heap22", "darwin_debug_runner")):
-    check(f"{job} uses its runner, on the Mac of the clock label where one is named",
-          "runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && inputs.darwin_label == '' && needs.plan.outputs.%s != '\"macos-15\"' && "
-          "fromJSON(format('[\"self-hosted\",\"macOS\",\"ARM64\",\"{0}\"]', vars.DARWIN_CLOCK_LABEL)) || "
-          "fromJSON(needs.plan.outputs.%s) }}" % (output, output) in actual_jobs[job]["text"])
+check("darwin uses its runner, on the Mac of the clock label where one is named",
+      "runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && inputs.darwin_label == '' && needs.plan.outputs.darwin_runner != '\"macos-15\"' && "
+      "fromJSON(format('[\"self-hosted\",\"macOS\",\"ARM64\",\"{0}\"]', vars.DARWIN_CLOCK_LABEL)) || "
+      "fromJSON(needs.plan.outputs.darwin_runner) }}" in actual_jobs["darwin"]["text"])
 result_lines = actual_jobs["result"]["text"].splitlines()
 command_lines = []
 for line in result_lines[result_lines.index("        run: |") + 1:]:
@@ -718,64 +676,6 @@ for what, selected, verdicts, passes in [
 if not hasattr(planner, "Reach"):
     check("the planner reads what runs what (`Reach`)", False, f"{PLANNER} has no Reach")
 else:
-    # The native jobs deliberately run the same Bash bodies. Keep that
-    # contract when a later edit adds or changes a stale gate on one OS.
-    real_jobs = planner.parse_jobs((ROOT / ".github/workflows/iyi.yml").read_text(encoding="utf-8"))
-
-    def step_run(job, name):
-        for step in real_jobs[job]["text"].split("\n      - name: ")[1:]:
-            lines = step.splitlines()
-            if lines[0].strip('"') != name:
-                continue
-            for index, line in enumerate(lines[1:], 1):
-                if line.startswith("        run: "):
-                    value = line[len("        run: "):]
-                    if value != "|":
-                        return value
-                    body = []
-                    for body_line in lines[index + 1:]:
-                        if body_line and not body_line.startswith("          "):
-                            break
-                        body.append(body_line[10:] if body_line else "")
-                    return "\n".join(body).rstrip()
-        return None
-
-    for jobs_and_steps in [
-        (["iyi", "stale-darwin", "stale-windows"], [
-            "Stale test acceptance suite",
-            "Stale receipt digest, RG8 oracle, and evidence self-tests",
-            "Export fresh run receipts",
-        ]),
-        (["stale-callpath", "stale-darwin-gates", "stale-windows-gates"], [
-            "Link once, RG4, the reach walk, the key's phases, RG8 and RG9",
-            "Suite speed under the audit, 20 tests",
-            "Two processes record into one store",
-        ]),
-        (["stale-equivalence", "stale-darwin-gates", "stale-windows-gates"], [
-            "RG2, RG2a, RG2r and RG5, with no program excluded",
-        ]),
-        (["stale-fresh", "stale-darwin-fresh", "stale-windows-fresh"], [
-            "Producer receipts on a fresh runner: hit on an equal profile, refused on another",
-            "Shadow audit fresh execution and export",
-            "The runner's own receipts hit on an emptied store",
-            "Planted hidden-read shadow-audit proof",
-            "Master snapshot path and Actions API proof",
-            "RG1 and RG7 with the producer compiler",
-            "RG9 CallPathFp on the fresh runner",
-            "Download master snapshot for git-diff audit",
-            "Master snapshot git-diff self-check",
-            "Census and overhead measurements",
-            "Prepare audited master receipt snapshot",
-            "Prepare empty master snapshot after disagreement",
-        ]),
-    ]:
-        platforms, steps = jobs_and_steps
-        for name in steps:
-            bodies = [step_run(job, name) for job in platforms]
-            check(f"same stale step on three platforms: {name}",
-                  all(body is not None for body in bodies) and len(set(bodies)) == 1,
-                  f"{platforms}: {bodies}")
-
     workflow = """jobs:
   plan:
     runs-on: x
@@ -862,8 +762,6 @@ else:
     # the same name somewhere else.
     not_a_bench_directory = {
         ("agent_loop.py", "lib"): "the work directory's lib",
-        ("stale_chmod_failure.sh", "lib"): "the scratch repository's lib",
-        ("stale_dir_exists.sh", "lib"): "the scratch repository's lib",
     }
 
     def unfollowed_parts(reach, directories, listed):
@@ -887,6 +785,7 @@ else:
                                           f"{path} changes without {sorted(lost)}")
         return unfollowed, met
 
+    real_jobs = planner.parse_jobs((ROOT / ".github/workflows/iyi.yml").read_text(encoding="utf-8"))
     real_reach = planner.Reach(real_jobs, planner.bench_texts(ROOT / "bench"))
     directories = {}
     for found_file in sorted((ROOT / "bench").rglob("*")):

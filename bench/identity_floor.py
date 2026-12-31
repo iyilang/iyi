@@ -46,20 +46,7 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
     # module that says "conforming to Crystal's X" is exactly what this gate
     # exists to catch, and forty-five of them arrived that way once.
     (r"^src/(?!compiler/|iyi/|std/)", "Crystal's standard library"),
-    (r"^spec/std/", "that library's own specs"),
-    (r"^spec/primitives/", "that library's primitives specs"),
-    # Crystal's compiler, tested as Crystal: these suites assert Crystal's
-    # semantics on `.cr` sources through the compatibility binary, and their
-    # fixtures are Crystal programs naming Crystal's runtime symbols.
-    (r"^spec/compiler/(codegen|semantic|parser|formatter|lexer|loader)/", "Crystal's own semantics, tested as Crystal"),
-    (r"^spec/compiler/data/", "Crystal source fixtures"),
-    (r"^spec/(syntax|std|wasm32_std)_spec\.cr$", "that library's spec entrypoints"),
-    (r"^spec/support/", "the harness those suites share"),
     (r"^scripts/", "generators that emit Crystal's stdlib tables"),
-    # Drives the compatibility binary by the name a user types.
-    (r"^spec/compiler-cli/", "compatibility binary's CLI specs"),
-    (r"^bench/spec_census\.py$", "compares examples against the original source names"),
-    (r"^bench/spec_census\.ceiling$", "per-file paths include the compatibility binary's CLI specs"),
     # crystal-metric's port: each note beside a changed line says what the
     # Crystal original does there, which is the other language by name.
     (r"^bench/metric/", "a port that compares itself with the Crystal program"),
@@ -98,16 +85,13 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
     # measurement. `bench/identity_floor.py` is excluded above for its prose.
     (r"^bench/(build_speed|artifact_speed|incremental|macro_cost|runtime)", "benches that measure iyi against Crystal's library"),
     (r"^bench/(incremental|build_speed)/", "the generators those benches drive"),
-    (r"^spec/(debug|spec_helper\.cr)", "the spec harness driving both binaries"),
     (r"^bin/check-compiler-flag$", "builds the compatibility binary twice"),
     (r"^bench/(machine_probe|dependency_floor|build_tool_floor|build_tool_scan)", "measures the compatibility binary, its libraries, and build tools"),
-    (r"^spec/compiler/util_spec\.cr$", "specs Crystal's own util module"),
     (r"^samples/iyi/", "programs whose comments compare iyi with Crystal"),
     # The self-hosting platform support oracle. It verifies target triple parsing,
     # flags, naming, and linker command generation against the frontend iyi is
     # still bootstrapped from.
     (r"^bench/selfhost_platform_exercise\.sh$", "the frontend the selfhost platform support is checked against"),
-    (r"^spec/compiler/stale/predefined_constants_spec\.cr$", "predefined constants in the Crystal module, tested for omission when unread"),
 ]
 
 # Lines that name Crystal legitimately inside a file that is otherwise iyi's.
@@ -116,7 +100,7 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     (r"from-ruby-crystal|Ruby or Crystal prior", "the guide page for readers who know Ruby or Crystal: it denotes the other language"),
     (r"\"crystal\"\.starts_with\?\(\"cry\"\)", "a guide example string: the word is data, not the language's name"),
     (r"crystal_upstream_exercise\.sh", "the exercise for the pinned upstream files"),
-    (r"^/(src|spec)/\S+$", "exact ignore paths for the pinned upstream files"),
+    (r"^/src/\S+$", "exact ignore paths for the pinned upstream files"),
     (r"IYI_CRYSTAL_UPSTREAM(?:_SOURCE|_CACHE|_EDITS)?", "settings for the pinned upstream files"),
     (r"the files iyi takes unchanged from Crystal are not in place", "the make refusal for missing upstream files"),
     (r"--crystal", "the compatibility mode's own flag"),

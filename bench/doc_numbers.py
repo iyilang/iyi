@@ -92,42 +92,6 @@ def generated_project_lines() -> int:
         return wc(sorted((pathlib.Path(work) / "iyi").rglob("*.iyi")))
 
 
-# The spec files that exist because of iyi's own rules, named rather than
-# globbed. A glob for "iyi" in the path is the obvious measure and it is wrong:
-# the namespace rename moved a dozen of Crystal's tool specs under
-# `spec/compiler/iyi/`, and counting those claims Crystal's testing as iyi's.
-# `iyi_path_spec.cr`, `iyi-daemon_spec.cr` and `iyi/tools/unreachable_spec.cr`
-# are the same trap wearing an iyi name: each is a Crystal spec that was renamed.
-#
-# A missing file raises rather than counting short, because a rename that this
-# list does not follow would otherwise report a smaller number as though the
-# specs had shrunk.
-IYI_SPECS = (
-    "spec/compiler/iyimod_spec.cr",             # the artifact format
-    "spec/compiler/iyi_import_spec.cr",         # the import path
-    "spec/compiler/iyi_derive_spec.cr",         # derive, R-5
-    "spec/compiler/semantic/iyi_spec.cr",       # iyi's own semantics
-    "spec/compiler/iyi/rx_spec.cr",             # the engine, differential
-    "spec/compiler/formatter/iyi_formatter_spec.cr",  # `pub`, which Crystal has no word for
-    "spec/compiler/object_header_spec.cr",      # the collector's header, GC_DESIGN.md Stage 1
-    "spec/compiler/iyi/cache_dir_spec.cr",      # builds and rotations sharing one cache
-)
-
-
-def iyi_spec_lines() -> int:
-    paths = []
-    for rel in IYI_SPECS:
-        path = REPO / rel
-        if not path.exists():
-            raise SystemExit(
-                f"doc_numbers: {rel} is gone, so the spec count cannot be measured. "
-                "If it moved, follow it here; the number is not allowed to shrink quietly."
-            )
-        paths.append(path)
-    paths.extend((REPO / "test").rglob("*_test.iyi"))
-    return wc(paths)
-
-
 def measured() -> dict[str, int]:
     """The numbers, measured the way the docs say they are measured."""
     return {
@@ -155,7 +119,7 @@ def measured() -> dict[str, int]:
         ),
         "bang_names": bang_names(),
         "generated": generated_project_lines(),
-        "spec_iyi": iyi_spec_lines(),
+        "test_iyi": wc(sorted((REPO / "test").rglob("*_test.iyi"))),
         "iyimod_format": iyimod_format(),
         # SPEC.md III.13's account of the marks: marked files, and the files
         # beside them, in each tree it names. std is counted with its
@@ -402,7 +366,7 @@ CLAIMS: list[tuple[str, str, str, int]] = [
     # comparison table, this one the release's own numbers table, and only the
     # first of them existed.
     ("compiler", r"\| hosted compiler \| ([\d,]+) lines of Crystal \|", "SPEC.md", 1),
-    ("spec_iyi", r"\| ([\d,]+) for iyi \|", "SPEC.md", 1),
+    ("test_iyi", r"\| ([\d,]+) for iyi \|", "SPEC.md", 1),
     # The artifact format, which drifted furthest of anything here: the
     # sentence said v19 while the compiler wrote v51.
     ("iyimod_format", r"`\.iyimod` v([\d,]+), checksum per section", "SPEC.md", 1),

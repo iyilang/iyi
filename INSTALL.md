@@ -159,7 +159,7 @@ to `make` as the seed. The first archive for Linux on arm64 was made so.
 The compiler written in Crystal is still in the repository: the gates in
 `bench/` compare the two. `make hosted=1` builds it, with Git, LLVM and Crystal
 1.21 (`src/llvm/ext/llvm-versions.txt` lists every LLVM it accepts), and writes
-the files in `crystal-upstream.lock` into `src/` and `spec/` first. It is no
+the files in `crystal-upstream.lock` into `src/` first. It is no
 part of iyi, is in no release, and goes with 0.24.0.
 
 ## Targets

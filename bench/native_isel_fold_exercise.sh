@@ -371,8 +371,9 @@ for clean in (0, 1):
     expect("n1_pow2", "umul4", [op("LslImm"), op("LsrImm"), op("Cset")], [op("Mul"), op("Umulh")], clean)
     expect("n1_pow2", "mul3", [op("Mul"), op("Smulh")], [op("LslImm")], clean)
     expect("n1_pow2", "mulmin", [op("Mul"), op("Smulh")], [op("LslImm")], clean)
-    for fn in ("slt_zero", "sge_zero", "sgt_negative_one", "sle_negative_one", "slt_narrow"):
-        expect("n1_sign_branch", fn, [r"^  Tb(n)?z/64 .*#imm=63"], [op("Cset"), op("Cmp"), op("CmpImm"), op("CmnImm")], clean)
+    # A narrow operand's sign is bit 31's: nothing reads past it, so the branch tests the W register (aarch64/narrow.iyi).
+    for fn, bit in (("slt_zero", 63), ("sge_zero", 63), ("sgt_negative_one", 63), ("sle_negative_one", 63), ("slt_narrow", 31)):
+        expect("n1_sign_branch", fn, [r"^  Tb(n)?z/64 .*#imm=%d" % bit], [op("Cset"), op("Cmp"), op("CmpImm"), op("CmnImm")], clean)
     expect("n1_sign_branch", "shared_sign", [op("Cset")], [op("Tbz"), op("Tbnz")], clean)
     for fn in ("slt_i1", "sge_i1"):
         expect("n1_sign_branch_i1", fn, [op("Bcond")], [op("Tbz"), op("Tbnz")], clean)

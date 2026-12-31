@@ -1,6 +1,7 @@
-# A name nothing has, where no argument makes the compiler read it: an array's type for an argument that is no array.
+# A name nothing has, where no argument makes the compiler read it: an array's or a named tuple's type for an argument
+# that is neither.
 class Shelf(T)
-  def put(item : Array(T) | Array(Striing) | T = 1) : Int32
+  def put(item : Array(T) | Array(Striing) | NamedTuple(a: Striing) | T = 1) : Int32
     1
   end
 end

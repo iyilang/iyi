@@ -8870,6 +8870,10 @@ pub class SemanticProgram < NonGenericModuleType
     end
   end
 
+  # Set while the output a block parameter writes is looked up, when it is not a name alone (`& : -> Item?`): hosted
+  # asks the import wall of `-> Item` there, and of no name inside a union, a generic or a proc type.
+  property walls_lifted : Bool = false
+
   # The type a written *path* names. Hosted lookup_path (path_lookup.cr:53-58) does not find an item after the first
   # that is private, and every type position then refuses the path (Path#raise_undefined_constant,
   # call_error.cr:51-63), so a path the program wrote that reaches one is refused here, once for every position
@@ -8885,7 +8889,7 @@ pub class SemanticProgram < NonGenericModuleType
     end
     found = find_type_path?(path, current_type, walled)
     # Most paths are looked up once. A type parameter is made anew by each lookup of it (GenericClassType#lookup_type), and stays so.
-    if path.answer != 0 && found && !found.is_a?(TypeParameterType) && walled && !@total_mode && !@private_paths_unresolved
+    if path.answer != 0 && found && !found.is_a?(TypeParameterType) && walled && !@walls_lifted && !@total_mode && !@private_paths_unresolved
       made = PathAnswer.new(path, found, current_type, imports, imports.size, @shape_epoch)
       if known
         @path_answers[path.answer - 1] = made
@@ -8900,6 +8904,7 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   private def find_type_path?(path : Path, current_type : ModuleType, walled : Bool) : Type?
+    walled = false if @walls_lifted
     found = lookup_type_path_any?(path, current_type)
     return nil if found.nil?
     return nil if file_private_elsewhere?(found, path, current_type)
@@ -9075,7 +9080,7 @@ pub class SemanticProgram < NonGenericModuleType
   # Both lookups follow the same path; only the treatment of a miss differs.
   def lookup_type_path(path : Path, current_type : ModuleType) : Type
     if found = lookup_type_path?(path, current_type)
-      if path.names.size == 1 && !@total_mode && !@private_paths_unresolved && reach_known?(path.location) && (message = import_wall_error?(path, found, current_type, true))
+      if path.names.size == 1 && !@walls_lifted && !@total_mode && !@private_paths_unresolved && reach_known?(path.location) && (message = import_wall_error?(path, found, current_type, true))
         raise_at path, message
       end
       return found

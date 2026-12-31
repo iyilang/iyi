@@ -7521,8 +7521,8 @@ mutate_compiler_source "a captured block keeps the type of the pass that found i
   -- check_port_fn recursive_block_port
 mutate_compiler_source "a captured block's output of a generic with subclasses is the bare generic" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, self_type, target_def))' \
-  '                      resolved_output = lookup_def_return(output, self_type, target_def)' \
+  '                      resolved_output = TypeQueries.virtual_type(block_output_type(output, self_type, target_def))' \
+  '                      resolved_output = block_output_type(output, self_type, target_def)' \
   -- check_port_fn recursive_block_port
 # Hosted main_visitor.cr 1307-1312 (handle_unpacked_block_argument): the names are the block's own.
 mutate_compiler_source "a name in a block's destructured parameter is the variable around it" \
@@ -10447,7 +10447,7 @@ mutate_compiler_source "a written type asks no import of a module around the fil
   -- check_port_fn outer_names_port
 mutate_compiler_source "a name written alone meets no import wall" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      if path.names.size == 1 && !@total_mode && !@private_paths_unresolved && reach_known?(path.location) && (message = import_wall_error?(path, found, current_type, true))' \
+  '      if path.names.size == 1 && !@walls_lifted && !@total_mode && !@private_paths_unresolved && reach_known?(path.location) && (message = import_wall_error?(path, found, current_type, true))' \
   '      if false && (message = import_wall_error?(path, found, current_type, true))' \
   -- check_port_fn outer_names_port
 mutate_compiler_source "a template's name meets the wall of the file that holds the macro" \
@@ -11053,6 +11053,16 @@ mutate_compiler_source "a proc type over a G(M) with no size is looked up" \
   '      return true if (node.inputs || [] of ASTNode).any? { |input| ArgRestriction.writes_unsized?(ts, scope, input, owner, self_type) }' \
   '      return false if owner.nil?' \
   -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a block's output union asks the import wall" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return lookup_def_return(node, owner, definition) if written.is_a?(Path)' \
+  '    return lookup_def_return(node, owner, definition) if written.is_a?(ASTNode)' \
+  -- check_port_fn typing_port required_imports
+mutate_compiler_source "a yield's output union asks the import wall" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  @program.walls_lifted = !out_node.is_a?(Path)' \
+  '                  @program.walls_lifted = false' \
+  -- check_port_fn typing_port required_imports
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

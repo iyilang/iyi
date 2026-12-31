@@ -6,3 +6,15 @@ require "./shelf"
 item = Item.new(3)
 puts item.code, Inventory::Item.new(4).code, make(5).code
 puts on_shelf, answer
+
+# A block output that is no name alone reads a name only another file imported.
+def empty(& : -> Kept?) : Nil
+  puts yield.nil?
+end
+
+def either(&block : -> Kept | Int32) : Nil
+  puts block.call
+end
+
+empty { nil }
+either { 1 }

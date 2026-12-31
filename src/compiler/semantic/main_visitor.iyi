@@ -10407,7 +10407,10 @@ pub class MainVisitor < TypeNodeHost
                       @def_free_types[cd] = bound
                     end
                   end
+                  lifted = @program.walls_lifted
+                  @program.walls_lifted = !out_node.is_a?(Path)
                   expected_ret = lookup_under(out_node, scope_self)
+                  @program.walls_lifted = lifted
                   # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
                   unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || (bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret))
                     return refuse_yielding_call(node, "expected block to return #{told_output(out_node, expected_ret)}, not #{bt.to_s}")
@@ -10479,7 +10482,7 @@ pub class MainVisitor < TypeNodeHost
     type_block_inputs(blk, inputs)
     return nil if restriction.is_a?(ProcNotation)
     if (bt = type_of?(blk)) && (written = notation.output)
-      output = lookup_def_return(written, rec_type, target_def)
+      output = block_output_type(written, rec_type, target_def)
       unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
         refuse(blk, "expected block to return #{told_output(written, output)}, not #{bt.to_s}")
       end
@@ -13277,6 +13280,17 @@ pub class MainVisitor < TypeNodeHost
     result
   end
 
+  # The type of a block parameter's written output, or of *node*, one of its alternatives. Hosted asks the import wall
+  # of an output that is a name alone, and of no other (SemanticProgram#walls_lifted).
+  def block_output_type(node : ASTNode, owner : Type?, definition : Def, written : ASTNode = node) : Type
+    return lookup_def_return(node, owner, definition) if written.is_a?(Path)
+    lifted = @program.walls_lifted
+    @program.walls_lifted = true
+    result = lookup_def_return(node, owner, definition)
+    @program.walls_lifted = lifted
+    result
+  end
+
   # Hosted return annotations remove aliases and read Void as Nil (call.cr 840-843).
   # Install the type system before resolving an alias of a generic.
   def return_contract(node : ASTNode, owner : Type?, definition : Def) : Type
@@ -13463,7 +13477,7 @@ pub class MainVisitor < TypeNodeHost
                     end
                     if output = notation.output
                       unless output.is_a?(Underscore)
-                        expected = lookup_def_return(output, self_type, target_def)
+                        expected = block_output_type(output, self_type, target_def)
                         unless return_fits?(proc_type.return_type, expected) && ArgRestriction.walks_to?(output, proc_type.return_type, expected)
                           refuse(call_node || blk, "expected block to return #{output}, not #{proc_type.return_type.to_s}")
                           return nil
@@ -13680,7 +13694,7 @@ pub class MainVisitor < TypeNodeHost
                   if (output = notation.output) && !output.is_a?(Underscore)
                     free_names = target_def.free_vars
                     unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
-                      block_type = lookup_def_return(output, self_type, target_def)
+                      block_type = block_output_type(output, self_type, target_def)
                     end
                   end
                 end
@@ -13702,7 +13716,7 @@ pub class MainVisitor < TypeNodeHost
                 if (bt = block_type) && (output = notation.output) && !output.is_a?(Underscore) && !bt.is_a?(NoReturnType) && !unbound_output
                   free_names = target_def.free_vars
                   unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
-                    expected = lookup_def_return(output, self_type, target_def)
+                    expected = block_output_type(output, self_type, target_def)
                     unless expected.is_a?(VoidType) || return_fits?(bt, expected)
                       # Hosted says it once the program is typed, of the type and at the start of the call (cleanup_transformer.cr 737-743).
                       shown = expected.is_a?(VirtualType) ? expected.as(VirtualType).base_type : expected
@@ -13730,7 +13744,7 @@ pub class MainVisitor < TypeNodeHost
                       type_kept_block(blk, @program.no_return_type)
                     else
                       # A generic with subclasses is any of them here as in the inputs (`-> Step(T)`).
-                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, self_type, target_def))
+                      resolved_output = TypeQueries.virtual_type(block_output_type(output, self_type, target_def))
                       type_kept_block(blk, resolved_output.as(Type))
                     end
                     if free_names = target_def.free_vars
@@ -14926,7 +14940,7 @@ pub class MainVisitor < TypeNodeHost
       refuse(anchor, "expected block to return #{output}, not #{block_type.to_s}")
       return false
     end
-    expected = lookup_def_return(output, rec_type, target_def)
+    expected = block_output_type(output, rec_type, target_def)
     unless expected.nil_type? || expected.is_a?(VoidType) || block_type.subtype_of?(expected)
       refuse(anchor, "expected block to return #{told_output(output, expected)}, not #{block_type.to_s}")
       return false
@@ -14942,7 +14956,7 @@ pub class MainVisitor < TypeNodeHost
     members = block_type.is_a?(UnionType) ? block_type.as(UnionType).union_types : [block_type]
     alternatives.each do |alternative|
       next if FreeBindings.unbound?(alternative, free, bound)
-      allowed = lookup_def_return(alternative, rec_type, target_def)
+      allowed = block_output_type(alternative, rec_type, target_def, output)
       return true if members.any? { |member| member.subtype_of?(allowed) }
     end
     false

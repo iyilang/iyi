@@ -1,0 +1,4 @@
+module kept
+
+pub class Kept
+end

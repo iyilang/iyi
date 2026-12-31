@@ -66,3 +66,20 @@ class Hold
 end
 
 Hold.new.q
+
+# A hierarchy and a generic instance are private to no macro, whatever their class or generic is.
+private class P0
+end
+
+private class P1 < P0
+end
+
+private class PG(T)
+end
+
+alias PS = P1
+alias PW = PS | P0
+
+puts({{ P0.resolve.private? }})
+puts({{ PW.resolve.private? }})
+puts({{ PG(K).resolve.private? }})

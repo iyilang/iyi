@@ -10925,6 +10925,11 @@ mutate_compiler_source "a macro's hierarchy is private where its class is" \
     facts.has_method_of' \
   '    facts.has_method_of' \
   -- check_port_fn typing_port macro_alias_union
+mutate_compiler_source "a macro's generic instance is private where its generic is" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      facts.is_private = false unless facts.is_private.nil?' \
+  '      facts.is_private = facts.is_private' \
+  -- check_port_fn typing_port macro_alias_union
 mutate_compiler_source "a yielded block's result is not walked to the written output" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'expected_ret.is_a?(VoidType) || (bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret))' \

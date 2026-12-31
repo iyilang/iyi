@@ -138,6 +138,42 @@ rebuilt comment-read-by-a-macro
 rebuilt reader-gone
 sed 's/# and more/# or less/' main.iyi >"$WORK/main.new" && cp "$WORK/main.new" main.iyi
 skipped entry-comment-reworded
+# A macro that asks something other than a file's words leaves the comments of its own file out of the program:
+# the compiler looks for that file only to say what the macro may read.
+cp dep.iyi "$WORK/dep.kept"
+printf 'fun dep_value : Int32\n  {{ env("UPTODATE_VALUE") || 20 }}\nend\n# a word\n' > dep.iyi
+rebuilt plain-env-macro
+sed 's/# a word/# another word/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+skipped comment-in-a-macro-file
+# A macro that reads its own file reads its comments, however it names it.
+printf 'fun dep_value : Int32\n  20\nend\nfun dep_length : Int32\n  {{ read_file(__FILE__).size }}\nend\n# a word\n' > dep.iyi
+rebuilt reads-itself
+sed 's/# a word/# another word/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+rebuilt comment-in-a-file-that-reads-itself
+if ln -s "$WORK/app/dep.iyi" "$WORK/app/mirror.txt" 2>/dev/null && [ -L "$WORK/app/mirror.txt" ]; then
+  sed 's/__FILE__/"mirror.txt"/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+  rebuilt reads-itself-through-a-link
+  sed 's/# another word/# a word/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+  rebuilt comment-in-a-file-that-reads-itself-through-a-link
+fi
+rm -f mirror.txt
+cp "$WORK/dep.kept" dep.iyi
+rebuilt dep-as-it-was
+# A library in the program's own tree, as the compiler's is, has its comments reused too: the prelude is looked
+# for, to say which directories are the library's, and read as a source of the program.
+mkdir -p library
+cp -R "$REPO/src/iyi" "$REPO/src/std" "$REPO/src/IYI_VERSION" library/
+printf 'puts "library"\n' > uses.iyi
+library_build() {
+  IYI_PATH=library IYI_CACHE_DIR="$NATIVE_CACHE/../library-cache" \
+    "$STAGE1" build -o "uses$EXE" uses.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+}
+library_build
+printf '# a word in the prelude\n' >> library/iyi/prelude.iyi
+library_build
+grep -q ' is up to date' "$WORK/build.log" || { echo "FAIL: comment-in-the-prelude rebuilt"; exit 1; }
+echo "PASS: comment-in-the-prelude skipped"
+rm -rf library uses.iyi "uses$EXE" uses.dwarf
 # Nor where the directory is reached by a link, and the entry is read under both names of it.
 if ln -s "$WORK/app" "$WORK/linked" 2>/dev/null && [ -L "$WORK/linked" ]; then
   mkdir "$WORK/linked-cache"
@@ -352,10 +388,12 @@ if b' is up to date' not in build():
 if sys.platform != 'darwin':
     # A PE image has no build ID to stand for its content, nor an ELF one this compiler linked: the content is read, and
     # the file's time says nothing. A new file takes its place: the old one can be busy for a moment after its run, while
-    # something else on the machine reads that process (ETXTBSY).
+    # something else on the machine reads that process (ETXTBSY). Windows can refuse to replace an image just run
+    # (WinError 5) but lets it be renamed, so the old one is moved aside first.
     changed = candidate.with_name('changed' + sys.argv[3])
     changed.write_bytes(candidate.read_bytes() + b'\0')
     os.chmod(changed, os.stat(sys.argv[1]).st_mode)
+    os.replace(candidate, candidate.with_name('ran' + sys.argv[3]))
     os.replace(changed, candidate)
 else:
     stamp = candidate.stat().st_mtime

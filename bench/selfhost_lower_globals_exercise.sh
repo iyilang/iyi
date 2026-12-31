@@ -462,13 +462,13 @@ prove_mutation "an assignment's literal keeps Int32 against a declared variable"
 # A subclass reads and writes its own copy of an inherited class variable (lowglob_cvar_subclass_copy, and the lazy copy
 # in lowglob_cvar_lazy_inherited).
 prove_mutation "a superclass's method typed for a subclass uses the superclass's global" "$REPO/src/compiler/lower/class_var.iyi" \
-  "  o = class_var_start(scope)" "  o = class_var_declarer(scope, name).as(ModuleType)" -- lowglob_check || status=1
+  "  o = class_var_start(scope)" "  o = class_var_start(scope).class_var_holder(name).as(ModuleType)" -- lowglob_check || status=1
 # A subclass's copy of a @[ThreadLocal] class variable is thread-local as its origin is, though a fully typed def made
 # the copy before the typer reached the annotation (lowglob_cvar_tls_inherited).
 prove_mutation "a subclass's copy of a thread-local class variable is a plain global" "$REPO/src/compiler/lower/class_var.iyi" \
   "  if cvar.thread_local
     # Hosted declare_thread_local" \
-  "  if cvar.thread_local && name == cvar_global_name(class_var_declarer(class_var_scope(low), cvar.name).as(ModuleType), cvar.name)
+  "  if cvar.thread_local && name == cvar_global_name(class_var_start(class_var_scope(low)).class_var_holder(cvar.name).as(ModuleType), cvar.name)
     # Hosted declare_thread_local" -- lowglob_check || status=1
 # A lazily initialised @[ThreadLocal] class variable's initialised flag is thread-local too: Base's own (read before its
 # declaration) and Sub's copy (lowglob_cvar_lazy_tls). A plain flag tells a second thread its slot is initialised.

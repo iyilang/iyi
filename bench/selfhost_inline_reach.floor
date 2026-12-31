@@ -27,12 +27,12 @@
 # an operator at two integer types. On hello the labels `Int32#+(Int64)`, `Int64#+(Int32)`, `Int64#&+(Int32)`,
 # `Int64#&(Int32)` and `UInt64#+(Int32)` went and `Int64#&(Int64)` came; defs-lowered-clean stayed 811, and every
 # other instance is unchanged. The same four on every fixture root, which reaches the same prelude.
-bench/fixtures/seminl_reach/const_value_if.iyi 985
-bench/fixtures/seminl_reach/def_body_if.iyi 989
-bench/fixtures/seminl_reach/def_body_seq.iyi 989
-bench/fixtures/seminl_reach/def_if_branch.iyi 989
-bench/fixtures/seminl_reach/def_while_body.iyi 989
-bench/fixtures/seminl_reach/fun_body_local_across.iyi 984
-bench/fixtures/seminl_reach/root.iyi 986
-bench/fixtures/seminl_reach/top_if_class.iyi 985
-samples/iyi/hello.iyi 1024
+bench/fixtures/seminl_reach/const_value_if.iyi 1016
+bench/fixtures/seminl_reach/def_body_if.iyi 1020
+bench/fixtures/seminl_reach/def_body_seq.iyi 1020
+bench/fixtures/seminl_reach/def_if_branch.iyi 1020
+bench/fixtures/seminl_reach/def_while_body.iyi 1020
+bench/fixtures/seminl_reach/fun_body_local_across.iyi 1015
+bench/fixtures/seminl_reach/root.iyi 1017
+bench/fixtures/seminl_reach/top_if_class.iyi 1016
+samples/iyi/hello.iyi 1055

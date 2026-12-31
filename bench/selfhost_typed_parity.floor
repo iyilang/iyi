@@ -28,15 +28,15 @@ samples/iyi/std_time.iyi 138
 samples/iyi/visited.iyi 77
 samples/iyi/webapp.iyi 75
 samples/iyi/workers.iyi 94
-src/compiler/artifact/collect.iyi 243
-src/compiler/artifact/declarations.iyi 76
+src/compiler/artifact/collect.iyi 277
+src/compiler/artifact/declarations.iyi 78
 # file shrank: the file holds 434 nodes and every one matches; this row was 435 while the file held more
-src/compiler/artifact/iyimod.iyi 444
+src/compiler/artifact/iyimod.iyi 446
 src/compiler/artifact/shelf.iyi 45
 src/compiler/artifact/travel.iyi 65
 src/compiler/artifact/travelling_text.iyi 35
 src/compiler/artifact/write.iyi 64
-src/compiler/artifact/written.iyi 53
+src/compiler/artifact/written.iyi 64
 # file shrank: the file holds 8 nodes and every one matches; this row was 22 while the file held more
 src/compiler/backend/backend.iyi 8
 src/compiler/backend/llvm/emit.iyi 18
@@ -258,7 +258,7 @@ src/compiler/macros/coverage.iyi 44
 src/compiler/macros/engine.iyi 83
 # t17 batch: t16-batch measured 157 of 162 nodes (5 unmatched); t17-macro-gaps +2 = 159; t17-file-names deleted the pragma text reader (emit_macro_text, read_location_pragma, hex_digit, MacroLocation: 6 matched nodes net) = 153; measured 153 of 158, the same 5 unmatched
 # the count of a site's runs left the file (-7 nodes): measured 212 of 213, 218 of 220 before
-src/compiler/macros/interpreter.iyi 243
+src/compiler/macros/interpreter.iyi 249
 # file shrank: the file holds 72 nodes and every one matches; this row was 73 while the file held more
 # t19-prv-macro: InterpolationProbe and the interpolation refusals deleted, the site order, index and visible-defs code added: measured 96 of 99 (the unmatched are class variable declarations, as before)
 src/compiler/macros/methods.iyi 109
@@ -445,7 +445,7 @@ src/compiler/semantic/macro_bindings.iyi 52
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
 # 1741 -> 1732: what a block typed twice kept is taken back (c44c84f59b): the file went from 1748 to 1739 nodes, and 7 differ as before
 # 0.23.0-rc1: what the proof mends deleted was one matched node (2047 to 2046), and 9 differ as before
-src/compiler/semantic/main_visitor.iyi 2045
+src/compiler/semantic/main_visitor.iyi 2051
 # file shrank: the file holds 140 nodes and every one matches; this row was 141 while the file held more
 src/compiler/semantic/match.iyi 141
 src/compiler/semantic/math_interpreter.iyi 79

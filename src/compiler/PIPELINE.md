@@ -285,6 +285,9 @@ Hosted is wrong in these programs and the port is right, so the gates hold the p
   port points at the value it has (fixture compile_class_var_pointer).
 - `x.is_a?(M)`, M a module: hosted answers false for an instance of a generic class that is first made after the method
   holding the test was typed, or runs into undefined behaviour. The port answers true (fixture compile_late_narrowing).
+- A name a `defer`'s block brings in, in a class or module body (`defer begin; [1].each { x = 5 }; x = 6; end`), read at the
+  top level past an assignment that never runs: hosted prints nil, and in forms of it the program dies of a memory fault.
+  The port prints what the cleanup wrote.
 - `def f(x : Reference) : Int32`: hosted refuses a def with a declared return type that takes a `Reference`, called or not
   ("can't use Reference as the type of a variable yet"), and accepts the same def without the return type. The port accepts both.
 
@@ -308,7 +311,7 @@ table: hello defs-reached=1055 defs-typed-clean=1055 root-refusals=0 refusal-sit
 table: hello defs-lowered-clean=863 defs-probed=863 lowering-refusal-sites=0
 table: parse defs-reached=8921 defs-typed-clean=8921 root-refusals=0 refusal-sites=0
 table: parse defs-lowered-clean=7743 defs-probed=7743 lowering-refusal-sites=0
-table: compile_native defs-reached=73857 defs-typed-clean=73857 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=64977 defs-probed=64977 lowering-refusal-sites=0
+table: compile_native defs-reached=73829 defs-typed-clean=73829 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=64956 defs-probed=64956 lowering-refusal-sites=0
 ```
 <!-- table:end -->

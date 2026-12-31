@@ -2,6 +2,11 @@ def consume(value : Pointer(MissingType)) : Int32
   1
 end
 
+# A generic no one names: matched by its parts it finds no type, and the name is still not read for this value.
+def consume(value : MissingType(Int32)) : Int32
+  2
+end
+
 def consume(value : Int32) : Int32
   value
 end

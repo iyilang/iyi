@@ -95,9 +95,9 @@ repaired (see Fixed).
   fewer helper threads.
 - **A server's memory stops growing with the time it runs**: task stacks are
   shared by its threads.
-- **The compiler takes less time and memory**: `iyi check` of a large
-  application does a quarter less work, and a build without a flag of a small
-  program peaks at two thirds of the memory.
+- **The compiler takes less time and memory**: `iyi check` of an application does
+  a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
+  without a flag of a 618-line program peaks at two thirds of the memory.
 - **Windows** says which request for memory failed, finds its name servers after
   an adapter has gone, and asks them over TCP when UDP is silent.
 

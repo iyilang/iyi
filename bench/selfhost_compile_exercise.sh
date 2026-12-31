@@ -11134,7 +11134,23 @@ mutate_compiler_source "two subclasses of one instance stay two" \
   -- check_port_fn macro_listing_refusals_port
 mutate_compiler_source "a written instance's class object is its generic's" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '      facts.metaclass_of = -> : ASTNode? { written_class_node(node) } if facts.type_params' \
+  '      node.name_class_object if facts.type_params' \
+  '' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a hierarchy is its class among a collection's elements" \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  'a.as(TypeNode).hierarchy? == b.as(TypeNode).hierarchy? && ' \
+  '' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a hierarchy is its class in a list compared" \
+  "$REPO/src/compiler/macros/ast.iyi" \
+  ' && hierarchy? == other.as(TypeNode).hierarchy?' \
+  '' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a hierarchy is another type to ==" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    return a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)
+' \
   '' \
   -- check_port_fn typing_port macro_written_merge
 mutate_compiler_source "a captured block in code that never runs closes over the variables it names" \

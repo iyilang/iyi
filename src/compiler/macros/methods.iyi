@@ -255,6 +255,8 @@ pub class MacroMethods
   # `==` written in macro code (hosted ASTNode, StringLiteral, MacroId and SymbolLiteral `==`): an identifier is compared by
   # its text with an identifier, a string or a symbol, and any other pair as the nodes they are.
   def self.written_equal?(a : ASTNode, b : ASTNode) : Bool
+    # A type's `==` takes `A+` for `A`.
+    return a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)
     if a.is_a?(MacroId) && (text = MacroCollections.key_text(b))
       return a.value == text
     elsif b.is_a?(MacroId) && (text = MacroCollections.key_text(a))

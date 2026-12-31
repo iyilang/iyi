@@ -7140,7 +7140,7 @@ prove_mutation "a def reached again under its other spelling is no part of the r
 # by how they print where it knows one of them by its generic only.
 # Both broken copies compile the fixture and only its output tells: they are proven where a program of it runs.
 if [ "$prelude_runs_baseline" -eq 1 ]; then
-  prove_mutation "a type a macro was given is compared as the node it is" "$REPO/src/compiler/macros/collections.iyi" \
+  prove_mutation "a type a macro was given is compared as the node it is" "$REPO/src/compiler/macros/methods.iyi" \
     '    return a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)' \
     '    return a.as(TypeNode).same_type?(b.as(TypeNode)) && a.as(TypeNode).type_args == b.as(TypeNode).type_args if a.is_a?(TypeNode) && b.is_a?(TypeNode)' -- \
     prelude_mutation pipeline_macro_type_equal || status=1

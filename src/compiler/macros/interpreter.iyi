@@ -1852,15 +1852,6 @@ pub class MacroInterpreter
     evaluate(node)
   end
 
-  # The class object of the written instance *node*, which the program does not hold yet: its name and its instance.
-  private def written_class_node(node : TypeNode) : TypeNode
-    made = TypeNode.new("#{node.name}.class")
-    facts = MacroTypeFacts.new
-    facts.instance_of = -> : ASTNode? { node }
-    made.facts = facts
-    made
-  end
-
   # *node* as hosted's lookup of a type argument, an alias's union or a metaclass gives it (MacroTypeFacts#typed_of).
   private def typed(node : ASTNode) : ASTNode
     return node unless node.is_a?(TypeNode) && (facts = node.facts) && (lookup = facts.typed_of)
@@ -2128,7 +2119,7 @@ pub class MacroInterpreter
     if facts = node.facts
       facts.instance_of = -> : ASTNode? { node }
       # Before the program makes instances these facts are the generic's, whose class object is not the instance's.
-      facts.metaclass_of = -> : ASTNode? { written_class_node(node) } if facts.type_params
+      node.name_class_object if facts.type_params
       # These three print their arguments whatever they are asked (hosted to_s_with_options).
       facts.bare_name = node.name if sized || base == "Proc"
       # The compiler keeps these under Value; what their source says is `struct`.
@@ -2174,8 +2165,8 @@ pub class MacroInterpreter
     facts.union_members = named
     renamed = TypeNode.new("(#{named.map { |member| member.name }.sorted.reject { |name| name == "Nil" }.join(" | ")}#{named.any? { |member| member.name == "Nil" } ? " | Nil" : ""})")
     facts.bare_name = renamed.name
-    facts.metaclass_of = -> : ASTNode? { written_class_node(renamed) }
     renamed.facts = facts
+    renamed.name_class_object
     renamed
   end
 

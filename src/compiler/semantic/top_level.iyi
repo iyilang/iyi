@@ -4937,6 +4937,7 @@ pub class MacroTypeKeys
     if type.virtual?
       # Hosted TypeNode#class? and #struct? ask the type itself, and a virtual type (`Leaf+`, a class with subclasses) is
       # neither (hosted types.cr: VirtualType has no class?); every other answer is the devirtualized type's.
+      attached.hierarchy = true
       attached.is_class = false
       attached.is_struct = false
       attached.annotation_of = ->(other : UInt64) : Array(Annotation)? { [] of Annotation }
@@ -5142,8 +5143,8 @@ pub class MacroTypeLinks
     made_facts = node.facts.as(MacroTypeFacts)
     made_facts.union_members = ordered
     made_facts.bare_name = renamed.name
-    made_facts.metaclass_of = -> : ASTNode? { TypeNode.new("#{renamed.name}.class") } if generics
     renamed.facts = made_facts
+    renamed.name_class_object if generics
     renamed
   end
 
@@ -5238,6 +5239,7 @@ pub class MacroTypeLinks
   # *facts* of `A+`, what a class with subclasses is to a value's type: its relatives and variables are the class's, and it
   # has no def, no annotation and no table of its own (hosted types.cr VirtualType, which leaves Type#defs and #parents nil).
   def self.virtual(base : Type, facts : MacroTypeFacts) : Nil
+    facts.hierarchy = true
     facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) { [] of Def }
     facts.methods_lookup = ->(top_site : Bool) : Array(Def) { [] of Def }
     facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { add_inherited_methods(base, [] of Def, top_site) }

@@ -38,6 +38,9 @@ class Card
   include Named
 end
 
+class G(T)
+end
+
 alias Both = Side | Low
 alias Maybe = Side | Low | Nil
 alias Twice = Mid | Mid
@@ -64,6 +67,11 @@ puts {{ Both.resolve.subclasses.join(",").stringify }}
 puts {{ Both.resolve.ancestors.join(",").stringify }}
 puts {{ Both.resolve.superclass.stringify }}
 puts {{ Both.resolve == Root }}
+puts {{ [Root, Alone].includes?(Both.resolve) }}
+puts {{ [Both.resolve] == [Root] }}
+puts {{ [Root, Both.resolve].uniq.size }}
+puts {{ G(Mid).class.resolve.type_vars.join(",").stringify }}
+puts {{ G(Mid).class.resolve.class.stringify }}
 puts {{ Maybe.resolve.stringify }}
 puts {{ Maybe.resolve.union_types.map(&.class?) }}
 puts {{ Twice.resolve.class? }}

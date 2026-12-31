@@ -258,7 +258,7 @@ src/compiler/macros/coverage.iyi 44
 src/compiler/macros/engine.iyi 83
 # t17 batch: t16-batch measured 157 of 162 nodes (5 unmatched); t17-macro-gaps +2 = 159; t17-file-names deleted the pragma text reader (emit_macro_text, read_location_pragma, hex_digit, MacroLocation: 6 matched nodes net) = 153; measured 153 of 158, the same 5 unmatched
 # the count of a site's runs left the file (-7 nodes): measured 212 of 213, 218 of 220 before
-src/compiler/macros/interpreter.iyi 239
+src/compiler/macros/interpreter.iyi 245
 # file shrank: the file holds 72 nodes and every one matches; this row was 73 while the file held more
 # t19-prv-macro: InterpolationProbe and the interpolation refusals deleted, the site order, index and visible-defs code added: measured 96 of 99 (the unmatched are class variable declarations, as before)
 src/compiler/macros/methods.iyi 109
@@ -272,7 +272,7 @@ src/compiler/macros/site_scan.iyi 46
 src/compiler/macros/strings.iyi 53
 src/compiler/macros/target_flags.iyi 40
 src/compiler/macros/trace.iyi 23
-src/compiler/macros/type_facts.iyi 104
+src/compiler/macros/type_facts.iyi 105
 src/compiler/mod/cache.iyi 26
 src/compiler/mod/fetcher.iyi 57
 src/compiler/mod/installer.iyi 37
@@ -471,7 +471,7 @@ src/compiler/semantic/spawn_placement.iyi 318
 src/compiler/semantic/std_hints.iyi 51
 src/compiler/semantic/thread_locals.iyi 34
 # t17 batch: 1244 of 1296 nodes with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one node, matched) = 1243 of 1295, measured
-src/compiler/semantic/top_level.iyi 1978
+src/compiler/semantic/top_level.iyi 2001
 # file shrank: the file holds 32 nodes and every one matches; this row was 33 while the file held more
 src/compiler/semantic/type_node_host.iyi 33
 # file shrank: the file holds 48 nodes and every one matches; this row was 49 while the file held more

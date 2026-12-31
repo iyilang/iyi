@@ -263,7 +263,7 @@ src/compiler/macros/confinement.iyi 31
 src/compiler/macros/coverage.iyi 19
 # file shrank: the file holds 60 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/macros/engine.iyi 60
-src/compiler/macros/interpreter.iyi 186
+src/compiler/macros/interpreter.iyi 189
 src/compiler/macros/interpreter.iyi@windows 187
 # file shrank: the file holds 50 declarations and every one agrees; this row was 54 while the file held more
 src/compiler/macros/methods.iyi 55
@@ -278,7 +278,7 @@ src/compiler/macros/strings.iyi 33
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
 src/compiler/macros/trace.iyi 8
-src/compiler/macros/type_facts.iyi 137
+src/compiler/macros/type_facts.iyi 139
 src/compiler/mod/cache.iyi 14
 src/compiler/mod/fetcher.iyi 33
 src/compiler/mod/installer.iyi 16
@@ -464,7 +464,7 @@ src/compiler/semantic/spawn_placement.iyi 272
 # file shrank: the file holds 24 declarations and every one agrees; this row was 25 while the file held more
 src/compiler/semantic/std_hints.iyi 24
 src/compiler/semantic/thread_locals.iyi 10
-src/compiler/semantic/top_level.iyi 1662
+src/compiler/semantic/top_level.iyi 1674
 # file shrank: the file holds 19 declarations and every one agrees; this row was 20 while the file held more
 src/compiler/semantic/type_node_host.iyi 20
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
@@ -532,9 +532,9 @@ src/iyi/atomic.iyi 9
 src/iyi/chaos.iyi 65
 src/iyi/chaos_points.iyi 7
 # file shrank: the file holds 728 declarations and every one agrees; this row was 731 while the file held more
-src/iyi/concurrency.iyi 728
-src/iyi/concurrency.iyi@darwin 728
-src/iyi/concurrency.iyi@windows 754
+src/iyi/concurrency.iyi 745
+src/iyi/concurrency.iyi@darwin 745
+src/iyi/concurrency.iyi@windows 771
 src/iyi/enum.iyi 16
 src/iyi/file.iyi 10
 src/iyi/file.iyi@windows 12

@@ -264,7 +264,7 @@ src/compiler/macros/coverage.iyi 20
 src/compiler/macros/engine.iyi 58
 # t17 batch: t16-batch 127 (the same one declaration disagrees with the oracle); t17-macro-gaps +2 = 129; t17-file-names deleted the pragma text reader (emit_macro_text, read_location_pragma, hex_digit, MacroLocation) = -9: 120, measured 120 of 121
 # the count of a site's runs left the file (-2 declarations): 141 of 142; the one that differs is the bare entry's refusal
-src/compiler/macros/interpreter.iyi 160
+src/compiler/macros/interpreter.iyi 163
 # file shrank: the file holds 51 declarations and every one agrees; this row was 55 while the file held more
 src/compiler/macros/methods.iyi 56
 src/compiler/macros/nodes.iyi 22
@@ -466,7 +466,7 @@ src/compiler/semantic/spawn_placement.iyi 315
 src/compiler/semantic/std_hints.iyi 24
 src/compiler/semantic/thread_locals.iyi 13
 # t17 batch: 1205 measured with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one declaration that agreed) = 1204, measured 1204 of 1205 (the one that differs is the std Enumerable panic, as on t16-batch)
-src/compiler/semantic/top_level.iyi 1686
+src/compiler/semantic/top_level.iyi 1698
 # file shrank: the file holds 19 declarations and every one agrees; this row was 20 while the file held more
 src/compiler/semantic/type_node_host.iyi 20
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
@@ -532,12 +532,12 @@ src/iyi/array.iyi 111
 src/iyi/atomic.iyi 11
 src/iyi/chaos.iyi 79
 src/iyi/chaos_points.iyi 7
-# file shrank: the file holds 627 declarations and every one agrees; this row was 630 while the file held more
-src/iyi/concurrency.iyi 627
+# file shrank: the file holds 626 declarations and every one agrees; this row was 627 while the file held more
+src/iyi/concurrency.iyi 626
 # Windows takes the `{% if flag?(:win32) %}` arm of IyiSchedulerState that declares
 # `@deadline_timer` and `stdin_waiter`: two more instance variables, both agreeing.
 # CI's Windows host (x86-64) measures 623 of 623 (Tuntii/iyi run 51010633848).
-src/iyi/concurrency.iyi@windows 629
+src/iyi/concurrency.iyi@windows 628
 # A Windows host (x86-64) measures 614 of 614 (tssh, 5df79f79e4).
 src/iyi/enum.iyi 16
 src/iyi/file.iyi 9

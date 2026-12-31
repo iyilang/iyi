@@ -598,3 +598,15 @@ end
 shades = [] of Tinted | Figure | Char
 shades << Dyed.new << Flat.new << 'c'
 shades.each { |v| puts left_of(v) }
+
+# A metaclass whose argument is `_` names no type: the class object is taken by its parts.
+def by_hole(x : Crate(_).class)
+  "Crate(_).class"
+end
+
+def by_hole(x)
+  "other"
+end
+
+puts by_hole(Crate(Int32))
+puts by_hole(Shed)

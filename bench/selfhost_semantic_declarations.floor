@@ -206,7 +206,7 @@ src/compiler/lower/debug.iyi 13
 src/compiler/lower/debug_types.iyi 19
 src/compiler/lower/ensure.iyi 13
 # file shrank: the file holds 49 declarations and every one agrees; this row was 50 while the file held more
-src/compiler/lower/fun.iyi 50
+src/compiler/lower/fun.iyi 49
 src/compiler/lower/gc_table.iyi 8
 src/compiler/lower/globals.iyi 41
 # file shrank: the file holds 5 declarations and every one agrees; this row was 6 while the file held more

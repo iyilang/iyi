@@ -771,9 +771,8 @@ prove "a value said behind the types leaves its annotations behind" "$SOURCE/art
 prove "what a hook wrote is written by the artifact too" "$SOURCE/artifact/written.iyi" \
   '      next if WrittenIndex.hook_wrote?(entry.value)' '      nil' \
   -- inits_again
-prove "a class variable said behind the types is declared in its block too" "$SOURCE/artifact/declarations.iyi" \
-  '    return if moved?(path, class_var.name)' '    nil' \
-  -- inits_again
+# No proof for add_class_var's `return if moved?`: declared in its block too, a class variable runs once, at the last
+# declaration, which is the one behind the types.
 prove "a type writes the first value of its trait's variable" "$SOURCE/artifact/collect.iyi" \
   '      next if value && !type.class_vars.has_key?(name) && trait_class_var?(type, name)' '      nil' \
   -- marks_again

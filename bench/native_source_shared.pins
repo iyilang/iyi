@@ -14,7 +14,7 @@
 # the prelude here: the compile gate holds the same programs to hosted's sentence with it.
 # Four rows for the refusal fixtures new in train21, and one whose phase moved, measured on linux-x86_64 at f44de3273.
 # Fifteen rows for the refusal fixtures new in train22, the same line on linux-x86_64 and windows-x86_64 at 66937e5bc5 (CI).
-# A module's class object stored as that of a module it includes is refused since aa711e1af5 (t23).
+# Three rows of t23's refusal fixtures: a module's class object, a generic's typed proc pointer, a G(M) that would hold itself.
 cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
 cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
 cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
@@ -133,10 +133,10 @@ compile_toplevel_def_cvar_refused iyi-compile-native: declarations: can't use cl
 compile_toplevel_receiver_def_ivar_refused iyi-compile-native: declarations: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
 compile_toplevel_self_refused iyi-compile-native: bodies: there's no self in this scope
 compile_trait_array_refused iyi-compile-native: bodies: can't use Coll in unions yet, use a more specific type
-compile_trait_class_variables iyi-compile-native: bodies: undefined method 'inspect' for Nil (compile-time type is (String | Nil))
 compile_trait_ivar_refused iyi-compile-native: bodies: can't use Coll as the type of an instance variable yet, use a more specific type
 compile_trait_nilable_ivar_refused iyi-compile-native: declarations: can't use Coll in unions yet, use a more specific type
 compile_trait_union_refused iyi-compile-native: bodies: can't use Coll in unions yet, use a more specific type
+compile_typed_generic_pointer_refused iyi-compile-native: bodies: a proc pointer on this receiver is not ported yet: new
 compile_typedef_new_refused iyi-compile-native: bodies: undefined method 'new' for LibNet::BufT.class
 compile_typedef_value_refused iyi-compile-native: bodies: undefined method 'zork' for LibNet::Handle
 compile_unbound_return_refused iyi-compile-native: bodies: undefined constant V
@@ -148,6 +148,7 @@ compile_union_object_local_refused iyi-compile-native: bodies: can't use Referen
 compile_union_object_nilable_refused iyi-compile-native: bodies: can't use Value in unions yet, use a more specific type
 compile_union_object_return_refused iyi-compile-native: bodies: can't use Object in unions yet, use a more specific type
 compile_unit_reach_refused iyi-compile-native: declarations: impl Std::Enumerable::Enumerable for Array(T) is missing a method required by the trait: each
+compile_unsized_overload_refused iyi-compile-native: bodies: undefined method 'puts' for top-level
 compile_untyped_block_refused iyi-compile-native: bodies: can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says
 compile_virtual_abstract_refused iyi-compile-native: bodies: expected argument #1 to 'K#a' to be Int32, not String
 compile_virtual_concrete_refused iyi-compile-native: bodies: expected argument #1 to 'B#a' to be Int32, not String

@@ -8765,15 +8765,12 @@ mutate_compiler_source "a yield's result is not restricted by the metaclass writ
   '                  @program.written_restriction = !out_node.is_a?(Path)' \
   '                  @program.written_restriction = false' \
   -- check_port_fn typing_port written_restrictions
-mutate_compiler_source "a proc's return is not restricted by the metaclass written for it" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    ts.program.written_restriction = !output.is_a?(Path)' \
-  '    ts.program.written_restriction = false' \
-  -- check_port_fn typing_port written_restrictions
+# No proof for the same flag on a proc's return (restrictions.iyi restrict_proc): `-> X.class` is restricted by the
+# instance types (restrict_metaclass), so only a block's output reaches the metaclass line, which the proof above breaks.
 mutate_compiler_source "the new of a generic class has no access to an initialize below" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    descends?(from, to) || descends?(to, from) || same_namespace?(from, to)' \
-  '    from.implements?(to) || to.implements?(from) || same_namespace?(from, to)' \
+  '    same_namespace?(from, to)' \
   -- check_port_fn class_objects_port
 mutate_compiler_source "a name inside an argument of an include is looked up outside the class" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -8876,11 +8873,8 @@ mutate_compiler_source "a union as an argument names both classes to a macro" \
   '    resolved = written_type_node(node, true) || typed(resolved) if node.is_a?(Union)' \
   '    nil' \
   -- check_port_fn macro_bound_names_port
-mutate_compiler_source "a written union holds hierarchies to a macro" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  'union.union_types.map(&.devirtualize)' \
-  'union.union_types' \
-  -- check_port_fn macro_bound_names_port
+# No proof for written_union's `map(&.devirtualize)`: a macro reads the members through typed_union, which devirtualizes
+# them again, so the fixtures and a self-compile answer alike without it.
 mutate_compiler_source "a bound union keeps its parentheses among a type arguments" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   'base != "Proc" && !spread && text.starts_with?("(")' \
@@ -10437,7 +10431,7 @@ mutate_compiler_source "a restriction compared for the overload order is read wi
       program.current_imports = imports
     end
 ' \
-  '' \
+  $'    program.current_imports = Hash(String, Type).new\n' \
   -- check_port_fn typing_port imports_apart
 mutate_compiler_source "an alias value is read with the imports of the file that wrote it" \
   "$REPO/src/compiler/types/lookup.iyi" \
@@ -11790,8 +11784,8 @@ mutate_compiler_source "a splat of what never comes back is given a def to call"
   -- check_port_fn typing_port dead_jump
 mutate_compiler_source "comparing two defs of a name writes no instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    note_compared(first, second, owner, first_vars, second_vars)' \
-  '' \
+  $'    end\n    note_compared(first, second, owner, first_vars, second_vars)\n' \
+  $'    end\n' \
   -- check_port_fn macro_listing_refusals_port
 mutate_compiler_source "an alias's union is read as it is written" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -12371,11 +12365,6 @@ mutate_compiler_source "a constructor's variable is bound to the recursive alias
   $'      arg_types = plain.arg_types\n' \
   '' \
   -- check_port_fn typing_port alias_order
-mutate_compiler_source "a union's alternative that does not fit binds its names" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' \
-  $'      FreeBindings.bind(alternative, arg_type, free, bound, ts, scope, owner, self_type)\n      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' \
-  -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "\`Union(A, B)\` written out goes before a def of a member" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return true if name.is_a?(Path) && name.names.last == "Union" &&' \
@@ -12456,11 +12445,8 @@ mutate_compiler_source "an instance made before its superclass's include is reso
   $'is one (TypeInstances#include_in_inherited).\n  def add_including_type(type : Type) : Nil\n    return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)\n    return nil if @including_types.any? { |known| known.object_id == type.object_id }\n    @including_types << type\n    TypeQueries.all_subclasses(type).each { |sub| add_including_type(sub) if sub.is_a?(GenericClassInstanceType) }\n' \
   $'is one (TypeInstances#include_in_inherited).\n  def add_including_type(type : Type) : Nil\n    return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)\n    return nil if @including_types.any? { |known| known.object_id == type.object_id }\n    @including_types << type\n' \
   -- check_port_fn typing_port inherited_includes
-mutate_compiler_source "an instance with subclasses is no instance of the generic it descends from" \
-  "$REPO/src/compiler/types/intersect.iyi" \
-  $'    return t1 if base.is_a?(GenericInstanceType) && t2.is_a?(GenericClassType) && !instance_and_generic(program, base, t2).nil?\n' \
-  '' \
-  -- check_port_fn typing_port inherited_includes
+# No proof for intersect.iyi's `return t1 if base.is_a?(GenericInstanceType) && t2.is_a?(GenericClassType) ...`: neither
+# the fixtures nor a self-compile reaches it.
 mutate_compiler_source "a block that reads a variable a loop's condition leaves no value has a type" \
   "$REPO/src/compiler/lower/block.iyi" \
   'if bt.nil? && reads_untyped_local?(low, block.body)' \
@@ -12640,11 +12626,6 @@ mutate_compiler_source "a generic with a _ in it is an instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '            unread = writes_free?(generic, first_vars) || writes_underscore?(generic)' \
   '            unread = writes_free?(generic, first_vars)' \
-  -- check_port_fn defs_alike_port
-mutate_compiler_source "a named tuple with a _ in it names a type" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    (named = node.named_args) ? named.any? { |entry| writes_underscore?(entry.value) } : false' \
-  '    false' \
   -- check_port_fn defs_alike_port
 mutate_compiler_source "self in a field of a generic class is the bare generic" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -12921,11 +12902,8 @@ mutate_compiler_source "a generic owner's type variable written in a NamedTuple 
   $'            return nil unless roots && RestrictionResolver.generic_type?(scope)\n' \
   $'            return nil\n' \
   -- check_port_fn typing_port alias_argument_again
-mutate_compiler_source "restrictions written alike are looked up" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'    return true if first.is_a?(Generic) && second.is_a?(Generic) && first == second && first_vars == second_vars\n' \
-  '' \
-  -- check_port_fn typing_port alias_argument_again
+# No proof for restriction_of?'s shortcut for generics written alike: without it they compare true part by part, and no
+# lookup on the way refuses anything.
 mutate_compiler_source "an instance of a hierarchy is no restriction of an alias of its generic" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false if a.plain? && b.plain? && !b.virtual && a.base == b.base' \

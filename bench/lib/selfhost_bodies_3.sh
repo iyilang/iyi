@@ -1221,9 +1221,8 @@ body_prove prove_mutation "a nilable cast to Reference is refused as hosted refu
   filtered = cast_filtered(visitor, object_type, to_type, false)' \
   '  object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, false)' -- typecheck_at_expected bodies_cast_class_nilable.iyi || status=1
-body_prove prove_mutation "two NamedTuple overloads whose member is an abstract root are refused as hosted refuses them" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          return "can'"'"'t use #{type.as(Type).full_name} as a generic type argument yet, use a more specific type"' \
-  '          return nil' -- typecheck_at_expected bodies_named_tuple_overload_abstract.iyi || status=1
+# No proof for named_member_refusal (bodies_named_tuple_overload_abstract.iyi): refuse_unstored refuses each NamedTuple
+# member with the same words before it is asked.
 body_prove prove_mutation "a def with a free variable is tried with each argument first" "$REPO/src/compiler/semantic/match.iyi" \
   '    while rotation < count' \
   '    while rotation < 1' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1

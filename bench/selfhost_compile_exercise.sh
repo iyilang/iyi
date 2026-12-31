@@ -7693,8 +7693,8 @@ mutate_compiler_source "a def whose parameter holds Number is typed on its own" 
 # Hosted restricts each member by the written one.
 mutate_compiler_source "a tuple that holds Number takes no tuple" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '      if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type,' \
-  '      if false && (by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type,' \
+  '      by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) if restriction.error' \
+  '      by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) if false' \
   -- check_port_fn abstract_arguments_port
 # Hosted lowers the value as a def of its own, with its vars analysed.
 mutate_compiler_source "an initializer's proc literals have no closure facts" \
@@ -11023,6 +11023,36 @@ mutate_compiler_source "a proc pointer on a generic is refused" \
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Generic)' \
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
   -- check_port_fn typing_port module_generics
+mutate_compiler_source "a parameter's union looks a G(M) with no size up whole" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '      by_parts = ArgRestriction.writes_unsized?(ts, defining, written, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) : nil' \
+  '      by_parts = ArgRestriction.writes_unsized?(ts, defining, nil, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) : nil' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a named argument's union looks a G(M) with no size up whole" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        by_parts = ArgRestriction.writes_unsized?(ts, defining, written_param, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written_param, named_arg.type, owner, match_free, bound, self_type) : nil' \
+  '        by_parts = ArgRestriction.writes_unsized?(ts, defining, nil, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written_param, named_arg.type, owner, match_free, bound, self_type) : nil' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a default left to a parameter makes the G(M) its union writes" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        if ArgRestriction.writes_unsized?(ts, defining, written, owner, self_type)' \
+  '        if ArgRestriction.writes_unsized?(ts, defining, nil, owner, self_type)' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a union's alternative that writes a G(M) with no size is looked up" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      found = ArgRestriction.writes_unsized?(ts, scope, alternative, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)' \
+  '      found = ArgRestriction.writes_unsized?(ts, scope, nil, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a metaclass of a G(M) with no size is looked up" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return ArgRestriction.writes_unsized?(ts, scope, node.name, owner, self_type) if node.is_a?(Metaclass)' \
+  '    return false if node.is_a?(Metaclass)' \
+  -- check_port_fn typing_port unmade_generic
+mutate_compiler_source "a proc type over a G(M) with no size is looked up" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return true if (node.inputs || [] of ASTNode).any? { |input| ArgRestriction.writes_unsized?(ts, scope, input, owner, self_type) }' \
+  '      return false if owner.nil?' \
+  -- check_port_fn typing_port unmade_generic
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

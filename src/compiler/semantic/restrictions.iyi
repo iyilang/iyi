@@ -667,6 +667,27 @@ pub class ArgRestriction
     RestrictResult.matched(restricted.as(Type))
   end
 
+  # Whether *node* writes, at any depth, a `G(M)` with no size: a generic struct at a module it includes, a value that
+  # would hold itself. A restriction must not make one, and hosted, which restricts by what is written, makes none.
+  def self.writes_unsized?(ts : TypeSystem, scope : ModuleType, node : ASTNode?, owner : Type?, self_type : Type?) : Bool
+    return node.types.any? { |member| ArgRestriction.writes_unsized?(ts, scope, member, owner, self_type) } if node.is_a?(Union)
+    return ArgRestriction.writes_unsized?(ts, scope, node.name, owner, self_type) if node.is_a?(Metaclass)
+    if node.is_a?(ProcNotation)
+      return true if (node.inputs || [] of ASTNode).any? { |input| ArgRestriction.writes_unsized?(ts, scope, input, owner, self_type) }
+      return ArgRestriction.writes_unsized?(ts, scope, node.output, owner, self_type)
+    end
+    return false unless node.is_a?(Generic)
+    return true if node.type_vars.any? { |arg| ArgRestriction.writes_unsized?(ts, scope, arg, owner, self_type) }
+    return false unless ArgRestriction.writes_generic?(ts, scope, node)
+    generic = TypeLookup.new(ts.instances).lookup(scope, node.name)
+    return false unless generic.is_a?(GenericClassType) && generic.struct?
+    node.type_vars.any? do |arg|
+      next false unless arg.is_a?(Path)
+      found = ArgRestriction.lookup_bound(ts, scope, arg, owner, self_type)
+      found.is_a?(Type) && found.is_a?(NonGenericModuleType) && generic.implements?(found)
+    end
+  end
+
   # Whether *node* writes a generic class or module with as many arguments as it takes. Anything else written so is
   # left to the lookup, which says what is wrong with it.
   def self.writes_generic?(ts : TypeSystem, scope : ModuleType, node : Generic) : Bool
@@ -1094,10 +1115,10 @@ pub class ArgRestriction
     members.each { |_| taken << false }
     pieces = [] of Type
     node.types.each do |alternative|
-      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)
-      # What names no type of its own (`_`, `Int32 -> _`, `Box -> Int32`, `H(Int)`, `H(Value) | B`, `H(Int).class`) takes the
-      # argument part by part.
-      by_parts = found.is_a?(LookupError) && (alternative.is_a?(ProcNotation) || alternative.is_a?(Generic) || alternative.is_a?(Union) || alternative.is_a?(Metaclass) || alternative.is_a?(Underscore))
+      found = ArgRestriction.writes_unsized?(ts, scope, alternative, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)
+      # What names no type of its own (`_`, `Int32 -> _`, `Box -> Int32`, `H(Int)`, `H(Value) | B`, `H(Int).class`), and a
+      # `G(M)` with no size, takes the argument part by part.
+      by_parts = found.nil? || found.is_a?(LookupError) && (alternative.is_a?(ProcNotation) || alternative.is_a?(Generic) || alternative.is_a?(Union) || alternative.is_a?(Metaclass) || alternative.is_a?(Underscore))
       return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError) && !by_parts
       allowed = found.is_a?(Type) ? ArgRestriction.unwrap_alias(ts, found) : nil
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)

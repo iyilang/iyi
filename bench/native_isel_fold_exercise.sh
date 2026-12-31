@@ -371,8 +371,10 @@ for clean in (0, 1):
     expect("n1_pow2", "umul4", [op("LslImm"), op("LsrImm"), op("Cset")], [op("Mul"), op("Umulh")], clean)
     expect("n1_pow2", "mul3", [op("Mul"), op("Smulh")], [op("LslImm")], clean)
     expect("n1_pow2", "mulmin", [op("Mul"), op("Smulh")], [op("LslImm")], clean)
-    for fn in ("slt_zero", "sge_zero", "sgt_negative_one", "sle_negative_one", "slt_narrow"):
+    for fn in ("slt_zero", "sge_zero", "sgt_negative_one", "sle_negative_one"):
         expect("n1_sign_branch", fn, [r"^  Tb(n)?z/64 .*#imm=63"], [op("Cset"), op("Cmp"), op("CmpImm"), op("CmnImm")], clean)
+    # A sign-extended value's bit 31 is its sign, and narrow.iyi tests that one.
+    expect("n1_sign_branch", "slt_narrow", [r"^  Tb(n)?z/64 .*#imm=31"], [op("Cset"), op("Cmp"), op("CmpImm"), op("CmnImm")], clean)
     expect("n1_sign_branch", "shared_sign", [op("Cset")], [op("Tbz"), op("Tbnz")], clean)
     for fn in ("slt_i1", "sge_i1"):
         expect("n1_sign_branch_i1", fn, [op("Bcond")], [op("Tbz"), op("Tbnz")], clean)

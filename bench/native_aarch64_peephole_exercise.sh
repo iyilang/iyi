@@ -39,6 +39,33 @@ encoder=src/compiler/native/aarch64/encode.iyi
 mutation 'page relocation addend' 'page relocation addend' "$encoder" 'reloc(RelocKind::A64AdrpPage21, inst.sym, inst.imm)' 'reloc(RelocKind::A64AdrpPage21, inst.sym)' || exit 1
 mutation 'offset relocation addend' 'offset relocation addend' "$encoder" 'reloc(RelocKind::A64AddLo12, inst.sym, inst.imm)' 'reloc(RelocKind::A64AddLo12, inst.sym)' || exit 1
 
+# narrow.iyi drops the 32-bit extensions nothing reads past bit 31: on hand-written MIR here, and below, on darwin
+# arm64, on a program of negative values read through 64 bits.
+narrow=src/compiler/native/aarch64/narrow.iyi
+build_narrow() {
+  "$IYI" build -o "$WORK/narrow" bench/fixtures/native_aarch64_narrow.iyi >"$WORK/narrow-build.log" 2>&1 || { cat "$WORK/narrow-build.log"; return 2; }
+}
+check_narrow_mutant() {
+  build_narrow || return 2
+  "$WORK/narrow" >"$WORK/narrow.log" 2>&1
+  rc=$?
+  [ "$rc" -ne 0 ] || return 2
+  if grep -Fq "$EXPECTED" "$WORK/narrow.log"; then return 1; fi
+  cat "$WORK/narrow.log"
+  return 2
+}
+narrow_mutation() {
+  EXPECTED=$2
+  export EXPECTED
+  prove_mutation "$1" "$narrow" "$3" "$4" -- check_narrow_mutant
+}
+build_narrow || exit 2
+"$WORK/narrow" || exit 1
+narrow_mutation 'a 64-bit store reads low' 'doubleword store' 'input == 0 && !inst.fp && inst.size <= 32 # narrow-stored-value' 'input == 0 && !inst.fp' || exit 1
+narrow_mutation 'an argument register reads low' 'argument register read whole' '!whole[inst.defs[0].reg] : inst.low_half # narrow-copy' '!whole[inst.defs[0].reg] : true' || exit 1
+narrow_mutation 'a widened result reads low' 'widened sum' 'unread_above?(inst, whole) # narrow-result' 'true' || exit 1
+narrow_mutation 'every compare is 32-bit' 'compare with a product' 'extended_inputs?(inst, extended) # narrow-compare' 'true' || exit 1
+
 if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
   runtime=bench/fixtures/native_aarch64_peephole_runtime.ir
   sed '/^module /d' "$runtime" | cc -O0 -Wno-override-module -x ir - -o "$WORK/hosted" >"$WORK/hosted-build.log" 2>&1 || { cat "$WORK/hosted-build.log"; exit 2; }
@@ -103,4 +130,14 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
   prove_mutation 'low-word store changes runtime result' "$file" \
     $'\n          following.uses[0] = inst.uses[0]\n          result << following' \
     $'\n          following.uses[0] = following.uses[1]\n          result << following' -- check_synthetic_mutant || exit 1
+
+  # The native back end at --release, whichever compiler $IYI is: negative values read through 64 bits, and a 32-bit
+  # product that overflows.
+  "$IYI" build -o "$WORK/compile-native" src/compiler/tools/compile_native.iyi >"$WORK/tool-build.log" 2>&1 || { cat "$WORK/tool-build.log"; exit 2; }
+  "$WORK/compile-native" bench/fixtures/native_aarch64_narrow_run.iyi -o "$WORK/narrow-run" --pipeline typed --prelude --release >"$WORK/narrow-run-build.log" 2>&1 || { cat "$WORK/narrow-run-build.log"; exit 2; }
+  "$WORK/narrow-run" >"$WORK/narrow-run.out" 2>&1 || { cat "$WORK/narrow-run.out"; exit 1; }
+  printf '%s\n' -13 -5 -8 -15 -6 -5 true true true -6 -12 | diff - "$WORK/narrow-run.out" || { echo 'a 32-bit value read through 64 bits is wrong'; exit 1; }
+  if "$WORK/narrow-run" overflow >"$WORK/narrow-overflow.out" 2>&1; then echo '32-bit multiply overflow was not caught'; exit 1; fi
+  grep -qi 'overflow' "$WORK/narrow-overflow.out" || { cat "$WORK/narrow-overflow.out"; exit 1; }
+  echo '    negative 32-bit values read through 64 bits, and multiply overflow: as expected'
 fi

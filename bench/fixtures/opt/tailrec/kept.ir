@@ -1,0 +1,192 @@
+; iyi-ir 1
+source_filename = "kept"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%Pair = type { i64, i64 }
+%S = type { i64 }
+@held = external global ptr
+declare external void @see(ptr)
+
+define internal iyicc i64 @read_behind(ptr %p, i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i64 (ptr, i64) @read_behind(ptr %p, i64 %n1)
+  %x = load i64, ptr %p, align 8
+  %v = add i64 %r, %x
+  ret i64 %v
+done:
+  ret i64 0
+}
+
+define internal iyicc i64 @trap_behind(i64 %n, i64 %d) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i64 (i64, i64) @trap_behind(i64 %n1, i64 %d)
+  %q = sdiv i64 %n, %d
+  %v = add i64 %r, %q
+  ret i64 %v
+done:
+  ret i64 0
+}
+
+define internal iyicc i64 @difference(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i64 (i64) @difference(i64 %n1)
+  %v = sub i64 %r, %n
+  ret i64 %v
+done:
+  ret i64 0
+}
+
+define internal iyicc i64 @chain(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i64 (i64) @chain(i64 %n1)
+  %a = add i64 %r, %n
+  %v = mul i64 %a, 3
+  ret i64 %v
+done:
+  ret i64 0
+}
+
+define internal iyicc %Pair @swapped(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc %Pair (i64) @swapped(i64 %n1)
+  %x = extractvalue %Pair %r, 0
+  %y = extractvalue %Pair %r, 1
+  %a = insertvalue %Pair zeroinitializer, i64 %y, 0
+  %b = insertvalue %Pair %a, i64 %x, 1
+  ret %Pair %b
+done:
+  ret %Pair zeroinitializer
+}
+
+define internal iyicc %Pair @half(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc %Pair (i64) @half(i64 %n1)
+  %x = extractvalue %Pair %r, 0
+  %a = insertvalue %Pair zeroinitializer, i64 %x, 0
+  ret %Pair %a
+done:
+  %d = insertvalue %Pair zeroinitializer, i64 5, 1
+  ret %Pair %d
+}
+
+define internal iyicc i64 @stored(i64 %n) {
+entry:
+  %x = alloca i64, align 8
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  store ptr %x, ptr @held, align 8
+  %r = call iyicc i64 (i64) @stored(i64 %n1)
+  ret i64 %r
+done:
+  ret i64 0
+}
+
+define internal iyicc i64 @seen(i64 %n) {
+entry:
+  %x = alloca i64, align 8
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  call void (ptr) @see(ptr %x)
+  %r = call iyicc i64 (i64) @seen(i64 %n1)
+  ret i64 %r
+done:
+  ret i64 0
+}
+
+define internal iyicc void @keeps(ptr %p) {
+entry:
+  store ptr %p, ptr @held, align 8
+  ret void
+}
+
+define internal iyicc i64 @kept_by_callee(i64 %n) {
+entry:
+  %x = alloca i64, align 8
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  call iyicc void (ptr) @keeps(ptr %x)
+  %r = call iyicc i64 (i64) @kept_by_callee(i64 %n1)
+  ret i64 %r
+done:
+  ret i64 0
+}
+
+define internal iyicc i64 @written(ptr %self, i64 %n) {
+entry:
+  %made = alloca %S, align 8
+  %v = load i64, ptr %self, align 8
+  store i64 0, ptr %self, align 8
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %next = add i64 %v, 1
+  store i64 %next, ptr %made, align 8
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i64 (ptr, i64) @written(ptr %made, i64 %n1)
+  ret i64 %r
+done:
+  ret i64 %v
+}
+
+define internal iyicc i64 @moved(ptr %cur, ptr %last, i64 %n) {
+entry:
+  %made = alloca %S, align 8
+  %v = load i64, ptr %cur, align 8
+  %w = load i64, ptr %last, align 8
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %next = add i64 %v, 1
+  store i64 %next, ptr %made, align 8
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i64 (ptr, ptr, i64) @moved(ptr %made, ptr %cur, i64 %n1)
+  ret i64 %r
+done:
+  %o = sub i64 %v, %w
+  ret i64 %o
+}
+
+define internal iyicc i64 @in_loop(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %x = alloca i64, align 8
+  store i64 %n, ptr %x, align 8
+  %r = call iyicc i64 (i64) @in_loop(i64 %n1)
+  ret i64 %r
+done:
+  ret i64 0
+}
+

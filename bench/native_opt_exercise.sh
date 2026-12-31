@@ -804,6 +804,13 @@ for pass in escape barrier barrier-stack; do
   fixture_check "$pass" partition_asm_keep keep release
 done
 
+echo '== 2i. recursion made loops'
+fixture_check tailrec loops changed
+fixture_check tailrec kept keep
+if [ -x "$WORK/compile_native$EXE" ]; then
+  "$PY" "$(native_path "$REPO/bench/native_tailrec_flow.py")" "$(native_path "$WORK/compile_native$EXE")" "$NATIVE_TARGET" 0 400 || fail 'a function made a loop is not the function'
+fi
+
 echo '== 3. default pipeline fixtures, determinism and idempotence'
 echo '== 3a. preserve entry frames across release rounds'
 if entry_chain_check "$DRV" "$FIXTURES/release/entry_chain.ir" "$WORK/entry-first.ir" && \
@@ -843,7 +850,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\nunroll\trelease\nreload\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\nunroll\trelease\nreload\trelease\ntailrec\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -3784,6 +3791,66 @@ if [ "$runs_optimized" -eq 1 ]; then
     -- optimized_mutation_check || fail 'E2E was not caught'
   mutation_result E2E
 fi
+prove_mutation 'TR1: a slot is read behind a write of it' src/compiler/ir/opt/tailrec.iyi \
+  '      break if writes_memory?(inst) # tailrec-read-written' \
+  '      # tailrec-read-written' \
+  -- mutation_check TR1 tailrec loops || fail 'TR1 was not caught'
+mutation_result TR1
+prove_mutation 'TR2: a slot made each round is made once' src/compiler/ir/opt/tailrec.iyi \
+  '(b != 0 || inst.arg_count != 0) # tailrec-slot-in-loop' \
+  'inst.arg_count != 0 # tailrec-slot-in-loop' \
+  -- mutation_check TR2 tailrec kept || fail 'TR2 was not caught'
+mutation_result TR2
+prove_mutation 'TR3: a division behind the call runs ahead of it' src/compiler/ir/opt/tailrec.iyi \
+  '  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # tailrec-trap-ahead' \
+  '  # tailrec-trap-ahead' \
+  -- mutation_check TR3 tailrec kept || fail 'TR3 was not caught'
+mutation_result TR3
+prove_mutation 'TR4: a read behind the call runs ahead of it' src/compiler/ir/opt/tailrec.iyi \
+  '  pure?(inst) # tailrec-pure-ahead' \
+  '  true # tailrec-pure-ahead' \
+  -- mutation_check TR4 tailrec kept || fail 'TR4 was not caught'
+mutation_result TR4
+prove_mutation 'TR5: two operations share the accumulator' src/compiler/ir/opt/tailrec.iyi \
+  'site.op == op # tailrec-one-operation' \
+  'true # tailrec-one-operation' \
+  -- mutation_check TR5 tailrec loops || fail 'TR5 was not caught'
+mutation_result TR5
+prove_mutation 'TR6: a part put back in another place is the part' src/compiler/ir/opt/tailrec.iyi \
+  ' && part.path.last == inst.aux_int # tailrec-same-place' \
+  ' # tailrec-same-place' \
+  -- mutation_check TR6 tailrec kept || fail 'TR6 was not caught'
+mutation_result TR6
+prove_mutation 'TR7: a result short of a part is whole' src/compiler/ir/opt/tailrec.iyi \
+  'filled.all? { |f| f } ? nil : filled) # tailrec-every-part' \
+  'nil) # tailrec-every-part' \
+  -- mutation_check TR7 tailrec kept || fail 'TR7 was not caught'
+mutation_result TR7
+prove_mutation 'TR8: a second operation joins the chain' src/compiler/ir/opt/tailrec.iyi \
+  '(known.op == Op::Call || known.op == inst.op) # tailrec-one-chain' \
+  '(known.op == known.op) # tailrec-one-chain' \
+  -- mutation_check TR8 tailrec kept || fail 'TR8 was not caught'
+mutation_result TR8
+prove_mutation 'TR9: an address of the frame goes anywhere' src/compiler/ir/opt/tailrec.iyi \
+  'return false if slot.op == Op::Alloca && !kept?(@fn, slot, -1, false, 0) # tailrec-frame-escape' \
+  '# tailrec-frame-escape' \
+  -- mutation_check TR9 tailrec kept || fail 'TR9 was not caught'
+mutation_result TR9
+prove_mutation 'TR10: a written receiver is copied' src/compiler/ir/opt/tailrec.iyi \
+  'kept?(@fn, @fn.param(index), index, true, 0) # tailrec-forward-reads' \
+  'kept?(@fn, @fn.param(index), index, false, 0) # tailrec-forward-reads' \
+  -- mutation_check TR10 tailrec kept || fail 'TR10 was not caught'
+mutation_result TR10
+prove_mutation 'TR11: the slot of the last round goes to another parameter' src/compiler/ir/opt/tailrec.iyi \
+  '(position < 0 || position == k - 1) # tailrec-forward-position' \
+  '(position < 0 || position != -2) # tailrec-forward-position' \
+  -- mutation_check TR11 tailrec kept || fail 'TR11 was not caught'
+mutation_result TR11
+prove_mutation 'TR12: a callee that keeps the address is no matter' src/compiler/ir/opt/tailrec.iyi \
+  'return false unless kept?(to, to.param(k - 1), k - 1, reads_only, depth + 1) # tailrec-callee-keeps' \
+  '# tailrec-callee-keeps' \
+  -- mutation_check TR12 tailrec kept || fail 'TR12 was not caught'
+mutation_result TR12
 echo '== 8. verdict'
 if [ "$failed" -eq 0 ]; then
   echo 'ALL NATIVE OPT CHECKS PASSED!'

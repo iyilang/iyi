@@ -23,6 +23,7 @@ import compiler/ir/opt/reduce::{run_reduce}
 import compiler/ir/opt/pool::{run_pool}
 import compiler/ir/opt/unroll::{run_unroll}
 import compiler/ir/opt/reload::{run_reload}
+import compiler/ir/opt/tailrec::{run_tailrec}
 import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
 import compiler/ir/opt/rejoin::{run_rejoin}
@@ -66,6 +67,7 @@ pub enum PassId
   Pool
   Unroll
   Reload
+  TailRec
 end
 
 pub enum OptTier
@@ -118,6 +120,7 @@ pub def pass_name(id : PassId) : String
   when PassId::Pool         then "pool"
   when PassId::Unroll       then "unroll"
   when PassId::Reload       then "reload"
+  when PassId::TailRec      then "tailrec"
   else
     raise "BUG: unknown IR pass"
   end
@@ -155,6 +158,7 @@ pub def pass_named(name : String) : PassId?
   when "pool"          then PassId::Pool
   when "unroll"        then PassId::Unroll
   when "reload"        then PassId::Reload
+  when "tailrec"       then PassId::TailRec
   else
     nil
   end
@@ -164,8 +168,10 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
   return [] of PassId if tier == OptTier::None
   if tier == OptTier::Release
     return [PassId::FixedParams, PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
+            PassId::TailRec, # a function's calls of itself are loops before it is taken in anywhere, itself included
             PassId::Inline,
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
+            PassId::TailRec, # what two functions call of each other is one's own call once the other is taken in
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
             PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
             PassId::Unroll, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
@@ -238,6 +244,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Pool         then run_pool(mod, fn)
   when PassId::Unroll       then run_unroll(mod, fn)
   when PassId::Reload       then run_reload(mod, fn, marking_contained?(mod))
+  when PassId::TailRec      then run_tailrec(mod, fn)
   else
     raise "BUG: unknown IR pass"
   end

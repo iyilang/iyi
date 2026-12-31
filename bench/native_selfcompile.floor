@@ -6,6 +6,9 @@
 # importing std/regex, and 0.22.0 refuses it too (its String#gsub and #split are std/regex's).
 # src/compiler/native/wasm/code.iyi and generate.iyi stand at declarations: alone, the first shifts a UInt64 without std/int and the second
 # names File.basename without std/file, and 0.22.0 refuses both with the same words.
+# src/compiler/compiler.iyi stands at declarations since 0.23.0-rc1, verify before: alone, the file is the entry, so inside
+# namespace Compiler that name is this module, and the full paths of src/compiler/lower find nothing; hosted refuses it too
+# (undefined constant Compiler::Semantic::TopLevel::Const), and since 0002be4a65 the port does as it does.
 src/compiler/artifact/collect.iyi verify
 src/compiler/artifact/declarations.iyi verify
 src/compiler/artifact/iyimod.iyi verify
@@ -59,7 +62,7 @@ src/compiler/command/test_runner.iyi verify
 src/compiler/command/tool_commands.iyi verify
 src/compiler/command/unreachable.iyi verify
 src/compiler/command/using_rewrite.iyi verify
-src/compiler/compiler.iyi verify
+src/compiler/compiler.iyi declarations
 src/compiler/exception_handlers.iyi verify
 src/compiler/foundation/call_marks.iyi verify
 src/compiler/foundation/compile_stop.iyi verify

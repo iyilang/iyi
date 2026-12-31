@@ -102,6 +102,12 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A name a `defer` in a class or module body brings in** is there behind it as
+  in 0.22.0. `class A; defer begin; [1].each { x = 5 }; x = 6; end; end; x = nil
+  if 1 > 7; puts x.inspect` printed `6` where 0.22.0 prints `nil`: only what the
+  `defer` assigns before an `if`, a loop or an array literal of its own stays.
+  After a loop or a call with a block in it, so does a name a block behind the
+  `defer` assigns.
 - **The name of a splat generic's instance keeps a union's parentheses, as in
   0.22.0.** `V(Int32 | String).new.class` of `class V(*T)` prints
   `V((Int32 | String))`; 0.23.0-rc1 printed `V(Int32 | String)`. A macro that writes

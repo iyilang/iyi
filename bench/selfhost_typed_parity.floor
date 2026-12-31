@@ -84,10 +84,10 @@ src/compiler/command/source_tools.iyi 53
 src/compiler/command/surface.iyi 48
 src/compiler/command/surface_build.iyi 39
 src/compiler/command/table.iyi 18
-src/compiler/command/test_list.iyi 36
+src/compiler/command/test_list.iyi 58
 src/compiler/command/test_runner.iyi 132
 src/compiler/command/tool_commands.iyi 36
-src/compiler/command/unreachable.iyi 78
+src/compiler/command/unreachable.iyi 81
 src/compiler/command/using_rewrite.iyi 55
 # t20-refuse deleted the retries probe by probe: of the 149 matches 14 were in the deleted lines and 3 in lines written anew,
 # which match as written now; 10 are new. The 8 of 150 nodes that do not match are `@x : T` declarations, as the 11 of 160 were

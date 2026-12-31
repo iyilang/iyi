@@ -12,7 +12,16 @@ class Iyi::Command
       return
     end
 
-    candidates = files.select { |file| may_reach?(file, name) }
+    written = without_arguments(name)
+    name = by_type(written)
+    # `--affected` selected no test: there is nothing to read, so nothing
+    # that could say whether NAME is a definition.
+    if files.empty?
+      print_test_list(files, name, nil, as_json, skipped, [] of String)
+      return
+    end
+
+    candidates = files.select { |file| may_reach?(file, written) }
     # None can hold it: every test is read, so that a name that is nowhere
     # is told apart from one no test reaches.
     candidates = files if candidates.empty?
@@ -43,8 +52,14 @@ class Iyi::Command
       STDERR.puts "#{file} does not type-check, so it is listed: #{ex.message.to_s.lines.last?}"
     end
 
-    name = by_type(name)
-    matches = defined.select { |label| names?(label, name) }.sort!
+    wanted = {written, name}
+    matches = defined.select { |label| wanted.any? { |asked| names?(label, asked) } }.sort!
+    if matches.empty?
+      # The type a def ran on can be one that did not write it: an
+      # inherited or a trait's def, asked for as `Circle#describe`.
+      ran = reaching.each_value.reduce(Set(String).new) { |all, labels| all.concat(labels) }
+      matches = ran.select { |label| wanted.any? { |asked| names?(label, asked) } }.sort!
+    end
     if matches.empty? && broken.empty?
       # Compared as written and with its namespace left off, so that
       # `Circle#aria` finds `Shapes::Geo::Circle#area`.
@@ -113,16 +128,48 @@ class Iyi::Command
   private def may_reach?(file : String, name : String) : Bool
     closure = test_import_closure(file)
     return true unless closure
-    if split = name.rindex("::")
-      inside = name[0, split]
-      return true if closure.any?(&.ends_with?("/#{inside}.iyi"))
-      return mentions?(closure, inside.split("::").last)
-    end
     # No regex: the compiler links no pcre2 (bench/dependency_floor.sh).
+    if at = name.index('#') || name.index('.')
+      owner = name[0, at]
+    elsif split = name.rindex("::")
+      owner = name[0, split]
+    else
+      return true
+    end
+    # A module is a type named by its path, `app/greeter` being
+    # `App::Greeter`, which no importer has to spell. Every program compiles
+    # the prelude's.
+    path = folded(owner)
+    return true if path.starts_with?("iyi/")
+    module_file = "/#{path}.iyi"
+    return true if closure.any? { |imported| folded(imported).ends_with?(module_file) }
+    word = owner.split("::").last
+    mentions?(closure, word) || prelude_mentions?(word)
+  end
+
+  # A module's path and its type's name spelled one way: `app/http_client`,
+  # `App::HttpClient` and, on Windows, `app\http_client`.
+  private def folded(text : String) : String
+    text.gsub("::", "/").gsub('\\', '/').delete('_').downcase
+  end
+
+  # A type's name with its arguments left off, as a label has it.
+  private def bare_type(type : String) : String
+    return type unless type.includes?('(')
+    depth = 0
+    String.build do |bare|
+      type.each_char do |char|
+        depth += 1 if char == '('
+        bare << char if depth == 0
+        depth -= 1 if char == ')'
+      end
+    end
+  end
+
+  # *name* as a label spells it: `Box(Int32)#show` is `Box#show`.
+  private def without_arguments(name : String) : String
     at = name.index('#') || name.index('.')
-    return true unless at
-    word = name[0, at].split("::").last.partition('(')[0]
-    prelude_mentions?(word) || mentions?(closure, word)
+    at ? "#{bare_type(name[0, at])}#{name[at..]}" : name
   end
 
   private def mentions?(files : Set(String), word : String) : Bool
@@ -165,7 +212,7 @@ class Iyi::Command
     owner = owner.instance_type if metaclass
     # A module of functions (`extend self`) is called on itself.
     metaclass ||= owner.module? && owner.metaclass.ancestors.includes?(owner)
-    "#{owner.to_s.partition('(')[0]}#{metaclass ? "." : "#"}#{a_def.name}"
+    "#{bare_type(owner.to_s)}#{metaclass ? "." : "#"}#{a_def.name}"
   end
 
   private def module_path(path : String, root : String) : String
@@ -189,11 +236,12 @@ class Iyi::Command
   end
 
   # A module by the path a program imports is its module type:
-  # `shapes/geo::perimeter` is `Shapes::Geo.perimeter`, and
-  # `shapes/geo::Circle#area` is `Shapes::Geo::Circle#area`.
+  # `shapes/geo::perimeter` is `Shapes::Geo.perimeter`,
+  # `shapes/geo::Circle#area` is `Shapes::Geo::Circle#area`, and
+  # `greeter::fn` is `Greeter.fn`. A type's name starts with a capital.
   private def by_type(name : String) : String
     path, separator, after = name.partition("::")
-    return name if separator.empty? || !path.includes?('/')
+    return name if separator.empty? || !path[0]?.try(&.lowercase?)
     scope = path.split('/').map(&.camelcase).join("::")
     after.includes?('#') || after.includes?('.') ? "#{scope}::#{after}" : "#{scope}.#{after}"
   end

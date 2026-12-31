@@ -271,6 +271,10 @@ class Iyi::Command
                 "--export-index"
               elsif !affected.empty?
                 "--affected"
+              elsif list
+                "--list"
+              elsif reaching
+                "--reaching"
               elsif only
                 "--run"
               elsif seed

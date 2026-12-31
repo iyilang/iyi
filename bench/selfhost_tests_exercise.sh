@@ -109,7 +109,7 @@ fi
 echo "  built .build/iyi-stage1-tests$EXE"
 
 echo '== 3b. Reaching tests'
-"$PY" bench/selfhost_test_reaching.py "$(native_path "$STAGE1")" || fail 'test reaching'
+"$PY" bench/selfhost_test_reaching.py "$(native_path "$STAGE1")" "$(native_path "$REPO/.build/iyi$EXE")" || fail 'test reaching'
 
 echo '== 4. Port identity'
 rc=0

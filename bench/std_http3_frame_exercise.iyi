@@ -1,0 +1,232 @@
+module bench/std_http3_frame_exercise
+
+import std/http3_frame::{Http3Error, Http3Frames, Http3PeerSettings, Http3FrameReader, Http3FrameStart, Http3DataPiece, Http3WholeFrame, Http3Oversize}
+import std/text
+
+def check(condition : Bool, message : String) : Nil
+  raise "ASSERTION FAILED: #{message}" unless condition
+end
+
+def from_hex(text : String) : Array(UInt8)
+  return [] of UInt8 if text == "-"
+  raise "odd hex length" unless text.bytesize % 2 == 0
+  Array(UInt8).new(text.bytesize // 2) do |i|
+    hi = text.byte_at(i * 2).to_i32
+    lo = text.byte_at(i * 2 + 1).to_i32
+    hi = hi >= 97 ? hi - 87 : hi - 48
+    lo = lo >= 97 ? lo - 87 : lo - 48
+    (hi * 16 + lo).to_u8
+  end
+end
+
+def to_hex(bytes : Array(UInt8)) : String
+  return "-" if bytes.empty?
+  String.build do |io|
+    bytes.each do |x|
+      io << "0123456789abcdef"[x.to_i32 >> 4]
+      io << "0123456789abcdef"[x.to_i32 & 15]
+    end
+  end
+end
+
+def test_error(result : UInt64 | Http3Error, code : UInt64, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}: accepted" unless result.is_a?(Http3Error)
+  check(result.code == code, "#{label}: wrong error")
+end
+
+def settings_error(result : Http3PeerSettings | Http3Error, code : UInt64, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}: accepted" unless result.is_a?(Http3Error)
+  check(result.code == code, "#{label}: wrong error")
+end
+
+def run_reader(wire : Array(UInt8), piece_size : Int32, expected_data : Array(UInt8)) : Nil
+  reader = Http3FrameReader.new(10_u64)
+  position = 0
+  whole = 0
+  starts = 0
+  data = [] of UInt8
+  while position < wire.size
+    count = wire.size - position
+    count = piece_size if count > piece_size
+    piece = Array(UInt8).new(count) { |i| wire[position + i] }
+    reader.feed(piece)
+    position = position + count
+    check(reader.buffered <= count + 16 || starts == 0, "unknown frame buffer grew past the fed piece")
+    loop do
+      event = reader.next
+      break unless event
+      if event.is_a?(Http3WholeFrame)
+        check(whole == 0 && starts == 0, "unexpected held frame order")
+        check(event.type == Http3Frames::HEADERS && event.payload == from_hex("00010203040506070809"), "HEADERS payload changed")
+        whole = whole + 1
+      elsif event.is_a?(Http3FrameStart)
+        check(whole == 1, "frame before HEADERS")
+        if starts == 0
+          check(event.type == Http3Frames::DATA && event.length == 70000_u64, "first DATA start")
+        elsif starts == 1
+          check(event.type == 0x21_u64 && event.length == 1048576_u64, "unknown frame start")
+        elsif starts == 2
+          check(event.type == Http3Frames::DATA && event.length == 3_u64, "second DATA start")
+        else
+          raise "ASSERTION FAILED: unexpected frame start"
+        end
+        starts = starts + 1
+      elsif event.is_a?(Http3DataPiece)
+        check(starts == 1 || starts == 3, "DATA at wrong frame")
+        event.bytes.each { |byte| data << byte }
+      else
+        raise "ASSERTION FAILED: unexpected oversized frame"
+      end
+    end
+    if starts == 2
+      check(reader.buffered <= count + 16, "unknown frame buffer grew past the fed piece")
+    end
+  end
+  check(whole == 1 && starts == 3, "frame events incomplete")
+  check(data == expected_data, "DATA bytes changed")
+  check(reader.clean? && reader.buffered == 0, "reader not clean after complete stream")
+end
+
+def run_checks : Nil
+  puts "== known-answer frames"
+  check(Http3Frames.frame(Http3Frames::DATA, from_hex("6869")) == from_hex("00026869"), "DATA vector")
+  check(Http3Frames.id_frame(Http3Frames::GOAWAY, 8_u64) == from_hex("070108"), "GOAWAY vector")
+  check(Http3Frames.id_frame(Http3Frames::MAX_PUSH_ID, 64_u64) == from_hex("0d024040"), "MAX_PUSH_ID vector")
+  pairs = [{1_u64, 4096_u64}, {6_u64, 65536_u64}, {7_u64, 16_u64}]
+  check(Http3Frames.settings(pairs) == from_hex("040a01500006800100000710"), "SETTINGS vector")
+  check(Http3Frames.header(0x40_u64, 0_u64) == from_hex("404000"), "multi-byte type vector")
+
+  puts "== reserved and HTTP/2 identifiers"
+  check(Http3Frames.reserved?(0x21_u64), "reserved identifier 0x21 not recognised")
+  check(Http3Frames.reserved?(0x40_u64), "reserved identifier 0x40 not recognised")
+  check(Http3Frames.reserved?(0x5f_u64), "reserved identifier 0x5f not recognised")
+  check(Http3Frames.reserved?(31033_u64), "large reserved identifier not recognised")
+  check(Http3Frames.reserved(1000_u64) == 31033_u64, "reserved identifier generation")
+  check(!Http3Frames.reserved?(0x22_u64) && !Http3Frames.reserved?(0x3f_u64), "non-reserved identifier recognised")
+  i = 0_u64
+  while i < 16_u64
+    frame = i == 2_u64 || i == 6_u64 || i == 8_u64 || i == 9_u64
+    setting = i == 0_u64 || (i >= 2_u64 && i <= 5_u64)
+    check(Http3Frames.http2_frame?(i) == frame, "HTTP/2 frame set")
+    check(Http3Frames.http2_setting?(i) == setting, "HTTP/2 setting set")
+    i = i + 1_u64
+  end
+
+  puts "== SETTINGS decoding"
+  parsed = Http3Frames.read_settings(from_hex("01500006800100000710"))
+  raise "ASSERTION FAILED: SETTINGS refused" if parsed.is_a?(Http3Error)
+  check(parsed.qpack_max_table_capacity == 4096_u64, "capacity")
+  check(parsed.max_field_section_size == 65536_u64, "field section size")
+  check(parsed.qpack_blocked_streams == 16_u64 && parsed.ignored == 0, "blocked streams")
+  empty = Http3Frames.read_settings([] of UInt8)
+  raise "ASSERTION FAILED: empty SETTINGS refused" if empty.is_a?(Http3Error)
+  check(empty.qpack_max_table_capacity == 0_u64 && empty.max_field_section_size.nil? && empty.qpack_blocked_streams == 0_u64, "SETTINGS defaults")
+  ignored = Http3Frames.read_settings(from_hex("21084040012201"))
+  raise "ASSERTION FAILED: unknown SETTINGS refused" if ignored.is_a?(Http3Error)
+  check(ignored.ignored == 3, "ignored identifiers not counted")
+  settings_error(Http3Frames.read_settings(from_hex("01010102")), Http3Error::SETTINGS_ERROR, "duplicate known setting")
+  settings_error(Http3Frames.read_settings(from_hex("21012102")), Http3Error::SETTINGS_ERROR, "duplicate unknown setting")
+  settings_error(Http3Frames.read_settings(from_hex("0200")), Http3Error::SETTINGS_ERROR, "HTTP/2 setting")
+  settings_error(Http3Frames.read_settings(from_hex("40")), Http3Error::FRAME_ERROR, "truncated identifier")
+  settings_error(Http3Frames.read_settings(from_hex("0140")), Http3Error::FRAME_ERROR, "truncated value")
+
+  puts "== identifier and varint boundaries"
+  check(Http3Frames.read_id(from_hex("08")) == 8_u64, "read identifier")
+  test_error(Http3Frames.read_id([] of UInt8), Http3Error::FRAME_ERROR, "empty identifier")
+  test_error(Http3Frames.read_id(from_hex("0800")), Http3Error::FRAME_ERROR, "trailing identifier")
+  test_error(Http3Frames.read_id(from_hex("40")), Http3Error::FRAME_ERROR, "truncated identifier")
+  check(Http3Frames.read_id(from_hex("4008")) == 8_u64, "nonminimal identifier")
+  values = [0_u64, 63_u64, 64_u64, 16383_u64, 16384_u64, 1073741823_u64, 1073741824_u64, 4611686018427387903_u64]
+  values.each do |value|
+    encoded = Http3Frames.encoded(value)
+    check(Http3Frames.read_id(encoded) == value, "varint boundary round trip")
+    check(Http3Frames.stream_type(encoded) == {value, encoded.size}, "stream type boundary")
+    if encoded.size > 1
+      partial = Array(UInt8).new(encoded.size - 1) { |i| encoded[i] }
+      check(Http3Frames.stream_type(partial).nil?, "partial stream type accepted")
+    end
+  end
+  check(Http3Error.name(Http3Error::FRAME_UNEXPECTED) == "H3_FRAME_UNEXPECTED", "error name")
+  check(Http3Error.name(Http3Error::QPACK_DECOMPRESSION_FAILED) == "QPACK_DECOMPRESSION_FAILED", "QPACK error name")
+  check(Http3Error.name(0x999_u64) == "0x999", "unknown error name")
+
+  puts "== incremental frame reader"
+  head = Http3Frames.frame(Http3Frames::HEADERS, from_hex("00010203040506070809"))
+  body = Array(UInt8).new(70000) { |i| (i % 251).to_u8 }
+  unknown = Array(UInt8).new(1048576) { |i| (i % 253).to_u8 }
+  wire = head
+  Http3Frames.frame(Http3Frames::DATA, body).each { |byte| wire << byte }
+  Http3Frames.frame(0x21_u64, unknown).each { |byte| wire << byte }
+  Http3Frames.frame(Http3Frames::DATA, from_hex("010203")).each { |byte| wire << byte }
+  body << 1_u8
+  body << 2_u8
+  body << 3_u8
+  run_reader(wire, wire.size, body)
+  run_reader(wire, 1, body)
+  run_reader(wire, 4096, body)
+  partial = Http3FrameReader.new(10_u64)
+  partial.feed(from_hex("01"))
+  check(partial.next.nil? && !partial.clean?, "partial frame type considered clean")
+  partial.feed(from_hex("02aa"))
+  check(partial.next.nil? && !partial.clean?, "partial HEADERS considered clean")
+  partial.feed(from_hex("bb"))
+  event = partial.next
+  check(event.is_a?(Http3WholeFrame) && partial.clean?, "completed HEADERS not clean")
+  oversized = Http3FrameReader.new(10_u64)
+  oversized.feed(Http3Frames.header(Http3Frames::HEADERS, 11_u64))
+  event = oversized.next
+  check(event.is_a?(Http3Oversize), "oversized HEADERS accepted")
+  check(!oversized.clean?, "oversized frame considered clean")
+  oversized.feed(Array(UInt8).new(11) { |_| 0_u8 })
+  check(oversized.next.nil? && oversized.clean?, "oversized payload not skipped")
+  oversized.feed(Http3Frames.header(Http3Frames::SETTINGS, 4097_u64))
+  event = oversized.next
+  check(event.is_a?(Http3Oversize), "oversized SETTINGS accepted")
+  # A FIN at either partial frame is truncated, despite a full-width length.
+  huge = 4611686018427387903_u64
+  huge_data = Http3FrameReader.new(10_u64)
+  huge_data.feed(Http3Frames.header(Http3Frames::DATA, huge))
+  start = huge_data.next
+  check(start.is_a?(Http3FrameStart) && start.length == huge, "full-width DATA header")
+  huge_data.feed(from_hex("010203"))
+  piece = huge_data.next
+  check(piece.is_a?(Http3DataPiece) && piece.bytes == from_hex("010203"), "full-width DATA progress")
+  check(huge_data.next.nil? && !huge_data.clean? && huge_data.buffered <= 3, "full-width DATA FIN not truncated")
+  huge_unknown = Http3FrameReader.new(10_u64)
+  huge_unknown.feed(Http3Frames.header(0x21_u64, huge))
+  start = huge_unknown.next
+  check(start.is_a?(Http3FrameStart) && start.length == huge, "full-width unknown header")
+  huge_unknown.feed(from_hex("010203"))
+  check(huge_unknown.next.nil? && !huge_unknown.clean? && huge_unknown.buffered <= 3, "full-width unknown FIN not truncated")
+  puts "ALL CHECKS PASSED"
+  STDOUT.flush
+end
+
+run_checks
+
+# The same executable supplies its actual codec to the external peer check.
+while line = STDIN.gets
+  words = line.strip.split(' ')
+  next if words.empty? || words[0].empty?
+  if words[0] == "settings"
+    pairs = [] of Tuple(UInt64, UInt64)
+    i = 1
+    while i < words.size
+      pairs << {words[i].to_i64.to_u64, words[i + 1].to_i64.to_u64}
+      i = i + 2
+    end
+    puts "S #{to_hex(Http3Frames.settings(pairs))}"
+  elsif words[0] == "read"
+    result = Http3Frames.read_settings(from_hex(words[1]))
+    if result.is_a?(Http3Error)
+      puts "ERR #{result.message}"
+    else
+      max = result.max_field_section_size
+      field = max ? max.to_s : "-"
+      puts "R #{result.qpack_max_table_capacity} #{field} #{result.qpack_blocked_streams} #{result.ignored}"
+    end
+  else
+    raise "unknown interop command"
+  end
+  STDOUT.flush
+end

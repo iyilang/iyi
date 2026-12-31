@@ -1,0 +1,239 @@
+module bench/std_quic_params_exercise
+
+import std/quic::{VarInt, QuicError}
+import std/quic_params::{TransportParameters}
+
+def check(ok : Bool, label : String) : Nil
+  raise "FAILED #{label}" unless ok
+end
+
+def must_encode(parameters : TransportParameters) : Array(UInt8)
+  result = parameters.encode
+  raise result.message if result.is_a?(QuicError)
+  result
+end
+
+def must_decode(bytes : Array(UInt8), from_server : Bool) : TransportParameters
+  result = TransportParameters.decode(bytes, from_server)
+  raise result.message if result.is_a?(QuicError)
+  result
+end
+
+def expect_error(error : QuicError?, label : String) : Nil
+  check(!error.nil?, label)
+  if error
+    check(error.code == QuicError::TRANSPORT_PARAMETER_ERROR, "#{label} code")
+  end
+end
+
+def reject(bytes : Array(UInt8), from_server : Bool, label : String) : Nil
+  result = TransportParameters.decode(bytes, from_server)
+  check(result.is_a?(QuicError), label)
+  if result.is_a?(QuicError)
+    check(result.code == QuicError::TRANSPORT_PARAMETER_ERROR, "#{label} code")
+  end
+end
+
+def reject_config(parameters : TransportParameters, label : String) : Nil
+  result = parameters.encode
+  check(result.is_a?(QuicError), label)
+  if result.is_a?(QuicError)
+    check(result.code == QuicError::TRANSPORT_PARAMETER_ERROR, "#{label} code")
+  end
+end
+
+def vint(value : UInt64) : Array(UInt8)
+  bytes = VarInt.encode(value)
+  raise "bad test integer" if bytes.is_a?(QuicError)
+  bytes
+end
+
+def entry(id : UInt64, value : Array(UInt8)) : Array(UInt8)
+  vint(id) + vint(value.size.to_u64) + value
+end
+
+def num(id : UInt64, value : UInt64) : Array(UInt8)
+  entry(id, vint(value))
+end
+
+puts "== defaults and unknown parameters"
+defaults = must_decode([] of UInt8, false)
+check(defaults.max_idle_timeout_ms == 0_u64, "default idle timeout")
+check(defaults.max_udp_payload_size == 65527_u64, "default UDP payload")
+check(defaults.initial_max_data == 0_u64 && defaults.initial_max_stream_data_bidi_local == 0_u64 && defaults.initial_max_stream_data_bidi_remote == 0_u64 && defaults.initial_max_stream_data_uni == 0_u64, "default flow limits")
+check(defaults.initial_max_streams_bidi == 0_u64 && defaults.initial_max_streams_uni == 0_u64, "default stream limits")
+check(defaults.ack_delay_exponent == 3_u64 && defaults.max_ack_delay_ms == 25_u64, "default ACK settings")
+check(!defaults.disable_active_migration && defaults.active_connection_id_limit == 2_u64, "default migration and CID limit")
+check(defaults.original_destination_connection_id.nil? && defaults.initial_source_connection_id.nil? && defaults.retry_source_connection_id.nil? && defaults.stateless_reset_token.nil? && defaults.preferred_address.nil?, "default optional fields")
+check(must_encode(defaults).empty?, "default parameters omitted")
+unknown = entry(27_u64, [1_u8, 2_u8]) + entry(173_u64, Array(UInt8).new(20000, 0_u8)) + num(4_u64, 99_u64)
+check(must_decode(unknown, false).initial_max_data == 99_u64, "unknown and reserved IDs skipped")
+check(must_decode([0x01_u8, 0x02_u8, 0x40_u8, 0x05_u8], false).max_idle_timeout_ms == 5_u64, "nonminimal integer accepted")
+
+puts "== complete server round trip"
+server = TransportParameters.new
+server.original_destination_connection_id = [1_u8, 2_u8]
+server.max_idle_timeout_ms = 1000_u64
+server.stateless_reset_token = Array(UInt8).new(16, 7_u8)
+server.max_udp_payload_size = 1400_u64
+server.initial_max_data = 100000_u64
+server.initial_max_stream_data_bidi_local = 11_u64
+server.initial_max_stream_data_bidi_remote = 12_u64
+server.initial_max_stream_data_uni = 13_u64
+server.initial_max_streams_bidi = 14_u64
+server.initial_max_streams_uni = 15_u64
+server.ack_delay_exponent = 20_u64
+server.max_ack_delay_ms = 16383_u64
+server.disable_active_migration = true
+preferred = Array(UInt8).new(61, 3_u8)
+preferred[24] = 20_u8
+server.preferred_address = preferred
+server.active_connection_id_limit = 4_u64
+server.initial_source_connection_id = [3_u8, 4_u8]
+server.retry_source_connection_id = [5_u8, 6_u8]
+wire = must_encode(server)
+expected = entry(0_u64, [1_u8, 2_u8]) + num(1_u64, 1000_u64) + entry(2_u64, Array(UInt8).new(16, 7_u8)) + num(3_u64, 1400_u64) + num(4_u64, 100000_u64) + num(5_u64, 11_u64) + num(6_u64, 12_u64) + num(7_u64, 13_u64) + num(8_u64, 14_u64) + num(9_u64, 15_u64) + num(10_u64, 20_u64) + num(11_u64, 16383_u64) + entry(12_u64, [] of UInt8) + entry(13_u64, preferred) + num(14_u64, 4_u64) + entry(15_u64, [3_u8, 4_u8]) + entry(16_u64, [5_u8, 6_u8])
+check(wire == expected, "sorted parameter encoding")
+roundtrip = must_decode(wire, true)
+check(roundtrip.original_destination_connection_id == server.original_destination_connection_id && roundtrip.stateless_reset_token == server.stateless_reset_token && roundtrip.preferred_address == preferred, "server fields round trip")
+check(roundtrip.max_idle_timeout_ms == 1000_u64 && roundtrip.max_udp_payload_size == 1400_u64 && roundtrip.initial_max_data == 100000_u64, "limits round trip")
+check(roundtrip.initial_max_stream_data_bidi_local == 11_u64 && roundtrip.initial_max_stream_data_bidi_remote == 12_u64 && roundtrip.initial_max_stream_data_uni == 13_u64, "stream flow limits round trip")
+check(roundtrip.initial_max_streams_bidi == 14_u64 && roundtrip.initial_max_streams_uni == 15_u64 && roundtrip.ack_delay_exponent == 20_u64 && roundtrip.max_ack_delay_ms == 16383_u64, "stream and ACK limits round trip")
+check(roundtrip.disable_active_migration && roundtrip.active_connection_id_limit == 4_u64 && roundtrip.initial_source_connection_id == [3_u8, 4_u8] && roundtrip.retry_source_connection_id == [5_u8, 6_u8], "migration and CID fields round trip")
+check(must_encode(roundtrip) == wire, "round trip wire stable")
+client = TransportParameters.new
+client.initial_source_connection_id = [] of UInt8
+check(must_decode(must_encode(client), false).initial_source_connection_id == [] of UInt8, "empty initial CID retained")
+small_preferred = Array(UInt8).new(42, 0_u8)
+small_preferred[24] = 1_u8
+check(must_decode(entry(13_u64, small_preferred), true).preferred_address == small_preferred, "minimum preferred address")
+check(must_decode(num(8_u64, 1152921504606846976_u64) + num(9_u64, 1152921504606846976_u64), true).initial_max_streams_bidi == 1152921504606846976_u64, "stream maximum inclusive")
+check(must_decode(num(3_u64, 1200_u64), true).max_udp_payload_size == 1200_u64, "UDP minimum inclusive")
+
+puts "== malformed parameters"
+reject([0x40_u8], true, "truncated ID")
+reject([1_u8, 0x40_u8], true, "truncated length")
+reject([1_u8, 2_u8, 0_u8], true, "truncated value")
+reject(vint(VarInt::MAX) + vint(VarInt::MAX), true, "oversized declared unknown value")
+check(must_decode(vint(VarInt::MAX) + [0_u8], true).initial_max_data == 0_u64, "largest unknown ID accepted")
+reject([1_u8, 0_u8], true, "empty integer")
+reject([1_u8, 2_u8, 0_u8, 0_u8], true, "integer trailing bytes")
+reject([1_u8, 1_u8, 0x40_u8, 0_u8], true, "integer width crosses declared value")
+reject(num(1_u64, 1_u64) + num(1_u64, 2_u64), true, "duplicate known parameter")
+reject(entry(27_u64, [] of UInt8) + [0x40_u8, 0x1b_u8, 0_u8], true, "duplicate reserved ID with nonminimal encoding")
+reject(entry(173_u64, [] of UInt8) + entry(173_u64, [1_u8]), true, "duplicate unknown parameter")
+reject(num(3_u64, 1199_u64), true, "UDP payload below minimum")
+reject(num(8_u64, 1152921504606846977_u64), true, "bidi stream count above maximum")
+reject(num(9_u64, 1152921504606846977_u64), true, "uni stream count above maximum")
+reject(num(10_u64, 21_u64), true, "ACK exponent above maximum")
+reject(num(11_u64, 16384_u64), true, "ACK delay above maximum")
+reject(num(14_u64, 1_u64), true, "CID limit below minimum")
+reject(entry(12_u64, [0_u8]), true, "nonempty migration flag")
+reject(entry(2_u64, Array(UInt8).new(15, 0_u8)), true, "short reset token")
+reject(entry(2_u64, Array(UInt8).new(17, 0_u8)), true, "long reset token")
+reject(entry(0_u64, Array(UInt8).new(21, 0_u8)), true, "oversized original CID")
+reject(entry(15_u64, Array(UInt8).new(21, 0_u8)), true, "oversized initial CID")
+reject(entry(16_u64, Array(UInt8).new(21, 0_u8)), true, "oversized Retry CID")
+reject(entry(13_u64, Array(UInt8).new(41, 0_u8)), true, "short preferred address")
+reject(entry(13_u64, Array(UInt8).new(62, 0_u8)), true, "long preferred address")
+zero_preferred = Array(UInt8).new(42, 0_u8)
+reject(entry(13_u64, zero_preferred), true, "zero preferred CID length")
+big_preferred = Array(UInt8).new(61, 0_u8)
+big_preferred[24] = 21_u8
+reject(entry(13_u64, big_preferred), true, "preferred CID length above maximum")
+wrong_preferred = Array(UInt8).new(43, 0_u8)
+wrong_preferred[24] = 1_u8
+reject(entry(13_u64, wrong_preferred), true, "preferred address length mismatch")
+reject(entry(0_u64, [] of UInt8), false, "client original CID")
+reject(entry(2_u64, Array(UInt8).new(16, 0_u8)), false, "client reset token")
+reject(entry(13_u64, small_preferred), false, "client preferred address")
+reject(entry(16_u64, [] of UInt8), false, "client Retry CID")
+
+puts "== mutable configuration validation"
+invalid = TransportParameters.new
+invalid.max_udp_payload_size = 1199_u64
+reject_config(invalid, "invalid local UDP payload")
+invalid.max_udp_payload_size = 65527_u64
+invalid.initial_max_streams_bidi = 1152921504606846977_u64
+reject_config(invalid, "invalid local bidi stream count")
+invalid.initial_max_streams_bidi = 0_u64
+invalid.initial_max_streams_uni = 1152921504606846977_u64
+reject_config(invalid, "invalid local uni stream count")
+invalid.initial_max_streams_uni = 0_u64
+invalid.ack_delay_exponent = 21_u64
+reject_config(invalid, "invalid local ACK exponent")
+invalid.ack_delay_exponent = 3_u64
+invalid.max_ack_delay_ms = 16384_u64
+reject_config(invalid, "invalid local ACK delay")
+invalid.max_ack_delay_ms = 25_u64
+invalid.active_connection_id_limit = 1_u64
+reject_config(invalid, "invalid local CID limit")
+invalid.active_connection_id_limit = 2_u64
+invalid.original_destination_connection_id = Array(UInt8).new(21, 0_u8)
+reject_config(invalid, "invalid local original CID")
+invalid.original_destination_connection_id = nil
+invalid.initial_source_connection_id = Array(UInt8).new(21, 0_u8)
+reject_config(invalid, "invalid local initial CID")
+invalid.initial_source_connection_id = nil
+invalid.retry_source_connection_id = Array(UInt8).new(21, 0_u8)
+reject_config(invalid, "invalid local Retry CID")
+invalid.retry_source_connection_id = nil
+invalid.stateless_reset_token = Array(UInt8).new(15, 0_u8)
+reject_config(invalid, "invalid local reset token")
+invalid.stateless_reset_token = nil
+invalid.preferred_address = zero_preferred
+reject_config(invalid, "invalid local preferred address")
+invalid.preferred_address = nil
+invalid.initial_max_data = 4611686018427387904_u64
+reject_config(invalid, "local integer above QUIC varint maximum")
+invalid.initial_max_data = 0_u64
+invalid.max_idle_timeout_ms = 4611686018427387904_u64
+reject_config(invalid, "local idle timeout above QUIC varint maximum")
+invalid.max_idle_timeout_ms = 0_u64
+invalid.max_udp_payload_size = 4611686018427387904_u64
+reject_config(invalid, "local UDP payload above QUIC varint maximum")
+invalid.max_udp_payload_size = 65527_u64
+invalid.initial_max_stream_data_bidi_local = 4611686018427387904_u64
+reject_config(invalid, "local bidi-local flow limit above QUIC varint maximum")
+invalid.initial_max_stream_data_bidi_local = 0_u64
+invalid.initial_max_stream_data_bidi_remote = 4611686018427387904_u64
+reject_config(invalid, "local bidi-remote flow limit above QUIC varint maximum")
+invalid.initial_max_stream_data_bidi_remote = 0_u64
+invalid.initial_max_stream_data_uni = 4611686018427387904_u64
+reject_config(invalid, "local uni flow limit above QUIC varint maximum")
+invalid.initial_max_stream_data_uni = 0_u64
+invalid.active_connection_id_limit = 4611686018427387904_u64
+reject_config(invalid, "local CID limit above QUIC varint maximum")
+invalid.active_connection_id_limit = 2_u64
+invalid.initial_source_connection_id = [] of UInt8
+invalid.preferred_address = small_preferred
+reject_config(invalid, "local preferred address with zero-length server CID")
+reject(entry(13_u64, small_preferred) + entry(15_u64, [] of UInt8), true, "preferred address with zero-length server CID")
+
+puts "== authenticated connection IDs"
+check(TransportParameters.authenticate(server, true, [3_u8, 4_u8], [1_u8, 2_u8], [5_u8, 6_u8]).nil?, "server after Retry authenticates")
+check(TransportParameters.authenticate(client, false, [] of UInt8, nil, nil).nil?, "client authenticates")
+server.initial_source_connection_id = nil
+expect_error(TransportParameters.authenticate(server, true, [3_u8, 4_u8], [1_u8, 2_u8], [5_u8, 6_u8]), "missing initial SCID")
+server.initial_source_connection_id = [9_u8]
+expect_error(TransportParameters.authenticate(server, true, [3_u8, 4_u8], [1_u8, 2_u8], [5_u8, 6_u8]), "wrong initial SCID")
+server.initial_source_connection_id = [3_u8, 4_u8]
+server.original_destination_connection_id = nil
+expect_error(TransportParameters.authenticate(server, true, [3_u8, 4_u8], [1_u8, 2_u8], [5_u8, 6_u8]), "missing original DCID")
+server.original_destination_connection_id = [9_u8]
+expect_error(TransportParameters.authenticate(server, true, [3_u8, 4_u8], [1_u8, 2_u8], [5_u8, 6_u8]), "wrong original DCID")
+server.original_destination_connection_id = [1_u8, 2_u8]
+expect_error(TransportParameters.authenticate(server, true, [3_u8, 4_u8], nil, [5_u8, 6_u8]), "missing expected original DCID")
+server.retry_source_connection_id = nil
+expect_error(TransportParameters.authenticate(server, true, [3_u8, 4_u8], [1_u8, 2_u8], [5_u8, 6_u8]), "missing Retry SCID")
+server.retry_source_connection_id = [9_u8]
+expect_error(TransportParameters.authenticate(server, true, [3_u8, 4_u8], [1_u8, 2_u8], [5_u8, 6_u8]), "wrong Retry SCID")
+expect_error(TransportParameters.authenticate(server, true, [3_u8, 4_u8], [1_u8, 2_u8], nil), "unexpected Retry SCID")
+server.retry_source_connection_id = nil
+check(TransportParameters.authenticate(server, true, [3_u8, 4_u8], [1_u8, 2_u8], nil).nil?, "server without Retry authenticates")
+client.original_destination_connection_id = [1_u8]
+expect_error(TransportParameters.authenticate(client, false, [] of UInt8, nil, nil), "client server-only field")
+client.original_destination_connection_id = nil
+expect_error(TransportParameters.authenticate(client, false, Array(UInt8).new(21, 0_u8), nil, nil), "oversized authenticated SCID")
+
+puts "ALL CHECKS PASSED"

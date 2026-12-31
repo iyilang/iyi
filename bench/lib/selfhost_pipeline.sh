@@ -895,13 +895,13 @@ module_diamond_check() { target_fixture_check "$1" pipeline_module_diamond modul
 # A diamond of modules (see pipeline_module_diamond): each level doubles the paths through the types, so a
 # walk with no visited set takes 2^k where the visited one takes the types. The check is a ratio, so it holds
 # on fast and slow hosts alike: a 24-level diamond must build within DIAMOND_RATIO times a 12-level one's
-# build. The builds' fixed cost (the tool over the prelude, about a second here) dominates both, so the
-# visited walks give about 1; a re-asking walk gives over 40 at these sizes (the abstract-def checker's 24
-# levels alone passed 90 s, one instance-variable table rebuild 50 s), and its larger run is stopped at the
-# bound rather than waited for: 1 when the bound is passed (decisive), 2 when a build fails.
+# build. The builds' fixed cost (the tool over the prelude) is most of the smaller one; the visited walks give
+# 4 to 10 (0.27 s against 2.16 s passed on a CI Mac), a re-asking walk gives over 40 at these sizes (the
+# abstract-def checker's 24 levels alone passed 90 s, one instance-variable table rebuild 50 s), and its larger
+# run is stopped at the bound rather than waited for: 1 when the bound is passed (decisive), 2 when a build fails.
 DIAMOND_SMALL=12
 DIAMOND_LARGE=24
-DIAMOND_RATIO=8
+DIAMOND_RATIO=16
 DIAMOND_REPORT=""
 diamond_programs() {
   local diam_k

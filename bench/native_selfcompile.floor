@@ -122,12 +122,15 @@ src/compiler/ir/opt/pool.iyi verify
 src/compiler/ir/opt/prove.iyi verify
 src/compiler/ir/opt/reduce.iyi verify
 src/compiler/ir/opt/rejoin.iyi verify
+src/compiler/ir/opt/reload.iyi verify
 src/compiler/ir/opt/simplify.iyi verify
 src/compiler/ir/opt/sink.iyi verify
 src/compiler/ir/opt/sroa.iyi verify
 src/compiler/ir/opt/stack_share.iyi verify
 src/compiler/ir/opt/switch.iyi verify
+src/compiler/ir/opt/tailrec.iyi verify
 src/compiler/ir/opt/thread.iyi verify
+src/compiler/ir/opt/unroll.iyi verify
 src/compiler/ir/parser.iyi verify
 src/compiler/ir/printer.iyi verify
 src/compiler/ir/rows.iyi verify

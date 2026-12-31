@@ -685,7 +685,10 @@
   puts "    mixed: #{count(mixed_idle)} of #{count(mixed_pages)} pages whose chunks died in two collections, every other one in each, are idle or listed whole after the second"
 
   # And idle pages between pages in use are stepped over: once the warm
-  # ones have aged, a collection hands none back a second time.
+  # ones have aged, six collections hand next to none back a second time
+  # (55 pages on Linux x86-64; 463 where the sweep reads a slice's first
+  # idle bit alone and links the chunks of the idle pages after it again,
+  # 86 of them in the first of the six, so one collection does not tell).
   index = 0
   while index < 6
     IyiMark.collect
@@ -693,11 +696,15 @@
     index = index + 1
   end
   released_before = IyiHeap.pages_released
-  IyiMark.collect
-  IyiMark.sweep
+  index = 0
+  while index < 6
+    IyiMark.collect
+    IyiMark.sweep
+    index = index + 1
+  end
   again = IyiHeap.pages_released - released_before
-  raise "stepped over: a seventh collection with nothing allocated handed #{count(again)} pages back, of #{count(mixed_pages)} between chunks in use" if again * 4_u64 > mixed_pages
-  puts "    stepped over: a seventh collection with nothing allocated handed #{count(again)} pages back"
+  raise "stepped over: six collections with nothing allocated handed #{count(again)} pages back, of #{count(mixed_pages)} between chunks in use" if again * 2_u64 > mixed_pages
+  puts "    stepped over: six collections with nothing allocated handed #{count(again)} pages back"
 
   # 7. A carve takes a page's worth of chunks: the first is the object,
   # the rest go onto the cache's list stamped free and this epoch's, so

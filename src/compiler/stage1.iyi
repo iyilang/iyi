@@ -12,6 +12,7 @@ import compiler/command/driver::{CommandDriver}
 import compiler/command/front::{CommandFront}
 import compiler/command/execute::{CommandExecutor}
 import compiler/collector_growth::{clear_dead_stack}
+import compiler/foundation/standard_streams::{hold_closed_streams}
 import compiler/foundation/errors::{ErrorTelling}
 import compiler/foundation/working_dir::{settle_working_dir}
 import compiler/mod/modfile::{ModErrors}
@@ -47,6 +48,8 @@ def run_driver : Int32
   status
 end
 
+# Before anything is opened.
+hold_closed_streams
 # As in tools/compile_native.iyi: the frames of a compile are made over zeroes.
 clear_dead_stack
 exit(run_driver)

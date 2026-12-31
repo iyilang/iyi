@@ -106,6 +106,10 @@ repaired (see Fixed).
   `Color::Red + 1` where `enum Color : UInt8`. The rule of two integer types had
   refused `std/enum`'s own line. The answer and the panic are 0.22.0's, for
   every base and every integer type.
+- **A program run with a standard stream closed finds it closed.** With
+  `iyi run x.iyi >&-`, 0.23.0-rc1 printed nothing, ended 0 and wrote what the
+  program printed into a file of its cache; `tool format -`,
+  `check --stdin-filename` and `iyi mcp` took a closed input for an empty one.
 - **A module built from its artifact reads its names as from source.** A
   generic, untyped or block method in it read a constant or a type of a module
   its file does not import (a module's private `LIM` in place of the

@@ -670,13 +670,11 @@ pub class Lowerer
   end
 
   # The end of the hosted `define_main_function`: the alloca block branches to the
-  # entry block, or is removed when it is empty.
+  # entry block, or is removed when it is empty. What was lowered behind a jump goes.
   def finish_main_function : Nil
     leave_marks
-    if @alloca_block.nil?
-      return
-    end
-    br_from_alloca_to_entry
+    br_from_alloca_to_entry unless @alloca_block.nil?
+    current_fun.drop_dead_blocks
   end
 
   # A function this lowering enters (codegen_fun, begin_main_function) inside a block's inline: the step that enters

@@ -55,7 +55,7 @@ import compiler/lower/pending::{refuse_port, pending_visit_node}
 import compiler/lower/call::{codegen_call_node, codegen_lib_fun_pointer, codegen_pointerof_read_instance_var, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
-import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done, drop_empty_dead_block}
+import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
 import compiler/ir/verifier::{verify_function}
 import compiler/lower/primitives::{iyi_gc_arena?}
 import compiler/lower/helpers::{primitive_name}
@@ -2212,7 +2212,7 @@ end
 # value of the expression visited last. A block that already ends (a NoReturn call's unreachable)
 # gets no return (the hosted `@builder.end`, fun.iyi `block_ended?`).
 pub def codegen_return(low : Lowerer, ret_ir : IrType) : Nil
-  return if block_ended?(low) || drop_empty_dead_block(low)
+  return if block_ended?(low)
   if ret_ir.void?
     low.builder.ret_void
     return

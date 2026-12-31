@@ -260,13 +260,37 @@ pub class Function < Value
         end
       end
     end
+    keep_reached([0])
+    @personality = nil
+    @blocks.each do |block|
+      block.insts.each do |inst|
+        if word = unwind_only_op(inst.op)
+          return "function #{self.name}: block #{block.name} still holds a #{word} after its unwind edges were dropped"
+        end
+      end
+    end
+    nil
+  end
+
+  # Drops what a lowering wrote into a block nothing enters (lower/lower.iyi `resume_after_jump`, the blocks named
+  # `dead`), with what only such a block reaches: the hosted builder writes nothing behind a jump.
+  def drop_dead_blocks : Nil
+    return unless @blocks.any? { |b| b.name.starts_with?("dead") }
+    relink
+    roots = [0]
+    @blocks.each_with_index { |b, k| roots << k if b.preds.empty? && !b.name.starts_with?("dead") }
+    keep_reached(roots)
+  end
+
+  # Keeps the blocks the terminators reach from the blocks at the places of *work*, which is used up; a phi loses the
+  # pairs that came from the rest.
+  private def keep_reached(work : Array(Int32)) : Nil
     position = Hash(Block, Int32).new
     seen = [] of Bool
     @blocks.each do |b|
       position[b] = seen.size
       seen << false
     end
-    work = [0]
     while !work.empty?
       n = work.pop
       next if seen[n]
@@ -287,22 +311,9 @@ pub class Function < Value
     end
     @blocks = kept
     relink
-    @personality = nil
-    k = 0
-    while k < @blocks.size
-      block = @blocks[k]
-      j = 0
-      while j < block.insts.size
-        inst = block.insts[j]
-        inst.keep_incoming(block.preds) if inst.op == Op::Phi
-        if word = unwind_only_op(inst.op)
-          return "function #{self.name}: block #{block.name} still holds a #{word} after its unwind edges were dropped"
-        end
-        j = j + 1
-      end
-      k = k + 1
+    @blocks.each do |block|
+      block.insts.each { |inst| inst.keep_incoming(block.preds) if inst.op == Op::Phi }
     end
-    nil
   end
 
   # Adds a parameter. Its name is claimed in this function: a repeated name gets a fresh suffix, as LLVM gives it.

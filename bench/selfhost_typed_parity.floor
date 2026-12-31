@@ -114,12 +114,12 @@ src/compiler/foundation/working_dir.iyi 37
 src/compiler/ir/builder.iyi 156
 # file shrank: the file holds 74 nodes and every one matches; this row was 83 while the file held more
 src/compiler/ir/debug.iyi 74
-src/compiler/ir/function.iyi 88
+src/compiler/ir/function.iyi 89
 # file shrank: the file holds 137 nodes and every one matches; this row was 138 while the file held more
 src/compiler/ir/inst.iyi 148
 src/compiler/ir/intrinsics.iyi 27
 src/compiler/ir/layout.iyi 46
-src/compiler/ir/module.iyi 58
+src/compiler/ir/module.iyi 59
 # file shrank: the file holds 78 nodes and every one matches; this row was 87 while the file held more
 src/compiler/ir/numbering.iyi 78
 src/compiler/ir/numbers.iyi 25
@@ -161,7 +161,7 @@ src/compiler/ir/opt/sink.iyi 92
 src/compiler/ir/opt/sroa.iyi 104
 src/compiler/ir/opt/stack_share.iyi 87
 src/compiler/ir/opt/switch.iyi 52
-src/compiler/ir/opt/tailrec.iyi 106
+src/compiler/ir/opt/tailrec.iyi 113
 src/compiler/ir/opt/thread.iyi 41
 src/compiler/ir/opt/unroll.iyi 57
 src/compiler/ir/parser.iyi 141
@@ -188,7 +188,7 @@ src/compiler/lower/c_abi.iyi 87
 src/compiler/lower/c_call.iyi 34
 src/compiler/lower/c_proc.iyi 23
 # t18-prv: lib_number_value and numeric_literal_autocast? moved from call.iyi (163 -> 161) to helpers.iyi (80 -> 90); every node still matches
-src/compiler/lower/call.iyi 207
+src/compiler/lower/call.iyi 209
 src/compiler/lower/cast.iyi 98
 # file shrank: the file holds 86 nodes and every one matches; this row was 88 while the file held more
 src/compiler/lower/class_var.iyi 86
@@ -214,7 +214,7 @@ src/compiler/lower/lib_intrinsics.iyi 31
 src/compiler/lower/locals.iyi 48
 # file shrank: the file holds 193 nodes and every one matches; this row was 194 while the file held more
 # file shrank: the file holds 221 nodes and every one matches; this row was 223 while the file held more
-src/compiler/lower/lower.iyi 239
+src/compiler/lower/lower.iyi 240
 src/compiler/lower/pending.iyi 7
 src/compiler/lower/phi.iyi 35
 src/compiler/lower/preempt.iyi 81

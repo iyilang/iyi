@@ -117,11 +117,11 @@ src/compiler/foundation/text_scan.iyi 8
 src/compiler/foundation/working_dir.iyi 16
 src/compiler/ir/builder.iyi 134
 src/compiler/ir/debug.iyi 83
-src/compiler/ir/function.iyi 94
+src/compiler/ir/function.iyi 95
 src/compiler/ir/inst.iyi 256
 src/compiler/ir/intrinsics.iyi 76
 src/compiler/ir/layout.iyi 44
-src/compiler/ir/module.iyi 44
+src/compiler/ir/module.iyi 45
 # file shrank: the file holds 71 declarations and every one agrees; this row was 74 while the file held more
 src/compiler/ir/numbering.iyi 71
 src/compiler/ir/numbers.iyi 17
@@ -164,7 +164,7 @@ src/compiler/ir/opt/sink.iyi 75
 src/compiler/ir/opt/sroa.iyi 74
 src/compiler/ir/opt/stack_share.iyi 62
 src/compiler/ir/opt/switch.iyi 30
-src/compiler/ir/opt/tailrec.iyi 70
+src/compiler/ir/opt/tailrec.iyi 77
 src/compiler/ir/opt/thread.iyi 36
 src/compiler/ir/opt/unroll.iyi 37
 src/compiler/ir/parser.iyi 151
@@ -192,7 +192,7 @@ src/compiler/lower/c_call.iyi 9
 src/compiler/lower/c_proc.iyi 5
 # t18-prv: lib_number_value and numeric_literal_autocast? moved from call.iyi to helpers.iyi: call 81 -> 79, helpers 59 -> 61, the pair 140 = 140; every declaration still agrees
 # file shrank: the file holds 98 declarations and every one agrees; this row was 101 while the file held more
-src/compiler/lower/call.iyi 100
+src/compiler/lower/call.iyi 102
 src/compiler/lower/cast.iyi 55
 # file shrank: the file holds 40 declarations and every one agrees; this row was 42 while the file held more
 src/compiler/lower/class_var.iyi 40
@@ -219,7 +219,7 @@ src/compiler/lower/lib_intrinsics.iyi 20
 # file shrank: the file holds 17 declarations and every one agrees; this row was 18 while the file held more
 src/compiler/lower/locals.iyi 21
 # file shrank: the file holds 76 declarations and every one agrees; this row was 77 while the file held more
-src/compiler/lower/lower.iyi 78
+src/compiler/lower/lower.iyi 79
 # file shrank: the file holds 4 declarations and every one agrees; this row was 5 while the file held more
 src/compiler/lower/pending.iyi 4
 src/compiler/lower/phi.iyi 19
@@ -536,12 +536,11 @@ src/iyi/array.iyi 111
 src/iyi/atomic.iyi 11
 src/iyi/chaos.iyi 79
 src/iyi/chaos_points.iyi 7
-# file shrank: the file holds 626 declarations and every one agrees; this row was 627 while the file held more
-src/iyi/concurrency.iyi 626
+src/iyi/concurrency.iyi 627
 # Windows takes the `{% if flag?(:win32) %}` arm of IyiSchedulerState that declares
 # `@deadline_timer` and `stdin_waiter`: two more instance variables, both agreeing.
 # CI's Windows host (x86-64) measures 623 of 623 (Tuntii/iyi run 51010633848).
-src/iyi/concurrency.iyi@windows 628
+src/iyi/concurrency.iyi@windows 629
 # A Windows host (x86-64) measures 614 of 614 (tssh, 5df79f79e4).
 src/iyi/enum.iyi 16
 src/iyi/file.iyi 9

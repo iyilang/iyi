@@ -142,7 +142,8 @@ repaired (see Fixed).
   as in 0.22.0.** With `class Held(T)` including `Shown` and
   `class Below < Held(Int32)`, a value typed as `Shown` left `Below` out of its
   types until one was passed as `Shown`: `pick(x : Held(T)) forall T` took a
-  `Held(Char)` that 0.22.0 gives to `pick(x)`.
+  `Held(Char)` that 0.22.0 gives to `pick(x)`. The same for a generic module the
+  class includes with its arguments written, `include Shown(Int32)`.
 
 - **A recursive alias named in a union inside its own value builds, as in
   0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a

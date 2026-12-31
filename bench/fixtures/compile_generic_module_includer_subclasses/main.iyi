@@ -1,0 +1,42 @@
+# A generic module a generic class includes with its arguments written (`include Shown(Int32)`) is included by every class
+# below the generic too, as a plain module is (compile_generic_includer_subclasses).
+module main
+module Shown(E)
+end
+
+abstract class Root
+  def who : String
+    "root"
+  end
+end
+
+class Held(T) < Root
+  include Shown(Int32)
+end
+
+class Below < Held(Int32)
+  def who : String
+    "below"
+  end
+end
+
+class Plain < Root
+  include Shown(Int32)
+end
+
+def pick(x : Held(T)) : String forall T
+  "held of #{T}"
+end
+
+def pick(x) : String
+  "any"
+end
+
+values = [Held(Char).new, Plain.new] of Shown(Int32)
+values.each do |value|
+  puts pick(value)
+  if value.is_a?(Root)
+    puts pick(value)
+    puts value.who
+  end
+end

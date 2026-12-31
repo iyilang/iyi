@@ -1216,6 +1216,7 @@
   compiler looked for it, so any comment in it built the program again. A file
   a macro reads with `read_file` still does. The up-to-date check also has the
   collector's budget a compile has, so a build with nothing changed marks less.
+
 - **The self-hosted compiler says why it builds again.** `iyi build
   --stats` and `--verbose` name the file that changed. Asking for more
   output, or a `--force` before, no longer makes the next build compile,

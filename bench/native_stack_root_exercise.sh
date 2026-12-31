@@ -14,6 +14,11 @@
 # bench/fixtures/stack_red_zone.iyi is the same for a thread a signal stops, on Linux x86-64: a function without calls that the
 # hosted compiler built with --release keeps a value in the 128 bytes under its stack pointer, and the scan begins below them.
 # The native backend leaves nothing there. macOS arm64 has such bytes as well, which neither compiler was seen to use.
+#
+# The other way round, a register must not hold what is no longer wanted: bench/fixtures/dead_register.iyi reads trees for the
+# last time and collects. The native backend empties a callee-saved register where the value in it dies
+# (compiler/native/dead_registers.iyi); the broken copy does not. The program is built by the native compiler alone: the hosted
+# compiler keeps one of the trees.
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
 . "$REPO/bench/lib/host.sh" || exit 1
@@ -83,6 +88,31 @@ for mode in "" --release; do
   native_holds $mode || { echo 'FAIL: a native program lost an object'; exit 1; }
   echo "  ${mode:-default}: every register's object is there, hosted and native"
 done
+
+dead_free() { # dead_free <the native compiler>: 0 when the dead trees are free, 1 when one is marked, 2 for anything else
+  local said
+  if ! "$1" "$REPO_NATIVE/bench/fixtures/dead_register.iyi" -o "$WORK_NATIVE/dead$EXE" --target "$TRIPLE" --pipeline typed --prelude --release > "$WORK/dead.log" 2>&1; then
+    cat "$WORK/dead.log"
+    return 2
+  fi
+  said="$("$WORK/dead$EXE" 2>&1 | tr -d '\r')"
+  [ "$said" = 'in a row: the dead trees are free
+in a loop: the dead trees are free' ] && return 0
+  printf '%s\n' "$said"
+  case "$said" in *'a dead tree was marked'*) return 1 ;; *) return 2 ;; esac
+}
+dead_free_rebuilt() { # the same with a native compiler built from the sources as they are
+  if ! "$IYI" build -o "$WORK_NATIVE/rebuilt$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/rebuilt.log" 2>&1; then
+    cat "$WORK/rebuilt.log"
+    return 2
+  fi
+  dead_free "$WORK/rebuilt$EXE"
+}
+dead_free "$WORK/port$EXE" || { echo 'FAIL: a native program marked a dead tree'; exit 1; }
+echo '  --release: a tree nothing reads again is not marked'
+prove_mutation 'a dead register keeps its value' "$REPO/src/compiler/native/driver.iyi" \
+  '  empty_dead_registers(mf)
+' '' -- dead_free_rebuilt || exit 1
 
 if [ "$HOST_ID" = linux-x86_64 ]; then
   disassembler=$(command -v "${LLVM_OBJDUMP:-llvm-objdump}" || command -v objdump) || { echo 'FAIL: no llvm-objdump and no objdump'; exit 1; }

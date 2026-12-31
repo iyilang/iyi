@@ -1,0 +1,83 @@
+# A tree nothing reads again is not marked, though a register held it across a call.
+#
+# Each tree is read by several calls of `Node#sum`, so it sits in a register a call keeps between them, and nothing reads it
+# behind the last one. The collector marks from that register without knowing that: the native backend empties it where the value
+# dies, behind the last instruction that reads it in `read_in_a_row` and on the way out of the loop in `read_in_a_loop`
+# (compiler/native/dead_registers.iyi). Left there, a tree stayed until the register was given another value, here the whole
+# collection behind it. Run by bench/native_stack_root_exercise.sh, built --release.
+
+class Node
+  getter left : Node?
+  getter right : Node?
+
+  def initialize(depth : Int32)
+    @left = nil
+    @right = nil
+    if depth > 0
+      @left = Node.new(depth - 1)
+      @right = Node.new(depth - 1)
+    end
+  end
+
+  def sum : Int32
+    total = 1
+    if left = @left
+      total = total + left.sum
+    end
+    if right = @right
+      total = total + right.sum
+    end
+    total
+  end
+end
+
+def check(read : Int32, most : UInt64, what : String) : Nil
+  if read != 4 * 65535
+    puts "#{what}: the trees read #{read} nodes"
+  elsif most > 524288_u64
+    puts "#{what}: a dead tree was marked: #{most} bytes"
+  else
+    puts "#{what}: the dead trees are free"
+  end
+end
+
+def read_in_a_row : Nil
+  read = 0
+  most = 0_u64
+  round = 0
+  while round < 4
+    tree = Node.new(15)
+    read = read + tree.sum
+    read = read - tree.sum + tree.sum
+    IyiMark.collect
+    marked = IyiMark.bytes_marked
+    most = marked if marked > most
+    round = round + 1
+  end
+  check(read, most, "in a row")
+end
+
+def read_in_a_loop : Nil
+  read = 0
+  most = 0_u64
+  round = 0
+  while round < 4
+    tree = Node.new(15)
+    times = 2 + round.unsafe_mod(2)
+    sum = 0
+    turn = 0
+    while turn < times
+      sum = sum + tree.sum
+      turn = turn + 1
+    end
+    read = read + sum.unsafe_div(times)
+    IyiMark.collect
+    marked = IyiMark.bytes_marked
+    most = marked if marked > most
+    round = round + 1
+  end
+  check(read, most, "in a loop")
+end
+
+read_in_a_row
+read_in_a_loop

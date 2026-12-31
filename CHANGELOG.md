@@ -103,6 +103,11 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A value nothing reads again is no longer kept by a register.** The collector
+  marked from a register that still held a tree built and dropped a moment
+  before, so a `--release` program that builds and drops trees in a loop kept one
+  more of them than it used. binary-trees to depth 18 peaked at 56 MB and now at
+  45 on one core, 0.22.0 at 43.
 - **A recursive alias named in a union inside its own value builds, as in
   0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a
   `Union(...)`, a proc type or `Tree.class`, was refused as an "infinite

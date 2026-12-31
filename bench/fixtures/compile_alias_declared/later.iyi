@@ -1,0 +1,9 @@
+# One written later.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+b : Array(Nest) | Nil
+b = a[0]
+puts 1

@@ -1,0 +1,12 @@
+# A constant.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+C : Array(Nest) = begin
+  b = [] of Nest
+  b << ([] of Nest)
+  b[0]
+end
+puts C.size

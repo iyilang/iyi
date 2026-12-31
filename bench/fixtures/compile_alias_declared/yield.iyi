@@ -1,0 +1,11 @@
+# A yield's value.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+def into(from : Array(Nest), & : Array(Nest) -> _)
+  yield from[0]
+end
+
+puts into(a) { |v| v.size }

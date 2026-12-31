@@ -1,0 +1,16 @@
+# An instance variable.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+class Holder
+  @one : Array(Nest)
+
+  def initialize(from : Array(Nest))
+    @one = from[0]
+  end
+end
+
+Holder.new(a)
+puts 1

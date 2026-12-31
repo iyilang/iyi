@@ -798,6 +798,12 @@ pub class CallMatch
       allowed = found.as(Type)
       restricted = ts.restrict(splat_tuple, allowed)
       return MatchAttempt.none if restricted.nil?
+      # Hosted's tuple restriction keeps each element or does not match, and a recursive alias restricts to what it
+      # stands for: `p.call(a[0])` of a proc that takes `Array(Nest)` matches nothing.
+      if allowed.is_a?(TupleInstanceType)
+        wanted = allowed.as(TupleInstanceType).tuple_types
+        splat_types.each_with_index { |given_type, at| return MatchAttempt.none if at < wanted.size && given_type.alias_outside?(wanted[at]) }
+      end
       exact = false if restricted.as(Type) != splat_tuple
     end
     if splat

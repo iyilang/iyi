@@ -1,0 +1,84 @@
+# A value of a recursive alias is taken by what names the alias: a written `Nest`, a type parameter bound to it, a
+# parameter of a def, which has what the alias stands for. What writes that out refuses it (the files beside this one).
+alias Nest = Array(Nest)
+
+class Holder(T)
+  @held : T
+  getter held
+
+  def initialize(from : Array(T))
+    @held = from[0]
+  end
+end
+
+class Named
+  @one : Nest
+  @@last : Nest = [] of Nest
+
+  def initialize(from : Array(Nest))
+    @one = from[0]
+    @one = from[0]
+  end
+
+  def one : Nest
+    @one
+  end
+
+  def self.keep(from : Array(Nest))
+    @@last = from[0]
+    @@last.size
+  end
+end
+
+def named(from : Array(Nest)) : Nest
+  return from[0] if from.size > 1
+  from[0]
+end
+
+def of_first(from : Array(T)) : T forall T
+  here : T = from[0]
+  here
+end
+
+def nothing(from : Array(Nest)) : Nil
+  from[0]
+end
+
+def taken(one : Array(Nest))
+  one.size
+end
+
+def out_of(& : -> Nest)
+  yield
+end
+
+def into(from : Array(T), & : T -> _) forall T
+  yield from[0]
+end
+
+def nest_into(from : Array(Nest), & : Nest -> _)
+  yield from[0]
+end
+
+a = [] of Nest
+a << ([] of Nest)
+a[0] << ([] of Nest)
+
+b : Nest = a[0]
+b = a[0]
+c : Array(Nest) = [] of Nest
+c = a[0]
+d : Nest? = nil
+d = a
+nothing(a)
+keep = ->(v : Nest) : Nest { v }
+paren = ->(v : typeof(a[0])) : (Nest) { v }
+a.each { |e| b = e }
+
+puts b.size, c.size, d ? d.size : -1
+puts Holder(Nest).new(a).held.size
+puts Named.new(a).one.size, Named.keep(a)
+puts named(a).size, of_first(a).size, taken(a[0])
+puts out_of { a[0] }.size
+puts into(a) { |v| v.size }, nest_into(a) { |v| v.size }
+puts keep.call(a[0]).size, paren.call(a[0]).size

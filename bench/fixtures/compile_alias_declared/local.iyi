@@ -1,0 +1,8 @@
+# A local written as what the alias stands for.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+b : Array(Nest) = a[0]
+puts b.size

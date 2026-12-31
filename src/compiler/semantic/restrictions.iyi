@@ -819,7 +819,10 @@ pub class ArgRestriction
     return RestrictResult.no_match if at != proc_type.arg_types.size
     return RestrictResult.matched(ts.proc_of(proc_type.arg_types, ts.program.nil_type)) if output.nil?
     unless proc_type.return_type.is_a?(NoReturnType)
+      outer_written = ts.program.written_restriction?
+      ts.program.written_restriction = !output.is_a?(Path)
       result = ArgRestriction.restrict_argument(ts, scope, output.as(ASTNode), proc_type.return_type, owner, free, bound, self_type)
+      ts.program.written_restriction = outer_written
       return result if result.error
       restricted = result.type
       return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != proc_type.return_type
@@ -991,29 +994,6 @@ pub class ArgRestriction
     RestrictResult.matched(TypeUnification.union_of(ts.program, TypeMerge.compact_types(ts.program, matched)))
   end
 
-  # *arg* restricted by *allowed*, the type *written* names. A proc type written with an arrow and its output takes the
-  # argument's own type when each part of the argument restricts to itself (hosted ProcInstanceType#restrict(ProcNotation),
-  # restrictions.cr 1649-1701): `Int32 -> Nil` takes no proc that returns something, as `Proc(Int32, Nil)` or an alias does.
-  def self.restrict_by_written(ts : TypeSystem, written : ASTNode?, arg : Type, allowed : Type) : Type?
-    unless written.is_a?(ProcNotation) && written.output && arg.is_a?(ProcInstanceType) && allowed.is_a?(ProcInstanceType)
-      return ArgRestriction.restrict_type(ts, arg, allowed)
-    end
-    return nil if arg.arg_types.size != allowed.arg_types.size
-    inputs = written.inputs || [] of ASTNode
-    arg.arg_types.each_with_index do |type, i|
-      return nil unless ArgRestriction.restrict_type(ts, type, allowed.arg_types[i]) == type
-      return nil unless i >= inputs.size || ArgRestriction.walks_to?(inputs[i], type, allowed.arg_types[i])
-    end
-    return arg if arg.return_type.is_a?(NoReturnType)
-    output = written.output.as(ASTNode)
-    outer_written = ts.program.written_restriction?
-    ts.program.written_restriction = !output.is_a?(Path)
-    returned = ArgRestriction.restrict_type(ts, arg.return_type, allowed.return_type)
-    ts.program.written_restriction = outer_written
-    return nil unless returned == arg.return_type
-    ArgRestriction.walks_to?(written.output.as(ASTNode), arg.return_type, allowed.return_type) ? arg : nil
-  end
-
   # *arg* restricted by *allowed*, which *written*, the restriction of a parameter of any kind, names. Each alternative of a
   # union restricts by itself (`x : B | C` takes no A, the class both come from). A generic takes an instance whose arguments each restrict to
   # themselves, and a type one of whose parents is such an instance; a union has each member restricted by itself and what
@@ -1027,7 +1007,12 @@ pub class ArgRestriction
     if written.is_a?(Union)
       return ArgRestriction.restrict_alternatives(ts, scope, written, arg, owner, bound, free, self_type)
     end
-    if arg.is_a?(UnionType) && arg != allowed && (written.is_a?(Generic) || written.is_a?(ProcNotation))
+    # An arrow restricts a proc part by part, as written: the type it makes merges `B | C` into the class both come
+    # from, which its own parts do not take.
+    if written.is_a?(ProcNotation) && (arg.is_a?(ProcInstanceType) || arg.is_a?(UnionType))
+      return ArgRestriction.restrict_argument(ts, scope, written.as(ASTNode), arg, owner, free, bound, self_type)
+    end
+    if arg.is_a?(UnionType) && arg != allowed && written.is_a?(Generic)
       pieces = [] of Type
       arg.union_types.each do |member|
         attempt = ArgRestriction.restrict_named(ts, scope, written, member, allowed, owner, free, bound, self_type)
@@ -1052,7 +1037,7 @@ pub class ArgRestriction
       end
       return ArgRestriction.restrict_generic_or_parents(ts, scope, written, arg, owner, free, bound, self_type)
     end
-    restricted = ArgRestriction.restrict_by_written(ts, written, arg, allowed)
+    restricted = ArgRestriction.restrict_type(ts, arg, allowed)
     restricted.nil? ? RestrictResult.no_match : RestrictResult.matched(restricted)
   end
 
@@ -1804,11 +1789,13 @@ pub class FreeBindings
     end
     system = ts
     return FreeBindings.bind_list(node.type_vars, inst.type_args, free, bound, ts, scope, owner, self_type) if system.nil? || node.type_vars.size != inst.type_args.size
+    last_free = -1
+    node.type_vars.each_with_index { |written, i| last_free = i if FreeBindings.mentions?(written, free) }
     node.type_vars.each_with_index do |written, i|
       given = inst.type_args[i]
       if FreeBindings.mentions?(written, free)
         return false unless FreeBindings.bind(written, given, free, bound, ts, scope, owner, self_type)
-      else
+      elsif i < last_free
         # One written out that this argument is not ends the walk of the instance before what follows binds (hosted
         # restrict_type_var): `Vr(Char, X)` met by `Vr(String, Char)` leaves X to the next instance.
         met = ArgRestriction.restrict_argument(system, scope || system.program, written, given, owner, free, bound, self_type)

@@ -110,6 +110,15 @@ repaired (see Fixed).
   artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
   the name the `defer`'s flag carried in the artifact, and refused the program
   ("variable '__temp_6' is captured").
+- **A macro reads `Union(B, C)` and `AB?` as 0.22.0 does.** Classes of one
+  hierarchy are the class above them: `{{ Held(Union(B, C)).stringify }}` prints
+  `Held(A)`. 0.23.0-rc1 printed `Held(B | C)`, and `resolve` and `<=` answered
+  for that type, without a word.
+- **A written proc type takes the proc 0.22.0 takes.** `x : (B | C) -> Nil`,
+  `x : -> B | C` and `x : Array(B | C) -> Nil` restrict each input and the output
+  by what is written, so they do not take a proc of the class `B` and `C` come
+  from. 0.23.0-rc1 took it and could run another overload than 0.22.0 did,
+  without a word.
 - **The name of a splat generic's instance keeps a union's parentheses, as in
   0.22.0.** `V(Int32 | String).new.class` of `class V(*T)` prints
   `V((Int32 | String))`; 0.23.0-rc1 printed `V(Int32 | String)`. A macro that writes
@@ -118,6 +127,13 @@ repaired (see Fixed).
   other's place as in 0.22.0.** With `alias AB = A | B` where `B < A`,
   `x : AB.class` and `x : B.class` are one overload, the one written later.
   0.23.0-rc1 kept both and could run another than 0.22.0 did, without a word.
+- **Overloads restricted through an alias are ordered as in 0.22.0, wherever
+  the alias is written.** With `alias AB = B | C` under one superclass,
+  `x : Box(AB)` written after `x : Box(B)` takes its place; 0.23.0-rc1 kept both
+  and ran the earlier one without a word (also with `.class`, nested, in a tuple
+  and on a splat). With names, `NamedTuple(a: B)` stays in front of
+  `NamedTuple(a: AB)` and of `NamedTuple(a: B | C)`, which 0.23.0-rc1 could
+  answer with the wider one.
 - **A restriction that writes no `*` takes a splat generic as 0.22.0 did.**
   Against a `V(Int32, String)` of `class V(*T)`, `x : V(_)`, `x : V(Int32)` and
   `x : V(X) forall X` are matched by the arguments written, the others unread.

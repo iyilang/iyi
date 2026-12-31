@@ -1207,9 +1207,6 @@ body_prove prove_mutation "an underscore in a restriction takes no type" "$REPO/
 body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
   '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope, owner, self_type)' \
   '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope, owner, self_type)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
-body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          return true if first_free || second_free' \
-  '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "an arrow written in a NamedTuple restriction is read as the type it names" "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    !named.nil? && named.any? { |argument|' \
   '    false && !named.nil? && named.any? { |argument|' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
@@ -1224,18 +1221,9 @@ body_prove prove_mutation "a nilable cast to Reference is refused as hosted refu
   filtered = cast_filtered(visitor, object_type, to_type, false)' \
   '  object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, false)' -- typecheck_at_expected bodies_cast_class_nilable.iyi || status=1
-body_prove prove_mutation "NamedTuple restrictions are ordered by their members, not by how they are written" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '            return false unless restriction_of?(entry.value, match.as(NamedArgument).value, owner, first_vars, second_vars)' \
-  '            return false unless true' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
-body_prove prove_mutation "a generic owner's type variable written in a NamedTuple restriction leaves the order as written" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '              return false unless entry.value.to_s == match.as(NamedArgument).value.to_s' \
-  '              return false if false' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
 body_prove prove_mutation "two NamedTuple overloads whose member is an abstract root are refused as hosted refuses them" "$REPO/src/compiler/semantic/top_level.iyi" \
   '          return "can'"'"'t use #{type.as(Type).full_name} as a generic type argument yet, use a more specific type"' \
   '          return nil' -- typecheck_at_expected bodies_named_tuple_overload_abstract.iyi || status=1
-body_prove prove_mutation "NamedTuple restrictions are compared member by member under the same key" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '            match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == entry.name }' \
-  '            match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == candidate.name }' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
 body_prove prove_mutation "a def with a free variable is tried with each argument first" "$REPO/src/compiler/semantic/match.iyi" \
   '    while rotation < count' \
   '    while rotation < 1' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1

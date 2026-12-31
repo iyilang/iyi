@@ -1237,8 +1237,6 @@ pub abstract class ModuleType < NamedType
       end
       unless replaced
         place_by_strictness(l, a_def)
-        # One written before its alias was declared is found by the next one of the name.
-        @program.note_alias_restricted(self, a_def.name) if @program.merge_hook.nil? && l.any? { |d| names_union_alias?(d) }
       end
       if (l.size > 1 || replaced) && l.any? { |d| d.args.any? { |arg| DeclarationOrder.writes_generic?(arg.restriction) } }
         @program.compare_generics(self, a_def.name)
@@ -1284,52 +1282,6 @@ pub abstract class ModuleType < NamedType
     @program.placing_paths = nil
     l.insert(at, a_def)
     @program.look_up_compared_generics if @program.merge_hook
-  end
-
-  # A parameter restricted by an alias of a union (`alias AB = A | B`), directly or through aliases of it
-  # (`alias AB2 = AB`), or by the class object of one (`AB.class`). Hosted resolves the alias merged, `A | B` under one
-  # parent being that parent's virtual type (type_lookup.cr:222-234); before the type system is installed the declaration
-  # pass can only join the members, so the def is placed again once it is (place_again).
-  def names_union_alias?(a_def : Def) : Bool
-    # Hosted resolves a def's restrictions with lookup_type?, which answers nil for a path to a private item (no refusal
-    # at the def): the lookups below ask that question.
-    saved_private = @program.private_paths_unresolved
-    @program.private_paths_unresolved = true
-    answer = a_def.args.any? { |arg| union_alias_in?(arg.restriction) }
-    @program.private_paths_unresolved = saved_private
-    answer
-  end
-
-  private def union_alias_in?(written : ASTNode?) : Bool
-    return union_alias_in?(written.name) if written.is_a?(Metaclass)
-    return false unless written.is_a?(Path)
-    found = @program.lookup_type_path?(written.as(Path), self)
-    seen = 0
-    while found.is_a?(AliasType) && seen < 64
-      alias_type = found.as(AliasType)
-      value = alias_type.value
-      break if value.is_a?(Union)
-      scope = alias_type.namespace || @program
-      found = value.is_a?(Path) ? @program.lookup_type_path?(value.as(Path), scope.as(ModuleType)) : nil
-      seen += 1
-    end
-    found.is_a?(AliasType) && found.as(AliasType).value.is_a?(Union)
-  end
-
-  # Places the defs of a name again, in the order they were added, now that restrictions resolve as hosted's do. One
-  # that was replaced is added again too (the chain of `previous`): where it stood, and what it replaces, hosted decides by
-  # the resolved types, which the declaration pass had not.
-  def place_again(name : String) : Nil
-    list = @defs[name]?
-    return if list.nil?
-    all = added_defs(list)
-    all.each do |d|
-      if (older = d.previous) && (held = @program.def_owner(older)) && held.object_id == object_id
-        d.previous = nil
-      end
-    end
-    list.clear
-    all.each { |d| place_by_strictness(list, d) }
   end
 
   # Hosted compares a new def with each of its name before it (restrictions.cr compare_strictness), and to compare a
@@ -2350,8 +2302,7 @@ pub class DeclarationOrder
     end
     saved_private = program.private_paths_unresolved
     program.private_paths_unresolved = true
-    # With the imports of the file that wrote the path: defs restricted by an alias of a union are placed again once every
-    # file is read (place_again), when the imports in force are another file's.
+    # With the imports of the file that wrote the path: a def already placed may be another file's.
     saved_imports = program.current_imports
     if imports = program.written_imports(path)
       program.current_imports = imports
@@ -2363,33 +2314,31 @@ pub class DeclarationOrder
     found
   end
 
-  # Hosted compares a Path restriction by the type it names (restrictions.cr:559-606, 686-776, then
-  # the Type#restriction_of? family). Before the type system is installed this pass resolves an
-  # alias whose target is a generic instance only to the bare generic (AliasType#process_value),
-  # so `def f(a : NI)` with `alias NI = Named(Int32)` replaced `def f(a : Named)`. A comparison
-  # that reaches such an alias, at any depth, takes hosted's dispatch on resolved restrictions
-  # (RestrictionResolver) instead; every other comparison keeps the rules below.
-  def self.generic_alias_restriction?(node : ASTNode, owner : ModuleType, vars : Array(String)?) : Bool
+  # Hosted compares a Path restriction by the type it names (restrictions.cr:559-606, 686-776, then the
+  # Type#restriction_of? family), and an alias is its own type there, taken off where each rule takes it off; a generic
+  # written with names (`NamedTuple(a: T)`) is compared as the instance it names. A union looked up that way is merged
+  # (`A | B` under one parent is that parent's hierarchy) and a generic instance keeps its arguments, neither of which
+  # this pass's plain lookup does. So a comparison that reaches an alias or names, in any position hosted resolves,
+  # takes hosted's dispatch on resolved restrictions (RestrictionResolver); every other comparison keeps the rules below.
+  def self.looked_up_restriction?(node : ASTNode, owner : ModuleType, vars : Array(String)?) : Bool
     if node.is_a?(Path)
       path = node.as(Path)
       return false if free_flag(path, vars)
-      found = path_lookup(path, owner)
-      return false unless found.is_a?(AliasType)
-      return RestrictionResolver.new(owner.program).alias_reaches_generic?(found.as(AliasType))
+      return path_lookup(path, owner).is_a?(AliasType)
     end
     if node.is_a?(Union)
-      return node.as(Union).types.any? { |member| generic_alias_restriction?(member, owner, vars) }
+      return node.as(Union).types.any? { |member| looked_up_restriction?(member, owner, vars) }
     end
     if node.is_a?(Generic)
       generic = node.as(Generic)
       name = generic.name
       # `Union(A, B)` names the union `A | B` does (hosted's lookup_type? of it), which the resolver makes of it.
       return true if name.is_a?(Path) && name.names.last == "Union" && (found = path_lookup(name, owner)) && found.full_name == "Union"
-      return true if generic_alias_restriction?(name, owner, vars)
-      return generic.type_vars.any? { |arg| generic_alias_restriction?(arg, owner, vars) }
+      return true if generic.named_args || looked_up_restriction?(name, owner, vars)
+      return generic.type_vars.any? { |arg| looked_up_restriction?(arg, owner, vars) }
     end
     if node.is_a?(Metaclass)
-      return generic_alias_restriction?(node.as(Metaclass).name, owner, vars)
+      return looked_up_restriction?(node.as(Metaclass).name, owner, vars)
     end
     false
   end
@@ -2397,6 +2346,7 @@ pub class DeclarationOrder
   # Hosted's AST dispatch (restrictions.cr:30-56, 559-776, 820-833) with every lookup answered by
   # RestrictionResolver.
   def self.hosted_restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?, resolver : RestrictionResolver) : Bool
+    note_compared(first, second, owner, first_vars, second_vars)
     # Anything but `self`, whose Self#restriction_of?(ASTNode) answers no.
     return !first.is_a?(Self) if second.is_a?(Underscore)
     if first.is_a?(Union)
@@ -2413,12 +2363,21 @@ pub class DeclarationOrder
         second_free = free_flag(other, second_vars)
         return true if first_free == second_free && path == other
         return false if first_free
+        # Hosted asks whether each path names a type before it reads an alias's value, which may name one not declared yet
+        # (restrictions.cr:569-575).
+        mine = path_lookup(path, owner)
+        return false if mine.nil?
+        return true if second_free
+        named = path_lookup(other, owner)
+        return true if named.nil?
+        # AliasType#restriction_of? (restrictions.cr:1528-1532): an alias is a restriction of itself.
+        return true if named.is_a?(AliasType) && mine.object_id == named.object_id
         first_type = resolver.path(path, owner)
         return false if first_type.nil?
-        return true if second_free
         second_type = resolver.path(other, owner)
         return true if second_type.nil?
-        return resolver.compare(first_type, second_type)
+        return resolver.compare(first_type, second_type) unless named.is_a?(AliasType)
+        return resolver.compare_to_alias(first_type, second_type)
       end
       return false if first_free
       if second.is_a?(Union)
@@ -2454,6 +2413,7 @@ pub class DeclarationOrder
         # Hosted Generic#restriction_of?(Generic): named arguments are part of the type written, so the two types are compared;
         # one that writes a free variable names none.
         if generic.named_args || other.named_args
+          # What is written alike is not looked up (restrictions.cr Generic#restriction_of?(Generic)).
           first_type = resolver.node(generic, owner, nil, true, false)
           second_type = resolver.node(other, owner, nil, true, false)
           return true if first_type.nil? || second_type.nil?
@@ -2471,10 +2431,7 @@ pub class DeclarationOrder
         first_type = resolver.node(generic, owner, nil, true, false)
         if first_type
           if second_type = resolver.path(other, owner)
-            # An alias is itself there: a hierarchy's class is no restriction of an alias of it (as in restriction_of?).
-            if first_type.virtual && second_type.plain? && !second_type.virtual && path_lookup(other, owner).is_a?(AliasType)
-              return first_type.base.object_id != second_type.base.object_id && first_type.base.implements?(second_type.base)
-            end
+            return resolver.compare_to_alias(first_type, second_type) if path_lookup(other, owner).is_a?(AliasType)
             return resolver.compare(first_type, second_type)
           end
         end
@@ -2545,7 +2502,12 @@ pub class DeclarationOrder
       written.type_vars.each { |member| make_written(member, owner, vars) if member.is_a?(Generic) }
       return
     end
-    owner.program.lookup_type_node?(written, owner)
+    # As hosted's lookup_type?: a path to a private item names nothing, and is no refusal here.
+    program = owner.program
+    saved_private = program.private_paths_unresolved
+    program.private_paths_unresolved = true
+    program.lookup_written_type?(written, owner)
+    program.private_paths_unresolved = saved_private
     nil
   end
 
@@ -2579,10 +2541,12 @@ pub class DeclarationOrder
   end
 
   def self.restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Bool
-    note_compared(first, second, owner, first_vars, second_vars)
-    if generic_alias_restriction?(first, owner, first_vars) || generic_alias_restriction?(second, owner, second_vars)
+    # What is written alike is not looked up (restrictions.cr Generic#restriction_of?(Generic)).
+    return true if first.is_a?(Generic) && second.is_a?(Generic) && first == second && first_vars == second_vars
+    if looked_up_restriction?(first, owner, first_vars) || looked_up_restriction?(second, owner, second_vars)
       return hosted_restriction_of?(first, second, owner, first_vars, second_vars, RestrictionResolver.new(owner.program))
     end
+    note_compared(first, second, owner, first_vars, second_vars)
     # Anything but `self`, whose Self#restriction_of?(ASTNode) answers no.
     return !first.is_a?(Self) if second.is_a?(Underscore)
     if first.is_a?(Union)
@@ -2604,22 +2568,7 @@ pub class DeclarationOrder
         return true if second_free
         second_type = path_type(other, owner)
         return true if second_type.nil?
-        first_found = first_type.as(Type)
-        second_found = second_type.as(Type)
-        # Hosted VirtualType#restriction_of? (restrictions.cr:1446-1449): an alias of a hierarchy union is the
-        # virtual type, a restriction of every type its base implements or that implements its base. So
-        # `def va(t : AB)` with `alias AB = A | B` and `def va(t : C)` under the same parent redefine each other.
-        if first_found.virtual?
-          base = first_found.devirtualize
-          target = second_found.virtual? ? second_found.devirtualize : second_found
-          # Written as an alias it is the alias there, whose own type hosted asks the parents for alone (Type#implements? takes the
-          # alias off after `self == other_type`), and which implements nothing.
-          if !second_found.virtual? && !second_found.is_a?(UnionType) && path_lookup(other, owner).is_a?(AliasType)
-            return base.object_id != target.object_id && base.implements?(target)
-          end
-          return base.implements?(target) || target.implements?(base)
-        end
-        return first_found.subtype_of?(second_found)
+        return first_type.as(Type).subtype_of?(second_type.as(Type))
       end
       if second.is_a?(Union)
         return false if first_free
@@ -2661,44 +2610,6 @@ pub class DeclarationOrder
       generic = first.as(Generic)
       if second.is_a?(Generic)
         other = second.as(Generic)
-        # Named arguments (`NamedTuple(a: Int32)`) are part of the type the written generic names: hosted compares the
-        # instances (the same one is a restriction of itself, two tuples of other types are neither's restriction).
-        # A tuple written with a free variable names no instance to compare, which hosted answers as it answers a
-        # generic whose arguments it cannot read: the written type is a restriction of the other.
-        if generic.named_args || other.named_args
-          return true if generic.to_s == other.to_s && first_vars == second_vars
-          return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size
-          # Hosted resolves each (`owner.lookup_type?`) before it compares, which refuses a member that cannot be stored; a
-          # tuple that writes a free variable or a `_` names no type to resolve.
-          first_free = writes_free?(generic, first_vars) || writes_underscore?(generic)
-          second_free = writes_free?(other, second_vars) || writes_underscore?(other)
-          if !first_free && (message = named_member_refusal(generic, owner))
-            raise message
-          end
-          if !second_free && (message = named_member_refusal(other, owner))
-            raise message
-          end
-          return true if first_free || second_free
-          # Both name a NamedTuple instance (hosted NamedTupleInstanceType#restriction_of?: `self == other ||
-          # implements?`): the same keys in any order, each member a restriction of the other's. So two tuples of the
-          # same members replace each other whatever the keys' order, and one of narrower members goes first.
-          mine = generic.named_args
-          theirs = other.named_args
-          return false if mine.nil? || theirs.nil?
-          return false unless mine.as(Array(NamedArgument)).size == theirs.as(Array(NamedArgument)).size
-          mine.as(Array(NamedArgument)).each do |entry|
-            match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == entry.name }
-            return false if match.nil?
-            # A type variable of the generic owner (`class Box(T)`) is a type of its own there: only itself is its restriction.
-            if writes_free?(entry.value, owner.generic_type_vars) || writes_free?(match.as(NamedArgument).value, owner.generic_type_vars)
-              return false unless entry.value.to_s == match.as(NamedArgument).value.to_s
-              next
-            end
-            return false unless restriction_of?(entry.value, match.as(NamedArgument).value, owner, first_vars, second_vars)
-          end
-          return true
-        end
-        return true if generic == other && first_vars == second_vars
         return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size
         i = 0
         while i < generic.type_vars.size
@@ -2870,31 +2781,6 @@ pub class RestrictionResolver
     nil
   end
 
-  # Whether *alias_type*'s target, through other aliases, writes a generic instance anywhere.
-  def alias_reaches_generic?(alias_type : AliasType) : Bool
-    return false if @stack.any? { |seen| seen.object_id == alias_type.object_id }
-    @stack << alias_type
-    found = node_reaches_generic?(alias_type.value, alias_type.namespace || @program, alias_type.value)
-    @stack.pop
-    found
-  end
-
-  def node_reaches_generic?(node : ASTNode, scope : ModuleType, written : ASTNode) : Bool
-    # A proc type is an instance of Proc.
-    return true if node.is_a?(Generic) || node.is_a?(ProcNotation)
-    if node.is_a?(Path)
-      found = written_path(node.as(Path), scope, written)
-      return found.is_a?(AliasType) && alias_reaches_generic?(found.as(AliasType))
-    end
-    if node.is_a?(Union)
-      return node.as(Union).types.any? { |member| node_reaches_generic?(member, scope, written) }
-    end
-    if node.is_a?(Metaclass)
-      return node_reaches_generic?(node.as(Metaclass).name, scope, written)
-    end
-    false
-  end
-
   # *path* looked up from *scope* with the imports of the file that wrote *written*.
   def written_path(path : Path, scope : ModuleType, written : ASTNode) : Type?
     saved = @program.current_imports
@@ -2984,6 +2870,7 @@ pub class RestrictionResolver
       node.as(Union).types.each do |member|
         resolved = node(member, scope, subst, roots, in_args, written)
         return nil if resolved.nil?
+        refuse_unstored(resolved, "in unions")
         add_member(members, virtualize(resolved))
       end
       # A union looked up as a type (an alias's target, a generic's argument) is Program#type_merge of its members
@@ -3043,8 +2930,12 @@ pub class RestrictionResolver
     named.each do |entry|
       member = node(entry.value, scope, subst, roots, true, written)
       return nil if member.nil?
+      refuse_unstored(member, "as a generic type argument")
       args << virtualize(member)
     end
+    # Hosted's lookup refuses a member that cannot be stored, at any depth; one that names no type was answered above.
+    message = @program.making_compared? ? nil : DeclarationOrder.named_member_refusal(generic, scope)
+    raise message if message
     ResolvedRestriction.new(ResolvedRestriction::Kind::Instance, base.base, args, nil, named.map(&.name).join(","))
   end
 
@@ -3068,9 +2959,23 @@ pub class RestrictionResolver
       end
       resolved = node(arg, scope, subst, roots, true, written)
       return nil if resolved.nil?
+      # Hosted asks it of the built-in generics alone: a program's own takes `G(G)`.
+      refuse_unstored(resolved, "as a generic type argument") if ["Union", "Pointer", "StaticArray", "Tuple", "Proc"].includes?(generic_type.full_name)
       args << virtualize(resolved)
     end
     args
+  end
+
+  # Hosted's lookup refuses a union member or a type argument that cannot be stored (type_lookup.cr), also one an alias
+  # names: an unbound generic or an abstract root.
+  private def refuse_unstored(resolved : ResolvedRestriction, where : String) : Nil
+    # The comparisons made again to make instances (ModuleType#compare_as_added) see aliases declared since; hosted
+    # compared when the def was added, and refused nothing it could not name then.
+    return nil if @program.making_compared?
+    return nil unless resolved.plain? && !resolved.virtual
+    type = resolved.base
+    return nil unless RestrictionResolver.generic_type?(type) || abstract_root_type?(@program, type)
+    raise "can't use #{type.to_s} #{where} yet, use a more specific type"
   end
 
   # Hosted Program#type_combine: a member that has a class above both in common with an earlier one stands with it for that
@@ -3268,6 +3173,21 @@ pub class RestrictionResolver
     a.kind == cycle || b.kind == cycle
   end
 
+  # Hosted Type#restriction_of?, *a* a restriction of *b* where *b* is what an alias names and *a* is not that alias.
+  # Only a hierarchy tells the alias from its target: VirtualType#restriction_of? (restrictions.cr:1446-1450) asks its
+  # base to implement the alias, which compares before it takes the alias off (types.cr:430-446), so the class itself
+  # does not; and the alias implements nothing, so what stands above the target is no restriction of it.
+  def compare_to_alias(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    if a.members?
+      return true if same?(a, b)
+      return a.args.all? { |member| compare_to_alias(member, b) }
+    end
+    return compare(a, b) unless a.virtual && !b.members? && !cycle_pair?(a, b)
+    # An instance of a hierarchy (`G(Int32)` with a subclass of `G`) takes the alias off like any instance.
+    return false if a.plain? && b.plain? && !b.virtual && a.base == b.base
+    implements?(a.with_virtual(false), b.with_virtual(false))
+  end
+
   # Hosted Type#restriction_of?, *a* a restriction of *b*.
   def restriction_of?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
@@ -3343,6 +3263,8 @@ pub class RestrictionResolver
       return false unless pair = cycle_expanded(a, b)
       return implements?(pair[0], pair[1])
     end
+    # UnionType#implements? (types.cr): every member does.
+    return a.args.all? { |member| implements?(member, b) } if a.members?
     if b.members?
       return b.args.any? { |member| implements?(a, member) }
     end
@@ -5323,7 +5245,7 @@ pub class MacroTypeLinks
     end
     merged = types
     if hook = program.merge_hook
-      whole : Type = hook.merge_members(types.map { |type| hook.virtual_of(type) })
+      whole : Type = hook.merge_members(types.map { |type| hook.virtual_of(type).as(Type) })
       merged = whole.is_a?(UnionType) ? whole.union_types.map(&.devirtualize) : [whole.devirtualize] of Type
     else
       combined = combine(types, held)
@@ -6772,10 +6694,6 @@ pub class SemanticProgram < NonGenericModuleType
   @generated_news : Set(UInt64)
   @typing_news : Set(UInt64)
   @generated_initializes : Set(UInt64)
-  # The owners and names of def lists placed before an alias of a union in their restrictions could resolve as
-  # hosted's does (ModuleType#names_union_alias?); resolve_declared_types places them again.
-  @alias_placed_owners : Array(ModuleType) = [] of ModuleType
-  @alias_placed_names : Array(String) = [] of String
   # The overloads that write a generic, whose comparisons make instances (ModuleType#compare_as_added).
   @generic_compared : Array({ModuleType, String}) = [] of {ModuleType, String}
   # Set while those comparisons are made again.
@@ -7304,17 +7222,6 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
-  def note_alias_restricted(owner : ModuleType, name : String) : Nil
-    i = 0
-    while i < @alias_placed_owners.size
-      return if @alias_placed_owners[i].object_id == owner.object_id && @alias_placed_names[i] == name
-      i += 1
-    end
-    @alias_placed_owners << owner
-    @alias_placed_names << name
-    nil
-  end
-
   # The defs in the order the declaration pass added them (record_def_owner keeps that order).
   def in_added_order(defs : Array(Def)) : Array(Def)
     wanted = Hash(UInt64, Def).new
@@ -7533,9 +7440,6 @@ pub class SemanticProgram < NonGenericModuleType
   # `fun get(p : Pointer(Int32))` takes `Pointer(Int32)`, as the hosted pass has it.
   def resolve_declared_types : Nil
     resolve_impl_traits
-    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }
-    @alias_placed_owners.clear
-    @alias_placed_names.clear
     @making_compared = true
     @generic_compared.each { |held| held[0].compare_as_added(held[1]) }
     @making_compared = false

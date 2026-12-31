@@ -681,7 +681,10 @@
   mixed_first = IyiHeap.arena_first(mixed_arena)
   mixed_pages = (IyiHeap.arena_high(mixed_arena) - mixed_first).unsafe_div(IyiHeap::PAGE)
   mixed_idle = IyiHeap.read64(mixed_arena + IyiHeap::OFF_IDLE) + IyiHeap.read64(mixed_arena + IyiHeap::OFF_LISTED)
-  raise "mixed: #{count(mixed_idle)} of #{count(mixed_pages)} pages idle or listed whole after the two collections their chunks died in" if mixed_idle * 2_u64 < mixed_pages
+  # A third, not a half: 372 of 416 on Linux x86-64, 47 of 104 on darwin
+  # arm64, whose 16 KiB pages hold four times the chunks and so more often
+  # one that stays; 0 where a freed chunk keeps the parity it died with.
+  raise "mixed: #{count(mixed_idle)} of #{count(mixed_pages)} pages idle or listed whole after the two collections their chunks died in" if mixed_idle * 3_u64 < mixed_pages
   puts "    mixed: #{count(mixed_idle)} of #{count(mixed_pages)} pages whose chunks died in two collections, every other one in each, are idle or listed whole after the second"
 
   # And idle pages between pages in use are stepped over: once the warm

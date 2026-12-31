@@ -326,6 +326,7 @@ src/compiler/native/asm/inventory.iyi 88
 src/compiler/native/asm/rows.iyi 9
 src/compiler/native/code_cache.iyi 148
 src/compiler/native/const_expr.iyi 12
+src/compiler/native/dead_registers.iyi 29
 src/compiler/native/debug_places.iyi 23
 src/compiler/native/driver.iyi 135
 src/compiler/native/emit.iyi 39

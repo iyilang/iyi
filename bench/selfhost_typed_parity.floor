@@ -322,6 +322,7 @@ src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/asm/rows.iyi 8
 src/compiler/native/code_cache.iyi 197
 src/compiler/native/const_expr.iyi 22
+src/compiler/native/dead_registers.iyi 29
 src/compiler/native/debug_places.iyi 32
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
 src/compiler/native/driver.iyi 234

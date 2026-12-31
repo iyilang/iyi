@@ -6217,17 +6217,17 @@ require "./file"
       # cached address), and fifteen of them per object doubled the mark.
       #   +0   the stack's mapping     +8   its length in entries
       #   +16  bytes this worker blackened
-      #   +24  the arena its pending live count is for   +32  the count
+      #   +24  which slots of the live table hold a count
       #   +40  the type id whose layout entry is cached   +48  the entry
       #   +88  the stack's capacity in entries
+      #   +3072  the live table, to the page's end
       @[ThreadLocal]
       @@worker : UInt64 = 0_u64
       @@collector_worker : UInt64 = 0_u64
       W_STACK = 0_u64
       W_LEN = 8_u64
       W_BYTES = 16_u64
-      W_LIVE_ARENA = 24_u64
-      W_LIVE_PENDING = 32_u64
+      W_LIVE_MASK = 24_u64
       W_LAST_TYPE = 40_u64
       W_LAST_ENTRY = 48_u64
       W_BLACK = 56_u64
@@ -6560,7 +6560,7 @@ require "./file"
       @[Effect(:collector)]; def self.worker : UInt64
         w = @@worker
         if w == 0
-          w = __iyi_mmap(4096_u64).address
+          w = __iyi_mmap(WORKER_BYTES).address
           IyiHeap.write64(w + W_STACK, __iyi_mmap(STACK_START * 8_u64).address)
           IyiHeap.write64(w + W_CAP, STACK_START)
           pool_lock
@@ -7076,26 +7076,63 @@ require "./file"
         count_live(w, arena)
       end
 
-      # One more live object in its arena, folded per worker: consecutive
-      # objects are mostly one arena's, so the shared add happens on the
-      # arena change rather than per object.
+      # The live counts a worker has not added to their arenas yet: a slot
+      # per arena on the worker's page, its address and its count, picked
+      # by the arena's place in the address space, and W_LIVE_MASK's bit
+      # for each slot in use. The table ends the page, past the report
+      # line at W_LINE, which is under 500 bytes.
+      W_LIVE_TABLE = 3072_u64
+      LIVE_SLOTS = 64_u64
+      LIVE_SLOT_BYTES = 16_u64
+      WORKER_BYTES = 4096_u64
+
+      \{% if W_LINE + 1024 > W_LIVE_TABLE || W_LIVE_TABLE + LIVE_SLOTS * LIVE_SLOT_BYTES > WORKER_BYTES || LIVE_SLOTS > 64 %}
+        \{% raise "iyi: IyiMark's live table (W_LIVE_TABLE, LIVE_SLOTS of LIVE_SLOT_BYTES) must lie past the report line at W_LINE and within the worker's page, with a bit of W_LIVE_MASK for each slot" %}
+      \{% end %}
+
+      # One more live object in its arena, counted on this worker's page
+      # and added to the arena once. Workers trace objects of many arenas
+      # in turn, and one count per worker, added at every change of arena,
+      # was an atomic add on a shared line every few objects. An arena
+      # that finds its slot held by another adds the other's count as it
+      # takes the slot. Every count is in its arena by `flush_live` before
+      # a scavenge reads it: an arena that reads empty is unmapped.
       def self.count_live(w : UInt64, arena : UInt64) : Nil
         return if arena == 0
-        if arena != IyiHeap.read64(w + W_LIVE_ARENA)
-          flush_live(w)
-          IyiHeap.write64(w + W_LIVE_ARENA, arena)
+        slot = arena.unsafe_shr(24_u64) & (LIVE_SLOTS &- 1_u64)
+        cell = w &+ W_LIVE_TABLE &+ slot &* LIVE_SLOT_BYTES
+        held = IyiHeap.read64(cell)
+        if held == arena
+          IyiHeap.write64(cell &+ 8_u64, IyiHeap.read64(cell &+ 8_u64) &+ 1_u64)
+          return
         end
-        IyiHeap.write64(w + W_LIVE_PENDING, IyiHeap.read64(w + W_LIVE_PENDING) + 1_u64)
+        if held != 0_u64
+          add_live(held, IyiHeap.read64(cell &+ 8_u64))
+        end
+        # The cell is whole before its bit says it is in use.
+        IyiHeap.write64(cell, arena)
+        IyiHeap.write64(cell &+ 8_u64, 1_u64)
+        IyiHeap.write64(w &+ W_LIVE_MASK, IyiHeap.read64(w &+ W_LIVE_MASK) | 1_u64.unsafe_shl(slot)) if held == 0_u64
       end
 
+      # Every count on this worker's page added to its arena, the slots
+      # left free.
       def self.flush_live(w : UInt64) : Nil
-        arena = IyiHeap.read64(w + W_LIVE_ARENA)
-        pending = IyiHeap.read64(w + W_LIVE_PENDING)
-        if arena != 0 && pending != 0
-          Pointer(Atomic(UInt64)).new(arena + IyiHeap::OFF_LIVE).value.add(pending)
+        mask = IyiHeap.read64(w &+ W_LIVE_MASK)
+        cell = w &+ W_LIVE_TABLE
+        while mask != 0_u64
+          if mask & 1_u64 != 0_u64
+            add_live(IyiHeap.read64(cell), IyiHeap.read64(cell &+ 8_u64))
+            IyiHeap.write64(cell, 0_u64)
+          end
+          mask = mask.unsafe_shr(1_u64)
+          cell = cell &+ LIVE_SLOT_BYTES
         end
-        IyiHeap.write64(w + W_LIVE_PENDING, 0_u64)
-        IyiHeap.write64(w + W_LIVE_ARENA, 0_u64)
+        IyiHeap.write64(w &+ W_LIVE_MASK, 0_u64)
+      end
+
+      def self.add_live(arena : UInt64, count : UInt64) : Nil
+        Pointer(Atomic(UInt64)).new(arena &+ IyiHeap::OFF_LIVE).value.add(count)
       end
 
       # The helpers a mark in the stop asks for, by the work: one per MiB
@@ -7399,7 +7436,7 @@ require "./file"
       def self.line_text(w : UInt64, line : UInt64, text : String) : UInt64
         bytes = text.to_unsafe
         index = 0
-        while index < text.bytesize && line < w + 4096_u64
+        while index < text.bytesize && line < w + W_LIVE_TABLE
           IyiHeap.write8(line, bytes[index].to_u64)
           line = line + 1_u64
           index = index + 1
@@ -7413,7 +7450,7 @@ require "./file"
         while value.unsafe_div(scale) >= 10_u64
           scale = scale * 10_u64
         end
-        while scale > 0_u64 && line < w + 4096_u64
+        while scale > 0_u64 && line < w + W_LIVE_TABLE
           IyiHeap.write8(line, 48_u64 + value.unsafe_div(scale).unsafe_mod(10_u64))
           line = line + 1_u64
           scale = scale.unsafe_div(10_u64)

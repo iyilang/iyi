@@ -3,7 +3,7 @@
 #
 #     bash bench/parallel_mark.sh
 #
-# Twelve steps, eight of them failure proofs:
+# Sixteen steps, eleven of them failure proofs:
 #   1. The program holds, release: a million-node tree survives five marks
 #      alone and five with helpers, and the helpers blackened nodes; a
 #      mark's round of permits, closed, gives none to a late helper; the
@@ -40,6 +40,16 @@
 #      on a copy of the prelude that counts them on both sides of the mark.
 #  12. Failure proof: that copy without the start before the stop makes
 #      them inside it, and the count says so.
+#  13. Failure proof: a drain that ends without adding its live counts to
+#      their arenas; the arenas count short of the tree, and the count
+#      check says so.
+#  14. A copy whose live table has one slot, so every arena shares it,
+#      counts the tree in full.
+#  15. Failure proof: that copy dropping the count its slot held when
+#      another arena takes it counts short.
+#  16. Failure proof: that copy adding the held count to the arena taking
+#      the slot keeps the total, and the arena it left counts short of the
+#      tree nodes in it.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -87,9 +97,10 @@ if ! timeout -k 5 300 ./marks > answers.txt 2>&1; then
   cat answers.txt; exit 1
 fi
 grep -q 'every property held' answers.txt || { cat answers.txt; exit 1; }
+grep -q '^counts: .* with helpers,' answers.txt || { cat answers.txt; exit 1; }
 
 step "the mark, alone and with helpers ($CORES cores here)"
-grep -E '^(tree|permits|mark|pool|stack|idle|park):' answers.txt | sed 's/^/  /'
+grep -E '^(tree|counts|permits|mark|pool|stack|idle|park):' answers.txt | sed 's/^/  /'
 
 # $1 label, $2 awk program over the prelude, $3 the phrase the failing check
 # prints, $4 the exit code expected.
@@ -163,6 +174,37 @@ fi
 # after the wait takes one, on any machine and any core count.
 prove_fails "a round whose close leaves its permits open is refused" \
   '{ sub(/value - \(value & MARK_PERMITS_LEFT\)\)\[1\]/, "value)[1]"); print }' "permits:" 1
+
+# A drain that ends and leaves its counts on its page: the explicit
+# collections here flush nowhere else, so every arena reads short at the
+# scavenge.
+prove_fails "a drain that keeps its live counts on its page is refused" \
+  '{ if ($0 ~ /^              flush_live\(w\)$/) { print "              # removed"; next } print }' "counts:" 1
+
+# The live table has sixty-four slots, a gigabyte of arenas, so this
+# program's heap asks no two arenas to share one. With one slot every
+# arena shares it: the tree is counted in full, and not once the count the
+# slot held is dropped as the next arena takes it.
+ONE_SLOT='{ sub(/^      LIVE_SLOTS = 64_u64$/, "      LIVE_SLOTS = 1_u64") }'
+step "a live table of one slot counts the tree in full"
+mkdir -p one-slot/iyi
+cp "$REPO"/src/iyi/*.iyi one-slot/iyi/
+awk "$ONE_SLOT { print }" "$REPO/src/iyi/prelude.iyi" > one-slot/iyi/prelude.iyi
+cmp -s one-slot/iyi/prelude.iyi "$REPO/src/iyi/prelude.iyi" && { echo "the live table's slot count is not where the copy changes it"; exit 1; }
+if ! IYI_PATH="$WORK/one-slot${PSEP}$REPO/src" "$IYI" build --release "$REPO/bench/parallel_mark.iyi" -o one-slot/program > one-slot/build.log 2>&1; then
+  cat one-slot/build.log; exit 1
+fi
+if ! timeout -k 5 300 ./one-slot/program > one-slot/out.txt 2>&1 || ! grep -q 'every property held' one-slot/out.txt; then
+  tail -5 one-slot/out.txt; exit 1
+fi
+grep '^counts:' one-slot/out.txt | sed 's/^/  /'
+
+prove_fails "a slot taken over without adding the count it held is refused" \
+  "$ONE_SLOT"'{ sub(/add_live\(held, IyiHeap\.read64\(cell &\+ 8_u64\)\)/, "add_live(held, 0_u64)"); print }' "counts:" 1
+# The same takeover, adding the held count to the arena taking the slot:
+# the total is whole, and the arena it came from counts short.
+prove_fails "a slot's count added to the arena taking it over is refused" \
+  "$ONE_SLOT"'{ sub(/add_live\(held, IyiHeap\.read64\(cell &\+ 8_u64\)\)/, "add_live(arena, IyiHeap.read64(cell \\&+ 8_u64))"); print }' "counts:" 1
 
 # A helper woken for one round that reaches its take only once the next
 # round is open - preempted between its wake and its take - takes a

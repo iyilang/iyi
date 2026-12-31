@@ -12,10 +12,10 @@ seen from four sides: a module is compiled against its dependencies'
 | | measured |
 |---|---|
 | **Developer experience** | edit one module in a 7,207-line project and rebuild: **0.13 s**, against Crystal's 1.17 s and `go build`'s 0.16 s |
-| **Agentic experience** | `iyi mod context` hands an edit the exact surface of every import at **52–59%** of the sources' size, and a model writing against it spent **31–43% fewer prompt tokens** (`bench/context_pack.py`, AI_FIRST.md §5) |
+| **Agentic experience** | `iyi mod context` hands an edit the exact surface of every import at **54–66%** of the sources' size, and a model writing against it spent **31–43% fewer prompt tokens** (`bench/context_pack.py`, AI_FIRST.md §5) |
 | **Portability** | one compiler writes programs for Linux on x86-64 and arm64, with glibc or musl, for macOS on arm64, for Windows on x86-64, and for WebAssembly, under WASI or in a browser |
 | **Performance** | native code the compiler writes itself for x86-64 and arm64, with no LLVM and no C compiler installed, and a front end that answers `hello` in **0.034 s**. What run time costs or gains against 0.22.0 is measured in [the 0.23.0 guide](doc/migrating-0.23.0.md#what-gets-better) |
-| **Efficiency** | that `hello`, built with `--release`, is a **216 KB** binary that starts in **0.8 ms**; in Crystal 1.22, built the same way, it is 443 KB and 1.7 ms |
+| **Efficiency** | that `hello`, built with `--release`, is a **200 KB** binary that starts in **0.8 ms**; in Crystal 1.22, built the same way, it is 443 KB and 1.7 ms |
 
 <sup>Build times: AMD Ryzen AI 9 465 under WSL2; size and start-up: macOS arm64. Every number names the
 command that prints it ([BENCHMARKS.md](BENCHMARKS.md)), and `python3 bench/doc_numbers.py` fails when one drifts.</sup>
@@ -75,7 +75,7 @@ Hello, world.
 ```
 
 The second build reads `mods/app/greeter.iyimod`: declarations to type-check
-against and machine code to link. A module compiles against what its imports
+against, and the module's own bodies to compile. A module compiles against what its imports
 *say*, not what they *do* (R-1), and `bench/samples_roundtrip.sh` checks it on
 every push. The rules are in [SPEC.md](SPEC.md); the table under
 [Coming from Crystal](#coming-from-crystal) shows what each one changes.
@@ -85,7 +85,8 @@ What they buy: one script writes the same program in iyi, Crystal and Go,
 
 <img src="doc/assets/edit-loop.anim.svg" alt="rebuild after one edit: iyi 0.13 s, Crystal 1.17 s, go build 0.16 s" width="742">
 
-The Crystal column is this same compiler under the one rule iyi drops: a class
+The Crystal column is iyi 0.22.0 building the same program with Crystal's
+library, under the one rule iyi drops: a class
 is open until the last file, so every rebuild reads all 7,207 lines
 again. Without that rule the line you just changed costs **9x less**: the
 twenty-nine modules you did not touch arrive as declarations. **Where it
@@ -120,7 +121,7 @@ Consumers have to be rebuilt: what they compile against moved.
 
 The token figures are the model's, over the runs written up in AI_FIRST.md §5:
 31–43% fewer prompt tokens, with rounds to green tied three times and lost
-three. The 52–59% was measured on two samples and is not a general ratio.
+three. The 54–66% was measured on two samples and is not a general ratio.
 
 ## Errors name the rule
 
@@ -152,7 +153,7 @@ file imports re-export it with `pub import` (SPEC.md R-1)
 Error: can't implement Lib::Shape::Drawable for Lib::Shape::Circle in App::Main:
 an impl must live in the module that defines the trait (Lib::Shape) or the
 module that defines the type (Lib::Shape). This is R-3, the orphan rule, and it
-is what lets coherence be checked without a global pass
+is what lets coherence be checked without a global pass — see SPEC.md IV.4
 ```
 
 A framework's promise is checked at your line: [`webapp.iyi`](samples/iyi/webapp.iyi), a port of [Kemal](https://kemalcr.com)'s
@@ -188,7 +189,7 @@ last release that takes `.cr` files, `--crystal` and shards.
 
 ## What is young, and what is not here
 
-- **The syntax is not stable.** 0.22.0 is a language still moving; SPEC.md marks what will move as PROPOSED.
+- **The syntax is not stable.** iyi is a language still moving; SPEC.md marks what will move as PROPOSED.
 - **The library is small on purpose.** iyi's own library is 38,563 lines, and that library is 1,631 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
 - **No registry.** Dependencies resolve from git tags (`iyi get`, `iyi.mod`, `iyi.sum`).
 - **Concurrency** runs on Linux, macOS arm64 and Windows x86-64, not on wasm32-wasi.

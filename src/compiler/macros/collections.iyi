@@ -20,7 +20,7 @@ pub class MacroCollections
   def self.same?(a : ASTNode, b : ASTNode) : Bool
     return a.value == b.value if a.is_a?(MacroId) && b.is_a?(MacroId)
     return false if a.is_a?(MacroId) || b.is_a?(MacroId)
-    return a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)
+    return a.as(TypeNode).hierarchy? == b.as(TypeNode).hierarchy? && a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)
     a == b
   end
 

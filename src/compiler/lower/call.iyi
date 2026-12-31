@@ -803,7 +803,7 @@ end
 def abstract_class_answers?(low : Lowerer, node : Compiler::Syntax::Ast::Call, concrete : Type) : Bool
   lookup_in = type_node_metaclass(concrete) || concrete
   converts = !low.analysed.unconverted_calls.includes?(node.object_id)
-  found = low.analysed.lookup_call_arms(lookup_in, lookup_in, node.name, node.args, node, ArmWalk::Parents, false, false, converts)
+  found = low.analysed.arms_as_typed(lookup_in, lookup_in, node, ArmWalk::Parents, converts)
   !found.matches.empty?
 end
 
@@ -847,7 +847,7 @@ def virtual_arm_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call, concret
     unless low.analysed.declared_arm_levels(lookup_in, node.name, ArmWalk::Modules).empty?
       return level if dispatch_owned_by?(targets, level)
       converts = !low.analysed.unconverted_calls.includes?(node.object_id)
-      found = low.analysed.lookup_call_arms(lookup_in, owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)
+      found = low.analysed.arms_as_typed(lookup_in, owner, node, ArmWalk::Modules, converts)
       # A copy of the inherited def, made for another call, is what the call runs above this level.
       return level unless found.matches.all? { |match| low.analysed.program.inherited_copy?(match.definition) }
     end
@@ -2453,19 +2453,24 @@ end
 pub def responds_to_value(low : Lowerer, node : RespondsTo) : Bool?
   t = low.analysed.type_of?(node.obj)
   raise "BUG: the analysed program has no type for the receiver of responds_to? (hosted codegen: RespondsTo)" if t.nil?
-  static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)
+  static_responds_to(t.as(Type), node.name)
 end
 
 # The answer every run-time type of `t` gives to responds_to?, or nil when they differ (hosted
 # filter_by_responds_to: a union keeps its members that answer, a virtual type keeps itself when its base
 # answers and otherwise the subclasses that answer).
-def static_responds_to(t : Type, name : String) : Bool?
+def static_responds_to(written : Type, name : String) : Bool?
+  # A value narrowed by a generic keeps the generic's name (`r` inside `if r.is_a?(C1)`), and hosted asks that class
+  # alone (transform_is_a_or_responds_to): a def only a class below it has is no answer, and the typing has given such a
+  # branch no types (`puts r.m2 if r.responds_to?(:m2)` stopped at run time).
+  return TypeFiltering.has_def?(written, name) if written.is_a?(GenericClassType)
+  t = TypeIndirection.remove_indirection(written)
   if t.is_a?(UnionType)
     members = t.as(UnionType).union_types
     answering = 0
     i = 0
     while i < members.size
-      member_answer = static_responds_to(TypeIndirection.remove_indirection(members[i]), name)
+      member_answer = static_responds_to(members[i], name)
       return nil if member_answer.nil?
       answering += 1 if member_answer
       i += 1

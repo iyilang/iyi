@@ -1,0 +1,14 @@
+# Two subclasses of one instance are that instance to hosted's merge (`Gen(Int32)`), which the declarations cannot
+# tell: the union is refused, not given as written.
+class Gen(T)
+end
+
+class First < Gen(Int32)
+end
+
+class Second < Gen(Int32)
+end
+
+alias Either = First | Second
+
+puts {{ Either.resolve.stringify }}

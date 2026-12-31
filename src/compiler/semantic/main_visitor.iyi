@@ -1739,6 +1739,10 @@ pub class MainVisitor < TypeNodeHost
   # The calls whose lookup hosted never repeated for a type made after them, which an arm of the call on a virtual owner covers
   # (generic_notice_missed): the lowering leaves their dispatch as typed.
   property missed_notice_calls : Set(UInt64) = Set(UInt64).new
+  # The calls one of whose lookups left out a restriction on a generic class that was not made, with the type clock then.
+  # Nothing types such a call again for an instance made later (the receiver's subclasses are watched, not an argument's),
+  # so the lowering reads the restrictions at that time (arms_as_typed).
+  @unmade_calls : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
   # The dispatched calls whose arms were found without converting a number argument (receiver_dispatch_arms).
   property unconverted_calls : Set(UInt64) = Set(UInt64).new
   # Set while a call's receivers are looked up a second time, with the literals (receiver_dispatch_arms).
@@ -4821,36 +4825,6 @@ pub class MainVisitor < TypeNodeHost
     type.all_instance_vars?
   end
 
-  # The names of *all* in the order hosted's all_instance_vars has them: the superclass's first, then the variables of the
-  # included modules, then the type's own, written declarations before guesses (ProgramInfo hosted_ivar_order).
-  def ordered_ivars(type : Type, all : Hash(String, MetaTypeVar)) : Array(String)
-    order = [] of String
-    collect_ivar_order(type, order, [] of UInt64)
-    all.each_key { |name| order << name unless order.includes?(name) }
-    order.select { |name| all.has_key?(name) }
-  end
-
-  def collect_ivar_order(type : Type, order : Array(String), seen : Array(UInt64)) : Nil
-    base : Type = type
-    base = base.as(GenericInstanceType).generic_type if base.is_a?(GenericInstanceType)
-    return nil unless base.is_a?(ModuleType)
-    return nil if seen.includes?(base.object_id)
-    seen << base.object_id
-    mod = base.as(ModuleType)
-    sup = mod.is_a?(ClassType) ? mod.as(ClassType).superclass : nil
-    if sup
-      collect_ivar_order(sup, order, seen)
-    end
-    mod.parents.each do |parent|
-      next if sup && parent.object_id == sup.object_id
-      collect_ivar_order(parent, order, seen)
-    end
-    if own = @program.hosted_ivar_order[mod.full_name]?
-      own.each { |name| order << name unless order.includes?(name) }
-    end
-    nil
-  end
-
   # The instance type whose `initialize` is being typed.
   def initialize_instance : Type
     t : Type = @scope || @current_type
@@ -5316,19 +5290,22 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Class parents include their superclass. Only modules belong to this link;
-  # superclass initializers are handled by the chain itself.
-  def collect_initializer_modules(type : Type, owners : Set(UInt64), bindings : Hash(UInt64, GenericModuleInstanceType), seen : Set(UInt64)) : Nil
-    return if seen.includes?(type.object_id)
-    seen.add(type.object_id)
+  # superclass initializers are handled by the chain itself. *owners* counts the
+  # include paths from the link to each module: hosted copies a module's
+  # initializer to every type that wrote an `include` of it, and on to that
+  # type's includers (add_instance_var_initializer), so a class that includes a
+  # module both directly and through another runs its initializer twice.
+  def collect_initializer_modules(type : Type, owners : Hash(UInt64, Int32), bindings : Hash(UInt64, GenericModuleInstanceType)) : Nil
     if type.is_a?(GenericModuleInstanceType)
       instance = type.as(GenericModuleInstanceType)
-      owners.add(instance.generic_type.object_id)
-      bindings[instance.generic_type.object_id] = instance unless bindings[instance.generic_type.object_id]?
-      instance.parents.each { |parent| collect_initializer_modules(parent, owners, bindings, seen) }
+      id = instance.generic_type.object_id
+      owners[id] = (owners[id]? || 0) + 1
+      bindings[id] = instance unless bindings[id]?
+      instance.parents.each { |parent| collect_initializer_modules(parent, owners, bindings) }
     elsif type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(TraitType)
       mod = type.as(ModuleType)
-      owners.add(mod.object_id)
-      mod.parents.each { |parent| collect_initializer_modules(parent, owners, bindings, seen) }
+      owners[mod.object_id] = (owners[mod.object_id]? || 0) + 1
+      mod.parents.each { |parent| collect_initializer_modules(parent, owners, bindings) }
     end
     nil
   end
@@ -5490,25 +5467,24 @@ pub class MainVisitor < TypeNodeHost
       # Install even an empty list before typing: an initializer may allocate its
       # own type, and the lowerer must distinguish prepared-empty from missing.
       @instance_var_initializer_lists[type.object_id] = entries
-      owners = Set(UInt64).new
+      owners = Hash(UInt64, Int32).new
       bindings = Hash(UInt64, GenericModuleInstanceType).new
-      seen = Set(UInt64).new
       if type.is_a?(GenericClassInstanceType)
         instance = type.as(GenericClassInstanceType)
-        owners.add(instance.generic_type.object_id)
-        instance.parents.each { |parent| collect_initializer_modules(parent, owners, bindings, seen) }
-        instance.included_modules.each { |parent| collect_initializer_modules(parent, owners, bindings, seen) }
+        owners[instance.generic_type.object_id] = 1
+        instance.parents.each { |parent| collect_initializer_modules(parent, owners, bindings) }
         meta = instance.metaclass
       else
         cls = type.as(NonGenericClassType)
-        owners.add(cls.object_id)
-        cls.parents.each { |parent| collect_initializer_modules(parent, owners, bindings, seen) }
+        owners[cls.object_id] = 1
+        cls.parents.each { |parent| collect_initializer_modules(parent, owners, bindings) }
         meta = cls.metaclass
       end
       visible : Hash(String, Type)? = nil
       raw_names = Set(String).new
       @program.instance_var_initializers.each do |entry|
-        next unless owners.includes?(entry.owner.object_id)
+        times = owners[entry.owner.object_id]?
+        next if times.nil?
         generic = entry.owner.is_a?(GenericClassType) || entry.owner.is_a?(GenericModuleType)
         value = generic ? entry.value.clone : entry.value
         if generic || type_of?(value).nil?
@@ -5573,7 +5549,7 @@ pub class MainVisitor < TypeNodeHost
             end
           end
         end
-        entries << InstanceVarInitializer.new(entry.owner, entry.name, value)
+        times.times { entries << InstanceVarInitializer.new(entry.owner, entry.name, value) }
       end
       close_value(type.object_id, refused_before)
     end
@@ -9606,8 +9582,7 @@ pub class MainVisitor < TypeNodeHost
     all = scope_all_ivars(scope_type)
     return nil if all.nil?
     unassigned = [] of String
-    ordered_ivars(scope_type, all).each do |name|
-      ivar = all[name]
+    all.each do |name, ivar|
       next if body_gives_ivar_value?(scope_type, name)
       if flow = @vars[name]?
         next unless flow.nilable?
@@ -11052,6 +11027,7 @@ pub class MainVisitor < TypeNodeHost
   def lookup_call_arms(lookup_in : Type, owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, infer_class_vars : Bool = false, scope_fallback : Bool = true, autocast : Bool = true) : Matches
     asked = @asked_types
     asked.clear
+    met = type_node_system(@program).instances.unmade_met
     args.each do |arg|
       found = child_type(arg)
       return Matches.new([] of Match, false, "argument has no analysed type (`#{arg}` of the call `#{name}` at #{call_node.location})") if found.nil?
@@ -11061,7 +11037,9 @@ pub class MainVisitor < TypeNodeHost
     indexer = CallRecalculation.check_tuple_indexer(lookup_in, name, args, type_node_system(@program), @current_type)
     # A pass over the literals (@literal_pass) notes every def that would cast one, exact match or not.
     unless indexer.nil? && call_node.named_args.nil? && @self_restrictions.empty? && @lookup_self.nil? && !@literal_pass
-      return look_up_arms(lookup_in, owner, name, args, asked.dup, indexer, call_node, walk, infer_class_vars, scope_fallback, autocast)
+      found = look_up_arms(lookup_in, owner, name, args, asked.dup, indexer, call_node, walk, infer_class_vars, scope_fallback, autocast)
+      note_unmade(call_node, met)
+      return found
     end
     # A call with no receiver also reads the scope it is written in: the lexical types, the imports and the file's own defs.
     scope : ModuleType? = nil
@@ -11083,11 +11061,27 @@ pub class MainVisitor < TypeNodeHost
     arg_types = asked.dup
     clock = @program.type_clock
     answer = look_up_arms(lookup_in, owner, name, args, arg_types, nil, call_node, walk, infer_class_vars, scope_fallback, autocast)
+    note_unmade(call_node, met)
     if answer.settled
       answer.matches[0].shared = true
       @call_memo.keep(@program.shape_epoch, clock, mix, lookup_in, owner, name, flags, arg_types, scope, imports, file, answer)
     end
     answer
+  end
+
+  private def note_unmade(call_node : Call, met : Int32) : Nil
+    instances = type_node_system(@program).instances
+    @unmade_calls[call_node.object_id] = @program.type_clock if instances.unmade_met != met && instances.made_until == 2147483647
+    nil
+  end
+
+  # lookup_call_arms for the lowering, which asks a level what it had for *node* when the typing dispatched it.
+  def arms_as_typed(lookup_in : Type, owner : Type, node : Call, walk : ArmWalk, converts : Bool) : Matches
+    instances = type_node_system(@program).instances
+    instances.made_until = @unmade_calls[node.object_id]? || 2147483647
+    found = lookup_call_arms(lookup_in, owner, node.name, node.args, node, walk, false, false, converts)
+    instances.made_until = 2147483647
+    found
   end
 
   # The lookup itself, for argument types in a list of its own; *indexer* is what check_tuple_indexer said of the call.

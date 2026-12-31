@@ -1481,8 +1481,8 @@ prove_mutation "a partial mismatch is not named before a whole one" "$MAIN_VISIT
   '    first_extra = nil.as(Int32?)' -- call_refusal_mutant_at_expected \
   bodies_call_partial_second "$CALL_SECOND_LINE" || status=1
 prove_mutation "an alias of an alias of a union is not followed to the union" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      while found.is_a?(AliasType) && seen < 64' \
-  '      while false && found.is_a?(AliasType)' -- call_refusal_mutant_at_expected \
+  '    while found.is_a?(AliasType) && seen < 64' \
+  '    while false && found.is_a?(AliasType)' -- call_refusal_mutant_at_expected \
   bodies_call_alias_chain "$CALL_CHAIN_LINE" || status=1
 prove_mutation "an alias of a hierarchy union is compared as its members' union" "$REPO/src/compiler/semantic/top_level.iyi" \
   '        if first_found.virtual?' \
@@ -1764,9 +1764,8 @@ body_prove prove_mutation "an assignment on a branch the argument types leave de
   "      elsif node.target.is_a?(InstanceVar) && initialize_scope?" \
   "      elsif false && node.target.is_a?(InstanceVar) && initialize_scope?" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "the variables a return leaves unset are listed in the order of the flow" "$MAIN_VISITOR" \
-  "    ordered_ivars(scope_type, all).each do |name|
-      ivar = all[name]" \
-  "    all.each_key do |name|
+  "    all.each do |name, ivar|" \
+  "    all.keys.reversed.each do |name|
       ivar = all[name]" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a variable assigned on every path is refused" "$MAIN_VISITOR" \
   "    @vars[name] = ivar.type

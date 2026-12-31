@@ -358,6 +358,39 @@ pub class ArgRestriction
     TypeMerge.merge_all(ts.program, members)
   end
 
+  # Whether *node* names an instance of a generic class the program never made (`G(String)` with no value of it anywhere),
+  # itself, among its arguments or among a union's members. Such a restriction is met by walking the argument's type, as
+  # hosted meets every one, which makes no instance: the lookup of it here would make a new subclass that a restriction met
+  # by each subclass in turn (a virtual argument) then takes. False for what the lookup cannot resolve, which it tells.
+  def self.never_made?(ts : TypeSystem, scope : ModuleType, node : ASTNode, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : Bool
+    return ArgRestriction.never_made?(ts, scope, node.name, owner, free, bound, self_type) if node.is_a?(Metaclass)
+    return node.types.any? { |member| ArgRestriction.never_made?(ts, scope, member, owner, free, bound, self_type) } if node.is_a?(Union)
+    return false unless node.is_a?(Generic)
+    if union = ArgRestriction.written_union?(node)
+      return ArgRestriction.never_made?(ts, scope, union, owner, free, bound, self_type)
+    end
+    return true if node.type_vars.any? { |argument| ArgRestriction.never_made?(ts, scope, argument, owner, free, bound, self_type) }
+    return false if node.named_args || node.type_vars.any? { |argument| argument.is_a?(Splat) }
+    # A free name is the argument's to bind: what stands for it is read by the walk, which makes nothing.
+    return false if FreeBindings.mentions?(node, free)
+    base = TypeLookup.new(ts.instances).lookup(scope, node.name)
+    return false unless base.is_a?(GenericClassType)
+    name = base.full_name
+    # The built-in ones are no subclass of anything a value is dispatched by.
+    return false if name == "Tuple" || name == "NamedTuple" || name == "Proc" || name == "StaticArray" || name == "Pointer" || name == "Union" || base.reference_storage
+    args = [] of Type
+    node.type_vars.each do |argument|
+      found = ArgRestriction.lookup_free(ts, scope, argument, owner, bound, self_type)
+      return false if found.is_a?(LookupError)
+      held = TypeLookup.new(ts.instances).type_argument(argument, found.as(Type))
+      return false if held.is_a?(LookupError) || TypeQueries.unbound?(held.as(Type))
+      args << TypeQueries.virtual_type(held.as(Type))
+    end
+    return false if ts.instances.made?(base, args)
+    ts.instances.unmade_met += 1
+    true
+  end
+
   # The restriction of *arg* in *scope* when the def has free variables (`forall T`):
   # the names in *bound* are the types the arguments gave them. With nothing bound it
   # is ArgRestriction.of.
@@ -636,9 +669,11 @@ pub class ArgRestriction
     return ArgRestriction.restrict_alternatives(ts, scope, node, arg_type, owner, bound, free, self_type) if node.is_a?(Union)
     # As restrict_named has it.
     return RestrictResult.no_match if node.is_a?(Generic) && arg_type.is_a?(TypeDefType)
+    unmade = node.is_a?(Generic) && !arg_type.is_a?(NoReturnType) && ArgRestriction.never_made?(ts, scope, node, owner, free, bound, self_type)
     # A value that is no instance meets `G(...)` through its parents alone (hosted Type#restrict(Generic)), so no
-    # instance is made of what is written: a struct `G(M)` that includes the `M` it holds has no size.
-    if node.is_a?(Generic) && ArgRestriction.writes_generic?(ts, scope, node)
+    # instance is made of what is written: a struct `G(M)` that includes the `M` it holds has no size, and an
+    # instance nothing made would be one more subclass for a virtual argument.
+    if node.is_a?(Generic) && (unmade || ArgRestriction.writes_generic?(ts, scope, node))
       concrete = ArgRestriction.unwrap_alias(ts, arg_type)
       return RestrictResult.failed(concrete.as(LookupError).message) if concrete.is_a?(LookupError)
       return ArgRestriction.restrict_generic_or_parents(ts, scope, node, concrete.as(Type), owner, free, bound, self_type)
@@ -1103,10 +1138,11 @@ pub class ArgRestriction
     members.each { |_| taken << false }
     pieces = [] of Type
     node.types.each do |alternative|
-      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)
+      unmade = !argument.is_a?(NoReturnType) && ArgRestriction.never_made?(ts, scope, alternative, owner, free, bound, self_type)
+      found = unmade ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)
       # What names no type of its own (`_`, `Int32 -> _`, `Box -> Int32`, `H(Int)`, `H(Value) | B`, `H(Int).class`) takes the
       # argument part by part.
-      by_parts = found.is_a?(LookupError) && (alternative.is_a?(ProcNotation) || alternative.is_a?(Generic) || alternative.is_a?(Union) || alternative.is_a?(Metaclass) || alternative.is_a?(Underscore))
+      by_parts = unmade || (found.is_a?(LookupError) && (alternative.is_a?(ProcNotation) || alternative.is_a?(Generic) || alternative.is_a?(Union) || alternative.is_a?(Metaclass) || alternative.is_a?(Underscore)))
       return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError) && !by_parts
       allowed = found.is_a?(Type) ? ArgRestriction.unwrap_alias(ts, found) : nil
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
@@ -1375,6 +1411,8 @@ pub class ArgRestriction
       return RestrictResult.matched(arg_type) unless on_base.type.nil?
       subs = [] of Type
       TypeQueries.subclasses(base).each do |sub|
+        # One made after the call was typed was not there for it (MainVisitor#arms_as_typed).
+        next if sub.is_a?(GenericClassInstanceType) && sub.made_at > ts.instances.made_until
         attempt = ArgRestriction.restrict_generic_or_parents(ts, scope, node, TypeQueries.virtual_type(sub), owner, free, bound, self_type)
         return attempt if attempt.error
         subs << attempt.type.as(Type) unless attempt.type.nil?
@@ -1743,7 +1781,25 @@ pub class FreeBindings
       end
       return true
     end
-    FreeBindings.bind_list(node.type_vars, inst.type_args, free, bound, ts, scope, owner, self_type)
+    system = ts
+    return FreeBindings.bind_list(node.type_vars, inst.type_args, free, bound, ts, scope, owner, self_type) if system.nil? || node.type_vars.size != inst.type_args.size
+    node.type_vars.each_with_index do |written, i|
+      given = inst.type_args[i]
+      if FreeBindings.mentions?(written, free)
+        return false unless FreeBindings.bind(written, given, free, bound, ts, scope, owner, self_type)
+      else
+        # One written out that this argument is not ends the walk of the instance before what follows binds (hosted
+        # restrict_type_var): `Vr(Char, X)` met by `Vr(String, Char)` leaves X to the next instance.
+        met = ArgRestriction.restrict_argument(system, scope || system.program, written, given, owner, free, bound, self_type)
+        next unless met.error.nil?
+        taken = met.type
+        return false if taken.nil?
+        next if taken.flow_name == given.flow_name
+        held = ArgRestriction.unwrap_alias(system, given)
+        return false unless held.is_a?(Type) && held.flow_name == taken.flow_name
+      end
+    end
+    true
   end
 
   # The types of a list each bound by the node written for it, a splat by the tuple of those the others leave. A list of

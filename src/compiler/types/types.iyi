@@ -8,6 +8,7 @@ import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/top_level::{TypeHierarchyMarks, AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
 import compiler/semantic/top_level::{InstanceVarWalk, MacroTypeLinks, NonGenericModuleType, SubtypeWalk, UnionMetaclassType}
+import compiler/semantic/top_level::{hosted_ivar_table}
 
 pub class VirtualType < Type
   property base_type : Type
@@ -332,12 +333,25 @@ pub abstract class GenericInstanceType < Type
     if remembered = remembered_full_name
       return remembered
     end
-    names = @type_args.map { |arg| arg.devirtualize.arg_full_name }
+    # A union keeps its parentheses among the arguments a `*T` holds, and only there (hosted
+    # GenericInstanceType#to_s_with_options).
+    splat = TypeQueries.splat_index(@generic_type) || @type_args.size
+    last = splat + @type_args.size - @type_vars.size
+    names = [] of String
+    @type_args.each do |arg|
+      spread = names.size >= splat && names.size <= last
+      names << (spread ? arg.devirtualize.full_name : arg.devirtualize.arg_full_name)
+    end
     remember_full_name("#{@generic_type.base_full_name}(#{names.join(", ")})")
   end
 
   def printed_name(bare : Bool = false) : String
-    names = @type_args.map(&.devirtualize.printed_name(true))
+    splat = TypeQueries.splat_index(@generic_type) || @type_args.size
+    last = splat + @type_args.size - @type_vars.size
+    names = [] of String
+    @type_args.each do |arg|
+      names << arg.devirtualize.printed_name(names.size < splat || names.size > last)
+    end
     "#{@generic_type.base_full_name}(#{names.join(", ")})"
   end
 
@@ -531,7 +545,10 @@ pub class GenericClassInstanceType < GenericInstanceType
         end
       end
     elsif other.is_a?(GenericClassType)
-      return @generic_type == other
+      # Its own generic, or one a class above it is an instance of: `R2(String)` is an `R0` where `R2(T) < R0(Char)`
+      # (hosted GenericInstanceType#implements?, whose `super` walks the parents). A class below `R2(String)` that
+      # is virtual (`R3+`) is asked through here, and `r.is_a?(R0)` answered false.
+      return true if @generic_type == other
     end
     included_modules.each do |inc|
       return true if inc.subtype_of?(other)
@@ -602,6 +619,7 @@ pub class GenericClassInstanceType < GenericInstanceType
         end
       end
     end
+    inherited = all.size
     included_modules.each do |parent|
       if parent.is_a?(ModuleType)
         parent.as(ModuleType).all_instance_vars(memo).each { |k, v| all[k] = v }
@@ -611,6 +629,9 @@ pub class GenericClassInstanceType < GenericInstanceType
     end
     instance_vars.each do |k, v|
       all[k] = v
+    end
+    if (generic_type = @generic_type).is_a?(ModuleType)
+      all = hosted_ivar_table(@program, generic_type.as(ModuleType), included_modules, inherited, all)
     end
     memo[object_id] = all
     all

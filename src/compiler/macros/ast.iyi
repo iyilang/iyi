@@ -105,6 +105,30 @@ pub class TypeNode < ASTNode
     copy
   end
 
+  # Whether the node is a class with its subclasses (MacroTypeFacts#hierarchy).
+  def hierarchy? : Bool
+    known = @facts
+    !known.nil? && known.hierarchy
+  end
+
+  # Answers this node's class object under this node's name: before the program makes instances, the facts of a written one
+  # are its generic's.
+  def name_class_object : Nil
+    facts = @facts
+    return if facts.nil?
+    generic = facts.metaclass_of
+    node = self
+    facts.metaclass_of = -> : ASTNode? do
+      found = generic ? generic.call : nil
+      shown = TypeNode.new("#{node.name}.class")
+      held = found.is_a?(TypeNode) ? found.facts : nil
+      held = MacroTypeFacts.new if held.nil?
+      held.instance_of = -> : ASTNode? { node }
+      shown.facts = held
+      shown
+    end
+  end
+
   # Whether the program knows this type by its generic only. `Array(String)` written in a macro has the facts of `Array(T)`
   # where no instance of it is made yet, and so has a union of it: how they compare with another type's is no answer for it.
   def by_generic? : Bool
@@ -130,6 +154,6 @@ pub class TypeNode < ASTNode
   # As any two nodes are compared, by what they print: `Int32 == Int32`, `Tuple(Int32, Bool) == Tuple(Int32, Bool)`. It
   # asks no program: units that parse beside each other compare nodes.
   def ==(other : ASTNode) : Bool
-    other.is_a?(TypeNode) && @name == other.as(TypeNode).name
+    other.is_a?(TypeNode) && @name == other.as(TypeNode).name && hierarchy? == other.as(TypeNode).hierarchy?
   end
 end

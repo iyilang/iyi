@@ -1,0 +1,17 @@
+# Comparing two defs of a name looks the written instance up in hosted, which makes it one of the generic's parent's
+# subclasses: `[Gen(T), Gen(Int32)]` in 0.22.0.
+class Base
+end
+
+class Gen(T) < Base
+end
+
+def take(value : Gen(Int32))
+end
+
+def take(value : Int32)
+end
+
+{% for sub in Base.subclasses %}
+  puts {{ sub.stringify }}
+{% end %}

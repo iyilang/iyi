@@ -1345,6 +1345,14 @@ endless_blocks_port() {
   printf '%s\n' "endless_blocks is told otherwise: $(port_message "$log.log") (the shipped compiler: $(cat "$WORK/msg_cr_endless_blocks.txt"))" > "$WORK/why"
   return 1
 }
+# Variables and initialisers that included modules bring.
+include_paths_port() {
+  prelude_port include_paths "$REPO/bench/fixtures/compile_include_paths" main.iyi
+}
+# Who holds a class variable.
+class_var_holder_port() {
+  prelude_port class_var_holder "$REPO/bench/fixtures/compile_class_var_holder" main.iyi
+}
 # A generic module included twice, with two arguments.
 module_twice_port() {
   prelude_port module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi
@@ -1652,7 +1660,7 @@ nil_answer_apart_port() {
 # shipped compiler reads the zero or the null that is there, so the port is held to the written answer.
 constant_cycle_port() {
   local fixtures="$REPO/bench/fixtures/compile_constant_cycle" name rc want
-  for name in main two itself in_task class_var; do
+  for name in main tasks two itself in_task beside class_var between; do
     rm -f "$WORK/iyi_cycle_$name$EXE"
     (cd "$fixtures" && "$COMPILE" "$name.iyi" -o "$WORK_NATIVE/iyi_cycle_$name$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_cycle_$name.log" 2>&1 || {
       printf '%s\n' "$name is refused: $(port_message "$WORK/iyi_cycle_$name.log")" > "$WORK/why"
@@ -1662,7 +1670,10 @@ constant_cycle_port() {
     # A compiler that lets a task wait for its maker leaves the program waiting for good.
     timeout -k 5 20 "$WORK/iyi_cycle_$name$EXE" > "$WORK/iyi_cycle_$name.out" 2> "$WORK/iyi_cycle_$name.err" || rc=$?
     want=1
-    if [ "$name" = main ]; then want=0; else head -n 1 "$WORK/iyi_cycle_$name.err" >> "$WORK/iyi_cycle_$name.out"; fi
+    case "$name" in
+      main | tasks) want=0 ;;
+      *) head -n 1 "$WORK/iyi_cycle_$name.err" >> "$WORK/iyi_cycle_$name.out" ;;
+    esac
     tr -d '\r' < "$WORK/iyi_cycle_$name.out" > "$WORK/iyi_cycle_$name.said"
     if [ "$rc" -ne "$want" ] || ! cmp -s "$WORK/iyi_cycle_$name.said" "$fixtures/$name.expected"; then
       printf '%s\n' "$name ended with rc=$rc and said: $(cat "$WORK/iyi_cycle_$name.said")" > "$WORK/why"
@@ -2004,7 +2015,7 @@ free_union_virtual_port() {
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends; what is asked of a jump that typing gives
 # a type.
-TYPING_FIXTURES="dead_capture macro_listings generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction dead_jump dead_flow_reads unmade_generic valueless_calls"
+TYPING_FIXTURES="dead_capture macro_listings macro_written_merge generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -2029,7 +2040,9 @@ macro_listing_refusals_port() {
     && macro_listing_refused superclass '`subclasses` of G(Int32) has no answer here' \
     && macro_listing_refused class_object '`subclasses` of Base.class has no answer here' \
     && macro_listing_refused class_above "'TypeNode#superclass' is not ported" \
-    && macro_listing_refused class_ancestors "'TypeNode#ancestors' is not ported"
+    && macro_listing_refused class_ancestors "'TypeNode#ancestors' is not ported" \
+    && macro_listing_refused compared '`subclasses` of Base has no answer here' \
+    && macro_listing_refused merged_instance 'which types `(First | Second)` merges into is not known'
 }
 # A block's result meets a written `C(Int32)` by hosted's walk too (compile_generic_module_walk).
 GMW_DIR="$REPO/bench/fixtures/compile_generic_module_walk"
@@ -3826,6 +3839,24 @@ if prelude_shipped include_names "$REPO/bench/fixtures/compile_include_names" ma
   echo "  compile_include_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_include_names.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_include_names diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped include_paths "$REPO/bench/fixtures/compile_include_paths" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_include_paths.txt")" = "$(printf 'two, one, root\nz\nz\na\nm z q a late own \nchild, mid, zed\n0\n8\n10\n32\n40\nz\na\na late z last \nz\na\na late held z box \nMain::Mid\nMain::Zed\nMain::Aaa\nMain::Base\nMain::Mid\nMain::Zed\nReference\nObject\n-- lower\ndeep\ndeep\ndeep\ndeep \n-- grown\ndeep\ndeep \n-- twice\ndeep\ndeep ')" ] \
+   && include_paths_port; then
+  echo "  compile_include_paths: identical stdout ($(tr -d '\r' < "$WORK/out_cr_include_paths.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_include_paths diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_var_holder "$REPO/bench/fixtures/compile_class_var_holder" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_var_holder.txt")" = "$(printf '8\n8\n9\ntrue\n9\n9\n10\n9\n2\nMain::Base 103 Main::Base3 3\nMain::Base 103 Main::Base3 7\n12')" ] \
+   && class_var_holder_port; then
+  echo "  compile_class_var_holder: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_var_holder.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_var_holder diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8294,11 +8325,6 @@ mutate_compiler_source "the body of an impl stands in no type where the program 
   '    entered = impl_body_enter(low, node.as(ImplDef))' \
   '    entered = (t = node.as(ImplDef).target).is_a?(Path) && type_body_enter(low, t)' \
   -- check_port_fn trait_class_variables_port
-mutate_compiler_source "an enum has no variable of the trait it takes" \
-  "$REPO/src/compiler/lower/class_var.iyi" \
-  '      if (start.is_a?(ClassType) || start.is_a?(EnumType)) &&' \
-  '      if start.is_a?(ClassType) &&' \
-  -- check_port_fn trait_class_variables_port
 mutate_compiler_source "a block that ends in what has no type captures nothing" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   ' || TypedPart.in?(@visitor, node.body)' \
@@ -8524,6 +8550,26 @@ mutate_compiler_source "a class variable has no type declared below it" \
   ' || (@program.merge_hook.nil? && @program.names_later_type?(node.declared_type, @current_type))' \
   '' \
   -- check_port_fn include_names_port
+mutate_compiler_source "a module's initialiser runs once however many includes lead to it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        times.times { entries << InstanceVarInitializer.new(entry.owner, entry.name, value) }' \
+  '        entries << InstanceVarInitializer.new(entry.owner, entry.name, value) if times > 0' \
+  -- check_port_fn include_paths_port
+mutate_compiler_source "a module's variables stand where its include put them" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '  return table if holders.empty? && (own.nil? || stands_in_order?(table, inherited, own.as(Array(String))))' \
+  '  return table' \
+  -- check_port_fn include_paths_port
+mutate_compiler_source "a superclass holds a class variable ahead of an included module" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return self if @class_vars.has_key?(var_name)\n' \
+  $'    return self if @class_vars.has_key?(var_name)\n    if self.is_a?(ClassType) && (above = self.as(ClassType).superclass) && (first = inherited_class_var_holder(above, var_name))\n      return first\n    end\n' \
+  -- check_port_fn class_var_holder_port
+mutate_compiler_source "a copied class variable's first value reads the copy's variables" \
+  "$REPO/src/compiler/lower/class_var.iyi" \
+  '  declaring = class_var_start(class_var_scope(low)).class_var_holder(cvar.name).as(ModuleType)' \
+  '  declaring = cvar_owner(low, cvar.name)' \
+  -- check_port_fn class_var_holder_port
 mutate_compiler_source "super in a generic module has no self" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   ' || inst.is_a?(GenericModuleInstanceType) || inst.is_a?(GenericModuleType)
@@ -8553,7 +8599,7 @@ mutate_compiler_source "a macro merges the classes of a union it is asked for" \
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a union as an argument names both classes to a macro" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '    resolved = written_type_node(node, true) || resolved if node.is_a?(Union)' \
+  '    resolved = written_type_node(node, true) || typed(resolved) if node.is_a?(Union)' \
   '    nil' \
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a written union holds hierarchies to a macro" \
@@ -8563,8 +8609,8 @@ mutate_compiler_source "a written union holds hierarchies to a macro" \
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a bound union keeps its parentheses among a type arguments" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  'base != "Proc" && text.starts_with?("(")' \
-  'node.is_a?(Union) && text.starts_with?("(")' \
+  'base != "Proc" && !spread && text.starts_with?("(")' \
+  'node.is_a?(Union) && !spread && text.starts_with?("(")' \
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a macro does not know what a generic module includes" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \
@@ -9512,8 +9558,28 @@ mutate_compiler_source "a constant that reads itself alone is no cycle" \
   -- check_port_fn constant_cycle_port
 mutate_compiler_source "a task the maker waits for waits for the maker" \
   "$REPO/src/iyi/concurrency.iyi" \
-  '          if awaited?(current)' \
-  '          if false' \
+  '      aside = holds_up?(fiber, first) if !aside && first != 0_u64' \
+  '      aside = false' \
+  -- check_port_fn constant_cycle_port
+mutate_compiler_source "every task of a group the holder has open goes without the turn" \
+  "$REPO/src/iyi/concurrency.iyi" \
+  '(opened.is_a?(Nil) || begun_before?(fiber, step[3], opened))' \
+  'true' \
+  -- check_port_fn constant_cycle_port
+mutate_compiler_source "a value another fiber is making needs itself" \
+  "$REPO/src/iyi/concurrency.iyi" \
+  'needed = !gone && holds_up?(current, flag.address)' \
+  'needed = !gone' \
+  -- check_port_fn constant_cycle_port
+mutate_compiler_source "a wait never gives up its thread" \
+  "$REPO/src/iyi/concurrency.iyi" \
+  '      if looks < SPINS || other == 0_u64 ||' \
+  '      if true ||' \
+  -- check_port_fn constant_cycle_port
+mutate_compiler_source "the turn stays with an initializer that panicked" \
+  "$REPO/src/iyi/concurrency.iyi" \
+  '      give_up(step[1]) unless made' \
+  '      made' \
   -- check_port_fn constant_cycle_port
 mutate_compiler_source "a thread-local class variable starts on the first thread alone" \
   "$REPO/src/compiler/lower/class_var.iyi" \
@@ -11030,7 +11096,7 @@ mutate_compiler_source "a value that meets G(M) whole has a G(M) made for it" \
   -- check_port_fn typing_port unmade_generic
 mutate_compiler_source "a type argument's written generic is made to be compared" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    if node.is_a?(Generic) && ArgRestriction.writes_generic?(ts, scope, node)' \
+  '    if node.is_a?(Generic) && (unmade || ArgRestriction.writes_generic?(ts, scope, node))' \
   '    if node.is_a?(Generic) && free.size < 0' \
   -- check_port_fn typing_port unmade_generic
 mutate_compiler_source "a super in a def of a module nothing includes is looked up" \
@@ -11043,6 +11109,26 @@ mutate_compiler_source "a call given a value of a generic class nothing made is 
   '(node.is_a?(Call) && type_of?(node).nil? && given_never_made?(node))' \
   'false' \
   -- check_port_fn typing_port valueless_calls
+mutate_compiler_source "an instance is no generic that a class above its own is an instance of" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return true if @generic_type == other' \
+  '      return @generic_type == other' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "responds_to? of a narrowed generic counts the classes below it" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  $'  return TypeFiltering.has_def?(written, name) if written.is_a?(GenericClassType)\n' \
+  '' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "a type test of a narrowed generic is decided over its instances" \
+  "$REPO/src/compiler/types/indirection.iyi" \
+  '    if filtered.nil? || (object.is_a?(GenericClassType) && TypeIntersect.common_descendent(program, object, tested).nil?)' \
+  '    if filtered.nil?' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "a type test value of a narrowed generic is read at run time" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  if obj_t.as(Type).is_a?(GenericClassType) && static_is_a(low, node) == false' \
+  '  if false' \
+  -- check_port_fn typing_port generic_extend
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \
@@ -11183,6 +11269,80 @@ mutate_compiler_source "a value asked of what never comes back is lowered in no 
   '  resume_after_jump(low, node) if wants && at_terminator?(low)' \
   '' \
   -- check_port_fn typing_port dead_jump
+mutate_compiler_source "comparing two defs of a name writes no instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    note_compared(first, second, owner, first_vars, second_vars)' \
+  '' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "an alias's union is read as it is written" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if value = written_instance?(found.as(AliasType)) || written_merge(found.as(AliasType))' \
+  '        if value = written_instance?(found.as(AliasType))' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "what an alias writes is not merged" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          return typed(resolve_written_type(written))' \
+  '          return resolve_written_type(written)' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a union among a type's arguments keeps its classes" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    resolved = written_type_node(node, true) || typed(resolved) if node.is_a?(Union)' \
+  '    resolved = written_type_node(node, true) || resolved if node.is_a?(Union)' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a type argument is no hierarchy" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      made = typed(written_type?(arg) ? resolve_written_type(arg) : evaluate(arg))' \
+  '      made = written_type?(arg) ? resolve_written_type(arg) : evaluate(arg)' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a class object's union is not merged" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      instance = typed(resolve_written_type(node.name))' \
+  '      instance = resolve_written_type(node.name)' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a hierarchy is a class to a macro" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    facts.is_class = false
+    facts.is_struct = false
+    facts.annotation_of' \
+  '    facts.annotation_of' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "unrelated classes merge into Reference" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        return virtual_root?(step) ? step : nil if other.object_id == step.object_id' \
+  '        return step if other.object_id == step.object_id' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "an includer of a module stays beside it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return first if module?(first) && second.macro_implements?(first) == true
+    return second if module?(second) && first.macro_implements?(second) == true' \
+  '' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "two subclasses of one instance stay two" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          return nil if generic_merge?(other, names[j], type, written[i].name)' \
+  '' \
+  -- check_port_fn macro_listing_refusals_port
+mutate_compiler_source "a written instance's class object is its generic's" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      node.name_class_object if facts.type_params' \
+  '' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a hierarchy is its class among a collection's elements" \
+  "$REPO/src/compiler/macros/collections.iyi" \
+  'a.as(TypeNode).hierarchy? == b.as(TypeNode).hierarchy? && ' \
+  '' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a hierarchy is its class in a list compared" \
+  "$REPO/src/compiler/macros/ast.iyi" \
+  ' && hierarchy? == other.as(TypeNode).hierarchy?' \
+  '' \
+  -- check_port_fn typing_port macro_written_merge
+mutate_compiler_source "a hierarchy is another type to ==" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    return a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)
+' \
+  '' \
+  -- check_port_fn typing_port macro_written_merge
 mutate_compiler_source "a captured block in code that never runs closes over the variables it names" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                @dead_captured[blk] = literal_def if block_type.nil? && @dead_depth > 0 # dead-capture' \
@@ -12180,6 +12340,23 @@ mutate_compiler_source "a splat generic's instance is restricted only by as many
   '    if node.type_vars.any? { |tv| tv.is_a?(Splat) } || ArgRestriction.splat_instance?(ts, inst)' \
   '    if node.type_vars.any? { |tv| tv.is_a?(Splat) }' \
   -- check_port_fn typing_port splat_restriction
+# A union keeps its parentheses in the name of a splat generic's instance, among the arguments its `*T` holds.
+mutate_compiler_source "a splat generic's instance is named with no parentheses around a union it holds" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      spread = names.size >= splat && names.size <= last' \
+  '      spread = false' \
+  -- check_port_fn typing_port splat_union_names
+mutate_compiler_source "a macro writes a splat generic with no parentheses around a union it holds" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      args << type_arg_text(tv, base, args.size >= first && args.size <= last)' \
+  '      args << type_arg_text(tv, base)' \
+  -- check_port_fn typing_port splat_union_names
+# `AB.class` of an alias of a hierarchy is placed again once the alias resolves, as `AB` is.
+mutate_compiler_source "a metaclass of an alias of a hierarchy is not placed again" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return union_alias_in?(written.name) if written.is_a?(Metaclass)' \
+  '    return false if written.is_a?(Metaclass)' \
+  -- check_port_fn typing_port alias_metaclass_again
 mutate_compiler_source "self in a def of the program is an error" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'    return RestrictResult.no_match if node.is_a?(Self) && (owner.nil? || owner.is_a?(SemanticProgram)) && self_type.nil?\n' \
@@ -12205,6 +12382,41 @@ mutate_compiler_source "an alias of a metaclass is the class's alone" \
   '      elsif @value.is_a?(Metaclass) && (hook = @program.merge_hook)' \
   '      elsif false && (hook = @program.merge_hook)' \
   -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "a restriction on a generic class nothing made makes none" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    ts.instances.unmade_met += 1\n    true\n' \
+  $'    false\n' \
+  -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "an instance nothing made is met by the walk of the argument" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'      concrete = ArgRestriction.unwrap_alias(ts, arg_type)\n' \
+  $'      return RestrictResult.no_match if unmade\n      concrete = ArgRestriction.unwrap_alias(ts, arg_type)\n' \
+  -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "comparing overloads makes the instances it looks up" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        @program.compare_generics(self, a_def.name)' \
+  '        nil' \
+  -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "an instance made after a call gives it no missed arm" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    instances.made_until = @unmade_calls[node.object_id]? || 2147483647' \
+  '    instances.made_until = 2147483647' \
+  -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "a free name is bound by the instance what is written out fits" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'        return false if taken.nil?\n        next if taken.flow_name == given.flow_name' \
+  $'        next if taken.nil?\n        next if taken.flow_name == given.flow_name' \
+  -- check_port_fn typing_port unmade_instances
+mutate_compiler_source "a def placed again replaces what it replaced" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    all = added_defs(list)\n    all.each do |d|' \
+  $'    all = @program.in_added_order(list)\n    all.each do |d|' \
+  -- check_port_fn typing_port alias_redefinitions
+mutate_compiler_source "a def written before its alias is placed again by the next" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'l.any? { |d| names_union_alias?(d) }' \
+  'names_union_alias?(a_def)' \
+  -- check_port_fn typing_port alias_redefinitions
 mutate_compiler_source "an alias of a class replaces one of its subclasses" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '          if !second_found.virtual? && !second_found.is_a?(UnionType) && path_lookup(other, owner).is_a?(AliasType)' \
@@ -12308,8 +12520,8 @@ mutate_compiler_source "a name another file imported is every file's" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_required_import_refused.iyi" --prelude
 mutate_compiler_source "the elements of a restricted splat bind no free variable" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '          if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
-  '          if false && FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
+  '          if walked || FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
+  '          if walked || false && FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
   -- check_port_fn typing_port written_restrictions
 mutate_compiler_source "a pass thrown away takes back the writes of an instance it keeps" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

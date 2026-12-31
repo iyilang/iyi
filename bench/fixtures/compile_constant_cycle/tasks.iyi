@@ -1,0 +1,229 @@
+# Lazy first values that tasks read while another fiber is making them: nothing needs itself, each value is made once, and every reader waits for it or, where the maker waits for that reader, goes without the turn.
+
+# A task of the body's group and the body read one value.
+def same : Int32
+  SAME
+end
+
+def body_and_task : Int32
+  seen = 0
+  group do |g|
+    task = g.spawn(unit: :new) do
+      sleep(30)
+      same
+    end
+    seen = same
+    got = task.value
+    seen += got if got.is_a?(Int32)
+  end
+  seen
+end
+
+def make_same : Int32
+  sleep(150)
+  puts "made SAME"
+  21
+end
+
+# The same with tasks of the spawner's unit, which run on the body's own thread: one that waits for the body, and one the body waits for.
+def close : Int32
+  CLOSE
+end
+
+def body_first : Int32
+  seen = 0
+  group do |g|
+    task = g.spawn(unit: :same) { close }
+    seen = close
+    got = task.value
+    seen += got if got.is_a?(Int32)
+  end
+  seen
+end
+
+def make_close : Int32
+  sleep(150)
+  puts "made CLOSE"
+  23
+end
+
+def near : Int32
+  NEAR
+end
+
+def task_first : Int32
+  seen = 0
+  group do |g|
+    task = g.spawn(unit: :same) { near }
+    sleep(30)
+    seen = near
+    got = task.value
+    seen += got if got.is_a?(Int32)
+  end
+  seen
+end
+
+def make_near : Int32
+  sleep(150)
+  puts "made NEAR"
+  22
+end
+
+# A task of the body's group reads another value, which the one being made reads later: the task takes its turn after.
+def outer : Int32
+  OUTER
+end
+
+def inner : Int32
+  INNER
+end
+
+def body_and_other : Int32
+  seen = 0
+  group do |g|
+    task = g.spawn(unit: :new) do
+      sleep(30)
+      inner
+    end
+    seen = outer
+    got = task.value
+    seen += got if got.is_a?(Int32)
+  end
+  seen
+end
+
+def make_outer : Int32
+  sleep(100)
+  puts "OUTER reads INNER"
+  inner + 1
+end
+
+def make_inner : Int32
+  puts "made INNER"
+  sleep(200)
+  7
+end
+
+# A task of the initializer's group is making a value the initializer then reads itself.
+def both : Int32
+  BOTH
+end
+
+def part : Int32
+  PART
+end
+
+def make_both : Int32
+  seen = 0
+  group do |g|
+    task = g.spawn(unit: :new) { part }
+    sleep(50)
+    seen = part
+    got = task.value
+    seen += got if got.is_a?(Int32)
+  end
+  seen
+end
+
+def make_part : Int32
+  sleep(200)
+  puts "made PART"
+  5
+end
+
+# The value being made awaits a task started before it, which makes another.
+class Box
+  @@task : IyiTask(Int32)? = nil
+
+  def self.task=(@@task : IyiTask(Int32)?)
+  end
+
+  def self.task : IyiTask(Int32)?
+    @@task
+  end
+end
+
+def awaiting : Int32
+  AWAITING
+end
+
+def fed : Int32
+  FED
+end
+
+def body_and_awaited : Int32
+  seen = 0
+  group do |g|
+    Box.task = g.spawn(unit: :new) do
+      sleep(30)
+      fed
+    end
+    seen = awaiting
+  end
+  seen
+end
+
+def make_awaiting : Int32
+  task = Box.task
+  got = task ? task.value : 0
+  got.is_a?(Int32) ? got + 1 : 0
+end
+
+def make_fed : Int32
+  puts "made FED"
+  3
+end
+
+# A class variable, read by the body and two tasks: declared below, so that a read makes it.
+def body_and_class_var : Int32
+  seen = 0
+  group do |g|
+    first = g.spawn(unit: :new) do
+      sleep(20)
+      Ring.table
+    end
+    second = g.spawn do
+      sleep(20)
+      Ring.table
+    end
+    seen = Ring.table
+    got = first.value
+    seen += got if got.is_a?(Int32)
+    more = second.value
+    seen += more if more.is_a?(Int32)
+  end
+  seen
+end
+
+puts body_and_task
+puts body_first
+puts task_first
+puts body_and_other
+puts both
+puts body_and_awaited
+puts body_and_class_var
+
+SAME  = make_same
+CLOSE = make_close
+NEAR  = make_near
+OUTER = make_outer
+INNER = make_inner
+BOTH  = make_both
+PART  = make_part
+
+AWAITING = make_awaiting
+FED      = make_fed
+
+class Ring
+  @@table : Int32 = Ring.build
+
+  def self.table : Int32
+    @@table
+  end
+
+  def self.build : Int32
+    sleep(150)
+    puts "made @@table"
+    9
+  end
+end

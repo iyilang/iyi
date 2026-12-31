@@ -909,7 +909,7 @@ if folded_branch_check lower_responds_union && responds_runtime_check; then
     '    return responds_to_value(low, node.as(RespondsTo))' \
     '    return nil' -- responds_runtime_check || status=1
   prove_mutation "responds_to? of a union or virtual receiver is answered from the static type alone" "$REPO/src/compiler/lower/call.iyi" \
-    '  static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)' \
+    '  static_responds_to(t.as(Type), node.name)' \
     '  TypeFiltering.has_def?(t.as(Type), node.name).as(Bool?)' -- folded_branch_check lower_responds_union || status=1
   prove_mutation "responds_to? of a receiver whose types answer differently is folded to false" "$REPO/src/compiler/lower/call.iyi" \
     $'    return false if answering == 0\n    return nil' \
@@ -1685,10 +1685,8 @@ case "$HOST_ID" in
           'lines << "  %v = or i64 %h, %sticky"' 'lines << "  %v = or i64 %h, 0"' -- lowtail_check || status=1
       fi
       prove_mutation "an includer shares its module's class variable" "$REPO/src/compiler/lower/class_var.iyi" \
-        '      if (start.is_a?(ClassType) || start.is_a?(EnumType)) && !start.full_name.includes?("(")
-        return start' \
-        '      if (start.is_a?(ClassType) || start.is_a?(EnumType)) && !start.full_name.includes?("(")
-        return mod' -- lowtail_check || status=1
+        $'  o\nend\n\n# The IR type of the variable' \
+        $'  o.class_var_holder(name).as(ModuleType)\nend\n\n# The IR type of the variable' -- lowtail_check || status=1
       prove_mutation "a module's own class variable read from its class methods is refused" "$REPO/src/compiler/lower/class_var.iyi" \
         '  own_module_read = !o.class_vars[name]?.nil? && ' '  own_module_read = false && ' -- lowtail_check || status=1
     else

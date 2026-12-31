@@ -660,6 +660,9 @@ class IyiFiber
   property next_joiner : IyiFiber?
   property awaited : IyiFiber?
   property joining : IyiGroup?
+  # The last walk of the waits for a lazy first value to come through here
+  # (`IyiOnce.holds_up?`).
+  property once_walk : UInt64
   # The innermost group this fiber has open, the rest through
   # `IyiGroup#outer`: what a cancel of the fiber reaches (`cancel`).
   property open_group : IyiGroup?
@@ -844,6 +847,7 @@ class IyiFiber
     @next_joiner = nil
     @awaited = nil
     @joining = nil
+    @once_walk = 0_u64
     @open_group = nil
     @deadlocked = false
     @deadline = 0_i64
@@ -8270,68 +8274,320 @@ module IyiCross
 end
 
 # Who makes a constant's first value when its first read comes before its
-# declaration (`__iyi_once`): one fiber at a time, and the tasks it waits
-# for with it. The rest of the class is the prelude's, with the turnless
-# `run` of a target that has no scheduler.
+# declaration (`__iyi_once`): one fiber at a time, which has the turn, and
+# whoever it cannot go on without. The rest of the class is the prelude's,
+# with the turnless `run` of a target that has no scheduler.
 class IyiOnce
-  @@holder : UInt64 = 0_u64
-  @@depth : Int32 = 0
-  # The first values the holder is making, the innermost first: each a
-  # frame on its stack of the flag's address, the name the compiler gave,
-  # and the next outer frame.
-  @@frames : UInt64 = 0_u64
+  {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+    # The turn: the fiber that has it, and how many first values it is
+    # making inside one another.
+    @@holder : UInt64 = 0_u64
+    @@depth : Int32 = 0
+    # Every first value being made or waited for, the newest first, under
+    # `@@lock`: a step on the stack of the fiber at it, of the flag's
+    # address, the fiber's, the name the compiler gave (0 in a wait), the
+    # group the fiber had open when it began, and the step before it.
+    @@steps : UInt64 = 0_u64
+    @@lock : UInt64 = 0_u64
+    # How many walks of the waits there have been, under `@@lock`.
+    @@walk : UInt64 = 0_u64
 
-  def self.run(flag : Pointer(UInt8), initializer : Void*, name : String) : Nil
-    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+    # The pauses before a wait looks whether to give its thread up, and the
+    # mask of the turns between its looks at the waits while it spins: a
+    # look takes the scheduler's lock.
+    SPINS =  256_u64
+    LOOK  = 1023_u64
+    # The waits followed from one fiber to the next, on the walker's stack.
+    DEEPEST = 1000
+
+    def self.run(flag : Pointer(UInt8), initializer : Void*, name : String) : Nil
       current = IyiScheduler.current
       me = current.as(Void*).address
+      turn = true
       if IyiAtomic.load(pointerof(@@holder), :acquire, false) != me
+        looks = 0_u64
+        look = true
         until IyiAtomic.cmpxchg(pointerof(@@holder), 0_u64, me, :acquire, :monotonic)[1]
-          # The holder joins this task before it goes on, so it never lets
-          # go: what the task reads is made here, under the holder's turn.
-          if awaited?(current)
-            making = IyiAtomic.cmpxchg(flag, 0_u8, MAKING, :acquire, :monotonic)
-            if making[1]
-              make(flag, initializer)
-            elsif needed?(flag)
-              needs_itself(name)
-            else
-              # Another of the holder's tasks is at it.
-              while IyiAtomic.load(flag, :acquire, false) == MAKING
-                IyiThread.spin_pause
-              end
-            end
-            return
+          return if IyiAtomic.load(flag, :acquire, false) == MADE
+          if look && aside?(current)
+            turn = false
+            break
           end
-          IyiThread.spin_pause
+          gave = pause(current, IyiAtomic.load(pointerof(@@holder), :acquire, false), looks)
+          looks = looks &+ 1_u64
+          look = gave || looks & LOOK == 0_u64
         end
       end
-      @@depth = @@depth + 1
-    {% end %}
-    state = IyiAtomic.load(flag, :acquire, false)
-    if state == MAKING
-      reader = frame_name(@@frames)
-      {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-        # Nothing the holder was making comes to an end.
-        @@frames = 0_u64
-        @@depth = 0
-        IyiAtomic.store(pointerof(@@holder), 0_u64, :release, false)
-      {% end %}
-      needs_itself(name, reader)
+      @@depth = @@depth + 1 if turn
+      settle(flag, initializer, name, current)
+      if turn
+        @@depth = @@depth - 1
+        IyiAtomic.store(pointerof(@@holder), 0_u64, :release, false) if @@depth == 0
+      end
     end
-    if state == 0_u8
-      IyiAtomic.store(flag, MAKING, :monotonic, false)
-      outer = @@frames
-      frame = {flag.address, name.as(Void*).address, outer}
-      @@frames = pointerof(frame).address
+
+    # *flag*'s value made here, or waited for while another fiber makes it.
+    private def self.settle(flag : Pointer(UInt8), initializer : Void*, name : String, current : IyiFiber) : Nil
+      state = IyiAtomic.load(flag, :acquire, false)
+      return if state == MADE
+      if state == 0_u8
+        step = uninitialized UInt64[5]
+        at = pointerof(step).as(Pointer(UInt64))
+        # Claimed and listed in one, so a value being made with no step is
+        # one whose maker has unwound.
+        IyiChanLock.lock(lock_word)
+        claimed = IyiAtomic.cmpxchg(flag, 0_u8, MAKING, :acquire, :monotonic)[1]
+        link(at, flag, current, name.as(Void*).address) if claimed
+        IyiChanLock.unlock(lock_word)
+        return making(flag, initializer, at) if claimed
+      end
+      wait_for(flag, name, current)
+    end
+
+    private def self.making(flag : Pointer(UInt8), initializer : Void*, step : Pointer(UInt64)) : Nil
+      made = false
+      defer ended(step, made)
       make(flag, initializer)
-      @@frames = outer
+      made = true
     end
-    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-      @@depth = @@depth - 1
-      IyiAtomic.store(pointerof(@@holder), 0_u64, :release, false) if @@depth == 0
-    {% end %}
-  end
+
+    # An `exit` ends the process with the value still being made.
+    private def self.ended(step : Pointer(UInt64), made : Bool) : Nil
+      return if !made && IyiScheduler.exiting?
+      unlink(step)
+      # Unwound out of the initializer: nothing the holder was making comes
+      # to an end, and whoever waits for the turn goes on.
+      give_up(step[1]) unless made
+    end
+
+    # The turn let go of, when the fiber at *fiber* has it.
+    private def self.give_up(fiber : UInt64) : Nil
+      return unless IyiAtomic.load(pointerof(@@holder), :acquire, false) == fiber
+      @@depth = 0
+      IyiAtomic.store(pointerof(@@holder), 0_u64, :release, false)
+    end
+
+    # *current* waits for *flag*'s value. It needs itself when its maker
+    # cannot go on until *current* does, and there is none to wait for when
+    # the maker has unwound, by a panic.
+    private def self.wait_for(flag : Pointer(UInt8), name : String, current : IyiFiber) : Nil
+      step = uninitialized UInt64[5]
+      at = pointerof(step).as(Pointer(UInt64))
+      IyiChanLock.lock(lock_word)
+      link(at, flag, current, 0_u64)
+      IyiChanLock.unlock(lock_word)
+      looks = 0_u64
+      maker = 0_u64
+      reader = 0_u64
+      needed = false
+      gone = false
+      look = true
+      while IyiAtomic.load(flag, :acquire, false) == MAKING
+        if look
+          IyiSchedLock.lock
+          IyiChanLock.lock(lock_word)
+          maker = maker_of(flag.address)
+          # Read again under the lock: made, its step is taken out after.
+          if IyiAtomic.load(flag, :acquire, false) == MAKING
+            gone = maker == 0_u64
+            needed = !gone && holds_up?(current, flag.address)
+            if needed
+              reader = innermost(current.as(Void*).address)
+              reader = innermost(IyiAtomic.load(pointerof(@@holder), :acquire, false)) if reader == 0_u64
+            end
+          end
+          IyiChanLock.unlock(lock_word)
+          IyiSchedLock.unlock
+          break if needed || gone
+        end
+        gave = pause(current, maker, looks)
+        looks = looks &+ 1_u64
+        look = gave || looks & LOOK == 0_u64
+      end
+      unlink(at)
+      return unless needed || gone
+      give_up(current.as(Void*).address)
+      raise "a constant or a class variable has no value: a panic ended its first one" if gone
+      needs_itself(name, reader == 0_u64 ? "" : Pointer(Void).new(reader).as(String))
+    end
+
+    # Whether *fiber* goes without the turn: the value it was taken for,
+    # which its holder is making or waits for, cannot be made until *fiber*
+    # goes on - a task of a group opened in the initializer, or one the
+    # holder waits on - or *fiber* is already making a value without it. Any
+    # other waits, a task the holder will join once that value is made
+    # included.
+    private def self.aside?(fiber : IyiFiber) : Bool
+      IyiSchedLock.lock
+      IyiChanLock.lock(lock_word)
+      holder = IyiAtomic.load(pointerof(@@holder), :acquire, false)
+      me = fiber.as(Void*).address
+      first = 0_u64
+      aside = false
+      at = @@steps
+      while at != 0_u64
+        step = Pointer(UInt64).new(at)
+        aside = true if step[1] == me && step[2] != 0_u64
+        first = step[0] if step[1] == holder
+        at = step[4]
+      end
+      aside = holds_up?(fiber, first) if !aside && first != 0_u64
+      IyiChanLock.unlock(lock_word)
+      IyiSchedLock.unlock
+      aside
+    end
+
+    # Whether *flag*'s value cannot be made until *fiber* goes on: *fiber*
+    # is making it, or is in the way of one who is - by a value *fiber* is
+    # making that a fiber waits for, by its answer that a fiber awaits, or by
+    # the group it is a task of, which holds up what the owner began before
+    # opening it. *opened* is that group, nil when *fiber* itself stands
+    # still. Under both locks.
+    private def self.holds_up?(fiber : IyiFiber, flag : UInt64) : Bool
+      @@walk = @@walk &+ 1_u64
+      in_way?(fiber, flag, nil, 0)
+    end
+
+    private def self.in_way?(fiber : IyiFiber, flag : UInt64, opened : IyiGroup?, depth : Int32) : Bool
+      return false if depth == DEEPEST
+      # Each fiber standing still is looked at once: two that wait for each
+      # other led back and forth, twice as far at every turn, the
+      # scheduler's lock held all the while.
+      if opened.is_a?(Nil)
+        return false if fiber.once_walk == @@walk
+        fiber.once_walk = @@walk
+      end
+      me = fiber.as(Void*).address
+      at = @@steps
+      while at != 0_u64
+        step = Pointer(UInt64).new(at)
+        if step[1] == me && step[2] != 0_u64 && (opened.is_a?(Nil) || begun_before?(fiber, step[3], opened))
+          return true if step[0] == flag
+          other = @@steps
+          while other != 0_u64
+            wait = Pointer(UInt64).new(other)
+            if wait[2] == 0_u64 && wait[0] == step[0]
+              return true if in_way?(Pointer(Void).new(wait[1]).as(IyiFiber), flag, nil, depth + 1)
+            end
+            other = wait[4]
+          end
+        end
+        at = step[4]
+      end
+      joiner = fiber.joiner
+      while joiner.is_a?(IyiFiber)
+        return true if in_way?(joiner, flag, nil, depth + 1)
+        joiner = joiner.next_joiner
+      end
+      group = fiber.group
+      return false unless group.is_a?(IyiGroup)
+      owner = group.owner
+      joining = owner.joining
+      opened = group
+      opened = nil if joining.is_a?(IyiGroup) && joining.object_id == group.object_id
+      in_way?(owner, flag, opened, depth + 1)
+    end
+
+    # Whether *fiber* opened *group* after the step that found *open* open.
+    private def self.begun_before?(fiber : IyiFiber, open : UInt64, group : IyiGroup) : Bool
+      walk = fiber.open_group
+      while walk.is_a?(IyiGroup) && walk.object_id != open
+        return true if walk.object_id == group.object_id
+        walk = walk.outer
+      end
+      false
+    end
+
+    private def self.maker_of(flag : UInt64) : UInt64
+      at = @@steps
+      while at != 0_u64
+        step = Pointer(UInt64).new(at)
+        return step[1] if step[0] == flag && step[2] != 0_u64
+        at = step[4]
+      end
+      0_u64
+    end
+
+    # The name of the value the fiber at *fiber* began last, or 0.
+    private def self.innermost(fiber : UInt64) : UInt64
+      at = @@steps
+      while at != 0_u64
+        step = Pointer(UInt64).new(at)
+        return step[2] if step[1] == fiber && step[2] != 0_u64
+        at = step[4]
+      end
+      0_u64
+    end
+
+    # A turn of a wait for the fiber at *other*: a pause while it runs, and
+    # past a while, when it does not, the thread given up, which may be the
+    # one it waits for. True when the thread was given up.
+    private def self.pause(fiber : IyiFiber, other : UInt64, looks : UInt64) : Bool
+      if looks < SPINS || other == 0_u64 || Pointer(Void).new(other).as(IyiFiber).state == IyiFiberState::Running
+        IyiThread.spin_pause
+        return false
+      end
+      # A sleep no cancel ends, so a cancelled fiber sleeps too: one that
+      # only yielded kept its worker's queue from ever running empty, and
+      # the task it waited for, not yet started, was never taken. Longer
+      # after a while, for the same with thousands of fibers waiting.
+      ms = 1_i64
+      ms = 50_i64 if looks > SPINS &+ 64_u64
+      fiber.deadline = __iyi_monotonic_ns &+ ms &* 1_000_000_i64
+      fiber.state = IyiFiberState::Sleeping
+      IyiScheduler.sleep_insert(fiber)
+      IyiScheduler.listed(fiber, true)
+      IyiScheduler.reschedule
+      fiber.waiting_out = false
+      true
+    end
+
+    private def self.lock_word : Pointer(Atomic(UInt64))
+      Pointer(Atomic(UInt64)).new(pointerof(@@lock).address)
+    end
+
+    private def self.link(step : Pointer(UInt64), flag : Pointer(UInt8), fiber : IyiFiber, name : UInt64) : Nil
+      open = fiber.open_group
+      step[0] = flag.address
+      step[1] = fiber.as(Void*).address
+      step[2] = name
+      step[3] = open.is_a?(IyiGroup) ? open.object_id : 0_u64
+      step[4] = @@steps
+      @@steps = step.address
+    end
+
+    private def self.unlink(step : Pointer(UInt64)) : Nil
+      IyiChanLock.lock(lock_word)
+      if @@steps == step.address
+        @@steps = step[4]
+      else
+        at = @@steps
+        while at != 0_u64
+          newer = Pointer(UInt64).new(at)
+          if newer[4] == step.address
+            newer[4] = step[4]
+            break
+          end
+          at = newer[4]
+        end
+      end
+      IyiChanLock.unlock(lock_word)
+    end
+  {% else %}
+    # The name of the value being made innermost, "" outside one.
+    @@making : String = ""
+
+    def self.run(flag : Pointer(UInt8), initializer : Void*, name : String) : Nil
+      state = IyiAtomic.load(flag, :acquire, false)
+      needs_itself(name, @@making) if state == MAKING
+      return unless state == 0_u8
+      IyiAtomic.store(flag, MAKING, :monotonic, false)
+      outer = @@making
+      @@making = name
+      make(flag, initializer)
+      @@making = outer
+    end
+  {% end %}
 
   private def self.make(flag : Pointer(UInt8), initializer : Void*) : Nil
     # A proc is its function and its closure; this one closes over
@@ -8340,34 +8596,6 @@ class IyiOnce
     # In the shared heap: contract amendment 6b, at `IyiCross.shared`.
     IyiCross.shared { pointerof(cell).as(Pointer(Proc(Nil))).value.call }
     IyiAtomic.store(flag, MADE, :release, false)
-  end
-
-  {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-    # Whether *fiber* is a task of a group the holder has open, or of one of
-    # their tasks' groups.
-    private def self.awaited?(fiber : IyiFiber) : Bool
-      while group = fiber.group
-        fiber = group.owner
-        return true if fiber.as(Void*).address == IyiAtomic.load(pointerof(@@holder), :acquire, false)
-      end
-      false
-    end
-
-    # Whether the holder is making *flag*'s value.
-    private def self.needed?(flag : Pointer(UInt8)) : Bool
-      at = @@frames
-      while at != 0_u64
-        frame = Pointer({UInt64, UInt64, UInt64}).new(at).value
-        return true if frame[0] == flag.address
-        at = frame[2]
-      end
-      false
-    end
-  {% end %}
-
-  private def self.frame_name(at : UInt64) : String
-    return "" if at == 0_u64
-    Pointer(Void).new(Pointer({UInt64, UInt64, UInt64}).new(at).value[1]).as(String)
   end
 end
 

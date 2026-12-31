@@ -104,6 +104,14 @@ repaired (see Fixed).
   artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
   the name the `defer`'s flag carried in the artifact, and refused the program
   ("variable '__temp_6' is captured").
+- **The name of a splat generic's instance keeps a union's parentheses, as in
+  0.22.0.** `V(Int32 | String).new.class` of `class V(*T)` prints
+  `V((Int32 | String))`; 0.23.0-rc1 printed `V(Int32 | String)`. A macro that writes
+  such a name keeps them too.
+- **Overloads on `.class` of an alias of a class and its subclass take each
+  other's place as in 0.22.0.** With `alias AB = A | B` where `B < A`,
+  `x : AB.class` and `x : B.class` are one overload, the one written later.
+  0.23.0-rc1 kept both and could run another than 0.22.0 did, without a word.
 - **A restriction that writes no `*` takes a splat generic as 0.22.0 did.**
   Against a `V(Int32, String)` of `class V(*T)`, `x : V(_)`, `x : V(Int32)` and
   `x : V(X) forall X` are matched by the arguments written, the others unread.
@@ -127,6 +135,25 @@ repaired (see Fixed).
   its `lines` of a text that ends with `\r` and a `Float32` floor division by a
   `Float64` answer as 0.22.0 did again. A POSIX class (`[[:alpha:]]`) is now
   read as one, which 0.22.0 did not do. None of these said a word.
+- **The variables of included modules stand in the order 0.22.0 has them.** A
+  class that included `N`, then `M`, listed `@type.instance_vars` (and so wrote
+  its JSON, `inspect` and layout) in another order than by the modules' names.
+  A module's `@x = expression` also ran once where several `include`s lead to
+  it; it runs once for each.
+- **A class variable is the one 0.22.0 reads.** A module included in a class
+  holds it ahead of the superclass, and a subclass's copy of an inherited one
+  takes its first value from the class that declares it: `@@b : Int32 = @@a + 100`
+  read the subclass's `@@a`. A generic class that includes a module with a class
+  variable, and a first value that names its own variable, stopped the build.
+- **A lazy constant or class variable that tasks read while it is being made is
+  made once, and they wait for it.** 0.23.0-rc1 panicked with `a constant's or a
+  class variable's first value needs that value itself` where a task of a group
+  read what the group's owner was making, and let such a task make another value
+  beside it. A task goes ahead only where the value cannot be made without it,
+  and two tasks that each need what the other is making panic with both names.
+  A task on the maker's own thread no longer hangs the program, and a read after
+  an initializer's panic panics, where both waited for good in 0.22.0 too.
+
 - **A module built from its artifact reads its names as from source.** A
   generic, untyped or block method in it read a constant or a type of a module
   its file does not import (a module's private `LIM` in place of the
@@ -167,6 +194,15 @@ repaired (see Fixed).
   as.** With `Q < P`, `def f(x : H(P))` takes an `H(Q)`. It was passed over
   without a word, for `def f(x : A)`, when the argument was held as a base class,
   a module or a trait. 0.22.0 takes it.
+- **A class below a generic class below the one asked for is one of it.** With
+  `class R2(T) < R0(Char)` and `class R3 < R2(String)`, a subclass of `R3`, or
+  an instance of a generic one that is only named (`R4(Int32)`), made
+  `r.is_a?(R0)` false, `def f(x : R0)` was passed over and `case r` with
+  `when R0` stopped at run time; a method called inside the branch could be
+  another class's, or read a field as garbage. 0.22.0 takes them. Inside `if r.is_a?(C)`
+  for a generic `C`, `r.responds_to?` and `r.is_a?` of a class below it now
+  answer no, as in 0.22.0: a yes ran a branch that stopped with
+  `has no type`.
 - **A union restriction takes what its alternatives name, and no more.** Beside
   an alternative that names what no value holds (`H(Value)`, `H(Int)`,
   `{Int, String}`), `def f(x : B | H(Value))` took every class under the one `B`
@@ -180,6 +216,16 @@ repaired (see Fixed).
   objects 0.22.0 does not give it, and `alias X = H(Value)?` passed over an
   `H(Char)` held in a union. Each ran another `f` without a word. So did an
   arrow (`X -> Nil`) written with such an alias.
+- **A method redefined beside one written with an alias of a union replaces it
+  as in 0.22.0.** With `alias U = Int32 | String`, a second `def m(x : Reference)`
+  stood behind `def m(x : U)` written between the two, and `m("s")` ran the `U`
+  one without a word. So did `g(x : K5.class)` beside an alias's `.class`, and a
+  def written before its alias.
+- **A restriction on a generic class nothing made takes no value and makes no
+  class.** With `class G(T) < A`, looking at `def m(x : G(String))` made
+  `G(String)`, a subclass of `A` that a value held as `A` then met: a module's
+  or the parent's `m` was passed over without a word. A `forall` name written
+  after a fixed one (`Vr(Char, X)`) is bound by the instance the fixed one fits.
 - **What a generic class extends is read at each instance's arguments.** With
   `class K(T)` extending `C(T)` or `C(Int32)`, `K(Int32)` is a `C(Int32)` for
   an alias of it, for `def f(x : C(Int32))` and for `is_a?`, as in 0.22.0:
@@ -215,6 +261,16 @@ repaired (see Fixed).
   not `[Item+]`. A list that would be missing an instance such as `G(Int32)`, a
   class object's `subclasses`, and the class object above a class under an
   instance are refused by name; 0.22.0 answers them.
+- **A macro at the top level reads a written union as 0.22.0 does.** An alias of
+  a union, and a union among a type's arguments, are the class above their
+  members where those are of one hierarchy (`alias Both = Side | Low` resolves
+  to `Root`), or the module one of them includes; a class with subclasses reached
+  so answers `false` to `class?`, and `.class` of an instance such as
+  `Array(Mid)` names the instance. Inside a def such an alias was refused as an
+  undefined constant. Where two subclasses of one generic instance would merge,
+  the union is refused by name. So is a list of subclasses when two defs of one
+  name write an instance such as `G(String)`, which 0.22.0 then lists and the
+  port left out without a word.
 - **A module read from its artifact alone keeps the order it was written in.**
   With two modules giving a class a default for the same instance variable, the
   program built without the module's source could take the wrong one, without
@@ -32893,7 +32949,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,420-line library and nothing else. Every other
+  written against iyi's own 38,648-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

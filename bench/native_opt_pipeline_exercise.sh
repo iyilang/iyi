@@ -350,9 +350,10 @@ fi
 # keeps 4 GiB, and so does one whose memory is not known.
 CGROUP="$WORK/growth/cgroup"
 mkdir -p "$CGROUP/v2/user.slice/build.scope" "$CGROUP/v1/memory" "$CGROUP/none"
-echo 17179869184 >"$CGROUP/v2/user.slice/memory.max"
+# The group between the leaf and the root holds the lowest limit, so a walk that skips it reads the root's.
+echo 8589934592 >"$CGROUP/v2/user.slice/memory.max"
 echo max >"$CGROUP/v2/user.slice/build.scope/memory.max"
-echo 8589934592 >"$CGROUP/v2/memory.max"
+echo 12884901888 >"$CGROUP/v2/memory.max"
 echo 6442450944 >"$CGROUP/v1/memory/memory.limit_in_bytes"
 cat >"$WORK/growth/machine.iyi" <<'IYI'
 import compiler/collector_growth::{CollectorGrowth}
@@ -366,27 +367,46 @@ end
   puts "#{pair[0]}/#{pair[1]} #{CollectorGrowth.ceiling_for(gib(pair[0].to_u64), gib(pair[1].to_u64))}"
 end
 puts "total #{CollectorGrowth.meminfo_total("MemTotal:       16316412 kB\nMemFree:  1 kB\n")} #{CollectorGrowth.meminfo_total("Other: 1 kB\n")}"
+# A count past UInt64, in digits or once in bytes, reads as the largest one.
+puts "huge #{CollectorGrowth.meminfo_total("MemTotal: 99999999999999999999 kB\n")} #{CollectorGrowth.meminfo_total("MemTotal: 18014398509481984 kB\n")}"
 root = Program.env("IYI_GATE_CGROUP").as(String)
 puts "v2 #{CollectorGrowth.cgroup_limit(root + "/v2", "0::/user.slice/build.scope\n")}"
+puts "top #{CollectorGrowth.cgroup_limit(root + "/v2", "0::/other.slice\n")}"
 puts "v1 #{CollectorGrowth.cgroup_limit(root + "/v1", "7:cpu,cpuacct:/x\n4:memory:/docker/abc\n0::/\n")}"
 puts "none #{CollectorGrowth.cgroup_limit(root + "/none", "0::/\n")}"
 puts "machine #{CollectorGrowth.ceiling}"
 IYI
-# The ceiling of this machine, from its own memory and the limit a container shows at the root of its mount.
+# The ceiling of this machine, from its own memory and the lowest limit of this shell's control group and those above
+# it, as CollectorGrowth.cgroup_limit walks them.
 host_ceiling() {
-  local bytes limit
+  local bytes limit id controllers group mount file
   if [ -r /proc/meminfo ]; then
     bytes="$(awk '/^MemTotal:/ { printf "%.0f", $2 * 1024 }' /proc/meminfo)"
   else
     bytes="$(/usr/sbin/sysctl -n hw.memsize 2>/dev/null || sysctl -n hw.memsize)"
   fi
-  for limit in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
-    [ -r "$limit" ] || continue
-    bytes="$(awk -v bytes="$bytes" '$1 ~ /^[0-9]+$/ && $1 + 0 < bytes + 0 { bytes = $1 } END { print bytes }' "$limit")"
-  done
+  if [ -r /proc/self/cgroup ]; then
+    while IFS=: read -r id controllers group; do
+      case ",$controllers," in
+        *,memory,*) mount=/sys/fs/cgroup/memory file=memory.limit_in_bytes ;;
+        *)
+          [ "$id" = 0 ] && [ -z "$controllers" ] || continue
+          mount=/sys/fs/cgroup file=memory.max
+          ;;
+      esac
+      group="${group%/}"
+      while :; do
+        limit="$mount$group/$file"
+        [ ! -r "$limit" ] ||
+          bytes="$(awk -v bytes="$bytes" '$1 ~ /^[0-9]+$/ && $1 + 0 > 0 && $1 + 0 < bytes + 0 { bytes = $1 } END { print bytes }' "$limit")"
+        [ -n "$group" ] || break
+        group="${group%/*}"
+      done
+    done </proc/self/cgroup
+  fi
   awk -v bytes="$bytes" 'BEGIN { q = int(bytes / 4); if (q < 4294967296) q = 4294967296; if (q > 8589934592) q = 8589934592; printf "%.0f", q }'
 }
-MACHINE_EXPECTED="0/0 4294967296 8/0 4294967296 16/0 4294967296 24/0 6442450944 32/0 8589934592 64/0 8589934592 128/0 8589934592 128/8 4294967296 128/24 6442450944 32/64 8589934592 0/64 4294967296 total 16708005888 0 v2 8589934592 v1 6442450944 none 0 machine $(host_ceiling) "
+MACHINE_EXPECTED="0/0 4294967296 8/0 4294967296 16/0 4294967296 24/0 6442450944 32/0 8589934592 64/0 8589934592 128/0 8589934592 128/8 4294967296 128/24 6442450944 32/64 8589934592 0/64 4294967296 total 16708005888 0 huge 18446744073709551615 18446744073709551615 v2 8589934592 top 12884901888 v1 6442450944 none 0 machine $(host_ceiling) "
 # machine_read <program>: what it prints of the ceiling, one line.
 machine_read() {
   IYI_GATE_CGROUP="$CGROUP" "$1" 2>&1 | tr '\n' ' '

@@ -2411,7 +2411,12 @@ pub class DeclarationOrder
       written.type_vars.each { |member| make_written(member, owner, vars) if member.is_a?(Generic) }
       return
     end
-    owner.program.lookup_type_node?(written, owner)
+    # As hosted's lookup_type?: a path to a private item names nothing, and is no refusal here.
+    program = owner.program
+    saved_private = program.private_paths_unresolved
+    program.private_paths_unresolved = true
+    program.lookup_written_type?(written, owner)
+    program.private_paths_unresolved = saved_private
     nil
   end
 

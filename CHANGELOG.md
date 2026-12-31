@@ -102,6 +102,10 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A macro reads `Union(B, C)` and `AB?` as 0.22.0 does.** Classes of one
+  hierarchy are the class above them: `{{ Held(Union(B, C)).stringify }}` prints
+  `Held(A)`. 0.23.0-rc1 printed `Held(B | C)`, and `resolve` and `<=` answered
+  for that type, without a word.
 - **A written proc type takes the proc 0.22.0 takes.** `x : (B | C) -> Nil`,
   `x : -> B | C` and `x : Array(B | C) -> Nil` restrict each input and the output
   by what is written, so they do not take a proc of the class `B` and `C` come

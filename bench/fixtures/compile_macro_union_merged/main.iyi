@@ -1,0 +1,25 @@
+# `Union(B, C)` and `AB?` are looked up as types in a macro, which merges a hierarchy's classes into the class above
+# them.
+class A
+end
+
+class B < A
+end
+
+class C < A
+end
+
+alias AB = B | C
+
+class Held(T)
+end
+
+puts({{ Union(B, C).stringify }})
+puts({{ Held(Union(B, C)).stringify }})
+puts({{ Held(AB?).stringify }})
+puts({{ {Union(B, C)}.stringify }})
+puts({{ AB?.stringify }})
+puts({{ Held(Union(B, C)).resolve == Held(A).resolve }})
+puts({{ AB.stringify }})
+puts({{ Union(Int32, Nil).stringify }})
+puts({{ A?.union_types.map(&.stringify).join(",") }})

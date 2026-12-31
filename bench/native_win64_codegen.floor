@@ -14,6 +14,7 @@ asm_naked_pair refused pair: inline asm statement 'stp x19, x20, [sp,' is not as
 asm_reloc refused main: 'x0' is not an x86_64 register the native backend maps; `.byte` writes any instruction by its bytes
 asm_tied refused addthree: inline asm statement 'add %rax, %rax,' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads; `.byte` writes any instruction by its bytes
 asm_yield refused spin: inline asm statement 'yield' is not assembled for x86_64; `.byte` writes any instruction by its bytes
+atomic_pressure run-equal
 atomics run-equal
 byval run-equal
 callee_saved run-equal

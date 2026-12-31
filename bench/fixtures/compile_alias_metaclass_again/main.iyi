@@ -1,0 +1,36 @@
+# An alias of a class and one of its subclasses is the hierarchy, so `AB.class` and the subclass's `.class` are each a
+# restriction of the other: the overload written later takes the earlier one's place, and `T.class` keeps its own.
+class Root
+end
+
+class Leaf < Root
+end
+
+alias Both = Root | Leaf
+
+def later_leaf(x : T.class) forall T
+  "free"
+end
+
+def later_leaf(x : Both.class)
+  "both"
+end
+
+def later_leaf(x : Leaf.class)
+  "leaf"
+end
+
+def later_alias(x : T.class) forall T
+  "free"
+end
+
+def later_alias(x : Leaf.class)
+  "leaf"
+end
+
+def later_alias(x : Both.class)
+  "both"
+end
+
+puts later_leaf(Root) + " " + later_leaf(Leaf)
+puts later_alias(Root) + " " + later_alias(Leaf)

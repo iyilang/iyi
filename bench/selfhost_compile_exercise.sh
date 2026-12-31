@@ -12217,13 +12217,13 @@ mutate_compiler_source "a macro hash's key equals an identifier of its text" \
   -- check_port_fn macro_collections_port
 mutate_compiler_source "a macro's regular expression ignores /i" \
   "$REPO/src/compiler/macros/strings.iyi" \
-  'folded ? Regex::Options::IGNORE_CASE : Regex::Options::None' \
-  'Regex::Options::None' \
+  'MacroRx.compile(source.value, literal.options.includes?(RegexOptions::IGNORE_CASE))' \
+  'MacroRx.compile(source.value, false)' \
   -- check_port_fn macro_strings_port
 mutate_compiler_source "a macro's match leaves out the named groups" \
   "$REPO/src/compiler/macros/strings.iyi" \
-  '      if name = names[group]?' \
-  '      if false && (name = names[group]?)' \
+  '      entries << HashLiteral::Entry.new(StringLiteral.new(name), group_text(match[match.group_numbers[i]]?))' \
+  '      name.bytesize + i' \
   -- check_port_fn macro_strings_port
 mutate_compiler_source "a macro's upcase decodes a byte that begins no character" \
   "$REPO/src/compiler/macros/strings.iyi" \
@@ -12401,9 +12401,9 @@ mutate_compiler_source "the member an exhaustive case names is cut by characters
   'of_member_name(call.name[0, call.name.size - 1])' \
   -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "gsub with a block counts characters where the text counts bytes" \
-  "$REPO/src/compiler/macros/interpreter.iyi" \
-  '      at = match.byte_end(0)' \
-  '      at = match.end(0)' \
+  "$REPO/src/compiler/macros/rx.iyi" \
+  '      built << RxText.slice(subject, pos, from) << yield(m)' \
+  '      built << RxText.slice(subject, pos, subject[0, from].size) << yield(m)' \
   -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "a symbol answers a doc comment and a place of its own" \
   "$REPO/src/compiler/macros/methods.iyi" \

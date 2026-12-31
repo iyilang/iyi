@@ -1,0 +1,1533 @@
+module compiler/macros/rx
+
+# The regular expressions of macro code: hosted's own engine, `Iyi::Rx` (src/compiler/iyi/rx.cr), ported, so a pattern in
+# a macro matches what it matched there. `std/regex` is RE2's (ASCII `\w` `\d` `\s` `\b`, a `$` that is only the end,
+# another step past an empty match, no lookaround) and answered 7 of 0.22.0's probes differently without a word; that
+# engine is pcre2's under UCP, and rx.cr says why for each rule below.
+#
+# The one reading that is not hosted's: `[[:alpha:]]` and the other POSIX classes are RE2's ASCII ones, as `std/regex`
+# reads them. Hosted takes `[[:alpha:]]` for a class of `[`, `:` and the letters of `alpha` followed by a literal `]`.
+#
+# A character is its code point here. A byte that begins no character reads as itself.
+
+import std/text
+import std/unicode::{Unicode}
+
+enum RxNodeKind
+  Empty
+  Char
+  Any
+  Class
+  Assert
+  Cat
+  Alt
+  Group
+  Repeat
+  Look
+end
+
+# A compiled instruction: `a` and `b` are a character, a class, a jump target or an assertion, by kind.
+enum RxOp
+  Char
+  Class
+  Any
+  Split
+  Jmp
+  Again
+  Save
+  Match
+  Bol
+  Eol
+  Bot
+  Eot
+  EotNl
+  WordB
+  NotWordB
+  Look
+end
+
+# One node of a parsed pattern. `value` is the character, the class's index of a `Look`, the anchor, or the number of a
+# capturing group (-1 for a group that captures nothing). `flag` is a negated class or assertion, `fold` a character or
+# class under `i`. `max` is -1 where a repetition has no bound.
+class RxNode
+  getter kind : RxNodeKind
+  getter value : Int32
+  getter flag : Bool
+  getter fold : Bool
+  getter items : Array(RxNode)
+  getter members : Array(RxMember)
+  getter min : Int32
+  getter max : Int32
+  getter lazy : Bool
+
+  def initialize(@kind : RxNodeKind, @value : Int32 = 0, @flag : Bool = false, @items : Array(RxNode) = [] of RxNode, @members : Array(RxMember) = [] of RxMember, @min : Int32 = 0, @max : Int32 = 0, @lazy : Bool = false, @fold : Bool = false)
+  end
+end
+
+# A member of a character class: a range (`builtin` -1), or a built-in set.
+class RxMember
+  getter lo : Int32
+  getter hi : Int32
+  getter builtin : Int32
+  getter negated : Bool
+
+  DIGIT      =  0
+  WORD       =  1
+  SPACE      =  2
+  HORIZONTAL =  3
+  VERTICAL   =  4
+  LETTER     =  5
+  UPPER      =  6
+  LOWER      =  7
+  NUMBER     =  8
+  MARK       =  9
+  POSIX      = 10
+
+  def initialize(@lo : Int32, @hi : Int32, @builtin : Int32, @negated : Bool)
+  end
+
+  def self.range(lo : Int32, hi : Int32) : RxMember
+    RxMember.new(lo, hi, -1, false)
+  end
+
+  def self.builtin(kind : Int32, negated : Bool) : RxMember
+    RxMember.new(0, 0, kind, negated)
+  end
+end
+
+class RxClass
+  getter members : Array(RxMember)
+  getter negated : Bool
+  getter fold : Bool
+  @non_ascii_members : Bool
+
+  def initialize(@members : Array(RxMember), @negated : Bool, @fold : Bool)
+    @non_ascii_members = @members.any? { |m| m.builtin < 0 && m.hi > 0x7F }
+  end
+
+  def matches?(c : Int32) : Bool
+    hit = @members.any? { |m| hit?(m, c) }
+    hit = fold_hit?(c) if !hit && @fold
+    hit != @negated
+  end
+
+  # The subject is folded, never the class: see rx.cr for each candidate.
+  private def fold_hit?(c : Int32) : Bool
+    if !@non_ascii_members && c < 128
+      return false unless RxText.ascii_letter?(c)
+      other = c <= 90 ? c + 32 : c - 32
+      return @members.any? { |m| hit?(m, other) }
+    end
+    folded = RxText.fold(c)
+    return true if folds_to?(c, folded, folded)
+    return true if folds_to?(c, RxText.upcase(c), folded)
+    return true if folds_to?(c, RxText.downcase(c), folded)
+    return true if folds_to?(c, RxText.upcase(folded), folded)
+    @members.any? { |m| m.builtin < 0 && m.lo == m.hi && RxText.fold(m.lo) == folded }
+  end
+
+  private def folds_to?(c : Int32, candidate : Int32, folded : Int32) : Bool
+    return false if candidate == c || RxText.fold(candidate) != folded
+    @members.any? { |m| hit?(m, candidate) }
+  end
+
+  private def hit?(m : RxMember, c : Int32) : Bool
+    kind = m.builtin
+    return m.lo <= c && c <= m.hi if kind < 0
+    inside = case kind
+             when RxMember::DIGIT, RxMember::NUMBER then Unicode.number?(c.unsafe_chr)
+             when RxMember::WORD                    then RxText.word?(c)
+             when RxMember::SPACE                   then RxText.space?(c)
+             when RxMember::HORIZONTAL              then RxText.horizontal?(c)
+             when RxMember::VERTICAL                then RxText.vertical?(c)
+             when RxMember::LETTER                  then Unicode.letter?(c.unsafe_chr)
+             when RxMember::UPPER                   then Unicode.uppercase?(c.unsafe_chr)
+             when RxMember::LOWER                   then Unicode.lowercase?(c.unsafe_chr)
+             when RxMember::MARK                    then Unicode.mark?(c.unsafe_chr)
+             else                                        posix?(m.lo, c)
+             end
+    inside != m.negated
+  end
+
+  # RE2's ASCII class, closed under case first where the pattern ignores case, so `(?i)[[:^upper:]]` takes no `a`. The two
+  # characters past ASCII that fold to a letter of it are the Kelvin sign and the long s.
+  private def posix?(name : Int32, c : Int32) : Bool
+    return RxText.posix?(name, c) unless @fold
+    letter = c == 0x212A ? 107 : (c == 0x17F ? 115 : c)
+    return RxText.posix?(name, c) unless RxText.ascii_letter?(letter)
+    RxText.posix?(name, letter | 0x20) || RxText.posix?(name, (letter | 0x20) - 32)
+  end
+end
+
+# What a character is, as rx.cr reads it: pcre2's sets under UCP.
+pub class RxText
+  POSIX_NAMES = ["alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "word", "xdigit"]
+
+  def self.ascii_letter?(c : Int32) : Bool
+    c >= 65 && c <= 90 || c >= 97 && c <= 122
+  end
+
+  def self.ascii_digit?(c : Int32) : Bool
+    c >= 48 && c <= 57
+  end
+
+  def self.ascii_alphanumeric?(c : Int32) : Bool
+    ascii_letter?(c) || ascii_digit?(c)
+  end
+
+  def self.posix?(name : Int32, c : Int32) : Bool
+    return false if c >= 128
+    case name
+    when  0 then ascii_alphanumeric?(c)
+    when  1 then ascii_letter?(c)
+    when  2 then true
+    when  3 then c == 32 || c == 9
+    when  4 then c < 32 || c == 127
+    when  5 then ascii_digit?(c)
+    when  6 then c > 32 && c < 127
+    when  7 then c >= 97 && c <= 122
+    when  8 then c >= 32 && c < 127
+    when  9 then c > 32 && c < 127 && !ascii_alphanumeric?(c)
+    when 10 then c == 32 || c >= 9 && c <= 13
+    when 11 then c >= 65 && c <= 90
+    when 12 then ascii_alphanumeric?(c) || c == 95
+    else         ascii_digit?(c) || c >= 65 && c <= 70 || c >= 97 && c <= 102
+    end
+  end
+
+  def self.word?(c : Int32) : Bool
+    c == 95 || Unicode.letter?(c.unsafe_chr) || Unicode.number?(c.unsafe_chr)
+  end
+
+  def self.space?(c : Int32) : Bool
+    return c == 32 || c >= 9 && c <= 13 if c < 128
+    c == 0x85 || Unicode.whitespace?(c.unsafe_chr)
+  end
+
+  def self.horizontal?(c : Int32) : Bool
+    c == 9 || c == 32 || c == 0xA0 || c == 0x1680 || c == 0x202F || c == 0x205F || c == 0x3000 || c >= 0x2000 && c <= 0x200A
+  end
+
+  def self.vertical?(c : Int32) : Bool
+    c >= 10 && c <= 13 || c == 0x85 || c == 0x2028 || c == 0x2029
+  end
+
+  # `ǅ` `ǈ` `ǋ` `ǲ`, which hosted's upcase leaves as they are and `std/unicode` raises.
+  def self.title_digraph?(c : Int32) : Bool
+    c == 0x1C5 || c == 0x1C8 || c == 0x1CB || c == 0x1F2
+  end
+
+  # Hosted `Char#upcase`.
+  def self.upcase(c : Int32) : Int32
+    return c if title_digraph?(c)
+    Unicode.upcase(c.unsafe_chr).ord
+  end
+
+  def self.downcase(c : Int32) : Int32
+    Unicode.downcase(c.unsafe_chr).ord
+  end
+
+  # Simple case folding.
+  def self.fold(c : Int32) : Int32
+    return c | 0x20 if c >= 0x41 && c <= 0x5A
+    return c if c < 0x80
+    Unicode.downcase(c.unsafe_chr, Unicode::CaseOptions::Fold).ord
+  end
+
+  # The bytes the character at *pos* takes, 1 for a byte that begins none within *size*.
+  def self.width(text : String, pos : Int32, size : Int32) : Int32
+    b0 = text.byte_at(pos).to_i32
+    return 1 if b0 < 0xC0
+    width = b0 >= 0xF0 ? 4 : (b0 >= 0xE0 ? 3 : 2)
+    return 1 if pos + width > size
+    k = 1
+    while k < width
+      return 1 if text.byte_at(pos + k).to_i32 & 0xC0 != 0x80
+      k += 1
+    end
+    width
+  end
+
+  # The character at *pos*, which takes *width* bytes.
+  def self.point(text : String, pos : Int32, width : Int32) : Int32
+    b0 = text.byte_at(pos).to_i32
+    return b0 if width == 1
+    code = b0 & (width == 4 ? 0x07 : (width == 3 ? 0x0F : 0x1F))
+    k = 1
+    while k < width
+      code = (code << 6) | (text.byte_at(pos + k).to_i32 & 0x3F)
+      k += 1
+    end
+    code
+  end
+
+  def self.slice(text : String, from : Int32, to : Int32) : String
+    to <= from ? "" : text[from, to - from]
+  end
+end
+
+# The parser, pattern source to a tree. The first refusal is kept in `failure` and ends the parse.
+class RxParser
+  MAX_REPEAT = 1000
+
+  getter failure : String?
+  getter group_count : Int32
+  getter group_names : Array(String)
+  getter group_numbers : Array(Int32)
+  getter looks : Array(RxNode)
+  getter aheads : Array(Bool)
+
+  def initialize(@source : String, @ignore_case : Bool)
+    @size = @source.bytesize
+    @pos = 0
+    @group_count = 0
+    @group_names = [] of String
+    @group_numbers = [] of Int32
+    @looks = [] of RxNode
+    @aheads = [] of Bool
+    @look_depth = 0
+    @failure = nil
+  end
+
+  def parse : RxNode
+    root = parse_alternation
+    error("unbalanced parenthesis") if @pos < @size
+    root
+  end
+
+  private def error(message : String) : RxNode
+    @failure = message unless @failure
+    @pos = @size
+    RxNode.new(RxNodeKind::Empty)
+  end
+
+  private def peek : Int32
+    @pos < @size ? @source.byte_at(@pos).to_i32 : -1
+  end
+
+  private def peek_at(offset : Int32) : Int32
+    i = @pos + offset
+    i < @size ? @source.byte_at(i).to_i32 : -1
+  end
+
+  private def next_point : Int32
+    width = RxText.width(@source, @pos, @size)
+    c = RxText.point(@source, @pos, width)
+    @pos += width
+    c
+  end
+
+  private def char_node(c : Int32) : RxNode
+    RxNode.new(RxNodeKind::Char, c, fold: @ignore_case)
+  end
+
+  private def assert_node(op : RxOp) : RxNode
+    RxNode.new(RxNodeKind::Assert, op.value)
+  end
+
+  private def parse_alternation : RxNode
+    alts = [parse_concat]
+    while peek == 124
+      @pos += 1
+      alts << parse_concat
+    end
+    alts.size == 1 ? alts[0] : RxNode.new(RxNodeKind::Alt, items: alts)
+  end
+
+  private def parse_concat : RxNode
+    items = [] of RxNode
+    while @pos < @size
+      b = peek
+      break if b == 124 || b == 41
+      items << parse_quantified
+    end
+    items.size == 1 ? items[0] : RxNode.new(RxNodeKind::Cat, items: items)
+  end
+
+  private def parse_quantified : RxNode
+    atom = parse_atom
+    quant = @pos
+    min = 0
+    max = -1
+    b = peek
+    if b == 42
+      @pos += 1
+    elsif b == 43
+      @pos += 1
+      min = 1
+    elsif b == 63
+      @pos += 1
+      max = 1
+    elsif b == 123
+      if pair = try_braces
+        min, max = pair
+      end
+    end
+    return atom if @pos == quant || @failure
+    return error("quantifier does not follow a repeatable atom") if atom.kind == RxNodeKind::Empty
+    lazy = false
+    following = peek
+    if following == 63
+      @pos += 1
+      lazy = true
+    elsif following == 43
+      return error("possessive quantifiers are not supported")
+    elsif following == 42
+      return error("quantifier does not follow a repeatable atom")
+    end
+    RxNode.new(RxNodeKind::Repeat, items: [atom], min: min, max: max, lazy: lazy)
+  end
+
+  private def parse_atom : RxNode
+    case peek
+    when 40
+      @pos += 1
+      parse_group
+    when 91 then parse_class
+    when 46
+      @pos += 1
+      RxNode.new(RxNodeKind::Any)
+    when 94
+      @pos += 1
+      assert_node(RxOp::Bol)
+    when 36
+      @pos += 1
+      assert_node(RxOp::Eol)
+    when 92         then parse_escape
+    when 42, 43, 63 then error("quantifier does not follow a repeatable atom")
+    when 123
+      # A brace that cannot form a quantifier is a literal brace.
+      return error("quantifier does not follow a repeatable atom") if quantifier_ahead?
+      @pos += 1
+      char_node(123)
+    else
+      char_node(next_point)
+    end
+  end
+
+  # '(' is already consumed.
+  private def parse_group : RxNode
+    return capture_group(nil) unless peek == 63
+    @pos += 1
+    case peek
+    when 58
+      @pos += 1
+      parse_group_body
+    when 105 then parse_inline_fold
+    when 61
+      @pos += 1
+      lookaround(true, false)
+    when 33
+      @pos += 1
+      lookaround(true, true)
+    when 60
+      if peek_at(1) == 61
+        @pos += 2
+        lookaround(false, false)
+      elsif peek_at(1) == 33
+        @pos += 2
+        lookaround(false, true)
+      else
+        @pos += 1
+        named_group(62)
+      end
+    when 39
+      @pos += 1
+      named_group(39)
+    when 80
+      if peek_at(1) == 60
+        @pos += 2
+        named_group(62)
+      elsif peek_at(1) == 61
+        error("backreferences are not supported")
+      elsif peek_at(1) == 62
+        error("recursion is not supported")
+      else
+        error("unsupported group construct after (?")
+      end
+    when 62         then error("atomic groups are not supported")
+    when 40         then error("conditionals are not supported")
+    when 82, 38, 43 then error("recursion is not supported")
+    when 67         then error("callouts are not supported")
+    else
+      return error("recursion is not supported") if RxText.ascii_digit?(peek)
+      error("unsupported group construct after (?")
+    end
+  end
+
+  # The body is recorded once parsed, which orders the table innermost first.
+  private def lookaround(ahead : Bool, negated : Bool) : RxNode
+    @look_depth += 1
+    body = parse_group_body
+    @look_depth -= 1
+    index = @looks.size
+    @looks << body
+    @aheads << ahead
+    RxNode.new(RxNodeKind::Look, index, negated)
+  end
+
+  private def named_group(closer : Int32) : RxNode
+    start = @pos
+    while peek >= 0 && (peek == 95 || RxText.ascii_alphanumeric?(peek))
+      @pos += 1
+    end
+    name = @source[start, @pos - start]
+    if name.empty? || peek != closer || RxText.ascii_digit?(name.byte_at(0).to_i32)
+      return error("a group name must be letters, digits or underscores and cannot start with a digit")
+    end
+    @pos += 1
+    capture_group(name)
+  end
+
+  private def capture_group(name : String?) : RxNode
+    return error("a capturing group inside a lookaround assertion is not supported") if @look_depth > 0
+    @group_count += 1
+    index = @group_count
+    if name
+      return error("duplicate group name #{name.inspect}") if @group_names.includes?(name)
+      @group_names << name
+      @group_numbers << index
+    end
+    RxNode.new(RxNodeKind::Group, index, items: [parse_group_body])
+  end
+
+  # A flag set inside a group ends at its closing parenthesis.
+  private def parse_group_body : RxNode
+    saved = @ignore_case
+    body = parse_alternation
+    return error("missing closing parenthesis") unless peek == 41
+    @pos += 1
+    @ignore_case = saved
+    body
+  end
+
+  private def parse_inline_fold : RxNode
+    while peek == 105
+      @pos += 1
+    end
+    terminator = peek
+    return error("unsupported inline flag") unless terminator == 41 || terminator == 58
+    @pos += 1
+    if terminator == 41
+      @ignore_case = true
+      return RxNode.new(RxNodeKind::Empty)
+    end
+    saved = @ignore_case
+    @ignore_case = true
+    body = parse_alternation
+    return error("missing closing parenthesis") unless peek == 41
+    @pos += 1
+    @ignore_case = saved
+    body
+  end
+
+  private def parse_class : RxNode
+    @pos += 1
+    negated = false
+    if peek == 94
+      negated = true
+      @pos += 1
+    end
+    members = [] of RxMember
+    first = true
+    while true
+      return error("unterminated character class") if peek < 0
+      if peek == 93 && !first
+        @pos += 1
+        break
+      end
+      first = false
+      item = parse_class_item(members)
+      break if @failure
+      if item < 0
+        if peek == 45 && peek_at(1) >= 0 && peek_at(1) != 93
+          return error("invalid range in character class")
+        end
+      elsif peek == 45 && peek_at(1) >= 0 && peek_at(1) != 93
+        @pos += 1
+        high = parse_class_item(members)
+        return error("invalid range in character class") if high < 0
+        return error("range out of order in character class") if item > high
+        members << RxMember.range(item, high)
+      else
+        members << RxMember.range(item, item)
+      end
+    end
+    RxNode.new(RxNodeKind::Class, flag: negated, members: members, fold: @ignore_case)
+  end
+
+  # One member: a character, answered as its code point; or a built-in set, added to *members* and answered as -1.
+  private def parse_class_item(members : Array(RxMember)) : Int32
+    return -1 if posix_class(members)
+    return next_point unless peek == 92
+    @pos += 1
+    b = peek
+    if b < 0
+      error("trailing backslash in character class")
+      return -1
+    end
+    builtin = builtin_of(b)
+    if builtin >= 0
+      @pos += 1
+      members << RxMember.builtin(builtin, b < 97)
+      return -1
+    end
+    case b
+    when 110
+      @pos += 1
+      10
+    when 116
+      @pos += 1
+      9
+    when 114
+      @pos += 1
+      13
+    when 102
+      @pos += 1
+      12
+    when 48
+      @pos += 1
+      octal_escape
+    when 120
+      @pos += 1
+      hex_escape
+    when 98
+      @pos += 1
+      8
+    when 112, 80
+      @pos += 1
+      kind = property_kind
+      members << RxMember.builtin(kind, b == 80) if kind >= 0
+      -1
+    else
+      if RxText.ascii_alphanumeric?(b)
+        error("unsupported escape \\#{b.unsafe_chr} in character class")
+        return -1
+      end
+      next_point
+    end
+  end
+
+  # `[:alpha:]` and the other ASCII classes, `[:^alpha:]` every character outside one. A `[:` with no `:]` after it is the
+  # character `[`, and a name there is no class of is refused.
+  private def posix_class(members : Array(RxMember)) : Bool
+    return false unless peek == 91 && peek_at(1) == 58
+    close = @pos + 2
+    while close + 1 < @size && !(@source.byte_at(close) == 58_u8 && @source.byte_at(close + 1) == 93_u8)
+      close += 1
+    end
+    return false if close + 1 >= @size
+    negated = peek_at(2) == 94
+    from = negated ? @pos + 3 : @pos + 2
+    name = @source[from, close - from]
+    found = -1
+    RxText::POSIX_NAMES.each_with_index { |known, i| found = i if known == name }
+    if found < 0
+      error("unknown POSIX class #{name.inspect}")
+      return true
+    end
+    members << RxMember.new(found, found, RxMember::POSIX, negated)
+    @pos = close + 2
+    true
+  end
+
+  private def builtin_of(b : Int32) : Int32
+    case b
+    when 100, 68 then RxMember::DIGIT
+    when 119, 87 then RxMember::WORD
+    when 115, 83 then RxMember::SPACE
+    when 104, 72 then RxMember::HORIZONTAL
+    when 118, 86 then RxMember::VERTICAL
+    else              -1
+    end
+  end
+
+  private def parse_escape : RxNode
+    @pos += 1
+    b = peek
+    return error("trailing backslash") if b < 0
+    builtin = builtin_of(b)
+    if builtin >= 0
+      @pos += 1
+      return builtin_class(builtin, b < 97)
+    end
+    case b
+    when 110
+      @pos += 1
+      char_node(10)
+    when 116
+      @pos += 1
+      char_node(9)
+    when 114
+      @pos += 1
+      char_node(13)
+    when 102
+      @pos += 1
+      char_node(12)
+    when 48
+      @pos += 1
+      char_node(octal_escape)
+    when 120
+      @pos += 1
+      char_node(hex_escape)
+    when 98
+      @pos += 1
+      assert_node(RxOp::WordB)
+    when 66
+      @pos += 1
+      assert_node(RxOp::NotWordB)
+    when 65
+      @pos += 1
+      assert_node(RxOp::Bot)
+    when 122
+      @pos += 1
+      assert_node(RxOp::Eot)
+    when 90
+      @pos += 1
+      assert_node(RxOp::EotNl)
+    when 49, 50, 51, 52, 53, 54, 55, 56, 57 then error("backreferences are not supported")
+    when 112, 80
+      @pos += 1
+      kind = property_kind
+      kind < 0 ? RxNode.new(RxNodeKind::Empty) : builtin_class(kind, b == 80)
+    when 71 then error("\\G is not supported")
+    when 75 then error("\\K is not supported")
+    else
+      return error("unsupported escape \\#{b.unsafe_chr}") if RxText.ascii_alphanumeric?(b)
+      char_node(next_point)
+    end
+  end
+
+  private def builtin_class(kind : Int32, negated : Bool) : RxNode
+    RxNode.new(RxNodeKind::Class, members: [RxMember.builtin(kind, negated)], fold: @ignore_case)
+  end
+
+  # `\0` takes up to two further octal digits.
+  private def octal_escape : Int32
+    value = 0
+    2.times do
+      b = peek
+      break if b < 48 || b > 55
+      value = value * 8 + (b - 48)
+      @pos += 1
+    end
+    value
+  end
+
+  # `\xHH`, and `\x{...}`.
+  private def hex_escape : Int32
+    return braced_hex_escape if peek == 123
+    value = 0
+    count = 0
+    while count < 2
+      digit = hex_value(peek)
+      break if digit < 0
+      value = value * 16 + digit
+      @pos += 1
+      count += 1
+    end
+    error("malformed \\x escape, expected \\xHH or \\x{...}") if count == 0
+    value
+  end
+
+  private def braced_hex_escape : Int32
+    @pos += 1
+    value = 0
+    count = 0
+    while true
+      digit = hex_value(peek)
+      break if digit < 0
+      value = value * 16 + digit
+      if value > 0x10FFFF
+        error("codepoint in \\x{...} is above U+10FFFF")
+        return 0
+      end
+      @pos += 1
+      count += 1
+    end
+    if count == 0
+      error("no digits in \\x{...}")
+    elsif peek != 125
+      error("missing closing brace in \\x{...}")
+    else
+      @pos += 1
+      error("codepoint in \\x{...} is a surrogate") if value >= 0xD800 && value <= 0xDFFF
+    end
+    value
+  end
+
+  # `\p{Name}` and `\pN`: the five categories a predicate answers exactly; -1 after a refusal.
+  private def property_kind : Int32
+    name = ""
+    if peek == 123
+      @pos += 1
+      from = @pos
+      while peek >= 0 && peek != 125
+        @pos += 1
+      end
+      if peek < 0
+        error("missing closing brace in \\p{...}")
+        return -1
+      end
+      name = @source[from, @pos - from]
+      @pos += 1
+    else
+      unless RxText.ascii_letter?(peek)
+        error("malformed \\p escape, expected \\p{Name} or \\pN")
+        return -1
+      end
+      name = @source[@pos, 1]
+      @pos += 1
+    end
+    case name
+    when "L"  then RxMember::LETTER
+    when "Lu" then RxMember::UPPER
+    when "Ll" then RxMember::LOWER
+    when "N"  then RxMember::NUMBER
+    when "M"  then RxMember::MARK
+    else
+      error("unsupported unicode property #{name.inspect}, only L, Lu, Ll, N and M are supported")
+      -1
+    end
+  end
+
+  private def hex_value(b : Int32) : Int32
+    return b - 48 if RxText.ascii_digit?(b)
+    return b - 55 if b >= 65 && b <= 70
+    return b - 87 if b >= 97 && b <= 102
+    -1
+  end
+
+  # `{n}`, `{n,}`, `{n,m}` or `{,m}`, rewound where the braces are something else.
+  private def try_braces : Tuple(Int32, Int32)?
+    saved = @pos
+    @pos += 1
+    lower = parse_digits
+    if peek == 44
+      @pos += 1
+      upper = parse_digits
+      if peek == 125 && (lower >= 0 || upper >= 0)
+        @pos += 1
+        min = lower < 0 ? 0 : lower
+        if upper >= 0 && upper < min
+          error("numbers out of order in {} quantifier")
+        else
+          check_repeat_cap(min)
+          check_repeat_cap(upper) if upper >= 0
+        end
+        return {min, upper}
+      end
+    elsif lower >= 0 && peek == 125
+      @pos += 1
+      check_repeat_cap(lower)
+      return {lower, lower}
+    end
+    @pos = saved
+    nil
+  end
+
+  private def quantifier_ahead? : Bool
+    i = skip_digits(@pos + 1)
+    saw_lower = i > @pos + 1
+    saw_upper = false
+    if i < @size && @source.byte_at(i) == 44_u8
+      j = skip_digits(i + 1)
+      saw_upper = j > i + 1
+      i = j
+    end
+    (saw_lower || saw_upper) && i < @size && @source.byte_at(i) == 125_u8
+  end
+
+  private def skip_digits(from : Int32) : Int32
+    i = from
+    while i < @size && RxText.ascii_digit?(@source.byte_at(i).to_i32)
+      i += 1
+    end
+    i
+  end
+
+  private def parse_digits : Int32
+    value = 0
+    count = 0
+    while RxText.ascii_digit?(peek)
+      value = value * 10 + (peek - 48)
+      return 1_000_000 if value >= 1_000_000
+      count += 1
+      @pos += 1
+    end
+    count == 0 ? -1 : value
+  end
+
+  private def check_repeat_cap(count : Int32) : Nil
+    error("repeat count #{count} exceeds the #{MAX_REPEAT} limit") if count > MAX_REPEAT
+  end
+end
+
+class RxInst
+  getter op : RxOp
+  property a : Int32
+  property b : Int32
+  getter fold : Bool
+
+  def initialize(@op : RxOp, @a : Int32, @b : Int32, @fold : Bool)
+  end
+end
+
+# The instructions one pattern, its lookarounds' programs included, may come to.
+class RxBudget
+  property spent : Int32
+  property failure : String?
+
+  def initialize
+    @spent = 0
+    @failure = nil
+  end
+end
+
+# One program: the pattern's, or an assertion's with the direction it runs in.
+class RxProgram
+  getter code : Array(RxInst)
+  getter classes : Array(RxClass)
+  getter backward : Bool
+
+  def initialize(@code : Array(RxInst), @classes : Array(RxClass), @backward : Bool)
+  end
+end
+
+# A tree to a Thompson NFA. A split's `a` is the preferred branch.
+class RxEmitter
+  MAX_PROG = 200_000
+
+  def initialize(@budget : RxBudget)
+    @code = [] of RxInst
+    @classes = [] of RxClass
+  end
+
+  def pattern(root : RxNode) : RxProgram
+    emit(RxOp::Save, 0)
+    node(root)
+    emit(RxOp::Save, 1)
+    emit(RxOp::Match)
+    RxProgram.new(@code, @classes, false)
+  end
+
+  # An assertion's program answers membership alone and has no capture slots.
+  def assertion(root : RxNode, backward : Bool) : RxProgram
+    node(root)
+    emit(RxOp::Match)
+    RxProgram.new(@code, @classes, backward)
+  end
+
+  private def emit(op : RxOp, a : Int32 = 0, b : Int32 = 0, fold : Bool = false) : Int32
+    @budget.failure = "compiled pattern exceeds #{MAX_PROG} instructions" if @budget.spent >= MAX_PROG && !@budget.failure
+    @budget.spent += 1
+    @code << RxInst.new(op, a, b, fold)
+    @code.size - 1
+  end
+
+  private def set_a(i : Int32, v : Int32) : Nil
+    @code[i].a = v
+  end
+
+  private def set_b(i : Int32, v : Int32) : Nil
+    @code[i].b = v
+  end
+
+  private def node(n : RxNode) : Nil
+    return if @budget.failure
+    case n.kind
+    when RxNodeKind::Cat  then n.items.each { |item| node(item) }
+    when RxNodeKind::Char then emit(RxOp::Char, n.value, fold: n.fold)
+    when RxNodeKind::Any  then emit(RxOp::Any)
+    when RxNodeKind::Class
+      index = @classes.size
+      @classes << RxClass.new(n.members, n.flag, n.fold)
+      emit(RxOp::Class, index)
+    when RxNodeKind::Assert then emit(RxOp.new(n.value))
+    when RxNodeKind::Look   then emit(RxOp::Look, n.value, n.flag ? 1 : 0)
+    when RxNodeKind::Group
+      emit(RxOp::Save, n.value * 2)
+      node(n.items[0])
+      emit(RxOp::Save, n.value * 2 + 1)
+    when RxNodeKind::Alt
+      jumps = [] of Int32
+      n.items.each_with_index do |branch, i|
+        if i < n.items.size - 1
+          split = emit(RxOp::Split)
+          set_a(split, @code.size)
+          node(branch)
+          jumps << emit(RxOp::Jmp)
+          set_b(split, @code.size)
+        else
+          node(branch)
+        end
+      end
+      jumps.each { |j| set_a(j, @code.size) }
+    when RxNodeKind::Repeat then repeat(n)
+    end
+  end
+
+  private def nullable?(n : RxNode) : Bool
+    case n.kind
+    when RxNodeKind::Char, RxNodeKind::Any, RxNodeKind::Class then false
+    when RxNodeKind::Cat                                      then n.items.all? { |item| nullable?(item) }
+    when RxNodeKind::Alt                                      then n.items.any? { |branch| nullable?(branch) }
+    when RxNodeKind::Group                                    then nullable?(n.items[0])
+    when RxNodeKind::Repeat                                   then n.min == 0 || nullable?(n.items[0])
+    else                                                           true
+    end
+  end
+
+  # Only the paths through *n* that consume nothing. Never called on what cannot match empty.
+  private def epsilon(n : RxNode) : Nil
+    case n.kind
+    when RxNodeKind::Cat then n.items.each { |item| epsilon(item) }
+    when RxNodeKind::Alt
+      branches = n.items.select { |branch| nullable?(branch) }
+      jumps = [] of Int32
+      branches.each_with_index do |branch, i|
+        if i < branches.size - 1
+          split = emit(RxOp::Split)
+          set_a(split, @code.size)
+          epsilon(branch)
+          jumps << emit(RxOp::Jmp)
+          set_b(split, @code.size)
+        else
+          epsilon(branch)
+        end
+      end
+      jumps.each { |j| set_a(j, @code.size) }
+    when RxNodeKind::Group
+      emit(RxOp::Save, n.value * 2)
+      epsilon(n.items[0])
+      emit(RxOp::Save, n.value * 2 + 1)
+    when RxNodeKind::Repeat
+      body = n.items[0]
+      if n.min == 0
+        epsilon(body) if nullable?(body)
+      else
+        n.min.times { epsilon(body) }
+      end
+    when RxNodeKind::Assert then emit(RxOp.new(n.value))
+    when RxNodeKind::Look   then emit(RxOp::Look, n.value, n.flag ? 1 : 0)
+    end
+  end
+
+  # pcre2's one more, empty, round of an unbounded loop whose body can match empty, for its captures.
+  private def empty_tail_round(n : RxNode) : Nil
+    split = emit(RxOp::Split)
+    if n.lazy
+      set_b(split, @code.size)
+      epsilon(n.items[0])
+      set_a(split, @code.size)
+    else
+      set_a(split, @code.size)
+      epsilon(n.items[0])
+      set_b(split, @code.size)
+    end
+  end
+
+  private def repeat(n : RxNode) : Nil
+    body = n.items[0]
+    min = n.min
+    max = n.max
+    if max == min
+      min.times { node(body) }
+    elsif max < 0
+      if min == 1
+        plus(n)
+      else
+        min.times { node(body) }
+        star(n)
+      end
+      empty_tail_round(n) if nullable?(body)
+    else
+      min.times { node(body) }
+      bounded(n, max - min)
+    end
+  end
+
+  private def star(n : RxNode) : Nil
+    split = emit(RxOp::Split)
+    if n.lazy
+      set_b(split, @code.size)
+      node(n.items[0])
+      back = emit(RxOp::Again, split)
+      set_a(split, @code.size)
+    else
+      set_a(split, @code.size)
+      node(n.items[0])
+      back = emit(RxOp::Again, split)
+      set_b(split, @code.size)
+    end
+    set_b(back, @code.size)
+  end
+
+  private def plus(n : RxNode) : Nil
+    body = @code.size
+    node(n.items[0])
+    split = emit(RxOp::Split)
+    if n.lazy
+      set_a(split, @code.size)
+      set_b(split, body)
+    else
+      set_a(split, body)
+      set_b(split, @code.size)
+    end
+  end
+
+  # `{n,m}` is n copies and m-n nested optionals.
+  private def bounded(n : RxNode, count : Int32) : Nil
+    return if count <= 0 || @budget.failure
+    split = emit(RxOp::Split)
+    if n.lazy
+      set_b(split, @code.size)
+      node(n.items[0])
+      bounded(n, count - 1)
+      set_a(split, @code.size)
+    else
+      set_a(split, @code.size)
+      node(n.items[0])
+      bounded(n, count - 1)
+      set_b(split, @code.size)
+    end
+  end
+end
+
+class RxThread
+  getter pc : Int32
+  getter slots : Array(Int32)
+
+  def initialize(@pc : Int32, @slots : Array(Int32))
+  end
+end
+
+# One subject being searched: the Pike VM, and each assertion's answer for every byte position, worked out once.
+class RxSearch
+  @looks : Array(Array(Bool))
+  @marks : Array(Int32)
+  @stamp : Int32
+  # The closure's stack, a program counter and the slots it carries, reused from step to step.
+  @pcs : Array(Int32)
+  @held : Array(Array(Int32))
+
+  def initialize(@program : RxProgram, assertions : Array(RxProgram), @group_count : Int32, @subject : String)
+    @size = @subject.bytesize
+    @looks = [] of Array(Bool)
+    @marks = [] of Int32
+    @stamp = 0
+    @pcs = [] of Int32
+    @held = [] of Array(Int32)
+    assertions.each { |assertion| @looks << run_assertion(assertion) }
+    @marks = Array(Int32).new(@program.code.size, 0)
+    @stamp = 0
+  end
+
+  # The capture slots of the leftmost match at or after byte *start*.
+  def run(start : Int32) : Array(Int32)?
+    code = @program.code
+    initial = Array(Int32).new((@group_count + 1) * 2, -1)
+    clist = [] of RxThread
+    nlist = [] of RxThread
+    best : Array(Int32)? = nil
+    @stamp += 1
+    pos = start
+    while pos <= @size
+      add_thread(clist, 0, initial, pos) unless best
+      break if clist.empty? && best
+      c = -1
+      width = 1
+      if pos < @size
+        width = RxText.width(@subject, pos, @size)
+        c = RxText.point(@subject, pos, width)
+      end
+      nlist.truncate(0, 0)
+      @stamp += 1
+      cut = false
+      i = 0
+      while i < clist.size && !cut
+        thread = clist[i]
+        inst = code[thread.pc]
+        case inst.op
+        when RxOp::Char, RxOp::Class, RxOp::Any
+          add_thread(nlist, thread.pc + 1, thread.slots, pos + width) if c >= 0 && consumes?(@program, inst, c)
+        else
+          best = thread.slots.dup
+          cut = true
+        end
+        i += 1
+      end
+      clist, nlist = nlist, clist
+      pos += width
+    end
+    best
+  end
+
+  private def consumes?(program : RxProgram, inst : RxInst, c : Int32) : Bool
+    case inst.op
+    when RxOp::Char  then c == inst.a || inst.fold && RxText.fold(c) == RxText.fold(inst.a)
+    when RxOp::Class then program.classes[inst.a].matches?(c)
+    else                  c != 10
+    end
+  end
+
+  private def add_thread(list : Array(RxThread), start : Int32, start_slots : Array(Int32), pos : Int32) : Nil
+    code = @program.code
+    pcs = @pcs
+    held = @held
+    pcs << start
+    held << start_slots
+    while !pcs.empty?
+      pc = pcs.pop
+      slots = held.pop
+      next if @marks[pc] == @stamp
+      @marks[pc] = @stamp
+      inst = code[pc]
+      case inst.op
+      when RxOp::Jmp
+        pcs << inst.a
+        held << slots
+      when RxOp::Again
+        pcs << (@marks[inst.a] == @stamp ? inst.b : inst.a)
+        held << slots
+      when RxOp::Split
+        pcs << inst.b
+        held << slots
+        pcs << inst.a
+        held << slots
+      when RxOp::Save
+        written = slots.dup
+        written[inst.a] = pos
+        pcs << pc + 1
+        held << written
+      when RxOp::Bol, RxOp::Bot, RxOp::Eol, RxOp::EotNl, RxOp::Eot, RxOp::WordB, RxOp::NotWordB
+        if anchor_holds?(inst.op, pos)
+          pcs << pc + 1
+          held << slots
+        end
+      when RxOp::Look
+        if look_holds?(inst, pos)
+          pcs << pc + 1
+          held << slots
+        end
+      else
+        list << RxThread.new(pc, slots)
+      end
+    end
+  end
+
+  private def anchor_holds?(op : RxOp, pos : Int32) : Bool
+    case op
+    when RxOp::Bol, RxOp::Bot   then pos == 0
+    when RxOp::Eol, RxOp::EotNl then pos == @size || pos + 1 == @size && @subject.byte_at(pos) == 10_u8
+    when RxOp::Eot              then pos == @size
+    when RxOp::WordB            then word_before?(pos) != word_at?(pos)
+    else                             word_before?(pos) == word_at?(pos)
+    end
+  end
+
+  private def word_at?(pos : Int32) : Bool
+    return false unless pos < @size
+    RxText.word?(RxText.point(@subject, pos, RxText.width(@subject, pos, @size)))
+  end
+
+  private def word_before?(pos : Int32) : Bool
+    return false unless pos > 0
+    i = pos - 1
+    while i > 0 && @subject.byte_at(i).to_i32 & 0xC0 == 0x80
+      i -= 1
+    end
+    RxText.word?(RxText.point(@subject, i, RxText.width(@subject, i, pos)))
+  end
+
+  private def look_holds?(inst : RxInst, pos : Int32) : Bool
+    held = @looks[inst.a][pos]
+    inst.b == 1 ? !held : held
+  end
+
+  # One assertion over the whole subject: a plain state set, one bit a byte position. A lookahead's program is its body
+  # reversed, run backward.
+  private def run_assertion(assertion : RxProgram) : Array(Bool)
+    bounds = [] of Int32
+    at = 0
+    while at < @size
+      bounds << at
+      at += RxText.width(@subject, at, @size)
+    end
+    bounds << @size
+    holds = Array(Bool).new(@size + 1, false)
+    live = [] of Int32
+    spare = [] of Int32
+    @marks = Array(Int32).new(assertion.code.size, 0)
+    last = bounds.size - 1
+    index = assertion.backward ? last : 0
+    @stamp += 1
+    matched = follow(assertion, live, 0, bounds[index])
+    holds[bounds[index]] = matched
+    while assertion.backward ? index > 0 : index < last
+      from = assertion.backward ? bounds[index - 1] : bounds[index]
+      c = RxText.point(@subject, from, RxText.width(@subject, from, @size))
+      index += assertion.backward ? -1 : 1
+      target = bounds[index]
+      spare.truncate(0, 0)
+      @stamp += 1
+      matched = false
+      live.each do |pc|
+        if consumes?(assertion, assertion.code[pc], c)
+          matched = true if follow(assertion, spare, pc + 1, target)
+        end
+      end
+      matched = true if follow(assertion, spare, 0, target)
+      holds[target] = matched
+      live, spare = spare, live
+    end
+    holds
+  end
+
+  # The instructions that consume a character reachable from *start* at *pos*; true when the match instruction is too.
+  private def follow(assertion : RxProgram, list : Array(Int32), start : Int32, pos : Int32) : Bool
+    code = assertion.code
+    matched = false
+    stack = [start]
+    while !stack.empty?
+      at = stack.pop
+      next if @marks[at] == @stamp
+      @marks[at] = @stamp
+      inst = code[at]
+      case inst.op
+      when RxOp::Jmp   then stack << inst.a
+      when RxOp::Again then stack << (@marks[inst.a] == @stamp ? inst.b : inst.a)
+      when RxOp::Split
+        stack << inst.b
+        stack << inst.a
+      when RxOp::Save  then stack << at + 1
+      when RxOp::Match then matched = true
+      when RxOp::Look
+        stack << at + 1 if look_holds?(inst, pos)
+      when RxOp::Char, RxOp::Class, RxOp::Any then list << at
+      else
+        stack << at + 1 if anchor_holds?(inst.op, pos)
+      end
+    end
+    matched
+  end
+end
+
+# One match: byte offsets of group 0 and every capturing group.
+pub class MacroRxMatch
+  getter subject : String
+  getter slots : Array(Int32)
+  getter group_names : Array(String)
+  getter group_numbers : Array(Int32)
+
+  def initialize(@subject : String, @slots : Array(Int32), @group_names : Array(String), @group_numbers : Array(Int32))
+  end
+
+  # Capturing groups, group 0 included.
+  def size : Int32
+    @slots.size // 2
+  end
+
+  def byte_begin : Int32
+    @slots[0]
+  end
+
+  def byte_end : Int32
+    @slots[1]
+  end
+
+  # The group's text, nil where it took no part.
+  def []?(group : Int32) : String?
+    from = @slots[group * 2]
+    to = @slots[group * 2 + 1]
+    return nil if from < 0 || to < 0
+    RxText.slice(@subject, from, to)
+  end
+end
+
+# A compiled macro pattern.
+pub class MacroRx
+  @program : RxProgram
+  @assertions : Array(RxProgram)
+  @group_count : Int32
+  @group_names : Array(String)
+  @group_numbers : Array(Int32)
+
+  def initialize(@program : RxProgram, @assertions : Array(RxProgram), @group_count : Int32, @group_names : Array(String), @group_numbers : Array(Int32))
+  end
+
+  # The compiled pattern, or why it is refused.
+  def self.compile(source : String, ignore_case : Bool) : MacroRx | String
+    parser = RxParser.new(source, ignore_case)
+    root = parser.parse
+    if failure = parser.failure
+      return failure
+    end
+    budget = RxBudget.new
+    assertions = [] of RxProgram
+    parser.looks.each_with_index do |body, i|
+      ahead = parser.aheads[i]
+      assertions << RxEmitter.new(budget).assertion(ahead ? reversed(body) : body, ahead)
+    end
+    program = RxEmitter.new(budget).pattern(root)
+    if failure = budget.failure
+      return failure
+    end
+    MacroRx.new(program, assertions, parser.group_count, parser.group_names, parser.group_numbers)
+  end
+
+  # The same language read right to left.
+  private def self.reversed(n : RxNode) : RxNode
+    case n.kind
+    when RxNodeKind::Cat then RxNode.new(RxNodeKind::Cat, items: n.items.reversed.map { |item| reversed(item) })
+    when RxNodeKind::Alt, RxNodeKind::Group, RxNodeKind::Repeat
+      RxNode.new(n.kind, n.value, items: n.items.map { |item| reversed(item) }, min: n.min, max: n.max, lazy: n.lazy)
+    else n
+    end
+  end
+
+  private def searching(subject : String) : RxSearch
+    RxSearch.new(@program, @assertions, @group_count, subject)
+  end
+
+  private def match_at(search : RxSearch, subject : String, start : Int32) : MacroRxMatch?
+    slots = search.run(start)
+    slots ? MacroRxMatch.new(subject, slots, @group_names, @group_numbers) : nil
+  end
+
+  def match(subject : String) : MacroRxMatch?
+    match_at(searching(subject), subject, 0)
+  end
+
+  # Every match; an empty one is stepped past by a character.
+  def scan(subject : String) : Array(MacroRxMatch)
+    size = subject.bytesize
+    found = [] of MacroRxMatch
+    search = searching(subject)
+    pos = 0
+    while pos <= size
+      m = match_at(search, subject, pos)
+      break unless m
+      found << m
+      from = m.byte_begin
+      to = m.byte_end
+      if to > from
+        pos = to
+      elsif from < size
+        pos = from + RxText.width(subject, from, size)
+      else
+        break
+      end
+    end
+    found
+  end
+
+  # The fields between matches, each followed by the groups its match captured. An empty match where a field starts makes
+  # none; trailing empty fields are kept.
+  def split(subject : String) : Array(String)
+    size = subject.bytesize
+    parts = [] of String
+    search = searching(subject)
+    field = 0
+    pos = 0
+    while pos < size
+      m = match_at(search, subject, pos)
+      break unless m
+      from = m.byte_begin
+      to = m.byte_end
+      if to == field
+        pos = to + (to < size ? RxText.width(subject, to, size) : 1)
+        next
+      end
+      parts << RxText.slice(subject, field, from)
+      field = to
+      group = 1
+      while group < m.size
+        if text = m[group]?
+          parts << text
+        end
+        group += 1
+      end
+      pos = to
+      pos = to + (to < size ? RxText.width(subject, to, size) : 1) if to == from
+    end
+    parts << RxText.slice(subject, field, size)
+    parts
+  end
+
+  # The subject with every match replaced by what the block gives it.
+  def gsub(subject : String, & : MacroRxMatch -> String) : String
+    size = subject.bytesize
+    built = ::String::Builder.new(size)
+    pos = 0
+    scan(subject).each do |m|
+      from = m.byte_begin
+      to = m.byte_end
+      built << RxText.slice(subject, pos, from) << yield(m)
+      if to > from
+        pos = to
+      elsif from < size
+        width = RxText.width(subject, from, size)
+        built << RxText.slice(subject, from, from + width)
+        pos = from + width
+      else
+        pos = to
+      end
+    end
+    built << RxText.slice(subject, pos, size)
+    built.to_s
+  end
+
+  # `gsub` with a replacement text: `\0` to `\9` and `\k<name>` are groups and `\\` a backslash. A name that is not one
+  # is why it is refused, which is told only where there is a match to replace.
+  def replace(subject : String, replacement : String) : Tuple(String, String?)
+    refused : String? = nil
+    text = gsub(subject) do |m|
+      built = ::String::Builder.new
+      size = replacement.bytesize
+      i = 0
+      while i < size
+        b = replacement.byte_at(i)
+        if b == 92_u8 && i + 1 < size
+          n = replacement.byte_at(i + 1).to_i32
+          if RxText.ascii_digit?(n)
+            if n - 48 <= @group_count && (piece = m[n - 48]?)
+              built << piece
+            end
+            i += 2
+            next
+          elsif n == 92
+            built << '\\'
+            i += 2
+            next
+          elsif n == 107 && i + 2 < size && replacement.byte_at(i + 2) == 60_u8
+            close = i + 3
+            while close < size && replacement.byte_at(close) != 62_u8
+              close += 1
+            end
+            if close >= size
+              refused = "Missing ending '>' for '\\\\k<...'"
+              break
+            end
+            name = RxText.slice(replacement, i + 3, close)
+            group = -1
+            @group_names.each_with_index { |known, at| group = @group_numbers[at] if known == name }
+            if group < 0
+              refused = "Undefined group name reference: #{name.inspect}"
+              break
+            end
+            if piece = m[group]?
+              built << piece
+            end
+            i = close + 1
+            next
+          end
+        end
+        built.write_byte(b)
+        i += 1
+      end
+      built.to_s
+    end
+    {text, refused}
+  end
+end

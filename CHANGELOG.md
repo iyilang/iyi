@@ -118,6 +118,13 @@ repaired (see Fixed).
   `iyi run x.iyi >&-`, 0.23.0-rc1 printed nothing, ended 0 and wrote what the
   program printed into a file of its cache; `tool format -`,
   `check --stdin-filename` and `iyi mcp` took a closed input for an empty one.
+- **A regular expression in a macro matches what 0.22.0 matched.** The new
+  compiler read a macro's pattern with `std/regex`, whose `\w`, `\d`, `\s` and
+  `\b` are ASCII's, whose `$` is the end alone and which steps past an empty
+  match elsewhere: `{{ "é" =~ /\w/ }}` was `false`. A macro's `upcase` of `ǅ`,
+  its `lines` of a text that ends with `\r` and a `Float32` floor division by a
+  `Float64` answer as 0.22.0 did again. A POSIX class (`[[:alpha:]]`) is now
+  read as one, which 0.22.0 did not do. None of these said a word.
 - **A module built from its artifact reads its names as from source.** A
   generic, untyped or block method in it read a constant or a type of a module
   its file does not import (a module's private `LIM` in place of the

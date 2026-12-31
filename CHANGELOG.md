@@ -108,7 +108,7 @@ repaired (see Fixed).
   compiler's own, and so were the tuple, named tuple and proc forms, and
   `instance_sizeof`. `f(x : Fn?)` of `alias Fn = Proc(Fn?, Nil)` was refused as
   "to be (Proc | Nil), not (Proc | Nil)", and a missing method did not name the
-  alias.
+  alias. `a[0].responds_to?(:size)` answered true where 0.22.0 answers false.
 - **A recursive alias named in a union inside its own value builds, as in
   0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a
   `Union(...)`, a proc type or `Tree.class`, was refused as an "infinite

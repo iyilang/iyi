@@ -9,6 +9,14 @@ puts x.size, a[0].empty?, x.class, x, x == a[0], x.hash == a[0].hash, typeof(x)
 a[0] << ([] of Nest)
 puts a, a.map(&.size), a[0][0].size
 
+# `responds_to?` asks the alias, which has no def of its own.
+puts x.responds_to?(:size), a.responds_to?(:size)
+if x.responds_to?(:size)
+  puts x.size
+else
+  puts "no"
+end
+
 # Two aliases of one shape: the arrays are compared element by element.
 b = [] of Other
 b << ([] of Other)

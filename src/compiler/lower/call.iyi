@@ -2468,6 +2468,9 @@ def static_responds_to(written : Type, name : String) : Bool?
   # alone (transform_is_a_or_responds_to): a def only a class below it has is no answer, and the typing has given such a
   # branch no types (`puts r.m2 if r.responds_to?(:m2)` stopped at run time).
   return TypeFiltering.has_def?(written, name) if written.is_a?(GenericClassType)
+  # A recursive alias has no def of its own, so a value typed as one answers false (hosted AliasType#has_def?), as the
+  # typing has already given the branch under the test no types.
+  return false if written.is_a?(AliasType)
   t = TypeIndirection.remove_indirection(written)
   if t.is_a?(UnionType)
     members = t.as(UnionType).union_types

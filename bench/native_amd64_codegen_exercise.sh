@@ -1628,9 +1628,9 @@ prove_mutation "i128 extension: a zero extension of a narrow value keeps its sig
   check_wide_ops
 prove_mutation "i128 truncation: a narrow result is the low word as it is, not normalised" "$ISEL" \
   '    if op == Op::Trunc
-      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || not_negative?(i) ? src : canon(src, t)]) # trunc-in-range' \
+      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || not_negative?(i) || low_half_only?(i) ? src : canon(src, t)]) # trunc-in-range' \
   '    if op == Op::Trunc
-      bind_result(i, [i128?(src_type) || not_negative?(i) ? src : canon(src, t)]) # trunc-in-range' \
+      bind_result(i, [i128?(src_type) || not_negative?(i) || low_half_only?(i) ? src : canon(src, t)]) # trunc-in-range' \
   check_wide_ops
 prove_mutation "i128 division: udiv calls the signed helper" "$ISEL" \
   '      name = "__iyi_native_udivti3"' \

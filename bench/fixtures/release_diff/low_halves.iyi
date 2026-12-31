@@ -1,0 +1,87 @@
+module low_halves
+
+import std/int
+
+# 32-bit numbers kept in registers whose high halves nothing reads: loaded without their sign, shifted on 32 bits,
+# tested on 32 bits, and then read whole where something asks for the number itself.
+
+EDGES = [0, 1, 2, 5, 60, 127, 128, 255, 256, 65535, 65536, 196609, 2147483647, -1, -2, -128, -255, -256, -2147483648, -1431655766]
+
+# A byte map as a text's translation makes it: an i32 read from memory, tested for its sign, and the same number cut to
+# a byte behind the check that it fits.
+@[NoInline]
+def map_byte(table : Array(Int32), k : Int32, byte : UInt8) : Int64
+  mapped = table[k]
+  (mapped < 0 ? byte : mapped.to_u8).to_i64
+end
+
+# Shifts down whose results only memory takes: unsigned of a word with its top bit set, signed of a sum that wrapped.
+@[NoInline]
+def shifts_down(a : UInt32, b : UInt32, x : Int32, y : Int32, words : Array(UInt32), numbers : Array(Int32)) : Nil
+  words[0] = a >> 3
+  words[1] = (a &+ b) >> 31
+  numbers[0] = (x &+ y).unsafe_shr(5)
+  numbers[1] = (x &* 3).unsafe_shr(31) ^ (y &- 1).unsafe_shr(16)
+  words[2] = ((a ^ b) << 4) >> 9
+end
+
+# Numbers read from memory for one test each, and one of them read whole behind it, as an index and as a sum's part.
+@[NoInline]
+def by_sign(row : Array(Int32), i : Int32, j : Int32) : Int64
+  p = row[i]
+  q = row[j]
+  s = 0_i64
+  s = s &+ 1_i64 if (p | q) < 0
+  s = s &+ 2_i64 if p & q == 0
+  s = s &+ 4_i64 if (p ^ q) > 0
+  s = s &+ row[p & 15].to_i64 if p < 0
+  s &+ p.to_i64 &* 3_i64 &+ q.to_i64
+end
+
+# Three bytes made of four numbers of a table, as a base64 text is read.
+@[NoInline]
+def three_bytes(table : Array(Int32), a : Int32, b : Int32, c : Int32, d : Int32, bytes : Array(UInt8)) : Bool
+  v0 = table[a]
+  v1 = table[b]
+  v2 = table[c]
+  v3 = table[d]
+  return false if (v0 | v1 | v2 | v3) < 0
+  g = v0.unsafe_shl(18) | v1.unsafe_shl(12) | v2.unsafe_shl(6) | v3
+  bytes[0] = g.unsafe_shr(16).unsafe_to_u8
+  bytes[1] = g.unsafe_shr(8).unsafe_to_u8
+  bytes[2] = g.unsafe_to_u8
+  true
+end
+
+def mix(h : UInt64, v : Int64) : UInt64
+  (h &* 1099511628211_u64) ^ v.unsafe_to_u64
+end
+
+h = 14695981039346656037_u64
+words = [0_u32, 0_u32, 0_u32]
+numbers = [0, 0]
+bytes = [0_u8, 0_u8, 0_u8]
+table = Array(Int32).new(64) { |k| EDGES[(k &* 7) % EDGES.size] }
+mapped = Array(Int32).new(256) { |k| k % 7 == 0 ? -1 : (k % 7 == 1 ? -2 : (k &* 31) % 256) }
+i = 0
+while i < EDGES.size
+  j = 0
+  while j < EDGES.size
+    x = EDGES[i]
+    y = EDGES[j]
+    shifts_down(x.unsafe_to_u32, y.unsafe_to_u32, x, y, words, numbers)
+    h = mix(h, words[0].to_i64)
+    h = mix(h, words[1].to_i64)
+    h = mix(h, words[2].to_i64)
+    h = mix(h, numbers[0].to_i64)
+    h = mix(h, numbers[1].to_i64)
+    h = mix(h, by_sign(table, i, j))
+    h = mix(h, map_byte(mapped, (x & 255), y.unsafe_to_u8))
+    if three_bytes(table, i, j, (i &+ j) & 63, (i &* j) & 63, bytes)
+      h = mix(h, bytes[0].to_i64 &+ bytes[1].to_i64 &* 256_i64 &+ bytes[2].to_i64 &* 65536_i64)
+    end
+    j = j &+ 1
+  end
+  puts "#{EDGES[i]}: #{h}"
+  i = i &+ 1
+end

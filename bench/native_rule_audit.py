@@ -69,7 +69,7 @@ MUTANTS = {
     "wide-high-zero": ("source.op == Op::ZExt", "(source.op == Op::ZExt || source.op == Op::SExt)"),
     "wide-by-word": ("a[0], by - 64)] if", "a[0], by - 63)] if"),
     "wide-shift-word": ("by - 64_i64)] if", "by - 63_i64)] if"),
-    "half-from-memory": ("!@whole_reads.has_key?(i) && ", ""),
+    "half-from-memory": ("low_half_only?(i) && ", "t.bits == 32 && "),
     "multiply-by-one": ("[fits ? a : canon_result(i, a, t)]", "[a]"),
     "low-half-cut": ("(user.aux_int & 2_i64) == 0_i64 && !not_negative?(user)", "true"),
     "low-half-zeros": (" && !not_negative?(arg)", ""),

@@ -9,7 +9,10 @@ define i32 @main() {
 entry:
   %v = call i32 () @__fixture_negative()
   %neg = icmp slt i32 %v, 0
-  %n = zext i1 %neg to i32
+  %wide = sext i32 %v to i64
+  %below = icmp slt i64 %wide, 0
+  %both = and i1 %neg, %below
+  %n = zext i1 %both to i32
   %r = call i32 (ptr, ...) @printf(ptr @fmt, i32 %n)
   ret i32 0
 }

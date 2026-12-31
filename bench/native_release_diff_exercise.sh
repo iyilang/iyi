@@ -77,7 +77,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -281,7 +281,7 @@ mutation 'isel: a select takes the other value' "$ISEL" \
   '      chosen = cmov_cc(yes[k], no[k], cc)' \
   '      chosen = cmov_cc(no[k], yes[k], cc)' release operand_forms
 mutation 'isel: a truncation is taken as in range' "$ISEL" \
-  '      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || not_negative?(i) ? src : canon(src, t)]) # trunc-in-range' \
+  '      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || not_negative?(i) || low_half_only?(i) ? src : canon(src, t)]) # trunc-in-range' \
   '      bind_result(i, [src]) # trunc-in-range' release operand_forms
 mutation 'isel: a zero extension of a value that may be negative keeps its sign' "$ISEL" \
   '    elsif op == Op::ZExt && src_type.bits > 1 && not_negative?(i.args[0])' \
@@ -292,9 +292,24 @@ mutation 'isel: a remainder by a divisor over half the range is taken as canonic
 mutation 'isel: a mask with its sign set is taken to read the low half only' "$ISEL" \
   '      !c.nil? && c.as(Int64) >= 0_i64 && user.args[0] == arg # low-half-mask' \
   '      !c.nil? && user.args[0] == arg # low-half-mask' release operand_forms
-mutation 'isel: a test against zero is taken to read the low half only' "$ISEL" \
-  '      !zero # low-half-compare: a compare with zero is a test of the whole register' \
-  '      true # low-half-compare: a compare with zero is a test of the whole register' release operand_forms
+mutation 'isel: a test against zero reads the high half of an operand that was not extended' "$ISEL" \
+  '        compare_zero(a, bits == 32 && low_half_only?(lhs) ? 32 : 64) # low-half-test' \
+  '        compare_zero(a) # low-half-test' release operand_forms
+mutation 'isel: a load of an i32 that is read whole is not extended' "$ISEL" \
+  '    zero = @zero_loads.has_key?(i) || low_half_only?(i) # low-half-load' \
+  '    zero = @zero_loads.has_key?(i) || (i.type.int? && i.type.bits == 32) # low-half-load' release operand_forms
+mutation 'isel: a shift of an i32 that is read whole is made on 32 bits' "$ISEL" \
+  'constant.as(Int64) < 32_i64 && low_half_only?(i) # low-half-shift' \
+  'constant.as(Int64) < 32_i64 && t.bits == 32 # low-half-shift' release operand_forms
+mutation 'encoder: a test of 32 bits is made on 64' "$ENCODE" \
+  '      put(test_rr(width(inst), reg(inst.uses[1]), reg(inst.uses[0]))) # test-size' \
+  '      put(test_rr(64, reg(inst.uses[1]), reg(inst.uses[0]))) # test-size' release operand_forms word_forms
+mutation 'encoder: a logical shift right of 32 bits is made on 64' "$ENCODE" \
+  '      put(shift_imm(5, width(inst), reg(inst.defs[0]), inst.imm)) # shift-right-width' \
+  '      put(shift_imm(5, 64, reg(inst.defs[0]), inst.imm)) # shift-right-width' release low_halves
+mutation 'encoder: an arithmetic shift right of 32 bits is made on 64' "$ENCODE" \
+  '      put(shift_imm(7, width(inst), reg(inst.defs[0]), inst.imm)) # shift-sign-width' \
+  '      put(shift_imm(7, 64, reg(inst.defs[0]), inst.imm)) # shift-sign-width' release low_halves
 mutation 'isel: the value of a checked i32 operation is never extended' "$ISEL" \
   '      return true if user.aux_int == 0_i64 && @whole_reads.has_key?(user) # low-half-checked' \
   '      nil # low-half-checked' release operand_forms
@@ -313,7 +328,7 @@ mutation 'peephole: a load moves down past a write of its address' "$PEEP" \
   '        break unless memory_free?(uop, user) && (writes & (bases | bit_of(r))) == 0_u64 # memory-operand-between' \
   '        break unless memory_free?(uop, user) # memory-operand-between' release operand_forms
 mutation 'peephole: the sign of a value loaded without one is read from memory' "$PEEP" \
-  ' && (load.signed || load.size == 64 || zero_only) # memory-test-sign' \
+  ' && (load.signed || load.size == 64 || zero_only || user.size == load.size) # memory-test-sign' \
   ' # memory-test-sign' release operand_forms
 mutation 'peephole: a 64-bit compare reads its memory at the width of a narrower load' "$PEEP" \
   '    return nil unless !load.fp && user.size == load.size && user.uses.size == 2 && user.uses[0].reg != user.uses[1].reg # memory-compare-width' \

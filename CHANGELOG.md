@@ -2647,6 +2647,13 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   instructions and Pidigits 27% fewer; on an M2 Pidigits takes 13 to 29%
   fewer cycles and Fannkuchredux 7% fewer.
 
+- **On x86-64 a 32-bit number whose low half is all that is read stays 32
+  bits wide**: it is loaded without its sign, shifted and combined on 32
+  bits, and tested for its sign on 32 bits. A loop that reads a table of
+  `Int32` and shifts and joins what it read waited for each sign extension in
+  turn. Decoding Base64 (iyi-metric's Base64Decode, `--release`) took 1.4
+  times as long as with 0.22.0 and now takes as long.
+
 - **A loop that turns integers into floats is up to six times as fast on
   x86-64.** `cvtsi2sd`, `sqrtsd` and the conversions between `Float32` and
   `Float64` write a part of their register, and each waited for what the turn

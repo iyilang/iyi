@@ -713,13 +713,13 @@ def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64), s
         compare = nil.as(Int64?)
         if sop == XOp::CmpImm && second.size == 64 && second.uses.size == 1 && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg == r && second.defs.empty?
           compare = second.imm
-        elsif sop == XOp::Test && second.size == 64 && second.uses.size == 2 && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg == r && second.uses[1].kind == OperandKind::Physical && second.uses[1].reg == r && second.defs.empty?
-          compare = 0_i64
+        elsif sop == XOp::Test && (second.size == 64 || second.size == 32) && second.uses.size == 2 && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg == r && second.uses[1].kind == OperandKind::Physical && second.uses[1].reg == r && second.defs.empty?
+          compare = 0_i64 # frame-test
         end
         if !compare.nil? && compare.as(Int64) >= -2147483648_i64 && compare.as(Int64) <= 2147483647_i64
           m = MInst.new(XOp::FrameAluImm.value.to_i32)
-          m.size = 64
-          m.cond = 7 # frame-cmp-digit
+          m.size = second.size # frame-compare-size
+          m.cond = 7           # frame-cmp-digit
           m.imm = compare.as(Int64)
           m.uses << slot
           insts[k + 1] = m
@@ -1025,7 +1025,8 @@ def memory_form(load : MInst, lop : XOp, user : MInst, uop : XOp, r : Int32, zer
     return nil unless load.fp && (user.size == load.size || (lop == XOp::LoadFrame && user.size < load.size)) && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r
   elsif uop == XOp::Test
     # The sign of a value loaded without its sign is not the memory's, so only its being zero may be asked.
-    return nil unless !load.fp && user.size >= load.size && user.uses.size == 2 && user.uses[0].reg == r && user.uses[1].reg == r && (load.signed || load.size == 64 || zero_only) # memory-test-sign
+    # A test of the width the memory is read with sets the sign the memory's own compare sets, extended or not.
+    return nil unless !load.fp && user.size >= load.size && user.uses.size == 2 && user.uses[0].reg == r && user.uses[1].reg == r && (load.signed || load.size == 64 || zero_only || user.size == load.size) # memory-test-sign
     zero = true
   elsif digit == 7
     return nil unless !load.fp && user.size == load.size && user.uses.size == 2 && user.uses[0].reg != user.uses[1].reg # memory-compare-width

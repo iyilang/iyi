@@ -12036,6 +12036,11 @@ mutate_compiler_source "a splat generic's instance is named with no parentheses 
   '      spread = names.size >= splat && names.size <= last' \
   '      spread = false' \
   -- check_port_fn typing_port splat_union_names
+mutate_compiler_source "a macro writes a splat generic with no parentheses around a union it holds" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      args << type_arg_text(tv, base, args.size >= first && args.size <= last)' \
+  '      args << type_arg_text(tv, base)' \
+  -- check_port_fn typing_port splat_union_names
 # `AB.class` of an alias of a hierarchy is placed again once the alias resolves, as `AB` is.
 mutate_compiler_source "a metaclass of an alias of a hierarchy is not placed again" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

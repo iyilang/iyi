@@ -104,7 +104,8 @@ repaired (see Fixed).
 
 - **The name of a splat generic's instance keeps a union's parentheses, as in
   0.22.0.** `V(Int32 | String).new.class` of `class V(*T)` prints
-  `V((Int32 | String))`; 0.23.0-rc1 printed `V(Int32 | String)`.
+  `V((Int32 | String))`; 0.23.0-rc1 printed `V(Int32 | String)`. A macro that writes
+  such a name keeps them too.
 - **Overloads on `.class` of an alias of a class and its subclass take each
   other's place as in 0.22.0.** With `alias AB = A | B` where `B < A`,
   `x : AB.class` and `x : B.class` are one overload, the one written later.

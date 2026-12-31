@@ -2017,6 +2017,21 @@ pub class MacroInterpreter
     "wrong number of type vars for #{shown} (given #{given}, expected #{expected})"
   end
 
+  # The places of the arguments of *g* that the splat parameter of the program's generic holds, first and last;
+  # none when the last is under the first.
+  private def splat_places(g : Generic, base : String) : {Int32, Int32}
+    return {0, -1} if MacroAnswers.builtin_type?(base)
+    declared = evaluate(g.name)
+    return {0, -1} unless declared.is_a?(TypeNode)
+    shown = declared.name
+    open = shown.index("(")
+    return {0, -1} if open.nil?
+    params = shown[open + 1, shown.bytesize - open - 2].split(", ")
+    at = params.index { |param| param.starts_with?("*") }
+    return {0, -1} if at.nil?
+    {at, at + g.type_vars.size - params.size}
+  end
+
   # A generic built-in type (`Tuple(Int32, Bool)`, `NamedTuple(a: Int32)`,
   # `Union(Int32, Bool)`) becomes the TypeNode the hosted interpreter would
   # resolve. Tuple and named tuple instances keep their arguments so `size`
@@ -2047,8 +2062,9 @@ pub class MacroInterpreter
         args << "#{a.name}: #{type_arg_text(a.value, base)}"
       end
     end
+    first, last = splat_places(g, base)
     g.type_vars.each do |tv|
-      args << type_arg_text(tv, base)
+      args << type_arg_text(tv, base, args.size >= first && args.size <= last)
     end
     if base == "Union"
       if union = written_union_node(g.type_vars)
@@ -2191,13 +2207,14 @@ pub class MacroInterpreter
     path.names[0]
   end
 
-  def type_arg_text(node : ASTNode, base : String) : String
+  def type_arg_text(node : ASTNode, base : String, spread : Bool = false) : String
     resolved = written_type?(node) ? resolve_written_type(node) : evaluate(node)
     # As an argument a union of one hierarchy's classes is the class above them.
     resolved = written_type_node(node, true) || resolved if node.is_a?(Union)
     text = resolved.to_s
-    # A union among a type's arguments stands without its parentheses: `Box(Int32 | Nil)`, but `Proc((Int32 | Nil), String)`.
-    base != "Proc" && text.starts_with?("(") && text.ends_with?(")") ? text[1, text.bytesize - 2] : text
+    # A union among a type's arguments stands without its parentheses: `Box(Int32 | Nil)`, but `Proc((Int32 | Nil), String)`
+    # and, where a `*T` holds it, `Row((Int32 | Nil))`.
+    base != "Proc" && !spread && text.starts_with?("(") && text.ends_with?(")") ? text[1, text.bytesize - 2] : text
   end
 
   # Runs a `for` body once per element. `firsts`, `seconds` and `thirds` hold

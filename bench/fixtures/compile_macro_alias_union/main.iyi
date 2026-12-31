@@ -1,0 +1,68 @@
+# A macro reads an alias through to the type it names before it merges a union's members, and a member written as a
+# generic instance keeps its arguments, at the top level as in a def.
+class K0
+end
+
+class K2 < K0
+end
+
+class G(T)
+end
+
+class K
+end
+
+class H(T)
+end
+
+class HS < H(K)
+end
+
+alias S = K2
+alias S2 = S
+alias W = S | K2
+alias W2 = S2 | K2
+alias SI = Int32
+alias WI = SI | Int32
+alias A = G(K) | String
+alias HA = H(K) | String
+alias WK = S | K0
+
+puts({{ W.resolve.stringify }})
+puts({{ W.resolve.class? }})
+puts({{ W.resolve.union? }})
+puts({{ W2.resolve.union_types.stringify }})
+puts({{ WI.resolve.stringify }})
+puts({{ Union(S, K2).stringify }})
+puts({{ A.resolve.union_types.map(&.instance).stringify }})
+puts({{ A.resolve.union_types.map(&.type_vars).stringify }})
+puts({{ A.resolve.instance.stringify }})
+puts({{ HA.resolve.instance.stringify }})
+puts({{ G(K).resolve.private? }})
+puts({{ WK.resolve.visibility.stringify }})
+
+def read(x : W)
+  puts({{ @def.args[0].restriction.resolve.stringify }})
+  puts({{ A.resolve.union_types.map(&.instance).stringify }})
+  puts({{ HA.resolve.union_types.map(&.class?).stringify }})
+  puts({{ HA.resolve.union_types.map(&.type_vars).stringify }})
+end
+
+read(K2.new)
+
+struct St
+end
+
+struct Sg(T)
+end
+
+# A union's name stands without the `+` that marks a class with heirs.
+class Hold
+  @f : Sg(St | K2 | K0)?
+
+  def q
+    puts({{ @type.instance_vars[0].type.name(generic_args: false).stringify }})
+  end
+end
+
+Hold.new.q

@@ -102,6 +102,14 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A macro reads an alias in a union as the type it names, and a generic member
+  as written.** With `alias S = K2` and `alias W = S | K2`, `{{ W.resolve }}` is
+  `K2`; 0.23.0-rc1 printed `(K2 | S)` and answered `class?` false. At the top
+  level `instance` and `type_vars` of the members of `G(K) | String` answered
+  for `G(T)`, without a word. `private?` of a generic instance and of a
+  hierarchy is false, and a union's `name(generic_args: false)` holds no `+`.
+  Where generic instances nested through aliases cannot be told apart at the top
+  level, the macro is refused.
 - **A macro reads `Union(B, C)` and `AB?` as 0.22.0 does.** Classes of one
   hierarchy are the class above them: `{{ Held(Union(B, C)).stringify }}` prints
   `Held(A)`. 0.23.0-rc1 printed `Held(B | C)`, and `resolve` and `<=` answered

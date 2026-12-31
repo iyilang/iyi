@@ -376,8 +376,8 @@ refuses "an unknown flag" "Invalid option" -- "$IYI" build --nonesuch good.iyi
 # once per codegen thread, the lines running into each other, and the
 # build died in LLVM's `abort()` - "64-bit code requested on a subtarget
 # that doesn't support it!", exit 0xC0000409 on Windows. A name of the
-# target's is still taken. The words both compilers have: the one written in
-# Crystal, which the Windows job drives, says "LLVM knows for", the other "of".
+# target's is still taken. The words both compilers have: the one `hosted=1`
+# builds, which the Windows job drives, says "LLVM knows for", the other "of".
 refuses "an --mcpu that is no CPU" "is not a CPU " -- \
   "$IYI" build --mcpu nonesuch -o "$WORK/mcpu_bad" good.iyi
 case "$(uname -m)" in

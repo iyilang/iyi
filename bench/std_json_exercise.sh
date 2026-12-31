@@ -315,7 +315,9 @@ broken "a hash for every object's keys" "walking an object allocates" \
 broken "a substring for every key" "walking an object allocates" \
   'return @input[start, size] if size > SHORT_MAX || size == 0' 'return @input[start, size]'
 broken "a substring for every number" "walking an object allocates" \
-  'if digits <= 15 && exponent_digits <= 3' 'if false'
+  'if digits < 19 && exponent_digits <= 3 && mantissa != 0_u64' 'if false'
+broken "a long number converted from the wrong integer" "ASSERTION FAILED" \
+  'IyiFloatText.nearest(scale + exponent, mantissa)' 'IyiFloatText.nearest(scale + exponent, mantissa &+ 512_u64)'
 broken "a number scaled by the wrong power" "ASSERTION FAILED" \
   'f = mantissa.to_f64 / POW10[0 - power]' 'f = mantissa.to_f64 / POW10[1 - power]'
 broken "a derive that reads an unknown key's first token only" "ASSERTION FAILED\|expected\|unexpected" \

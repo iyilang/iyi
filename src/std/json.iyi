@@ -1519,7 +1519,15 @@ class Lexer
       # and `-0.0` is what the text says.
       f = f * -1.0 if negative
     else
-      f = @input[start_pos, @pos - start_pos].to_f
+      # Under nineteen significant digits none were dropped, so the integer
+      # and its power are the whole number, and the text need not be copied
+      # out and read a second time: a double written in full has seventeen.
+      if digits < 19 && exponent_digits <= 3 && mantissa != 0_u64
+        f = IyiFloatText.from_bits(IyiFloatText.nearest(scale + exponent, mantissa))
+        f = f * -1.0 if negative
+      else
+        f = @input[start_pos, @pos - start_pos].to_f
+      end
       if f.abs > 1.7976931348623157e308
         return fail("number #{@input[start_pos, @pos - start_pos]} out of range", line, col)
       end

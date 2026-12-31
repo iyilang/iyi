@@ -101,6 +101,14 @@ repaired (see Fixed).
   `b >= 48_u8 && b <= 57_u8` has 48 taken from it without a second test.
   Reading JSON with `PullParser` takes as many instructions as with 0.22.0,
   where it took 8% more.
+- **JSON numbers of 16 to 18 digits are read without a copy of their text.** A
+  double written in full has seventeen: reading such a document with
+  `PullParser` or `from_json` takes a fifth fewer instructions, and nothing is
+  allocated for a number.
+- **`String` reads a byte below 0x80 without a call.** `each_char`, `size`,
+  `strip` and the rest decode only what is not ASCII: filtering and sorting
+  text with `--release` runs as fast as with 0.22.0 or close to it, where a
+  table filter took half again as long.
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.

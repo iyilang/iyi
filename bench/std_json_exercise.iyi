@@ -251,6 +251,16 @@ numbers.read_array do
 end
 assert_text "0.1 -0.0 1.0e+22 1.0e+23 5.0e-324 0.30000000000000004 123456789012345678 1.7976931348623157e+308 2.2250738585072014e-308 9007199254740993 100.0 1.25", number_texts.join(" "), "numbers read without their text"
 
+# Sixteen to eighteen digits are converted from the integer and power the
+# lexer holds, not read a second time: the same double as `to_f` answers.
+long_spellings = ["0.30000000000000004", "-0.12345678901234567", "123456789.01234567", "1.2345678901234567e-300", "-9.8765432109876543e+307", "4.9406564584124654e-324", "1234567890123456.7e-330", "5.00000000000000000e-23", "9007199254740993.5", "1.00000000000000011e0", "1234567890123456789.5"]
+long_numbers = PullParser.new("[" + long_spellings.join(", ") + "]")
+long_numbers.read_begin_array
+long_spellings.each do |spelling|
+  got = long_numbers.read_float
+  assert_true got == spelling.to_f, "#{spelling} reads as #{got}, and to_f as #{spelling.to_f}"
+end
+
 # What reading costs: a document of ten thousand objects walked with the
 # pull parser allocates nothing for them. Each object took a hash to find
 # a repeated key in, each key and each number a substring of the input,
@@ -259,7 +269,7 @@ assert_text "0.1 -0.0 1.0e+22 1.0e+23 5.0e-324 0.30000000000000004 1234567890123
 {% unless flag?(:gc_none) || flag?(:gc_boehm) %}
   walked = String.build do |io|
     io << "["
-    10000.times { |i| io << (i > 0 ? "," : "") << "{\"x\":" << i << ".25,\"y\":-" << i << ".5e-3,\"name\":\"n\",\"ok\":true}" }
+    10000.times { |i| io << (i > 0 ? "," : "") << "{\"x\":" << i << ".25,\"y\":-" << i << ".5e-3,\"z\":0.30000000000000004,\"name\":\"n\",\"ok\":true}" }
     io << "]"
   end
   GC.disable
@@ -268,7 +278,7 @@ assert_text "0.1 -0.0 1.0e+22 1.0e+23 5.0e-324 0.30000000000000004 1234567890123
   walker = PullParser.new(walked)
   walker.read_array do
     walker.read_object do |key|
-      if key == "x" || key == "y"
+      if key == "x" || key == "y" || key == "z"
         walk_total = walk_total + walker.read_float
       else
         walker.skip

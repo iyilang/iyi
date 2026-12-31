@@ -60,6 +60,19 @@ class Box(T)
   end
 end
 
+# An alias of a union's metaclass is looked up as a type, not restricted member by member.
+alias OfEither = (A | String).class
+
+def told(x : OfEither) : String
+  "either #{x}"
+end
+
+def told(x) : String
+  "other #{x}"
+end
+
+puts told(A), told(String), told(Int32), told(A | String)
+
 puts kind(A), kind(B), kind(String), kind(Int32), kind(Int64), kind(Number2), kind(C), kind(Nil), kind(Bool)
 puts kind([A, B][1]), kind([A, C][0]), kind(A | String), kind(3)
 puts many(A, String), many(A, Int32)

@@ -1,7 +1,8 @@
 # What a file imports is seen after a `#<loc:...>` pragma too: the file read owns the imports, not the name the pragma wrote
-# (bench/selfhost_default_values_exercise.sh, "file names"). This file and where/moved.iyi each import a `plain_names` of
-# their own, so one read from another file's imports prints the wrong file's name.
-import where/plain::{plain_names}
+# (bench/selfhost_default_values_exercise.sh, "file names"). This file and where/moved.iyi each import a `plain_names` and
+# a `Kind` of their own, so one read from another file's imports prints what the wrong file's says. The type is what tells:
+# a def not found in the file's imports is looked for in its module's, and a type in the program's first.
+import where/plain::{plain_names, Kind}
 import where/moved::{moved_names}
 
 #<loc:"magic_names/virtual/i.iyi",5,1>

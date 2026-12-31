@@ -15,7 +15,7 @@ import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/top_level::{hosted_ivar_table}
-import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaclassType, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
+import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, InstanceVarInitializer, LibFun, LibType, MacroTypeLinks, MetaclassType, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
 import compiler/syntax/ast::{Annotation, Arg, ASTNode, Assign, Call, ClassDef, ClassVar, Def, EnumDef, Expressions, ImplDef, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVerbatim, ModuleDef, NilLiteral, Path, Primitive, TraitDef, TypeDeclaration, Visibility, VisibilityModifier}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/parser::{Parser}
@@ -344,16 +344,45 @@ pub class ModuleCollector
     cvars = [] of String
     class_vars.each { |one| note_class_var(spots, cvars, [] of TypeDecl, "", one) }
     note_spots(types, "", [] of TypeDecl, spots, fields, cvars)
+    # A hook's values are written when a reader runs it, where its type's block includes or inherits: before what is said
+    # behind the types, and behind what the block itself gives.
     written = [] of {String, String}
+    hooked = Set(String).new
+    behind_hook = false
     @program.instance_var_initializers.each do |entry|
-      key = IyiMod.claim_key(path_in_module(entry.owner), entry.name)
-      written << {key, entry.value.to_s} if spots.has_key?(key)
+      path = path_in_module(entry.owner)
+      key = IyiMod.claim_key(path, entry.name)
+      if WrittenIndex.hook_wrote?(entry.value)
+        hooked.add(IyiMod.claim_key(path, "")) unless path.starts_with?("::")
+      elsif spots.has_key?(key)
+        written << {key, entry.value.to_s}
+        behind_hook = true if hooked.includes?(IyiMod.claim_key(path, ""))
+      end
     end
     text = String::Builder.new
-    say_behind(text, spots, fields, written)
-    say_behind(text, spots, cvars, class_var_writes(unit, spots).map { |key| {key, spots[key].value} })
+    check_hook_order(spots) if say_behind(text, spots, fields, written, behind_hook) && !hooked.empty?
+    say_behind(text, spots, cvars, class_var_writes(unit, spots).map { |key| {key, spots[key].value} }, false)
     behind = text.to_s
     @held_claims[IyiMod.claim_key("", IyiMod::REORDERED)] = behind unless behind.empty?
+  end
+
+  # What is said behind the types runs after every hook's value: refused where the source runs one of those before a
+  # hook's, for one object.
+  private def check_hook_order(spots : Hash(String, InitializerSpot)) : Nil
+    before = [] of InstanceVarInitializer
+    @program.instance_var_initializers.each do |entry|
+      path = path_in_module(entry.owner)
+      next if path.starts_with?("::")
+      if !WrittenIndex.hook_wrote?(entry.value)
+        before << entry if spots.has_key?(IyiMod.claim_key(path, entry.name))
+        next
+      end
+      owner = entry.owner
+      before.each do |first|
+        next unless first.owner.object_id == owner.object_id || takes_in?(owner, first.owner) || takes_in?(first.owner, owner)
+        raise_at first.value, "`#{first.name}` of `#{first.owner}` takes its value before a hook gives one, and an artifact would give it behind: it cannot hold that order. Write the values behind the `include`, or build without `--emit-iyimod`"
+      end
+    end
   end
 
   # The class variables the file gives values to that the declarations give one, by their keys in the order the values
@@ -421,7 +450,7 @@ pub class ModuleCollector
   end
 
   # Writes each of *written*, a key and a value, in a block of its type, where *declared* does not give them in that order.
-  private def say_behind(text : String::Builder, spots : Hash(String, InitializerSpot), declared : Array(String), written : Array({String, String})) : Nil
+  private def say_behind(text : String::Builder, spots : Hash(String, InitializerSpot), declared : Array(String), written : Array({String, String}), moved : Bool) : Bool
     said = Set(String).new
     written.each { |one| said.add(one[0]) }
     index = 0
@@ -431,7 +460,7 @@ pub class ModuleCollector
       same = false unless index < written.size && written[index][0] == key
       index += 1
     end
-    return if same && index == written.size
+    return false if !moved && same && index == written.size
     written.each do |one|
       spot = spots[one[0]]
       @held_claims[IyiMod.claim_key(spot.path, "#{IyiMod::MOVED}#{spot.name}")] = "1"
@@ -444,6 +473,7 @@ pub class ModuleCollector
       text << spot.name << " : " << spot.type << " = " << one[1] << "\n"
       spot.chain.size.times { text << "end\n" }
     end
+    true
   end
 
   # The order add_type writes the types in, which is that of their fields.
@@ -1254,7 +1284,7 @@ pub class ModuleCollector
   private def fields_of(type : Type) : Array({String, String, String})
     fields = [] of {String, String, String}
     return fields if type.is_a?(EnumType) || !type.is_a?(ModuleType)
-    defaults = @written.defaults(type)
+    defaults = @held ? @written.own_defaults(type) : @written.defaults(type)
     variables = type.as(ModuleType).instance_vars
     # In the order the type's table has them, where hosted declares them.
     hosted_ivar_table(@program, type.as(ModuleType), type.as(ModuleType).parents, 0, variables).each do |name, variable|

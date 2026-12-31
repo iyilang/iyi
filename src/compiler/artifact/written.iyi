@@ -3,6 +3,7 @@
 module compiler/artifact/written
 
 import compiler/foundation/location::{Location}
+import compiler/syntax/ast::{ASTNode}
 import compiler/semantic/definition_typing::{WITNESS_PREFIX}
 import compiler/semantic/top_level::{AliasType, Const, ImplRecord, MetaclassType, ModuleType, SemanticProgram, TopLevelVisitor, Type}
 import compiler/types/types::{GenericClassInstanceType}
@@ -17,6 +18,8 @@ pub class WrittenIndex
   @typed_vars : Set(String) = Set(String).new
   # The default written beside each instance variable, by its type.
   @defaults : Hash(UInt64, Hash(String, String)) = {} of UInt64 => Hash(String, String)
+  # The same without what a hook wrote, for a build's artifact: a reader runs the hook again.
+  @own_defaults : Hash(UInt64, Hash(String, String)) = {} of UInt64 => Hash(String, String)
 
   def initialize(program : SemanticProgram)
     program.impls.each do |record|
@@ -29,9 +32,14 @@ pub class WrittenIndex
     end
     program.instance_var_initializers.each do |entry|
       owner = entry.owner.object_id
+      text = entry.value.to_s
       defaults = @defaults[owner]? || {} of String => String
-      defaults[entry.name] = entry.value.to_s
+      defaults[entry.name] = text
       @defaults[owner] = defaults
+      next if WrittenIndex.hook_wrote?(entry.value)
+      own = @own_defaults[owner]? || {} of String => String
+      own[entry.name] = text
+      @own_defaults[owner] = own
     end
     program.declared_cvars.each { |entry| @typed_vars.add("#{entry.owner.object_id} #{entry.name}") }
     pending = [program] of Type
@@ -78,6 +86,20 @@ pub class WrittenIndex
 
   def defaults(type : Type) : Hash(String, String)?
     @defaults[type.object_id]?
+  end
+
+  def own_defaults(type : Type) : Hash(String, String)?
+    @own_defaults[type.object_id]?
+  end
+
+  # Whether the expansion of a hook wrote *node*, or a macro such a hook calls.
+  def self.hook_wrote?(node : ASTNode) : Bool
+    at = node.location
+    while at && (text = at.macro_text)
+      return true if text.name == "included" || text.name == "inherited" || text.name == "extended"
+      at = text.site
+    end
+    false
   end
 
   # The file *place* is in, as TopLevelVisitor.expanded_source names it; what a macro wrote is where it was called (hosted

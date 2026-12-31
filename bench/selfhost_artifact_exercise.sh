@@ -328,7 +328,8 @@ printf 'module app/counted\n\nmodule Listed\n  FIRST = 1\n\n  class Second\n  en
 printf 'module app/written\n\nmacro finished\n  {%% for name in ["MADE"] %%}\n    {{ name.id }} = 1\n  {%% end %%}\nend\n\npub def told : Int32\n  MADE\nend\n' >"$WORK/unheld/app/written.iyi"
 printf 'module app/topped\n\nLIMIT = 10\n\nclass Held\nend\n\npub def told : String\n  {{ @type.constants.map(&.stringify).join(",") }}\nend\n' >"$WORK/unheld/app/topped.iyi"
 printf 'module app/extended\n\nmodule Lists\n  def list : String\n    {{ @type.constants.map(&.stringify).join(",") }}\n  end\nend\n\nclass Box\n  extend Lists\n  FIRST = 1\n\n  class Inner\n  end\nend\n\npub def told : String\n  Box.list\nend\n' >"$WORK/unheld/app/extended.iyi"
-for unheld in again relisted counted topped extended hooked written; do printf 'module app/use_%s\n\nimport app/%s\n\nputs App::%s.told\n' "$unheld" "$unheld" "${unheld^}" >"$WORK/unheld/app/use_$unheld.iyi"; done
+printf 'module app/early\n\nmodule Hooking\n  macro included\n    @h : Int32 = 2\n  end\nend\n\nclass Kept\n  @a : Int32 = 1\n  include Hooking\n  @b : Int32 = 3\nend\n\npub def told : Int32\n  1\nend\n' >"$WORK/unheld/app/early.iyi"
+for unheld in again relisted counted topped extended hooked written early; do printf 'module app/use_%s\n\nimport app/%s\n\nputs App::%s.told\n' "$unheld" "$unheld" "${unheld^}" >"$WORK/unheld/app/use_$unheld.iyi"; done
 # declared_alone TOOL: what a type takes from its modules in the order declared, from the artifacts TOOL writes, and what
 # no artifact holds.
 declared_alone() {
@@ -354,11 +355,13 @@ declared_alone() {
 if declared_alone "$PORT"; then echo "  and a type takes from its modules what it does from source"; else fail "a build from an artifact whose declarations have an order"; fi
 # inits_alone TOOL: the initialisers of types a module opens twice, from TOOL's artifacts, in the order from source.
 inits_alone() {
-  local ran='p q r u s2 c f x1 x2 - i m j - h g - n k n2 '
+  local ran='p q r u s2 c f x1 x2 - i m j - h g - n k n2 - hook after - heir '
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/initing" -o "$WORK/first" app/inited.iyi) || return 1
   "$WORK/first" 2>&1 | diff <(printf '%s\n' "$ran") - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/initing" -o "$WORK/second" app/inited.iyi) || return 1
-  "$WORK/second" 2>&1 | diff <(printf '%s\n' "$ran") -
+  "$WORK/second" 2>&1 | diff <(printf '%s\n' "$ran") - || return 1
+  (cd "$WORK/unheld" && ! "$1" build --emit-iyimod "$WORK/unheld.mods" -o "$WORK/first" app/use_early.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -qF 'takes its value before a hook gives one' "$WORK/refused"
 }
 if inits_alone "$PORT"; then echo "  and initialisers run in the order the source writes them"; else fail "a build from an artifact whose types are written in two places"; fi
 # guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
@@ -672,6 +675,9 @@ prove "a trait a module keeps to itself is written with a word no trait takes" "
   -- keeps_alone
 prove "the initialisers of an artifact's types run in the order of its blocks" "$SOURCE/artifact/collect.iyi" \
   '      keep_initializer_order(unit, types, class_vars) if @held' '      nil' \
+  -- inits_again
+prove "what a hook wrote is written by the artifact too" "$SOURCE/artifact/written.iyi" \
+  '      next if WrittenIndex.hook_wrote?(entry.value)' '      nil' \
   -- inits_again
 prove "a class variable said behind the types is declared in its block too" "$SOURCE/artifact/declarations.iyi" \
   '    return if moved?(path, class_var.name)' '    nil' \

@@ -89,6 +89,26 @@ pub class Redeclared
   @n : Int32 = told("n2")
 end
 
+module Hooking
+  macro included
+    @h : Int32 = told("hook")
+  end
+end
+
+pub class Hooked
+  include Hooking
+  @after : Int32 = told("after")
+end
+
+pub class Heir
+  macro inherited
+    @i : Int32 = told("heir")
+  end
+end
+
+pub class Heired < Heir
+end
+
 pub class Both
   include Zed
   include Zz
@@ -103,5 +123,9 @@ pub def made : Nil
   Box(Int32).new
   print "- "
   Redeclared.new
+  print "- "
+  Hooked.new
+  print "- "
+  Heired.new
   puts
 end

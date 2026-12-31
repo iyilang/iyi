@@ -123,6 +123,11 @@ repaired (see Fixed).
   variable a value twice, or a class declared again a variable of a module it
   includes, the values of instance and class variables ran in the order of the
   artifact's types, and of two values of one variable only the last ran.
+- **A variable a hook declares is initialised once in a build against a
+  module's artifact.** The artifact gave the value beside the declaration and
+  the hook (`included`, `inherited`, `extended`) ran again, so it ran twice.
+  `--emit-iyimod` refuses a type that gives a value before such a hook's and
+  another after it.
 
 ### Known
 

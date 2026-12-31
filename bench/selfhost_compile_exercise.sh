@@ -11103,6 +11103,11 @@ mutate_compiler_source "a type parameter's class object has no class methods" \
   '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType) || inst.is_a?(TypeDefType) || inst.is_a?(TypeParameterType)' \
   '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType) || inst.is_a?(TypeDefType)' \
   -- check_port_fn generic_superclass_port
+mutate_compiler_source "a large element of a narrowed tuple is not copied" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '    store_indirect_value(low, value, to_type, pointer, true)' \
+  '    store_aligned(low, low.builder.const_zero(low.typer.llvm_type(to_type)), pointer)' \
+  -- check_port_fn typing_port narrowed_values
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

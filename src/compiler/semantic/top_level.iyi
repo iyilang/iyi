@@ -1286,6 +1286,8 @@ pub abstract class ModuleType < NamedType
     @program.private_paths_unresolved = true
     answer = a_def.args.any? do |arg|
       written = arg.restriction
+      # `AB.class` is compared by the names the two metaclasses hold (hosted Metaclass#restriction_of?).
+      written = written.as(Metaclass).name if written.is_a?(Metaclass)
       found = written.is_a?(Path) ? @program.lookup_type_path?(written.as(Path), self) : nil
       seen = 0
       while found.is_a?(AliasType) && seen < 64

@@ -333,12 +333,25 @@ pub abstract class GenericInstanceType < Type
     if remembered = remembered_full_name
       return remembered
     end
-    names = @type_args.map { |arg| arg.devirtualize.arg_full_name }
+    # A union keeps its parentheses among the arguments a `*T` holds, and only there (hosted
+    # GenericInstanceType#to_s_with_options).
+    splat = TypeQueries.splat_index(@generic_type) || @type_args.size
+    last = splat + @type_args.size - @type_vars.size
+    names = [] of String
+    @type_args.each do |arg|
+      spread = names.size >= splat && names.size <= last
+      names << (spread ? arg.devirtualize.full_name : arg.devirtualize.arg_full_name)
+    end
     remember_full_name("#{@generic_type.base_full_name}(#{names.join(", ")})")
   end
 
   def printed_name(bare : Bool = false) : String
-    names = @type_args.map(&.devirtualize.printed_name(true))
+    splat = TypeQueries.splat_index(@generic_type) || @type_args.size
+    last = splat + @type_args.size - @type_vars.size
+    names = [] of String
+    @type_args.each do |arg|
+      names << arg.devirtualize.printed_name(names.size < splat || names.size > last)
+    end
     "#{@generic_type.base_full_name}(#{names.join(", ")})"
   end
 

@@ -1,0 +1,15 @@
+# The name of an instance of a splat generic: a union among the arguments a `*T` holds keeps its parentheses, a union in
+# any other place does not.
+class Row(*T)
+end
+
+class Mid(A, *T, Z)
+end
+
+puts Row(Int32 | String).new.class
+puts Row(Int32?, Int32?, Char).new.class
+puts Mid(Int32 | String, Int32 | String, Int32 | String).new.class
+puts Mid(Int32 | Nil, Int32 | Char).new.class
+puts Mid(Char, Int32 | String, Bool?, Int32 | String).new.class
+puts Row(Row(Int32 | String), Array(Int32 | String)).new.class
+puts Array(Row(Int32 | Nil)).new.class

@@ -102,6 +102,13 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **The name of a splat generic's instance keeps a union's parentheses, as in
+  0.22.0.** `V(Int32 | String).new.class` of `class V(*T)` prints
+  `V((Int32 | String))`; 0.23.0-rc1 printed `V(Int32 | String)`.
+- **Overloads on `.class` of an alias of a class and its subclass take each
+  other's place as in 0.22.0.** With `alias AB = A | B` where `B < A`,
+  `x : AB.class` and `x : B.class` are one overload, the one written later.
+  0.23.0-rc1 kept both and could run another than 0.22.0 did, without a word.
 - **A restriction that writes no `*` takes a splat generic as 0.22.0 did.**
   Against a `V(Int32, String)` of `class V(*T)`, `x : V(_)`, `x : V(Int32)` and
   `x : V(X) forall X` are matched by the arguments written, the others unread.

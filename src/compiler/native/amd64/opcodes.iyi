@@ -263,6 +263,8 @@ pub enum XOp
   Bswap
   # dst <- zero, all 128 bits (xorps): the flags are kept
   ClearF
+  # jmp sym: a call that leaves the function, behind the epilogue
+  TailJmp
 end
 
 pub def packed_plain : Int64
@@ -294,7 +296,7 @@ def listed_role(op : XOp) : Role
   return Role::CondBranch if op == XOp::Jcc
   return Role::IndirectBranch if op == XOp::JmpInd
   return Role::TableBranch if op == XOp::JmpTable
-  return Role::Return if op == XOp::Ret || op == XOp::CatchRet || op == XOp::CleanupRet
+  return Role::Return if op == XOp::Ret || op == XOp::TailJmp || op == XOp::CatchRet || op == XOp::CleanupRet
   return Role::Trap if op == XOp::Ud2
   return Role::PushRecord if op == XOp::PushFp
   return Role::SetFramePointer if op == XOp::MovFp

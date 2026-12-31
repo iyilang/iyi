@@ -2,7 +2,7 @@ module compiler/ir/opt/tailrec
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, GepAux, InstAux, MemAux, Ordering}
+import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, GepAux, InstAux, MemAux, CallAux, AsmAux, Attribute, Ordering}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -10,6 +10,7 @@ import compiler/ir/builder::{Builder}
 import compiler/ir/debug::{DebugVariable}
 import compiler/ir/opt/effects::{pure?, writes_memory?}
 import compiler/ir/opt/analysis::{KeptTables}
+import compiler/ir/opt/callgraph::{CallGraph}
 import compiler/ir/opt/dce::{run_dce}
 import compiler/ir/opt/mem2reg::{run_mem2reg}
 import compiler/ir/opt/simplify::{run_simplify}
@@ -34,6 +35,89 @@ pub def run_tailrec(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || !calls_itself?(fn) || needs_its_frame?(fn)
   unslotted = read_slots_straight(mod, fn)
   TailRec.new(mod, fn).run || unslotted
+end
+
+# A call of a function on the same cycle of calls (mutual recursion) whose result is returned as it came leaves nothing to
+# come back to: marked `tail`, with its return right behind it, it is a jump in the back end (native/{amd64,aarch64}/isel),
+# which gives the frame up first. The cycle then takes one frame at any depth, as LLVM's sibling calls make it in the hosted
+# compiler's --release. A call outside a cycle stays a call: it costs one frame once, and a stack trace names it.
+pub def run_tailjumps(mod : Module) : Bool
+  graph : CallGraph? = nil
+  changed = false
+  mod.functions.each do |fn|
+    next if fn.declaration? || !calls_defined?(fn)
+    graph = CallGraph.new(mod) if graph.nil?
+    calls = graph.as(CallGraph)
+    next unless calls.recursive?(fn) && calls_cycle?(fn, calls)
+    next if needs_its_frame?(fn) || has_asm?(fn) || memory_parameters?(fn.param_attrs)
+    changed = true if read_slots_straight(mod, fn)
+    changed = true if TailRec.new(mod, fn).jump(calls)
+  end
+  changed
+end
+
+def calls_defined?(fn : Function) : Bool
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless inst.op == Op::Call && inst.args[0].is_a?(Function)
+      return true unless inst.args[0].as(Function).declaration?
+    end
+  end
+  false
+end
+
+def calls_cycle?(fn : Function, graph : CallGraph) : Bool
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless inst.op == Op::Call && inst.args[0].is_a?(Function)
+      return true if graph.same_component?(fn, inst.args[0].as(Function))
+    end
+  end
+  false
+end
+
+def has_asm?(fn : Function) : Bool
+  fn.blocks.each do |block|
+    block.insts.each { |inst| return true if inst.aux.is_a?(AsmAux) }
+  end
+  false
+end
+
+# Whether an argument is memory of the caller's, or the place of its result: what a jump does not hand over.
+def memory_parameters?(attrs : Array(Array(Attribute))) : Bool
+  attrs.any? { |list| list.any? { |a| a.name == "byval" || a.name == "sret" || a.name == "inalloca" } }
+end
+
+# How a narrow result's register is filled, as the attributes promise it.
+def extension(attrs : Array(Attribute)) : Int32
+  return 1 if attrs.any? { |a| a.name == "zeroext" }
+  attrs.any? { |a| a.name == "signext" } ? 2 : 0
+end
+
+# The addresses of this frame's stack slots and what is made of them.
+def frame_addresses(fn : Function) : Hash(Value, Bool)
+  found = Hash(Value, Bool).new
+  fn.blocks[0].insts.each { |inst| found[inst] = true if inst.op == Op::Alloca }
+  grew = !found.empty?
+  while grew
+    grew = false
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        next if found.has_key?(inst)
+        next unless inst.op == Op::Gep || inst.op == Op::BitCast || inst.op == Op::AddrSpaceCast || inst.op == Op::Phi || inst.op == Op::Select
+        k = 0
+        while k < inst.arg_count
+          if found.has_key?(inst.args[k])
+            found[inst] = true
+            grew = true
+            break
+          end
+          k += 1
+        end
+      end
+    end
+  end
+  found
 end
 
 # The bit a Bool constant is, or nil for a value that is none.
@@ -251,6 +335,66 @@ class TailRec
     true
   end
 
+  # Marks the calls of the cycle whose result is returned as it came, and puts the return right behind each.
+  def jump(graph : CallGraph) : Bool
+    sites = [] of Site
+    @fn.blocks.each do |block|
+      k = 0
+      while k < block.insts.size
+        if jumps?(block.insts[k], graph)
+          if site = site_at(block, k)
+            sites << site if site.op == Op::Call && site.result.nil? && site.call.type == @fn.function_type.return_type # tailjump-as-it-came
+          end
+        end
+        k += 1
+      end
+    end
+    return false if sites.empty? || !frame_is_free? # tailjump-frame-escape
+    slots = frame_addresses(@fn)
+    builder = Builder.new(@mod)
+    made = false
+    sites.each do |site|
+      reads = false
+      site.call.each_arg { |arg| reads = true if slots.has_key?(arg) }
+      next if reads # tailjump-slot-argument
+      mark_jump(builder, site)
+      made = true
+    end
+    return false unless made
+    drop_unreached
+    KeptTables.forget(@fn)
+    true
+  end
+
+  private def jumps?(inst : Inst, graph : CallGraph) : Bool
+    return false unless inst.op == Op::Call && inst.args[0].is_a?(Function) && inst.aux.is_a?(CallAux)
+    to = inst.args[0].as(Function)
+    aux = inst.aux.as(CallAux)
+    return false if aux.tail || to.declaration? || !graph.same_component?(@fn, to)                               # tailjump-same-cycle
+    return false unless to.cc == @fn.cc && aux.cc == to.cc && aux.fn_type == to.fn_type && !aux.fn_type.varargs? # tailjump-same-convention
+    return false if memory_parameters?(aux.param_attrs)
+    extension(to.ret_attrs) == extension(@fn.ret_attrs)
+  end
+
+  private def mark_jump(builder : Builder, site : Site) : Nil
+    block = site.block
+    was = site.call
+    aux = was.aux.as(CallAux)
+    marked = CallAux.new(aux.fn_type, aux.cc, true, aux.fn_attrs, aux.param_attrs, aux.ret_attrs)
+    call = Inst.new(Op::Call, was.type, was.args.dup, was.aux_int, marked, nil, nil, was.name)
+    call.loc = was.loc
+    gone = Hash(Inst, Bool).new
+    site.gone.each { |inst| gone[inst] = true }
+    gone[block.terminator] = true
+    left = [] of Inst
+    block.insts.each { |inst| left << inst unless gone.has_key?(inst) }
+    left << call
+    block.insts = left
+    builder.position_at_end(block)
+    back = call.type.void? ? builder.ret_void : builder.ret(call)
+    back.loc = was.loc
+  end
+
   private def find_sites : Nil
     op = Op::Call
     @fn.blocks.each do |block|
@@ -272,7 +416,7 @@ class TailRec
   end
 
   # The way from the call at `k` to a return, one successor at a time, with nothing on it that needs the frame.
-  private def site_at(block : Block, k : Int32) : Site?
+  def site_at(block : Block, k : Int32) : Site?
     call = block.insts[k]
     chained = Hash(Value, Chain).new
     chained[call] = Chain.new([] of Int64)
@@ -460,7 +604,7 @@ class TailRec
   end
 
   # Whether no address of this frame outlives a round of the loop.
-  private def frame_is_free? : Bool
+  def frame_is_free? : Bool
     entry = @fn.blocks[0]
     entry.insts.each do |slot|
       return false if slot.op == Op::Alloca && !kept?(@fn, slot, -1, false, 0) # tailrec-frame-escape

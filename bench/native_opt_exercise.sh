@@ -808,6 +808,8 @@ echo '== 2i. recursion made loops'
 fixture_check tailrec loops changed
 fixture_check tailrec kept keep
 fixture_check tailrec tested changed
+fixture_check tailjump jumps changed
+fixture_check tailjump kept keep
 if [ -x "$WORK/compile_native$EXE" ]; then
   "$PY" "$(native_path "$REPO/bench/native_tailrec_flow.py")" "$(native_path "$WORK/compile_native$EXE")" "$NATIVE_TARGET" 0 400 || fail 'a function made a loop is not the function'
 fi
@@ -851,7 +853,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\nunroll\trelease\nreload\trelease\ntailrec\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\nunroll\trelease\nreload\trelease\ntailrec\trelease\ntailjump\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -3785,6 +3787,19 @@ optimized_mutation_check() {
   printf '%s\n' "$rc" >"$status"
   return "$rc"
 }
+# 1 when a cycle built by the mutant's back end gives another answer or runs out of stack.
+tailjump_run_check() {
+  local label="$1" status="$WORK/$1.status" rc=0
+  printf '2\n' >"$status"
+  if ! ./bin/iyi build -o "$(native_path "$WORK/mutant-tool$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/build.log" 2>&1; then
+    echo "mutant $label did not build" >&2; cat "$WORK/build.log" >&2; return 2
+  fi
+  "$PY" "$(native_path "$REPO/bench/native_tailrec_flow.py")" "$(native_path "$WORK/mutant-tool$EXE")" "$NATIVE_TARGET" 0 400 >"$WORK/tailjump.log" 2>&1 || rc=$?
+  tail -n 2 "$WORK/tailjump.log" >&2
+  [ "$rc" -ne 1 ] || grep -Eq '^seed [0-9]+: |differ, exits' "$WORK/tailjump.log" || rc=2
+  printf '%s\n' "$rc" >"$status"
+  return "$rc"
+}
 if [ "$runs_optimized" -eq 1 ]; then
   prove_mutation 'E2E: stores without side effects, seen by running the optimized programs' src/compiler/ir/opt/effects.iyi \
     '  return true if i.op == Op::Store # mutation M2: stores have side effects' \
@@ -3867,6 +3882,52 @@ prove_mutation 'TR15: a read behind a test runs ahead of the call' src/compiler/
   '# tailrec-way-pure' \
   -- mutation_check TR15 tailrec kept || fail 'TR15 was not caught'
 mutation_result TR15
+prove_mutation 'TJ1: a result that is worked on is jumped past' src/compiler/ir/opt/tailrec.iyi \
+  'sites << site if site.op == Op::Call && site.result.nil? && site.call.type == @fn.function_type.return_type # tailjump-as-it-came' \
+  'sites << site # tailjump-as-it-came' \
+  -- mutation_check TJ1 tailjump kept || fail 'TJ1 was not caught'
+mutation_result TJ1
+prove_mutation 'TJ2: a frame whose address is kept is given up' src/compiler/ir/opt/tailrec.iyi \
+  'return false if sites.empty? || !frame_is_free? # tailjump-frame-escape' \
+  'return false if sites.empty? # tailjump-frame-escape' \
+  -- mutation_check TJ2 tailjump kept || fail 'TJ2 was not caught'
+mutation_result TJ2
+prove_mutation 'TJ3: a slot of the frame is handed to a jump' src/compiler/ir/opt/tailrec.iyi \
+  'next if reads # tailjump-slot-argument' \
+  '# tailjump-slot-argument' \
+  -- mutation_check TJ3 tailjump kept || fail 'TJ3 was not caught'
+mutation_result TJ3
+prove_mutation 'TJ4: a jump into another convention' src/compiler/ir/opt/tailrec.iyi \
+  'return false unless to.cc == @fn.cc && aux.cc == to.cc && aux.fn_type == to.fn_type && !aux.fn_type.varargs? # tailjump-same-convention' \
+  '# tailjump-same-convention' \
+  -- mutation_check TJ4 tailjump kept || fail 'TJ4 was not caught'
+mutation_result TJ4
+prove_mutation 'TJ5: a call that leaves the cycle is jumped too' src/compiler/ir/opt/tailrec.iyi \
+  'return false if aux.tail || to.declaration? || !graph.same_component?(@fn, to)                               # tailjump-same-cycle' \
+  'return false if aux.tail || to.declaration? # tailjump-same-cycle' \
+  -- mutation_check TJ5 tailjump kept || fail 'TJ5 was not caught'
+mutation_result TJ5
+# The back end's half of a jump, seen by running the cycles it builds.
+case "$NATIVE_TARGET" in
+  x86_64-*)
+    jump_isel=src/compiler/native/amd64/isel.iyi
+    result_place='pending_val << @iyi_result_vreg # tail-jump-result-place'
+    result_copy='pending_val << frame_address(@mf.frame.add_slot(@layout.alloc_size(i.type), @layout.abi_align(i.type)), 0_i64) # tail-jump-result-place' ;;
+  *)
+    jump_isel=src/compiler/native/aarch64/isel.iyi
+    result_place='unless jumps # tail-jump-result-place'
+    result_copy='if true # tail-jump-result-place' ;;
+esac
+prove_mutation 'TJ6: stack arguments of a jump run over the caller' "$jump_isel" \
+  'return false if call.stack_bytes > @incoming_bytes # tail-jump-stack-room' \
+  '# tail-jump-stack-room' \
+  -- tailjump_run_check TJ6 || fail 'TJ6 was not caught'
+mutation_result TJ6
+prove_mutation 'TJ7: a jump hands a result its own frame' "$jump_isel" \
+  "$result_place" \
+  "$result_copy" \
+  -- tailjump_run_check TJ7 || fail 'TJ7 was not caught'
+mutation_result TJ7
 echo '== 8. verdict'
 if [ "$failed" -eq 0 ]; then
   echo 'ALL NATIVE OPT CHECKS PASSED!'

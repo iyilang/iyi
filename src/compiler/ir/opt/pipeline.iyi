@@ -23,7 +23,7 @@ import compiler/ir/opt/reduce::{run_reduce}
 import compiler/ir/opt/pool::{run_pool}
 import compiler/ir/opt/unroll::{run_unroll}
 import compiler/ir/opt/reload::{run_reload}
-import compiler/ir/opt/tailrec::{run_tailrec}
+import compiler/ir/opt/tailrec::{run_tailrec, run_tailjumps}
 import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
 import compiler/ir/opt/rejoin::{run_rejoin}
@@ -68,6 +68,7 @@ pub enum PassId
   Unroll
   Reload
   TailRec
+  TailJump
 end
 
 pub enum OptTier
@@ -121,6 +122,7 @@ pub def pass_name(id : PassId) : String
   when PassId::Unroll       then "unroll"
   when PassId::Reload       then "reload"
   when PassId::TailRec      then "tailrec"
+  when PassId::TailJump     then "tailjump"
   else
     raise "BUG: unknown IR pass"
   end
@@ -159,6 +161,7 @@ pub def pass_named(name : String) : PassId?
   when "unroll"        then PassId::Unroll
   when "reload"        then PassId::Reload
   when "tailrec"       then PassId::TailRec
+  when "tailjump"      then PassId::TailJump
   else
     nil
   end
@@ -179,7 +182,8 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::Reload,
             PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
             PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
-            PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Reduce, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Pool, PassId::Layout, PassId::StackShare, PassId::DeadFn]
+            PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Reduce, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Pool, PassId::Layout, PassId::StackShare, PassId::DeadFn,
+            PassId::TailJump] # what returns a call's result as it is, once nothing more is put behind a call
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
 end
@@ -245,6 +249,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Unroll       then run_unroll(mod, fn)
   when PassId::Reload       then run_reload(mod, fn, marking_contained?(mod))
   when PassId::TailRec      then run_tailrec(mod, fn)
+  when PassId::TailJump     then run_tailjumps(mod)
   else
     raise "BUG: unknown IR pass"
   end
@@ -273,11 +278,12 @@ end
 
 # A pass over the whole module at once, not a function at a time.
 def module_pass?(id : PassId) : Bool
-  id == PassId::DeadFn || id == PassId::FixedParams
+  id == PassId::DeadFn || id == PassId::FixedParams || id == PassId::TailJump
 end
 
 def run_module_pass(mod : Module, id : PassId) : Bool
   KeptTables.of(mod.numbers).forget
+  return run_tailjumps(mod) if id == PassId::TailJump
   id == PassId::DeadFn ? run_deadfn(mod) : run_fixed_params(mod)
 end
 

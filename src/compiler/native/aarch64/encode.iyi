@@ -407,6 +407,9 @@ pub class Encoder
       word(0xF8607800_i64 | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::Ret
       word(0xD65F03C0_i64)
+    elsif op == MOp::TailB
+      reloc(RelocKind::A64Jump26, inst.sym)
+      word(0x14000000_i64)
     elsif op == MOp::Brk
       word(0xD4200000_i64 | (inst.imm << 5))
     elsif op == MOp::Mrs
@@ -750,6 +753,7 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
     set_code = MOp::MovFp.value.to_i32
     pop_code = MOp::LdpFpLr.value.to_i32
     ret_code = MOp::Ret.value.to_i32
+    jump_code = MOp::TailB.value.to_i32
     fn.blocks.each do |b|
       offsets << enc.here
       b.insts.each do |inst|
@@ -764,7 +768,7 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
           events << FrameEvent.new(enc.here.to_i32, FrameOp::SetFramePointer, 0, 0_i64)
         elsif code == pop_code
           pop_end = enc.here
-        elsif code == ret_code
+        elsif code == ret_code || code == jump_code
           note_epilogue(events, start - 4_i64, start, enc.here) if pop_end >= 0_i64 && pop_end == start
           pop_end = -1_i64
         end

@@ -233,6 +233,8 @@ class X64Isel
     @arrivals = [] of DebugArrival?
     @sret_vreg = -1
     @iyi_result_vreg = -1
+    @incoming_bytes = 0_i64
+    @jumped = nil
     @plan = nil
     @handlers = Hash(Int32, EhHandler).new
   end
@@ -1177,6 +1179,7 @@ class X64Isel
       return
     end
     call = assignment.as(CallAssignment)
+    @incoming_bytes = call.stack_bytes
     note_arrivals(call.args) if @mf.debug_optimized
     i = 0
     while i < @fn.params.size
@@ -4353,6 +4356,7 @@ class X64Isel
   end
 
   def lower_ret(i : Inst) : Nil
+    return if i == @jumped # the call before it left the function
     ret_type = @fn.fn_type.return_type
     iyi = @fn.cc == CallConv::Iyi
     returned = [] of Int32
@@ -4858,6 +4862,47 @@ class X64Isel
     bind_result(i, regs) unless i.type.void?
   end
 
+  # Whether the call is one the optimizer marked (ir/opt/tailrec, `run_tailjumps`), of a function that returns as this one
+  # does, with nothing behind it but the return of its result.
+  def returned_next?(i : Inst) : Bool
+    aux = i.aux
+    return false unless aux.is_a?(CallAux) && aux.as(CallAux).tail && i.args[0].is_a?(Function)
+    to = i.args[0].as(Function)
+    return false unless to.cc == @fn.cc && i.type == @fn.fn_type.return_type && !aux.as(CallAux).fn_type.varargs?
+    insts = @cur_ir.insts
+    return false if insts.size < 2 || insts[insts.size - 2] != i
+    back = insts[insts.size - 1]
+    back.op == Op::Ret && (back.args.size == 0 || back.args[0] == i)
+  end
+
+  # Whether a jump can hand the arguments over: none is in memory of this frame, and those the stack carries fit where this
+  # function's own arrived.
+  def jump_fits?(call : CallAssignment, byval : Array(Int64)) : Bool
+    return false if call.stack_bytes > @incoming_bytes # tail-jump-stack-room
+    k = 0
+    while k < call.args.size
+      return false if byval[k] > 0_i64
+      call.args[k].each { |loc| return false if loc.kind == loc_memory || loc.kind == loc_win64_ref }
+      k = k + 1
+    end
+    true
+  end
+
+  # A call that leaves the function: the epilogue goes in front of it (frame.iyi), and the callee returns to this
+  # function's caller.
+  def emit_jump(callee : Value, extra : Array(Int32)) : Nil
+    @mf.frame.has_calls = true
+    m = xop(XOp::TailJmp)
+    m.sym = symbol_index(callee.as(Function).name)
+    extra.each { |r| m.uses << phys(r) }
+    m.terminator = true
+    emit(m)
+    if loc = @cur_loc
+      m.loc = @mf.add_loc(loc)
+    end
+    @jumped = @cur_ir.terminator
+  end
+
   def lower_call(i : Inst) : Nil
     return if lower_libc_memory(i)
     if asm_call?(i)
@@ -4889,13 +4934,17 @@ class X64Isel
       return
     end
     call = assignment.as(CallAssignment)
-    if call.stack_bytes > @max_outgoing
+    jumps = returned_next?(i) && jump_fits?(call, byval[0])
+    if !jumps && call.stack_bytes > @max_outgoing
       @max_outgoing = call.stack_bytes
     end
     # Every argument is made first. A stack argument is stored to the outgoing area as it is made; a register
-    # argument waits in a virtual register until all of them are ready.
+    # argument waits in a virtual register until all of them are ready. A jump's stack arguments go where this
+    # function's own arrived, so they wait too: one of them may be read from there.
     pending_reg = [] of Int32
     pending_val = [] of Int32
+    over_loc = [] of LeafLoc
+    over_val = [] of Int32
     sse_used = 0
     k = 0
     while k < actual.size
@@ -4955,7 +5004,10 @@ class X64Isel
               v = signed_value(v, loc.leaf_type)
             end
           end
-          if loc.kind == 2
+          if loc.kind == 2 && jumps
+            over_loc << loc
+            over_val << v
+          elsif loc.kind == 2
             m = xop(XOp::StoreOutgoing)
             m.size = loc.fp ? loc.bits : 64
             m.fp = loc.fp
@@ -4982,22 +5034,38 @@ class X64Isel
     result_slot = -1
     extra = [] of Int32
     if iyi && iyi_result_indirect?(@layout, @desc, i.type)
-      result_slot = @mf.frame.add_slot(@layout.alloc_size(i.type), @layout.abi_align(i.type))
       pending_reg << @desc.internal_result
-      pending_val << frame_address(result_slot, 0_i64)
+      if jumps
+        pending_val << @iyi_result_vreg # tail-jump-result-place
+      else
+        result_slot = @mf.frame.add_slot(@layout.alloc_size(i.type), @layout.abi_align(i.type))
+        pending_val << frame_address(result_slot, 0_i64)
+      end
       extra << @desc.internal_result
     end
     # Win64: an i128 result comes back in xmm0 and is written to 16 bytes of this frame; their address is made
     # here, before the argument registers are loaded.
     wide_slot = -1
     wide_addr = -1
-    if !iyi && win64? && i128?(i.type)
+    if !jumps && !iyi && win64? && i128?(i.type)
       wide_slot = @mf.frame.add_slot(16_i64, 16)
       wide_addr = frame_address(wide_slot, 0_i64)
     end
     callee = i.args[0]
     target = callee.is_a?(Function) ? -1 : first_leaf(callee)
     return if failed?
+    k = 0
+    while k < over_loc.size
+      loc = over_loc[k]
+      m = xop(XOp::Store)
+      m.size = loc.fp ? loc.bits : 64
+      m.fp = loc.fp
+      m.imm = 16_i64 + loc.offset
+      m.uses << vop(over_val[k])
+      m.uses << incoming_base
+      emit(m)
+      k = k + 1
+    end
     k = 0
     while k < pending_reg.size
       move(phys(pending_reg[k]), vop(pending_val[k]), pending_reg[k] >= 32) # load-argument-register
@@ -5012,6 +5080,10 @@ class X64Isel
       extra << rax
     end
     pending_reg.each { |r| extra << r unless extra.includes?(r) } # call-reads
+    if jumps
+      emit_jump(callee, extra)
+      return
+    end
     emit_call(callee, target, extra)
     return if i.type.void?
     if result_slot >= 0

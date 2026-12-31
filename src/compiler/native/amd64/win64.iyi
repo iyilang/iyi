@@ -299,7 +299,7 @@ def insert_epilogues(fn : MFunction, block : MBlock, gprs : Array(Int32), fprs :
   f = fn.frame
   acc = [] of MInst
   block.insts.each do |inst|
-    if amd64_op(inst.opcode) == XOp::Ret
+    if amd64_op(inst.opcode) == XOp::Ret || amd64_op(inst.opcode) == XOp::TailJmp
       first = acc.size
       k = 0
       while k < fprs.size

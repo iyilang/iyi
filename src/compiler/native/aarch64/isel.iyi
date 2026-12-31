@@ -161,6 +161,8 @@ class Isel
     @arrivals = [] of DebugArrival?
     @sret_vreg = -1
     @iyi_result_vreg = -1
+    @incoming_bytes = 0_i64
+    @jumped = nil
     @desc = desc || aarch64_target(@darwin)
     @mf.regs = @desc.regs
     # Hosted makes `__iyi_main` and the initializers of constants and class variables outside `codegen_fun`, which is what
@@ -1349,6 +1351,7 @@ class Isel
       return
     end
     call = assignment.as(CallAssignment)
+    @incoming_bytes = call.stack_bytes
     note_arrivals(call.args) if @mf.debug_optimized
     i = 0
     while i < @fn.params.size
@@ -3084,6 +3087,7 @@ class Isel
   end
 
   def lower_ret(i : Inst) : Nil
+    return if i == @jumped # the call before it left the function
     ret_type = @fn.fn_type.return_type
     if @iyi_result_vreg >= 0 && i.args.size == 1
       # The result travels in memory: each leaf is written at its offset in the caller's buffer.
@@ -3628,6 +3632,47 @@ class Isel
 
   # ---- calls -------------------------------------------------------------------------------------
 
+  # Whether the call is one the optimizer marked (ir/opt/tailrec, `run_tailjumps`), of a function that returns as this one
+  # does, with nothing behind it but the return of its result.
+  def returned_next?(i : Inst) : Bool
+    aux = i.aux
+    return false unless aux.is_a?(CallAux) && aux.as(CallAux).tail && i.args[0].is_a?(Function)
+    to = i.args[0].as(Function)
+    return false unless to.cc == @fn.cc && i.type == @fn.fn_type.return_type && !aux.as(CallAux).fn_type.varargs?
+    insts = @cur_ir.insts
+    return false if insts.size < 2 || insts[insts.size - 2] != i
+    back = insts[insts.size - 1]
+    back.op == Op::Ret && (back.args.size == 0 || back.args[0] == i)
+  end
+
+  # Whether a jump can hand the arguments over: none is a copy made in this frame, and those the stack carries fit where this
+  # function's own arrived.
+  def jump_fits?(call : CallAssignment, cc_aux : CallAux?) : Bool
+    return false if call.stack_bytes > @incoming_bytes # tail-jump-stack-room
+    k = 0
+    while k < call.args.size
+      return false if byval_attr(cc_aux, k)
+      k = k + 1
+    end
+    true
+  end
+
+  # A call that leaves the function: the epilogue goes in front of it (frame.iyi), and the callee returns to this
+  # function's caller.
+  def emit_jump(callee : Value, passed : Array(Int32)) : Nil
+    @mf.frame.has_calls = true
+    m = mop(MOp::TailB)
+    m.sym = symbol_index(callee.as(Function).name)
+    m.reloc = RelocKind::A64Jump26
+    passed.each { |r| m.uses << pop(r) }
+    m.terminator = true
+    emit(m)
+    if loc = @cur_loc
+      m.loc = @mf.add_loc(loc)
+    end
+    @jumped = @cur_ir.terminator
+  end
+
   def lower_call(i : Inst) : Nil
     if asm_call?(i)
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
@@ -3653,10 +3698,15 @@ class Isel
       return
     end
     call = assignment.as(CallAssignment)
-    if call.stack_bytes > @max_outgoing
+    jumps = returned_next?(i) && jump_fits?(call, cc_aux)
+    if !jumps && call.stack_bytes > @max_outgoing
       @max_outgoing = call.stack_bytes
     end
     @mf.frame.has_calls = true
+    passed = [] of Int32 # the registers a jump reads
+    # A jump's stack arguments go where this function's own arrived: they wait until every one is made.
+    over_loc = [] of LeafLoc
+    over_val = [] of Int32
     # A thread-local's address is made by a call on darwin, which writes x0: it is made before any argument is in place.
     made : Hash(Int32, Int32)? = nil
     actual.each_with_index do |value, index|
@@ -3691,12 +3741,17 @@ class Isel
           # A 32-bit argument's callee extends it again on entry (lower_params), as a C callee reads its w register.
           m.low_half = !promised && loc.leaf_type.int? && loc.leaf_type.bits == 32
           emit(m)
+          passed << loc.reg if jumps
         elsif loc.kind == 1
           m = mop(MOp::FMov)
           m.fp = true
           m.defs << pop(loc.reg)
           m.uses << vop(v)
           emit(m)
+          passed << loc.reg if jumps
+        elsif jumps
+          over_loc << loc
+          over_val << v
         else
           m = mop(MOp::StrOutgoing)
           m.size = loc.fp || loc.packed ? mem_bits(loc.leaf_type) : 64
@@ -3709,24 +3764,45 @@ class Isel
       end
       k = k + 1
     end
-    # An internal result that travels in memory: a buffer in this frame, its address in the indirect-result register.
+    k = 0
+    while k < over_loc.size
+      loc = over_loc[k]
+      m = mop(MOp::Str)
+      m.size = loc.fp || loc.packed ? mem_bits(loc.leaf_type) : 64
+      m.fp = loc.fp
+      m.imm = 16_i64 + loc.offset
+      m.uses << vop(over_val[k])
+      m.uses << pop(@desc.frame_pointer)
+      emit(m)
+      k = k + 1
+    end
+    # An internal result that travels in memory: a buffer in this frame, its address in the indirect-result register. A
+    # jump hands over the one this function was given.
     result_slot = -1
     if callee_iyi?(i) && iyi_result_indirect?(@layout, @desc, i.type)
-      result_slot = @mf.frame.add_slot(@layout.alloc_size(i.type), @layout.abi_align(i.type))
-      buffer = gpr
-      @mf.mark_pointer(buffer)
-      m = mop(MOp::AddrFrame)
-      m.defs << vop(buffer)
-      m.uses << Operand.new(OperandKind::FrameSlot, result_slot, 0_i64)
-      emit(m)
+      buffer = @iyi_result_vreg
+      unless jumps # tail-jump-result-place
+        result_slot = @mf.frame.add_slot(@layout.alloc_size(i.type), @layout.abi_align(i.type))
+        buffer = gpr
+        @mf.mark_pointer(buffer)
+        m = mop(MOp::AddrFrame)
+        m.defs << vop(buffer)
+        m.uses << Operand.new(OperandKind::FrameSlot, result_slot, 0_i64)
+        emit(m)
+      end
       m = mop(MOp::Mov)
       m.defs << pop(@desc.indirect_result)
       m.uses << vop(buffer)
       emit(m)
+      passed << @desc.indirect_result if jumps
     end
     # The callee reads the address of its result, so nothing may take that register between the move above and the call.
     room = sret_first || result_slot >= 0
     callee = i.args[0]
+    if jumps
+      emit_jump(callee, passed)
+      return
+    end
     if callee.is_a?(Function)
       m = mop(MOp::Bl)
       m.sym = symbol_index(callee.as(Function).name)

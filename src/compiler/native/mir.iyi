@@ -173,6 +173,7 @@ pub enum MOp
   TprelOffset  # dst <- sym's local-exec offset from the thread pointer (movz lsl 16, movk; ELF)
   LoadGotTprel # dst <- sym's initial-exec offset from the thread pointer, out of its GOT entry (adrp, ldr; ELF)
   FMovImm      # fpr <- the number an fmov's 8 bits say, imm (see float_immediate), or zero for -1; size 32 or 64
+  TailB        # b sym: a call that leaves the function, behind the epilogue
 end
 
 # What RmwLoop computes out of the word it loaded and its operand, in the low byte of its imm.

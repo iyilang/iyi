@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""native_tailrec_flow.py COMPILE_NATIVE TARGET FIRST LAST: functions that call themselves, built with and without --release.
+"""native_tailrec_flow.py COMPILE_NATIVE TARGET FIRST LAST: functions that call themselves or each other, built with and without --release.
 
 Each seed is a method with branches that call it again in the ways a loop can be made of (the result returned as it came,
 joined by a wrapping sum, product, and, or, xor, or dropped) and in ways none can (a read, a write or an unrelated
@@ -7,6 +7,10 @@ operation behind the call, a cleanup, two calls), over integers, aggregates, uni
 objects made in one round and read in the next. The default build keeps every call; --release makes loops of them. Both
 print the same results for the same small numbers, and the --release build of a function whose calls can all be loops runs
 two million rounds, which no stack holds. Exits 1 when a program differs, does not build or does not get there.
+
+Every third seed is two or three functions or methods that call each other, of one signature or of several, with more
+integers and floats than the registers carry, results in registers and in memory, and a slot of the frame whose address is
+passed on. --release jumps where a call's result is returned as it came.
 """
 import os
 import random
@@ -17,6 +21,8 @@ from pathlib import Path
 
 PER_PROGRAM = 40
 DEEP = 2_000_000
+# A result of this many words travels in memory on every target.
+WIDE = 10
 JOINS = ["&+", "&*", "&", "|", "^"]
 
 
@@ -132,18 +138,116 @@ def function(rng, k):
     return source, start, more, deep
 
 
+def extras(rng):
+    """The types of the parameters a function of a cycle takes beyond the three every one takes."""
+    return rng.choice([[], [], ["Int64"], ["Int64"] * rng.randint(2, 7), ["Float64"] * rng.randint(1, 10),
+                       [rng.choice(["Int64", "Float64"]) for _ in range(rng.randint(2, 9))]])
+
+
+def cycle(rng, k):
+    """Functions that call each other: as `function` returns it, `start` calling the first of them."""
+    count = rng.choice([2, 2, 3])
+    kind = rng.choice(["int", "int", "int", "pair", "wide", "maybe", "union", "bool", "nil", "narrow"])
+    method = rng.random() < .25
+    pointer = rng.random() < .15
+    same = rng.random() < .6
+    shared = extras(rng)
+    signatures = [shared if same else extras(rng) for _ in range(count)]
+    # Beyond the registers a jump hands over only what arrived in as many places.
+    deep = same or all(len(s) <= 1 and "Float64" not in s for s in signatures)
+    names = [f"f{k}_{i}" for i in range(count)]
+    result = {"int": "Int64", "pair": "{Int64, Int64}", "wide": "{" + ", ".join(["Int64"] * WIDE) + "}", "maybe": "Int64 | Nil",
+              "union": "Int64 | String", "bool": "Bool", "nil": "Nil", "narrow": "Int32"}[kind]
+
+    def number(own):
+        ints = ["a", "b", "n"] + [f"x{i}" for i, t in enumerate(own) if t == "Int64"] + (["p.value"] if pointer else [])
+        a, b = rng.choice(ints), rng.choice(ints + [str(rng.randint(1, 1000)) + "_i64"])
+        return rng.choice([a, f"({a} &+ {b})", f"({a} ^ {b})", f"({a} &- {b})", f"({a} &* 3_i64 &+ {b})"])
+
+    def passed(own, type_):
+        """An argument of `type_`: one of the caller's own, in any order, or a new one."""
+        had = [f"x{i}" for i, t in enumerate(own) if t == type_]
+        if had and rng.random() < .8:
+            return rng.choice(had)
+        if type_ == "Float64":
+            return rng.choice(had + ["1.5", "-2.0", "0.25"])
+        return number(own)
+
+    def call(own, to=None, ahead=None):
+        j = rng.randrange(count) if to is None else to
+        args = ["n &- 1", number(own), number(own)] + [passed(own, t) for t in signatures[j]]
+        if pointer:
+            args.append(ahead or "p")
+        return f"{names[j]}({', '.join(args)})"
+
+    bodies = []
+    for i, own in enumerate(signatures):
+        floats = " + ".join(f"x{j} * {j + 1}.0" for j, t in enumerate(own) if t == "Float64") or "0.0"
+        total = " &+ ".join(["a", "b &* 3_i64"] + [f"x{j} &* {2 * j + 5}_i64" for j, t in enumerate(own) if t == "Int64"]
+                            + [f"({floats}).to_i64"] + (["p.value &* 1000003_i64"] if pointer else []))
+        base = {"int": total, "pair": f"{{{total}, a}}", "wide": f"{{{total}, a, b, n, {number(own)}, a, b, n, {number(own)}, {total}}}",
+                "maybe": rng.choice(["nil", total]), "union": rng.choice(['"base"', total]), "bool": f"({total}) & 1_i64 == 0_i64",
+                "nil": f"Log.add({total})", "narrow": f"(({total}) & 1023_i64).to_i32"}[kind]
+        branches = []
+        for w in range(rng.randint(2, 4)):
+            # The first branch of each calls the next one, so that they are one cycle.
+            to = (i + 1) % count if w == 0 else None
+            form = rng.choice(["tail"] * 8 + ["before", "drop", "join", "slot", "rebuild"])
+            text = call(own, to)
+            if form == "before":
+                text = f"Log.add({number(own)})\n    {text}"
+            elif form == "drop":
+                text = f"{text}\n    {base}"
+                deep = False
+            elif form == "join" and kind in ("int", "bool"):
+                text = f"{number(own)} &+ {text}" if kind == "int" else f"{text} {rng.choice(['&&', '||'])} a > {number(own)}"
+                deep = False
+            elif form == "slot" and pointer:
+                text = f"y = {number(own)}\n    {call(own, to, 'pointerof(y)')}"
+                deep = False
+            elif form == "rebuild" and kind in ("pair", "wide"):
+                parts = list(range(2 if kind == "pair" else WIDE))
+                if rng.random() < .2:
+                    rng.shuffle(parts)
+                    deep = False
+                text = f"r = {text}\n    {{{', '.join(f'r[{p}]' for p in parts)}}}"
+            branches.append(text)
+        ways = len(branches)
+        arms = "\n".join(f"  {'if' if w == 0 else 'elsif'} (n &+ b) % {ways} == {w}\n    {text}" if w < ways - 1 else f"  else\n    {text}"
+                         for w, text in enumerate(branches))
+        parameters = ["n : Int64", "a : Int64", "b : Int64"] + [f"x{j} : {t}" for j, t in enumerate(own)] + (["p : Pointer(Int64)"] if pointer else [])
+        bodies.append(f"def {names[i]}({', '.join(parameters)}) : {result}\n  return {base} if n <= 0\n{arms}\n  end\nend\n")
+
+    first = [f"{101 + j}_i64" if t == "Int64" else f"{j}.5" for j, t in enumerate(signatures[0])]
+    more = "".join(f", {v}" for v in first) + (f", pointerof(z{k})" if pointer else "")
+    head = f"z{k} = 7_i64\n  " if pointer else ""
+    if method:
+        source = f"class C{k}\n  def initialize(@q : Int64)\n  end\n\n" + "\n".join(bodies) + "end\n"
+        start = f"C{k}.new(9_i64).{names[0]}("
+    else:
+        source = "\n".join(bodies)
+        start = f"{names[0]}("
+    return source, start, more, deep, head
+
+
 def program(seeds):
     sources, runs, deeps = [], [], []
     for seed in seeds:
         rng = random.Random(seed)
-        source, start, more, deep = function(rng, seed)
+        if seed % 3 == 2:
+            source, start, more, deep, ready = cycle(rng, seed)
+            if ready:
+                runs.append(f"  {ready.strip()}")
+        else:
+            source, start, more, deep = function(rng, seed)
+            ready = ""
         sources.append(source)
         for n in (0, 1, 2, 3, 7, 11, 23):
             a, b = rng.randint(-50, 50), rng.randint(0, 50)
             runs.append(f"  Log.add({seed}_i64)\n  puts \"{seed} {n}: #{{{start}{n}_i64, {a}_i64, {b}_i64{more})}} #{{Log.sum}}\"")
         if deep:
-            deeps.append((seed, f"  puts \"{seed} deep: #{{{start}{DEEP}_i64, 3_i64, 4_i64{more})}}\""))
-    head = ("module Log\n  @@all = [0_i64]\n\n  def self.add(v : Int64) : Nil\n    @@all[0] = @@all[0] &* 31 &+ v\n  end\n\n"
+            deeps.append((seed, f"  {ready}puts \"{seed} deep: #{{{start}{DEEP}_i64, 3_i64, 4_i64{more})}}\""))
+    head = ("@[Unsafe(\"the cycles pass the address of a frame slot\")]\nmodule Log\n  @@all = [0_i64]\n\n  def self.add(v : Int64) : Nil\n    @@all[0] = @@all[0] &* 31 &+ v\n  end\n\n"
             "  def self.sum : Int64\n    @@all[0]\n  end\n\n  def self.at(i : Int32) : Int64\n    @@all[i] & 7\n  end\nend\n\n")
     head += ("class Node\n  getter v : Int64\n  getter up : Node?\n\n  def initialize(@v : Int64, @up : Node?)\n  end\n\n"
              "  def sum : Int64\n    s = 0_i64\n    x : Node? = self\n    i = 0\n    while i < 8\n      if y = x\n        s = s &* 31 &+ y.v\n"

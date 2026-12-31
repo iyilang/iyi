@@ -21,7 +21,7 @@ pub def aarch64_role(op : MOp) : Role
   return Role::CondBranch if op == MOp::Bcond || op == MOp::Cbz || op == MOp::Cbnz || op == MOp::Tbz || op == MOp::Tbnz
   return Role::IndirectBranch if op == MOp::Br
   return Role::TableBranch if op == MOp::BrTable
-  return Role::Return if op == MOp::Ret
+  return Role::Return if op == MOp::Ret || op == MOp::TailB
   return Role::Trap if op == MOp::Brk
   return Role::PushRecord if op == MOp::StpFpLr
   return Role::SetFramePointer if op == MOp::MovFp

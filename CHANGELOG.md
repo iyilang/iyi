@@ -133,10 +133,12 @@ repaired (see Fixed).
 - **`--release` makes a method's calls of itself a loop again**, as 0.22.0 did.
   A tail call, `n &+ f(n - 1)` (and `&*`, `&`, `|`, `^`), and a call whose
   result is dropped ran to any depth there, and panicked with "stack overflow"
-  here past some hundred thousand, sixteen thousand in a task. So did
+  here past some hundred thousand, sixteen thousand in a task. So did two
+  methods that call each other last (`ev(n - 1)` and `od(n - 1)`), and
   `f(n - 1) && n > 0` or `||` with a test that only compares and computes. As
-  there, a build without `--release` keeps every call. With `--debug`, a debugger does
-  not show an argument that such a loop changes.
+  there, a build without `--release` keeps every call. With `--debug`, a
+  debugger does not show an argument that such a loop changes, and a stack of
+  two methods that called each other last shows only the one running.
 - **Microsoft's debugger is told of an optimized program's inlined calls in the
   order of their code** (`--debug --release`, Windows). Where a function began
   with an instruction moved there out of an inlined call, the call was said to
@@ -198,8 +200,10 @@ repaired (see Fixed).
 
 ### Known
 
-- **Two methods that call each other last** still use a frame a call under
-  `--release`, where 0.22.0 ran them to any depth. Write a `while`.
+- **Two methods of which one works on the other's answer** (`b(n - 1)` in one,
+  `n &+ a(n - 1)` in the other) use a frame a call under `--release`, where
+  0.22.0 ran some of them to any depth, and so does a method that calls itself
+  through a `Proc` it keeps. Write a `while`.
 - **A method that lists the fields** (`{% for iv in @type.instance_vars %}`),
   written in a class between, can leave out the field of a class below when the
   object comes out of a generic box. Write it in the class at the top.

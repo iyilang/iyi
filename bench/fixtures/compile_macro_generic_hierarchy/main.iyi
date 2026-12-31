@@ -61,6 +61,8 @@ alias Single = G(L)
 alias Argument = Array(G(L))
 alias Pair = Tuple(A(L), Alone(L), B)
 alias Meta = G(L).class
+alias MetaLone = Alone(L).class
+alias MetaAbstract = A(L).class
 
 class H
   @x : G(L) | Int32 = 1
@@ -97,6 +99,8 @@ def made
     puts {{ [t.stringify, t.class?, t.struct?, t.type_vars].stringify }}
   {% end %}
   puts {{ [Meta.resolve.stringify, Meta.resolve.superclass.stringify, Meta.resolve.instance.class?].stringify }}
+  # A class object is abstract where its instance is; that of a hierarchy is not.
+  puts {{ [MetaLone.resolve.abstract?, MetaAbstract.resolve.abstract?, Alone(L).class.abstract?, A(L).class.abstract?, Alone(L).class.resolve.abstract?].stringify }}
   # Below a class, or one generic below another: the classes are merged.
   puts {{ [Union(Under(Int32), D), Union(Under(Int32), D).union_types].stringify }}
   puts {{ [Union(Q(B), P(B)), Union(Q(B), P(B), Int32).union_types].stringify }}

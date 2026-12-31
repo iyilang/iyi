@@ -1,0 +1,664 @@
+module compiler/ir/opt/tailrec
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, GepAux, InstAux, MemAux, Ordering}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/builder::{Builder}
+import compiler/ir/debug::{DebugVariable}
+import compiler/ir/opt/effects::{pure?, writes_memory?}
+import compiler/ir/opt/analysis::{KeptTables}
+import compiler/ir/opt/dce::{run_dce}
+import compiler/ir/opt/mem2reg::{run_mem2reg}
+import compiler/ir/opt/simplify::{run_simplify}
+import compiler/ir/opt/sroa::{run_sroa}
+import compiler/ir/opt/edit::{new_inst, new_phi}
+
+# A function's calls of itself whose result is what it returns become branches back to its start: the recursion is then a loop
+# and takes one frame at any depth, as LLVM's makes it in the hosted compiler's --release (tailcallelim). Three forms:
+#
+#   f(n - 1, x)              the result is returned as it is (through phis, or taken apart and put together again)
+#   n &+ f(n - 1)            a wrapping sum, or a product, and, or, xor: kept in an accumulator, which every return joins
+#   f(n - 1); x              the result is dropped: the first frame's `x` is what the function returns in the end
+#
+# A call stays one where the frame is still needed: a cleanup or a check behind it, an operation that is no such one, a memory
+# read behind it (the call may write), or an address of the frame that a later round would find overwritten. A struct receiver
+# made in the frame is copied into a slot of its own, where the function only reads through that parameter.
+pub def run_tailrec(mod : Module, fn : Function) : Bool
+  return false if fn.declaration? || !calls_itself?(fn) || needs_its_frame?(fn)
+  unslotted = read_slots_straight(mod, fn)
+  TailRec.new(mod, fn).run || unslotted
+end
+
+# An `if` that gives an aggregate writes a slot of the frame on each way and reads it through phis of those slots, which SROA
+# leaves in memory: what a call gave would be read back behind it. Such a read becomes a read at the end of each way in, and
+# the slots are then taken apart.
+def read_slots_straight(mod : Module, fn : Function) : Bool
+  reads = [] of {Inst, Block}
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next if inst.op == Op::Phi
+      if inst.op == Op::Load && ordinary_load?(inst) && inst.args[0].is_a?(Inst)
+        from = inst.args[0].as(Inst)
+        reads << {inst, block} if from.op == Op::Phi && block.insts.includes?(from) && slots_behind?(from, 0)
+      end
+      break if writes_memory?(inst) # tailrec-read-written
+    end
+  end
+  return false if reads.empty?
+  builder = Builder.new(mod)
+  instead = Hash(Value, Value).new
+  reads.each do |pair|
+    load = pair[0]
+    block = pair[1]
+    instead[load] = read_each_way(builder, load, load.args[0].as(Inst), block)
+    block.insts.delete(load)
+  end
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      k = 0
+      while k < inst.arg_count
+        arg = inst.args[k]
+        while made = instead[arg]?
+          arg = made
+        end
+        inst.args[k] = arg
+        k += 1
+      end
+    end
+  end
+  KeptTables.forget(fn)
+  run_dce(mod, fn)
+  run_sroa(mod, fn)
+  run_mem2reg(mod, fn)
+  KeptTables.forget(fn)
+  run_simplify(mod, fn)
+  run_dce(mod, fn)
+  KeptTables.forget(fn)
+  true
+end
+
+def ordinary_load?(load : Inst) : Bool
+  return false unless load.aux.is_a?(MemAux)
+  aux = load.aux.as(MemAux)
+  !aux.volatile && aux.ordering == Ordering::NotAtomic
+end
+
+# Whether every way into the phi brings a slot, or such a phi of a block that does nothing else.
+def slots_behind?(phi : Inst, depth : Int32) : Bool
+  return false if depth == 8 || phi.arg_count == 0
+  k = 0
+  while k < phi.arg_count
+    arg = phi.args[k]
+    from = phi.targets[k]
+    return false unless arg.is_a?(Inst)
+    inst = arg.as(Inst)
+    if inst.op == Op::Phi
+      return false unless from.insts.includes?(inst) && from.insts.all? { |i| i.op == Op::Phi || i.op == Op::Br }
+      return false unless slots_behind?(inst, depth + 1)
+    else
+      return false unless inst.op == Op::Alloca
+    end
+    k += 1
+  end
+  true
+end
+
+def read_each_way(builder : Builder, load : Inst, phi : Inst, block : Block) : Inst
+  made = new_phi(load.type)
+  k = 0
+  while k < phi.arg_count
+    arg = phi.args[k].as(Inst)
+    from = phi.targets[k]
+    # A switch may come in twice from one block, with one value both times.
+    if earlier = made.targets.index(from)
+      made.add_incoming(made.args[earlier], from)
+    elsif arg.op == Op::Phi
+      made.add_incoming(read_each_way(builder, load, arg, from), from)
+    else
+      way = from.insts.pop
+      builder.position_at_end(from)
+      read = builder.load(load.type, arg)
+      read.loc = load.loc
+      from.insts << way
+      made.add_incoming(read, from)
+    end
+    k += 1
+  end
+  block.insts.insert(0, made)
+  made
+end
+
+def self_call?(fn : Function, inst : Inst) : Bool
+  inst.op == Op::Call && inst.arg_count == fn.param_count + 1 && inst.args[0] == fn
+end
+
+def calls_itself?(fn : Function) : Bool
+  fn.blocks.each { |block| block.insts.each { |inst| return true if self_call?(fn, inst) } }
+  false
+end
+
+# What says something about this very frame: its address, a list of variable arguments, a second return, or a stack slot made
+# as the function runs.
+def needs_its_frame?(fn : Function) : Bool
+  return true if fn.attrs.any? { |a| a.name == "naked" || a.name == "returns_twice" }
+  fn.blocks.each_with_index do |block, b|
+    block.insts.each do |inst|
+      return true if inst.op == Op::Invoke || inst.op == Op::VaArg
+      return true if inst.op == Op::Alloca && (b != 0 || inst.arg_count != 0) # tailrec-slot-in-loop
+      if inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux)
+        id = inst.aux.as(IntrinsicAux).id
+        return true if id == IntrinsicId::Frameaddress || id == IntrinsicId::Returnaddress || id == IntrinsicId::Stacksave || id == IntrinsicId::VaStart
+      end
+    end
+  end
+  false
+end
+
+# What a value on the way from the call to the return is made of: the part of the call's result at `path` (all of it at no
+# index), an aggregate at `path` of which the parts marked in `filled` are back in place, or all of the result joined with
+# `terms` by `op`.
+class Chain
+  getter path : Array(Int64)
+  getter filled : Array(Bool)?
+  getter op : Op
+  getter terms : Array(Value)
+
+  def initialize(@path : Array(Int64), @filled : Array(Bool)? = nil, @op : Op = Op::Call, @terms : Array(Value) = [] of Value)
+  end
+
+  def as_it_came? : Bool
+    @op == Op::Call && @filled.nil?
+  end
+end
+
+# A call that can become a branch back: its block, the instructions of the block that go with it, those of the blocks behind
+# it that it takes copies of, how its result is joined (`Op::Call`: not at all) and, where the result is dropped, what the
+# frame returns instead.
+class Site
+  getter block : Block
+  getter call : Inst
+  getter gone : Array(Inst)
+  getter copies : Array(Inst)
+  getter op : Op
+  getter terms : Array(Value)
+  getter result : Value?
+
+  def initialize(@block : Block, @call : Inst, @gone : Array(Inst), @copies : Array(Inst), @op : Op = Op::Call, @terms : Array(Value) = [] of Value, @result : Value? = nil)
+  end
+end
+
+# Whether an instruction behind the call may stand ahead of it, which is where it is once the call is gone.
+def stays_ahead?(inst : Inst) : Bool
+  return false if inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem # tailrec-trap-ahead
+  return false if inst.op == Op::ThreadLocalAddr || inst.op == Op::ThreadPointer
+  pure?(inst) # tailrec-pure-ahead
+end
+
+def joins?(op : Op) : Bool
+  op == Op::Add || op == Op::Mul || op == Op::And || op == Op::Or || op == Op::Xor
+end
+
+def parts(type : IrType) : Int32
+  return type.struct_element_types.size if type.struct?
+  type.array? ? type.array_length : 0
+end
+
+def part_type(type : IrType, path : Array(Int64)) : IrType?
+  path.each do |index|
+    if type.struct?
+      type = type.struct_element_types[index.to_i32]
+    elsif type.array?
+      type = type.element_type
+    else
+      return nil
+    end
+  end
+  type
+end
+
+class TailRec
+  # The parameters a converted call passes an address of the frame for, each with the slot its content is copied into.
+  @slots : Hash(Int32, Inst)
+
+  def initialize(@mod : Module, @fn : Function)
+    @sites = [] of Site
+    @converted = Hash(Inst, Bool).new
+    @slots = Hash(Int32, Inst).new
+    # The arguments of converted calls that are frame slots: the call and the parameter's index.
+    @forwarded = [] of {Inst, Int32}
+    # A parameter the loop passes on, and the phi that stands for it.
+    @made = Hash(Value, Value).new
+  end
+
+  def run : Bool
+    find_sites
+    return false if @sites.empty?
+    return false unless frame_is_free?
+    rewrite
+    true
+  end
+
+  private def find_sites : Nil
+    op = Op::Call
+    @fn.blocks.each do |block|
+      k = 0
+      while k < block.insts.size
+        if self_call?(@fn, block.insts[k])
+          if site = site_at(block, k)
+            # One accumulator: a call joined another way stays a call, whose own result the returns then join.
+            if site.op == Op::Call || op == Op::Call || site.op == op # tailrec-one-operation
+              op = site.op unless site.op == Op::Call
+              @sites << site
+              @converted[site.call] = true
+            end
+          end
+        end
+        k += 1
+      end
+    end
+  end
+
+  # The way from the call at `k` to a return, one successor at a time, with nothing on it that needs the frame.
+  private def site_at(block : Block, k : Int32) : Site?
+    call = block.insts[k]
+    chained = Hash(Value, Chain).new
+    chained[call] = Chain.new([] of Int64)
+    # A phi on the way and what it takes from the block before it.
+    taken = Hash(Value, Value).new
+    gone = [call]
+    copies = [] of Inst
+    at = block
+    j = k + 1
+    steps = 0
+    while j < at.insts.size
+      inst = at.insts[j]
+      if inst.op == Op::Br
+        to = inst.targets[0]
+        return nil if steps == 8 || to == block
+        steps += 1
+        phis = 0
+        takes = [] of Value
+        while phis < to.insts.size && to.insts[phis].op == Op::Phi
+          phi = to.insts[phis]
+          from = phi.targets.index(at)
+          return nil if from.nil?
+          value = phi.args[from]
+          takes << (taken[value]? || value)
+          phis += 1
+        end
+        takes.each_with_index do |value, n|
+          phi = to.insts[n]
+          if known = chained[value]?
+            chained[phi] = known
+          else
+            taken[phi] = value
+          end
+        end
+        at = to
+        j = phis
+        next
+      end
+      if inst.op == Op::Ret
+        return Site.new(block, call, gone, copies) if inst.arg_count == 0
+        value = inst.args[0]
+        value = taken[value]? || value
+        if known = chained[value]?
+          return nil unless known.path.empty? && known.filled.nil?
+          return Site.new(block, call, gone, copies, known.op, known.terms)
+        end
+        return Site.new(block, call, gone, copies, result: value)
+      end
+      reads = false
+      inst.each_arg { |arg| reads = true if chained.has_key?(taken[arg]? || arg) }
+      if reads
+        made = step(call, inst, chained, taken)
+        return nil if made.nil?
+        chained[inst] = made
+        gone << inst if at == block
+      else
+        return nil unless stays_ahead?(inst)
+        # One of a block other paths share too is made again where the call was.
+        if at != block
+          copy = new_inst(inst.op, inst.type, inst.args.map { |arg| taken[arg]? || arg }, inst.aux_int, inst.aux)
+          copy.loc = inst.loc
+          copies << copy
+          taken[inst] = copy
+        end
+      end
+      j += 1
+    end
+    nil
+  end
+
+  # What an instruction that reads the call's result makes of it, or nil where the frame is needed for it.
+  private def step(call : Inst, inst : Inst, chained : Hash(Value, Chain), taken : Hash(Value, Value)) : Chain?
+    a = inst.arg_count > 0 ? (taken[inst.args[0]]? || inst.args[0]) : nil
+    return nil if a.nil?
+    if inst.op == Op::ExtractValue
+      from = chained[a]?
+      return nil unless from && from.as_it_came?
+      return Chain.new(from.path + [inst.aux_int])
+    end
+    return nil unless inst.arg_count == 2
+    b = taken[inst.args[1]]? || inst.args[1]
+    if inst.op == Op::InsertValue
+      part = chained[b]?
+      return nil unless part && part.as_it_came? && !part.path.empty? && part.path.last == inst.aux_int # tailrec-same-place
+      whole = part.path[0, part.path.size - 1]
+      return nil unless part_type(call.type, whole) == inst.type
+      filled : Array(Bool)
+      if base = chained[a]?
+        known = base.filled
+        return nil unless known && base.path == whole
+        filled = known.dup
+      else
+        return nil unless a.is_a?(Inst) && (a.as(Inst).op == Op::ConstZero || a.as(Inst).op == Op::ConstUndef || a.as(Inst).op == Op::ConstPoison)
+        filled = Array(Bool).new(parts(inst.type), false)
+      end
+      filled[inst.aux_int.to_i32] = true
+      return Chain.new(whole, filled.all? { |f| f } ? nil : filled) # tailrec-every-part
+    end
+    return nil unless joins?(inst.op) && inst.type.int?
+    left = chained[a]?
+    right = chained[b]?
+    return nil if left && right
+    known = left || right
+    return nil if known.nil?
+    return nil unless known.filled.nil? && known.path.empty? && (known.op == Op::Call || known.op == inst.op) # tailrec-one-chain
+    Chain.new(known.path, nil, inst.op, known.terms + [left ? b : a])
+  end
+
+  # Whether no address of this frame outlives a round of the loop.
+  private def frame_is_free? : Bool
+    entry = @fn.blocks[0]
+    entry.insts.each do |slot|
+      return false if slot.op == Op::Alloca && !kept?(@fn, slot, -1, false, 0) # tailrec-frame-escape
+    end
+    @forwarded.each do |pair|
+      call = pair[0]
+      index = pair[1]
+      source = call.args[index + 1].as(Inst)
+      type = source.aux.as(GepAux).source_type
+      if slot = @slots[index]?
+        return false unless slot.aux.as(GepAux).source_type == type
+      else
+        # The copy stands for the caller's object: the parameter is only read, and never leaves.
+        return false unless kept?(@fn, @fn.param(index), index, true, 0) # tailrec-forward-reads
+        @slots[index] = new_inst(Op::Alloca, source.type, [] of Value, source.aux_int, source.aux)
+      end
+    end
+    # C's own copies (byval) and results (sret) go on only as they are.
+    @fn.param_count.times do |index|
+      next unless index < @fn.param_attrs.size && @fn.param_attrs[index].any? { |a| a.name == "byval" || a.name == "sret" || a.name == "inalloca" }
+      @converted.each_key do |call|
+        return false unless call.args[index + 1] == @fn.param(index)
+      end
+    end
+    true
+  end
+
+  # Whether the address in `root`, a stack slot or the parameter at `position` of `fn`, is kept by nothing: it and what is made
+  # of it is read, written unless `reads_only`, or passed to a function that does no more. In this function a converted call may
+  # take a slot itself, which is noted, and a parameter at its own place.
+  private def kept?(fn : Function, root : Value, position : Int32, reads_only : Bool, depth : Int32) : Bool
+    derived = Hash(Value, Bool).new
+    derived[root] = true
+    grew = true
+    passed = [] of {Inst, Int32}
+    while grew
+      grew = false
+      passed.clear
+      fn.blocks.each do |block|
+        block.insts.each do |inst|
+          k = 0
+          while k < inst.arg_count
+            arg = inst.args[k]
+            if derived.has_key?(arg)
+              case inst.op
+              when Op::Load, Op::ICmp
+              when Op::Store, Op::CmpXchg, Op::AtomicRmw
+                return false if reads_only || k != (inst.op == Op::Store ? 1 : 0)
+              when Op::Gep, Op::BitCast, Op::AddrSpaceCast, Op::Phi, Op::Select
+                unless derived.has_key?(inst)
+                  derived[inst] = true
+                  grew = true
+                end
+              when Op::Intrinsic
+                id = inst.aux.is_a?(IntrinsicAux) ? inst.aux.as(IntrinsicAux).id : IntrinsicId::Trap
+                return false unless id == IntrinsicId::Memcpy || id == IntrinsicId::Memmove || id == IntrinsicId::Memset
+                return false if reads_only && k == 0
+              when Op::Call
+                callee = inst.args[0]
+                return false unless k > 0 && callee.is_a?(Function)
+                if fn == @fn && depth == 0 && @converted.has_key?(inst)
+                  return false unless arg == root && (position < 0 || position == k - 1) # tailrec-forward-position
+                  passed << {inst, k - 1} if position < 0
+                elsif !(callee == fn && arg == root && position == k - 1)
+                  to = callee.as(Function)
+                  return false if depth == 3 || to.declaration? || k > to.param_count
+                  return false unless kept?(to, to.param(k - 1), k - 1, reads_only, depth + 1) # tailrec-callee-keeps
+                end
+              else
+                return false
+              end
+            end
+            k += 1
+          end
+        end
+      end
+    end
+    passed.each { |pair| @forwarded << pair }
+    true
+  end
+
+  private def rewrite : Nil
+    builder = Builder.new(@mod)
+    head = @fn.blocks[0]
+    start = @fn.append_basic_block("tailrec")
+    @fn.blocks.pop
+    @fn.blocks.unshift(start)
+    # The stack slots are made once, ahead of the loop.
+    rest = [] of Inst
+    head.insts.each { |inst| inst.op == Op::Alloca ? start.insts << inst : rest << inst }
+    head.insts = rest
+    @slots.each_value { |slot| start.insts << slot }
+    builder.position_at_end(start)
+    builder.br(head)
+
+    changing = [] of Int32
+    @fn.param_count.times do |index|
+      param = @fn.param(index)
+      changing << index if @sites.any? { |site| site.call.args[index + 1] != param }
+    end
+    phis = [] of Inst
+    changing.each do |index|
+      phi = new_phi(@fn.param(index).type)
+      @made[@fn.param(index)] = phi
+      phis << phi
+    end
+    unless changing.empty?
+      @fn.blocks.each do |block|
+        block.insts.each do |inst|
+          k = 0
+          while k < inst.arg_count
+            if phi = @made[inst.args[k]]?
+              inst.args[k] = phi
+            end
+            k += 1
+          end
+        end
+      end
+    end
+    changing.each_with_index { |index, n| phis[n].add_incoming(@fn.param(index), start) }
+    lose_arrivals
+
+    type = @fn.function_type.return_type
+    op = Op::Call
+    drops = false
+    @sites.each do |site|
+      op = site.op unless site.op == Op::Call
+      drops = true unless site.result.nil?
+    end
+    total : Inst? = nil
+    unless op == Op::Call
+      joined = new_phi(type)
+      identity = op == Op::Mul ? 1_i64 : (op == Op::And ? (type.int_width == 1 ? 1_i64 : -1_i64) : 0_i64)
+      joined.add_incoming(builder.const_int(type, identity), start)
+      phis << joined
+      total = joined
+    end
+    known : Inst? = nil
+    result : Inst? = nil
+    if drops
+      seen = new_phi(@mod.types.int1)
+      seen.add_incoming(builder.const_int(@mod.types.int1, 0_i64), start)
+      held = new_phi(type)
+      held.add_incoming(builder.const_zero(type), start)
+      phis << seen
+      phis << held
+      known = seen
+      result = held
+    end
+    k = phis.size - 1
+    while k >= 0
+      head.insert_at(0, phis[k])
+      k -= 1
+    end
+
+    gone = Hash(Inst, Bool).new
+    @sites.each do |site|
+      block = site.block
+      site.gone.each { |inst| gone[inst] = true }
+      gone[block.terminator] = true
+      left = [] of Inst
+      block.insts.each { |inst| left << inst unless gone.has_key?(inst) }
+      block.insts = left
+      site.copies.each do |copy|
+        k = 0
+        while k < copy.arg_count
+          if phi = @made[copy.args[k]]?
+            copy.args[k] = phi
+          end
+          k += 1
+        end
+        block.insts << copy
+      end
+      builder.position_at_end(block)
+      sum = total
+      if total && site.op != Op::Call
+        site.terms.each { |term| sum = join(builder, op, sum.as(Inst), @made[term]? || term, site.call) }
+      end
+      if seen = known
+        held = result.as(Inst)
+        now : Value = seen
+        kept : Value = held
+        if value = site.result
+          first = @made[value]? || value
+          if sum
+            first = join(builder, op, sum.as(Inst), first, site.call)
+          end
+          picked = builder.select(seen, held, first)
+          picked.loc = site.call.loc
+          kept = picked
+          now = builder.const_int(@mod.types.int1, 1_i64)
+        end
+        seen.add_incoming(now, block)
+        held.add_incoming(kept, block)
+      end
+      if joined = total
+        joined.add_incoming(sum.as(Inst), block)
+      end
+      # Every slot is read before one is written.
+      copies = [] of {Value, Inst}
+      changing.each_with_index do |index, n|
+        arg = site.call.args[index + 1]
+        if @forwarded.any? { |pair| pair[0] == site.call && pair[1] == index }
+          slot = @slots[index]
+          copy = builder.load(slot.aux.as(GepAux).source_type, arg)
+          copy.loc = site.call.loc
+          copies << {copy, slot}
+          arg = slot
+        end
+        phis[n].add_incoming(arg, block)
+      end
+      copies.each do |pair|
+        store = builder.store(pair[0], pair[1])
+        store.loc = site.call.loc
+      end
+      back = builder.br(head)
+      back.loc = site.call.loc
+    end
+
+    drop_unreached
+    if total || known
+      @fn.blocks.each do |block|
+        ret = block.terminator
+        next unless ret.op == Op::Ret && ret.arg_count == 1
+        block.insts.pop
+        builder.position_at_end(block)
+        value = ret.args[0]
+        if joined = total
+          value = join(builder, op, joined, value, ret)
+        end
+        if seen = known
+          picked = builder.select(seen, result.as(Inst), value)
+          picked.loc = ret.loc
+          value = picked
+        end
+        ret.args[0] = value
+        block.insts << ret
+      end
+    end
+  end
+
+  # A debugger follows an argument from where it arrives (native/debug_places), which tells nothing of what a later round
+  # has in its place: of a parameter the loop passes on it is told no place.
+  private def lose_arrivals : Nil
+    body = @fn.debug
+    return nil if body.nil?
+    body.variables.each_with_index do |v, k|
+      home = v.home
+      next unless home && @made.has_key?(home)
+      body.variables[k] = DebugVariable.new(v.name, v.type, nil, v.indirect, v.argument, v.scope, v.file, v.line)
+    end
+    nil
+  end
+
+  private def join(builder : Builder, op : Op, left : Inst, right : Value, at : Inst) : Inst
+    made = case op
+           when Op::Add then builder.add(left, right)
+           when Op::Mul then builder.mul(left, right)
+           when Op::And then builder.bitwise_and(left, right)
+           when Op::Or  then builder.bitwise_or(left, right)
+           else              builder.bitwise_xor(left, right)
+           end
+    made.loc = at.loc
+    made
+  end
+
+  private def drop_unreached : Nil
+    reached = Hash(Block, Bool).new
+    work = [@fn.blocks[0]]
+    reached[@fn.blocks[0]] = true
+    while !work.empty?
+      block = work.pop
+      block.terminator.each_target do |to|
+        unless reached.has_key?(to)
+          reached[to] = true
+          work << to
+        end
+      end
+    end
+    kept = [] of Block
+    @fn.blocks.each { |block| kept << block if reached.has_key?(block) }
+    @fn.blocks.clear
+    kept.each { |block| @fn.blocks << block }
+    @fn.relink
+    @fn.blocks.each do |block|
+      block.insts.each { |inst| inst.keep_incoming(block.preds) if inst.op == Op::Phi }
+    end
+  end
+end

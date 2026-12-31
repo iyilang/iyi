@@ -1,0 +1,250 @@
+; iyi-ir 1
+source_filename = "loops"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%Pair = type { i64, i64 }
+%S = type { i64 }
+define internal iyicc i64 @tail(i64 %n, i64 %acc) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %a = add i64 %acc, %n
+  %r = call iyicc i64 (i64, i64) @tail(i64 %n1, i64 %a)
+  br label %exit
+done:
+  br label %exit
+exit:
+  %v = phi i64 [ %r, label %more ], [ %acc, label %done ]
+  ret i64 %v
+}
+
+define internal iyicc void @walk(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  call iyicc void (i64) @walk(i64 %n1)
+  br label %done
+done:
+  ret void
+}
+
+define internal iyicc i64 @swap(i64 %n, i64 %b) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %b1 = sub i64 %b, 1
+  %r = call iyicc i64 (i64, i64) @swap(i64 %b1, i64 %n)
+  ret i64 %r
+done:
+  ret i64 %b
+}
+
+define internal iyicc i64 @sum(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i64 (i64) @sum(i64 %n1)
+  %t = mul i64 %n, 3
+  %v = add i64 %r, %t
+  br label %exit
+done:
+  br label %exit
+exit:
+  %out = phi i64 [ 7, label %done ], [ %v, label %more ]
+  ret i64 %out
+}
+
+define internal iyicc i64 @all(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i64 (i64) @all(i64 %n1)
+  %v = and i64 %n, %r
+  ret i64 %v
+done:
+  ret i64 1023
+}
+
+define internal iyicc i64 @dropped(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %low = and i64 %n, 1
+  %even = icmp eq i64 %low, 0
+  br i1 %even, label %drop, label %join
+drop:
+  %r = call iyicc i64 (i64) @dropped(i64 %n1)
+  ret i64 %n
+join:
+  %s = call iyicc i64 (i64) @dropped(i64 %n1)
+  %v = add i64 %s, %n
+  ret i64 %v
+done:
+  ret i64 0
+}
+
+define internal iyicc %Pair @pair(i64 %n, %Pair %p) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %r = call iyicc %Pair (i64, %Pair) @pair(i64 %n1, %Pair %p)
+  %x = extractvalue %Pair %r, 0
+  %y = extractvalue %Pair %r, 1
+  br label %exit
+exit:
+  %a = insertvalue %Pair zeroinitializer, i64 %y, 1
+  %b = insertvalue %Pair %a, i64 %x, 0
+  ret %Pair %b
+done:
+  ret %Pair %p
+}
+
+define internal iyicc i64 @receiver(ptr %self, i64 %n) {
+entry:
+  %made = alloca %S, align 8
+  %v = load i64, ptr %self, align 8
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %next = add i64 %v, 1
+  store i64 %next, ptr %made, align 8
+  %n1 = sub i64 %n, 1
+  %r = call iyicc i64 (ptr, i64) @receiver(ptr %made, i64 %n1)
+  ret i64 %r
+done:
+  ret i64 %v
+}
+
+define internal iyicc i64 @passed_down(i64 %n, ptr %p) {
+entry:
+  %x = alloca i64, align 8
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  store i64 %n, ptr %x, align 8
+  %w = load i64, ptr %p, align 8
+  %m = add i64 %w, %n1
+  %r = call iyicc i64 (i64, ptr) @passed_down(i64 %m, ptr %x)
+  ret i64 %r
+done:
+  ret i64 %n
+}
+
+define internal iyicc i64 @two_ways(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %low = and i64 %n, 1
+  %even = icmp eq i64 %low, 0
+  br i1 %even, label %times, label %plus
+times:
+  %r = call iyicc i64 (i64) @two_ways(i64 %n1)
+  %a = mul i64 %r, %n
+  ret i64 %a
+plus:
+  %s = call iyicc i64 (i64) @two_ways(i64 %n1)
+  %b = add i64 %s, %n
+  ret i64 %b
+done:
+  ret i64 1
+}
+
+define internal iyicc %Pair @merged(i64 %n) {
+entry:
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %low = and i64 %n, 1
+  %even = icmp eq i64 %low, 0
+  br i1 %even, label %one, label %other
+one:
+  %r = call iyicc %Pair (i64) @merged(i64 %n1)
+  br label %both
+other:
+  %s = call iyicc %Pair (i64) @merged(i64 %n1)
+  br label %both
+both:
+  %w = phi i64 [ 1, label %one ], [ %n, label %other ]
+  %c = insertvalue %Pair zeroinitializer, i64 %w, 0
+  %d = insertvalue %Pair %c, i64 %n, 1
+  ret %Pair %d
+done:
+  ret %Pair zeroinitializer
+}
+
+define internal iyicc %Pair @slots(i64 %n) {
+entry:
+  %a = alloca %Pair, align 8
+  %b = alloca %Pair, align 8
+  %c = alloca %Pair, align 8
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  %low = and i64 %n, 1
+  %even = icmp eq i64 %low, 0
+  br i1 %even, label %one, label %other
+one:
+  %r = call iyicc %Pair (i64) @slots(i64 %n1)
+  store %Pair %r, ptr %a, align 8
+  br label %exit
+other:
+  %odd = icmp sgt i64 %n, 9
+  br i1 %odd, label %two, label %three
+two:
+  %s = call iyicc %Pair (i64) @slots(i64 %n1)
+  store %Pair %s, ptr %b, align 8
+  br label %join
+three:
+  %t = call iyicc %Pair (i64) @slots(i64 %n1)
+  store %Pair %t, ptr %c, align 8
+  br label %join
+join:
+  %q = phi ptr [ %b, label %two ], [ %c, label %three ]
+  br label %exit
+exit:
+  %p = phi ptr [ %a, label %one ], [ %q, label %join ]
+  %v = load %Pair, ptr %p, align 8
+  ret %Pair %v
+done:
+  %z = insertvalue %Pair zeroinitializer, i64 7, 1
+  ret %Pair %z
+}
+
+define internal iyicc i64 @rewritten(i64 %n) {
+entry:
+  %a = alloca i64, align 8
+  %stop = icmp eq i64 %n, 0
+  br i1 %stop, label %done, label %more
+more:
+  %n1 = sub i64 %n, 1
+  br label %join
+join:
+  %p = phi ptr [ %a, label %more ]
+  store i64 %n, ptr %a, align 8
+  %v = load i64, ptr %p, align 8
+  %r = call iyicc i64 (i64) @rewritten(i64 %n1)
+  %s = add i64 %r, %v
+  ret i64 %s
+done:
+  ret i64 0
+}
+

@@ -38,8 +38,9 @@ pub class CollectorGrowth
   # left (native/code_cache). All it allocates to the end of the typing lives as long as the typed program does, so a
   # collection there frees next to nothing: without one, `check` of an iyi-web application takes a third less processor
   # time and peaks where it did (770 MB for 720, the hosted compiler 730), and a program of 6,000 lines a fifth less wall
-  # time. A build from nothing keeps the smaller budget: its native code would come on top.
-  LIGHT_BUDGET = 1073741824_u64
+  # time. A check of an application that embeds three fonts allocates over 1 GiB and was collected once, a fifth of its
+  # instructions. A build from nothing keeps the smaller budget: its native code would come on top.
+  LIGHT_BUDGET = 2147483648_u64
 
   # The heap (what the last mark kept and what was allocated since) at the end of the lowering from which a compile is
   # paced under CEILING. The compiler's own source comes to 2.1 GB at the least, when a collection has just ended there; a web
@@ -116,10 +117,11 @@ pub class CollectorGrowth
     wanted > PACED_LEAST ? wanted : PACED_LEAST
   end
 
-  # The growth of a live set: 800 for a small one, 200 for a larger, and for one over LARGE_LIVE or in a compile over
+  # The growth of a live set: 400 for a small one, 200 for a larger, and for one over LARGE_LIVE or in a compile over
   # LARGE_HEAP what the ceiling leaves it, at least 50 (a collection per half a live set allocated, below which the marking is most of the work).
+  # A small one had 800: a 618-line program's build then peaked at 460 MB for 320, and was no faster.
   def self.growth_for(live : UInt64, large : Bool) : UInt64
-    return 800_u64 if live < SMALL_LIVE
+    return 400_u64 if live < SMALL_LIVE
     return 200_u64 unless large || live >= LARGE_LIVE
     room = live < CEILING ? CEILING - live : 0_u64
     percent = room * 100_u64 // (live * 3_u64)
@@ -221,8 +223,8 @@ pub def pace_collector(task : Bool = false) : Nil
   {% end %}
 end
 
-# Called where the front end takes up a def to type or to lower. The growth of a small live set (800) was set when the phase
-# began, and a program that grows past SMALL_LIVE within the phase would get eight times its live set as the next budget: in
+# Called where the front end takes up a def to type or to lower. The growth of a small live set (400) was set when the phase
+# began, and a program that grows past SMALL_LIVE within the phase would get four times its live set as the next budget: in
 # a compile that optimizes, and in any over LARGE_LIVE, its growth and the budget it was given come down to the larger live
 # set's.
 pub def settle_growth : Nil

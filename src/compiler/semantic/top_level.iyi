@@ -3670,10 +3670,7 @@ pub class MetaclassType < ClassType
   # iyi: as the hosted MetaclassType is a ClassType (types.cr), the metaclass records its superclass too.
   # iyi: a metaclass is abstract when its instance type is (hosted MetaclassType delegates abstract?, types.cr 3310).
   def abstract? : Bool
-    if @instance_type.is_a?(ModuleType)
-      return @instance_type.as(ModuleType).abstract?
-    end
-    false
+    @instance_type.abstract?
   end
 
   # iyi: a module's or trait's metaclass is not a class (hosted: a trait's metaclass takes the module rule, SPEC II.6).
@@ -5547,6 +5544,8 @@ pub class MacroTypeLinks
       facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { add_inherited_methods(meta, [] of Def, top_site) }
     end
     facts.superclass_of = -> : ASTNode? { NilLiteral.new }
+    # Hosted VirtualMetaclassType is not abstract, whatever its instance is.
+    facts.abstract = false
     # `A+.class.instance` is `A+`.
     facts.instance_of = -> : ASTNode? { hierarchy_node(base, nil) }
     found

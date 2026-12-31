@@ -11341,6 +11341,17 @@ mutate_compiler_source "a macro's hierarchy has the instance of its class" \
     facts.instance_of = -> : ASTNode? { hierarchy_node(base, nil) }' \
   '' \
   -- check_port_fn typing_port macro_generic_hierarchy
+mutate_compiler_source "a generic instance's class object is never abstract" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @instance_type.abstract?' \
+  '    @instance_type.is_a?(ModuleType) && @instance_type.as(ModuleType).abstract?' \
+  -- check_port_fn typing_port macro_generic_hierarchy
+mutate_compiler_source "a hierarchy's class object is abstract as its class is" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    # Hosted VirtualMetaclassType is not abstract, whatever its instance is.
+    facts.abstract = false' \
+  '' \
+  -- check_port_fn typing_port macro_generic_hierarchy
 mutate_compiler_source "an alias of one generic instance is read as a union's member is" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '          return written.is_a?(Generic) ? resolve_written_type(written) : typed(resolve_written_type(written))' \

@@ -137,6 +137,8 @@ prove_mutation 'a struct is told of as an argument' "$NATIVE/obj/codeview_symbol
   'variable.argument && !@types.passed_by_address?(variable.type) ?' 'variable.argument ?' -- database_tells || status=1
 prove_mutation 'an inlined function has the code of the block around it' "$NATIVE/obj/codeview_symbols.iyi" \
   '  return nil if called < 0' '  return {row[1], row[2]} if called < 0' -- database_tells || status=1
+prove_mutation 'the first instruction of optimized code is in an inlined function by its scope alone' "$NATIVE/driver.iyi" \
+  'scope = own ? 0 : loc.scope # first-instruction-scope' 'scope = loc.scope' -- database_tells || status=1
 prove_mutation 'a copied function keeps the numbers its scopes had' "$OPT/debug_copy.iyi" \
   'DebugLoc.new(loc.file, loc.line, loc.column, @from ? loc.scope + @base : @base)' 'DebugLoc.new(loc.file, loc.line, loc.column, loc.scope)' -- mutant_tells || status=1
 prove_mutation 'a variable of an optimized program is read in its slot' "$LOWER/debug.iyi" \

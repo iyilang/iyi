@@ -106,6 +106,12 @@ repaired (see Fixed).
   here past some hundred thousand, sixteen thousand in a task. As there, a
   build without `--release` keeps every call. With `--debug`, a debugger does
   not show an argument that such a loop changes.
+- **Microsoft's debugger is told of an optimized program's inlined calls in the
+  order of their code** (`--debug --release`, Windows). Where a function began
+  with an instruction moved there out of an inlined call, the call was said to
+  have code there and no line there, the calls of the function stood out of
+  order, and the debugger looked no further than the first that began behind
+  the place it asked for.
 - **A method with an array literal beside a `defer` builds over its module's
   artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
   the name the `defer`'s flag carried in the artifact, and refused the program

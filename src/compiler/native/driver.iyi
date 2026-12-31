@@ -932,7 +932,10 @@ def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugB
     stop = mf.debug_optimized ? mf.stops[at] : true
     begins = row[0] if begins == 0 && !mf.debug_optimized && (entry.nil? || loc.object_id != entry.object_id)
     last = rows[rows.size - 1]
-    if k == 0 && !stop
+    # Such a first instruction is the function's own in the scopes too: an inlined function that had it in its code and not in its
+    # lines began at a later place than the order of the scopes says.
+    own = k == 0 && !stop
+    if own
       rows << LineRow.new(row[0], sp.file, sp.line, 0) if row[0] > 0
     elsif !stop
       # Code that a pass may have moved is at the line ahead of it, not at its own: lldb stops at every row.
@@ -945,7 +948,7 @@ def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugB
       rows << LineRow.new(row[0], loc.file, loc.line, loc.column, stop, sites[loc.scope])
     end
     finish = k + 1 < enc.rows.size ? enc.rows[k + 1][0] : size
-    scope = loc.scope
+    scope = own ? 0 : loc.scope # first-instruction-scope
     while scope > 0
       runs = ranges[scope]
       if !runs.empty? && runs[runs.size - 1][1] >= row[0]

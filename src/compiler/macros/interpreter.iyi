@@ -2173,10 +2173,13 @@ pub class MacroInterpreter
     return nil if node.nil?
     facts = node.facts
     made = [] of TypeNode
+    generics = [] of ASTNode
     written.each do |type|
       next unless type.is_a?(Generic)
       instance = evaluate_generic_type(type)
-      made << instance if instance.is_a?(TypeNode) && made.none? { |other| other.name == instance.name }
+      next unless instance.is_a?(TypeNode) && made.none? { |other| other.name == instance.name }
+      made << instance
+      generics << type.name
     end
     return node if facts.nil? || made.empty?
     members = facts.union_members
@@ -2186,7 +2189,7 @@ pub class MacroInterpreter
     if members.nil?
       return made[0] if made.size == 1
       # Before the program makes instances it holds a union of one generic's alone as the generic.
-      if !merging && written.all? { |type| type.is_a?(Generic) } && made.all? { |instance| same_generic?(instance.name, made[0].name) && plain_instance?(instance) }
+      if !merging && written.all? { |type| type.is_a?(Generic) } && made.all? { |instance| same_generic?(instance.name, made[0].name) } && plain_generics?(generics)
         return instance_union(made)
       end
       fail_at(given[0], "a union of #{made.map { |instance| instance.name }.sorted.join(" and ")} alone is not ported to macros")
@@ -2197,9 +2200,10 @@ pub class MacroInterpreter
       fail_at(given[0], "a union of #{made.map { |instance| instance.name }.sorted.join(" and ")} alone is not ported to macros")
       return node
     end
-    # Instances the program made, two of one generic and each listed by itself: where one has classes below it or is
-    # abstract, 0.22.0 holds it as a hierarchy in some places and not in others, which is not told.
-    if made.any? { |instance| !plain_instance?(instance) && members.any? { |member| made.any? { |other| other.name == member.name && other.name != instance.name && same_generic?(other.name, instance.name) } } }
+    # Two instances of one generic, each made and listed by itself: 0.22.0 holds an instance of a generic that is abstract,
+    # or has a class below it or below any instance of it, as a hierarchy in some places and not in others, which is not told.
+    twice = made.any? { |instance| members.any? { |member| member.name == instance.name } && made.any? { |other| other.name != instance.name && same_generic?(other.name, instance.name) && members.any? { |member| member.name == other.name } } }
+    if twice && !plain_generics?(generics)
       fail_at(given[0], "a union of #{made.map { |instance| instance.name }.sorted.join(" and ")} alone is not ported to macros")
       return node
     end
@@ -2259,16 +2263,22 @@ pub class MacroInterpreter
     !open.nil? && other.starts_with?(name[0, open + 1])
   end
 
-  # Whether *instance* is itself to a union and no hierarchy: a module's, or one that is not abstract and has no class
-  # below it. Before the program makes instances these are its generic's facts, with a class below any of them.
-  private def plain_instance?(instance : TypeNode) : Bool
-    facts = instance.facts
-    return false if facts.nil?
-    return true if facts.is_module == true
-    lookup = facts.subclasses_of
-    return false if lookup.nil? || facts.abstract != false
-    below = lookup.call(false)
-    !below.nil? && below.empty?
+  # Whether the instances of each generic named are themselves to a union and no hierarchy: a module's, or a generic's
+  # that is not abstract and has no class below it nor below an instance of it, which no struct has.
+  private def plain_generics?(names : Array(ASTNode)) : Bool
+    names.all? do |name|
+      generic = evaluate(name)
+      next false unless generic.is_a?(TypeNode)
+      facts = generic.facts
+      next false if facts.nil?
+      next true if facts.is_module == true
+      next false if facts.abstract != false
+      next true if facts.is_struct == true
+      lookup = facts.subclasses_of
+      next false if lookup.nil?
+      below = lookup.call(false)
+      !below.nil? && below.empty?
+    end
   end
 
   # Whether a union keeps *instance* beside another of its generic: a module's, or a type's directly below `Reference` or

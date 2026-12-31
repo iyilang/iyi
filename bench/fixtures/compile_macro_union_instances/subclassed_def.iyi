@@ -1,0 +1,20 @@
+# The same where the program has made the instances, and the class below is below an instance the union does not name.
+class K
+end
+
+class L
+end
+
+class G(T)
+end
+
+class GS < G(K)
+end
+
+def f
+  {% puts Union(G(L), G(String)).union_types.map(&.class?), Union(G(L), G(String)).union_types.map(&.type_vars) %}
+end
+
+G(L).new
+G(String).new
+f

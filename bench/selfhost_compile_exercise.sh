@@ -2040,7 +2040,7 @@ proc_output_refused_port() {
 # shipped compiler merges into it, and a generic with a class below it (compile_macro_union_instances).
 macro_union_instances_refused() {
   local file rc
-  for file in merged subclassed; do
+  for file in merged subclassed subclassed_def; do
     rc=0
     rm -f "$WORK/iyi_union_$file$EXE"
     (cd "$REPO/bench/fixtures/compile_macro_union_instances" && "$COMPILE" "$file.iyi" -o "$WORK_NATIVE/iyi_union_$file$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_union_$file.log" 2>&1 || rc=$?
@@ -11195,8 +11195,8 @@ mutate_compiler_source "a macro lists instances beside each other that a union m
   -- check_port_fn macro_union_instances_refused
 mutate_compiler_source "a macro answers for an instance of a generic with a class below it" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '    !below.nil? && below.empty?' \
-  '    true' \
+  '      !below.nil? && below.empty?' \
+  '      true' \
   -- check_port_fn macro_union_instances_refused
 mutate_compiler_source "an instance a macro writes is not one of its generic" \
   "$REPO/src/compiler/macros/methods.iyi" \

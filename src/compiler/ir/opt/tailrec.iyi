@@ -238,6 +238,7 @@ end
 # as the function runs.
 def needs_its_frame?(fn : Function) : Bool
   return true if fn.attrs.any? { |a| a.name == "naked" || a.name == "returns_twice" }
+  return true if reads_depth?(fn) # tailrec-depth-read
   fn.blocks.each_with_index do |block, b|
     block.insts.each do |inst|
       return true if inst.op == Op::Invoke || inst.op == Op::VaArg
@@ -249,6 +250,71 @@ def needs_its_frame?(fn : Function) : Bool
     end
   end
   false
+end
+
+# Whether a function calls one that returns the address of its own frame: a caller reads by it how deep the stack is,
+# which a loop does not change. The inliner may bring that frame's slot in here behind a loop already made; LLVM takes such
+# a callee in first and keeps the call for the slot. An address a callee writes somewhere is no reading of the caller's: a
+# channel's waiter is one, and a loop that receives stays a loop.
+def reads_depth?(fn : Function) : Bool
+  asked = Hash(Function, Bool).new
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless inst.op == Op::Call && inst.args[0].is_a?(Function)
+      callee = inst.args[0].as(Function)
+      return true if callee != fn && gives_address?(callee, asked, 0)
+    end
+  end
+  false
+end
+
+# Whether what `fn` returns is made of the address of one of its slots or of its frame, or of one that a function it calls
+# returns.
+def gives_address?(fn : Function, asked : Hash(Function, Bool), depth : Int32) : Bool
+  return false if fn.declaration? || depth == 3 || fn.function_type.return_type.void?
+  return asked[fn] if asked.has_key?(fn)
+  asked[fn] = false
+  addresses = Hash(Value, Bool).new
+  grew = true
+  while grew
+    grew = false
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        next if addresses.has_key?(inst) || !address_of_frame?(inst, addresses, asked, depth)
+        addresses[inst] = true
+        grew = true
+      end
+    end
+  end
+  return false if addresses.empty?
+  fn.blocks.each do |block|
+    ret = block.terminator
+    return asked[fn] = true if ret.op == Op::Ret && ret.arg_count == 1 && addresses.has_key?(ret.args[0]) # tailrec-depth-returned
+  end
+  false
+end
+
+# Whether an instruction's value is an address of the frame, or a number or an aggregate that holds one.
+def address_of_frame?(inst : Inst, addresses : Hash(Value, Bool), asked : Hash(Function, Bool), depth : Int32) : Bool
+  case inst.op
+  when Op::Alloca
+    true
+  when Op::Intrinsic
+    inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::Frameaddress
+  when Op::Gep, Op::BitCast, Op::AddrSpaceCast, Op::PtrToInt, Op::IntToPtr, Op::And, Op::Or
+    addresses.has_key?(inst.args[0])
+  when Op::Sub
+    # One address less another is a distance.
+    addresses.has_key?(inst.args[0]) && !addresses.has_key?(inst.args[1])
+  when Op::Add, Op::Phi, Op::Select, Op::InsertValue
+    held = false
+    inst.each_arg { |arg| held = true if addresses.has_key?(arg) }
+    held
+  when Op::Call
+    inst.args[0].is_a?(Function) && gives_address?(inst.args[0].as(Function), asked, depth + 1) # tailrec-depth-through
+  else
+    false
+  end
 end
 
 # What a value on the way from the call to the return is made of: the part of the call's result at `path` (all of it at no

@@ -805,6 +805,7 @@ for pass in escape barrier barrier-stack; do
 done
 
 echo '== 2i. recursion made loops'
+fixture_check tailrec depth keep
 fixture_check tailrec loops changed
 fixture_check tailrec kept keep
 fixture_check tailrec tested changed
@@ -3807,6 +3808,16 @@ if [ "$runs_optimized" -eq 1 ]; then
     -- optimized_mutation_check || fail 'E2E was not caught'
   mutation_result E2E
 fi
+prove_mutation 'TR17: a callee hands out how deep the stack is' src/compiler/ir/opt/tailrec.iyi \
+  'return true if reads_depth?(fn) # tailrec-depth-read' \
+  '# tailrec-depth-read' \
+  -- mutation_check TR17 tailrec depth || fail 'TR17 was not caught'
+mutation_result TR17
+prove_mutation 'TR18: an address through two callees is none' src/compiler/ir/opt/tailrec.iyi \
+  'inst.args[0].is_a?(Function) && gives_address?(inst.args[0].as(Function), asked, depth + 1) # tailrec-depth-through' \
+  'false # tailrec-depth-through' \
+  -- mutation_check TR18 tailrec depth || fail 'TR18 was not caught'
+mutation_result TR18
 prove_mutation 'TR1: a slot is read behind a write of it' src/compiler/ir/opt/tailrec.iyi \
   '      break if writes_memory?(inst) # tailrec-read-written' \
   '      # tailrec-read-written' \

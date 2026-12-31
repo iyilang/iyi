@@ -138,7 +138,9 @@ repaired (see Fixed).
   `f(n - 1) && n > 0` or `||` with a test that only compares and computes. As
   there, a build without `--release` keeps every call. With `--debug`, a
   debugger does not show an argument that such a loop changes, and a stack of
-  two methods that called each other last shows only the one running.
+  two methods that called each other last shows only the one running. A method
+  that calls one returning the address of its own local, as a test of how deep
+  the stack is, stays a recursion.
 - **Microsoft's debugger is told of an optimized program's inlined calls in the
   order of their code** (`--debug --release`, Windows). Where a function began
   with an instruction moved there out of an inlined call, the call was said to

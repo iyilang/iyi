@@ -695,9 +695,8 @@ prove_mutation "a union restriction restricts the argument per alternative" "$RE
   $'    if written.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, written, arg,' \
   $'    if false && written.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, written, arg,' -- lower_calls_check || status=1
 # Hosted resolves an alias of a union merged: `AliasRedefAB` is AliasRedefTy+, as strict as AliasRedefC both ways
-# (VirtualType#restriction_of?), so the later def replaces the earlier. Placed only by the declaration pass, before
-# the alias resolves merged, both stay and AliasRedefC keeps its own overload (lowcall_alias_union_redefine exits
-# 112 where hosted exits 111). The calls driver lowers this fixture to hosted's module either way, so the proof reads
+# (VirtualType#restriction_of?), so the later def replaces the earlier. Compared unmerged, both stay and AliasRedefC
+# keeps its own overload (lowcall_alias_union_redefine exits 112 where hosted exits 111). The calls driver lowers this fixture to hosted's module either way, so the proof reads
 # the typed pipeline of compile_native: each call site of each function in its IR (callee and arguments) must be
 # hosted's. Hosted folds the three calls to `exit(i32 111)`; the mutant calls a `~match` and exits with a value.
 # Both IRs are for the Darwin target on every host, so the proof holds on Linux too. The two order their functions
@@ -751,9 +750,9 @@ else
   echo "  alias of a union: each call site in the port's typed IR is hosted's ($(wc -l < "$WORK/alias_union.sites" | tr -d ' ') sites)"
   : > "$WORK/alias_union.validated"
 fi
-prove_mutation "a def restricted by an alias of a union keeps its declaration-pass place" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }' \
-  '    nil' -- alias_union_check || status=1
+prove_mutation "an alias of a union is compared as its members' union, not merged" "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      # member by member and never read here.\n      members = merged_classes(members)\n' \
+  $'      # member by member and never read here.\n' -- alias_union_check || status=1
 # The old naming: a constant's macro value in a generic body named its type without the type
 # variables (lowcall_macro_type_class_body, _module_body, _splat_body), and a site among the top level's code named
 # no type at all where hosted names `<Program>` (lowcall_macro_type_top_level).

@@ -866,6 +866,11 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   was refused for a text with "variable 'a' cannot be typed"; a block or a `defer`
   under `while w.is_a?(String)`, with `w` a number, ended in a "BUG:" text.
 
+- **A constant whose value makes, through a method between, an object that reads it
+  is taken, in the self-hosted compiler.** `ALL = [one(1)]`, where `one` makes a
+  proc that calls a method with `Item.new` in it and `initialize` reads `ALL`, was
+  refused with "BUG: the analysed program has no type for the call to new"; kilim
+  did not build for Windows with it.
 - **A constant whose value makes, through two methods, an object that reads it is
   taken, in the self-hosted compiler.** `BOTH = [one, 1, two]`, where `one` and
   `two` each make a proc with `Item.new` in it and `initialize` reads `BOTH`, was

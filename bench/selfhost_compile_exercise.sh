@@ -1156,6 +1156,9 @@ asm_align_port() {
 constant_in_its_value_port() {
   prelude_port constant_in_its_value "$REPO/bench/fixtures/compile_constant_in_its_value" main.iyi
 }
+constant_through_a_def_port() {
+  prelude_port constant_through_a_def "$REPO/bench/fixtures/compile_constant_in_its_value" through.iyi
+}
 # What `super` is given in a branch no value enters.
 dead_super_port() {
   prelude_port dead_super "$REPO/bench/fixtures/compile_dead_super" main.iyi
@@ -3931,6 +3934,15 @@ if prelude_shipped constant_in_its_value "$REPO/bench/fixtures/compile_constant_
   echo "  compile_constant_in_its_value: identical stdout ($(tr -d '\r' < "$WORK/out_cr_constant_in_its_value.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_constant_in_its_value diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped constant_through_a_def "$REPO/bench/fixtures/compile_constant_in_its_value" through.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_constant_through_a_def.txt")" = "$(printf '1\n2\n1\n1')" ] \
+   && constant_through_a_def_port; then
+  echo "  compile_constant_in_its_value/through: identical stdout ($(tr -d '\r' < "$WORK/out_cr_constant_through_a_def.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_constant_in_its_value/through diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8063,6 +8075,11 @@ mutate_compiler_source "a constant typed inside a recursion is not typed again" 
   '      elsif !unsettled_const?(c) && (c.typing' \
   '      elsif (c.typing' \
   -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "a def a constant's value calls keeps the call that had no type in the recursion around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      elsif !unsettled_const?(c) && (c.typing' \
+  '      elsif (c.typing' \
+  -- check_port_fn constant_through_a_def_port
 mutate_compiler_source "a proc in a constant typed inside a recursion keeps its type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return unless typed_in_passes? || @speculation.const_typing > 0

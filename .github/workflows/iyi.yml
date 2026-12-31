@@ -5499,9 +5499,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+      - name: Unpack the tarball the steps below run
+        # Setup: every later step needs these files, so it runs each time.
+        shell: bash
+        run: mkdir -p room && tar -xzf dist/*.tar.gz -C room
       - name: Exercise the host contract
         run: |
-          mkdir -p room && tar -xzf dist/*.tar.gz -C room
           cmp src/iyi/wasm/iyi.mjs room/share/iyi/src/iyi/wasm/iyi.mjs
           export PATH="/opt/wasi-sdk/bin:$HOME/.wasmtime/bin:$PATH"
           export IYI="$PWD/room/bin/iyi"
@@ -6503,10 +6506,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
-        with:
-          scope: selfhost
-          matrix: ${{ toJSON(matrix) }}
       - name: Put crystal-upstream files in place
         shell: bash
         run: sh scripts/crystal-upstream.sh

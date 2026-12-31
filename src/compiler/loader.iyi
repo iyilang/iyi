@@ -14,9 +14,10 @@ import compiler/artifact/iyimod::{Artifact}
 import compiler/artifact/shelf::{ArtifactShelf}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/parser::{Parser}
-import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
+import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop, Visibility}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger, SiteTrees}
 import compiler/macros/engine::{MacroEngine}
+import compiler/macros/strings::{MacroStrings}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
@@ -396,9 +397,10 @@ end
 
 # One path a file's top-level `import` or `require` names, and which of the two it is: one text can be both. *in_body*:
 # written inside a class, module, trait or impl body (a macro's expansion there included), no place for a file's code.
-# Two more kinds stand in the same order, for the loader to read as it reaches them: a top-level `macro` (*macro_def*:
-# a call after it may expand to a `require`) and a top-level call with no receiver (*macro_call*: when a macro of that
-# name is defined above it, hosted expands it here, and what it writes is loaded here).
+# Two more kinds stand in the same order, for the loader to read as it reaches them: a `macro` (*macro_def*: a call
+# after it may expand to an `import` or a `require`) and a call with no receiver or a path one (*macro_call*: when a
+# macro of that name is there above it, hosted expands it here, and what it writes is loaded here). Both are read at the
+# file's top level and in its module bodies (*scope*), the body of the file's own `module` header among them.
 pub class ImportEntry
   property path : String
   property is_import : Bool
@@ -409,6 +411,11 @@ pub class ImportEntry
   property macro_call : Call? = nil
   # The type a macro is written in (`module Mod` ... `macro inc`): `Mod.inc` calls it. Empty for a top-level macro.
   property macro_owner : String = ""
+  # The module body a *macro_def* or a *macro_call* is written in, by its path in the file ("" for the module the file's
+  # header names); nil at the file's top level.
+  property scope : String? = nil
+  # The import as written: which of the module's macros it brings.
+  property decl : ImportDecl? = nil
 
   # For a `require` written after a `#<loc:"file",...>` pragma: the directory of the name the pragma wrote, which hosted reads
   # the path from (nil: the directory of the file the loader is reading).
@@ -429,17 +436,48 @@ pub class ImportEntry
     entry
   end
 
-  def self.of_macro(a_macro : Macro, owner : String = "") : ImportEntry
+  def self.of_macro(a_macro : Macro, owner : String = "", scope : String? = nil) : ImportEntry
     entry = ImportEntry.new("", false)
     entry.macro_def = a_macro
     entry.macro_owner = owner
+    entry.scope = scope
     entry
   end
 
-  def self.of_call(call : Call) : ImportEntry
+  def self.of_call(call : Call, scope : String? = nil) : ImportEntry
     entry = ImportEntry.new("", false)
     entry.macro_call = call
+    entry.scope = scope
     entry
+  end
+end
+
+# A module that marks a macro `pub` and that an `import` of the file being read reaches: its file, the path it is
+# registered under and the import that names it (nil: one re-exported by the module imported).
+struct MacroImport
+  getter decl : ImportDecl?
+  getter file : String
+  getter path : String
+
+  def initialize(@decl : ImportDecl?, @file : String, @path : String)
+  end
+
+  # Whether `import` brings *name* to be written with no receiver.
+  def brings?(name : String) : Bool
+    return false unless decl = @decl
+    return true if decl.glob
+    names = decl.names
+    names ? names.includes?(name) : false
+  end
+
+  # Whether *owner* (`A::B`) is how the module is written.
+  def named?(owner : Path) : Bool
+    segments = @path.split('/')
+    return false unless segments.size == owner.names.size
+    segments.each_with_index do |segment, i|
+      return false unless MacroStrings.camelcase(segment) == owner.names[i]
+    end
+    true
   end
 end
 
@@ -606,6 +644,8 @@ pub class Loader
   # The top-level macros of the files loaded so far, by name, in the order hosted defines them: a call written below
   # one expands to what the macro writes, and a `require` there loads its file (resolve_file).
   property macros : Hash(String, Array(Macro))
+  # The `pub` macros each module's file writes in its own body, by file and name, for the calls of the files importing it.
+  @unit_macros : Hash(String, Hash(String, Array(Macro)))
   # The manifest's answer for the program (hosted `iyi_mod_table`): `{module path prefix, checkout directory}`, longest
   # prefix first, then the short names as `{"@name", module path}` rows. Empty when the program's root has no `iyi.mod`.
   property mod_table : Array(Tuple(String, String))
@@ -653,6 +693,7 @@ pub class Loader
     @module_packages = Hash(String, String).new
     @package_short_names = Hash(String, Array(Tuple(String, String))).new
     @macros = Hash(String, Array(Macro)).new
+    @unit_macros = Hash(String, Hash(String, Array(Macro))).new
     @modules = Hash(String, ModuleInfo).new
     @order = [] of String
     @import_stack = [] of String
@@ -794,15 +835,17 @@ pub class Loader
   # (src/iyi/prelude.iyi, under `flag?(:iyi_chaos)`), and with them a second `Atomic#get` that no build without
   # `-Diyi_chaos` has. An expansion is parsed knowing `locals`, the locals declared above it in its body, as the
   # hosted parser reads it in that body's scope (expand_inline_macro): `x = x &- 1` there assigns the local `x`.
-  # *in_body*: *node* is in a class, module, trait or impl body (ImportEntry#in_body).
+  # *in_body*: *node* is in a class, module, trait or impl body (ImportEntry#in_body). *scope*: the module body it is in
+  # (ImportEntry#scope), where macros and their calls are read too; a class, trait or impl body has none.
   # Returns whether a `skip_file` ended *node*'s body: hosted drops the site and everything after it in the body
   # (top_level_visitor.cr visit(Expressions)), so the requires there load nothing.
-  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String), locals : Array(String) = [] of String, in_body : Bool = false) : Bool
+  def self.collect_import_paths(node : ASTNode, into : Array(ImportEntry), engine : MacroEngine, filename : String, user_imports : Array(String), locals : Array(String) = [] of String, in_body : Bool = false, scope : String? = nil) : Bool
     if node.is_a?(ImportDecl)
       path = node.as(ImportDecl).path.join("/")
       entry = ImportEntry.new(path, true, in_body)
       entry.written = node.location
       entry.exported = node.as(ImportDecl).exported
+      entry.decl = node.as(ImportDecl)
       into << entry
       user_imports << path
     elsif node.is_a?(Require)
@@ -813,11 +856,11 @@ pub class Loader
         if call_node.args[0].is_a?(StringLiteral)
           into << ImportEntry.of_require(call_node.args[0].as(StringLiteral).value, call_node, in_body)
         end
-      elsif !in_body && (call_node.obj.nil? || call_node.obj.is_a?(Path))
-        into << ImportEntry.of_call(call_node)
+      elsif (!in_body || scope) && (call_node.obj.nil? || call_node.obj.is_a?(Path))
+        into << ImportEntry.of_call(call_node, scope)
       end
     elsif node.is_a?(Macro)
-      into << ImportEntry.of_macro(node.as(Macro)) unless in_body
+      into << ImportEntry.of_macro(node.as(Macro), scope: scope) unless in_body && scope.nil?
     elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
       # A statement `{{ }}` is expanded as a branch is: what it writes (`{{ "import m".id }}`) is read, as hosted
       # reads the expansion of every top-level site.
@@ -826,7 +869,7 @@ pub class Loader
         text = report.output
         if text.bytesize > 0
           parsed = SiteTrees.read(node, text, filename, locals, report.marks)
-          collect_import_paths(parsed, into, engine, filename, user_imports, locals, in_body)
+          collect_import_paths(parsed, into, engine, filename, user_imports, locals, in_body, scope)
           # A one-statement expansion is no Expressions: its locals are added here, an Expressions' below.
           collect_local_names(parsed, locals) unless parsed.is_a?(Expressions)
         end
@@ -842,6 +885,7 @@ pub class Loader
         if node.is_a?(MacroIf)
           # The engine refused the site (a macro method it has not ported): what the loader did before, the
           # first branch's text, so a file loaded until now is not dropped.
+          # A guessed branch: its `import`s and `require`s are read, a module body's calls are not.
           collect_import_paths(node.as(MacroIf).then, into, engine, filename, user_imports, [] of String, in_body)
         end
       end
@@ -862,7 +906,7 @@ pub class Loader
       i = 0
       while i < body.size
         loaded = into.size
-        stop = collect_import_paths(body[i], into, engine, filename, user_imports, locals, in_body)
+        stop = collect_import_paths(body[i], into, engine, filename, user_imports, locals, in_body, scope)
         # A macro definition or a call the loader may expand later loads nothing by itself: only a require or an import does.
         if into[loaded, into.size - loaded].any? { |entry| entry.macro_def.nil? && entry.macro_call.nil? }
           guesses.each { |site| InlineMacroLedger.loaded_past(site) }
@@ -876,14 +920,26 @@ pub class Loader
       Loader.collect_type_macros(node.as(ClassDef).name, node.as(ClassDef).body, into) unless in_body
       collect_import_paths(node.as(ClassDef).body, into, engine, filename, user_imports, [] of String, true)
     elsif node.is_a?(ModuleDef)
-      Loader.collect_type_macros(node.as(ModuleDef).name, node.as(ModuleDef).body, into) unless in_body || node.as(ModuleDef).iyi_unit
-      collect_import_paths(node.as(ModuleDef).body, into, engine, filename, user_imports, [] of String, true)
+      mod = node.as(ModuleDef)
+      Loader.collect_type_macros(mod.name, mod.body, into) unless in_body || mod.iyi_unit
+      # A module inside a class body is read for its imports and requires only.
+      inner : String? = nil
+      if mod.iyi_unit
+        inner = ""
+      elsif !in_body || scope
+        outer = scope
+        inner = outer && !outer.empty? ? "#{outer}::#{mod.name.names.join("::")}" : mod.name.names.join("::")
+      end
+      collect_import_paths(mod.body, into, engine, filename, user_imports, [] of String, true, inner)
     elsif node.is_a?(TraitDef)
       collect_import_paths(node.as(TraitDef).body, into, engine, filename, user_imports, [] of String, true)
     elsif node.is_a?(ImplDef)
       collect_import_paths(node.as(ImplDef).body, into, engine, filename, user_imports, [] of String, true)
     elsif node.is_a?(VisibilityModifier)
-      collect_import_paths(node.as(VisibilityModifier).exp, into, engine, filename, user_imports, [] of String, in_body)
+      # `private macro`: which files may call it is asked before the declarations pass marks it.
+      exp = node.as(VisibilityModifier).exp
+      exp.visibility = node.as(VisibilityModifier).modifier if exp.is_a?(Macro)
+      collect_import_paths(node.as(VisibilityModifier).exp, into, engine, filename, user_imports, [] of String, in_body, scope)
     end
     false
   end
@@ -1123,27 +1179,39 @@ pub class Loader
     edge_filenames = [] of String
     relative_dir = Loader.dirname(clean_fn)
 
+    # This file's macros written in a module body, by "scope.name", and its imports of modules that export macros.
+    own_macros : Hash(String, Array(Macro))? = nil
+    macro_imports : Array(MacroImport)? = nil
     expansions = 0
     index = 0
     while index < import_paths.size
       entry = import_paths[index]
       index = index + 1
       if a_macro = entry.macro_def
-        key = entry.macro_owner.empty? ? a_macro.name : "#{entry.macro_owner}.#{a_macro.name}"
-        list = @macros[key]? || [] of Macro
-        list << a_macro
-        @macros[key] = list
+        if scope = entry.scope
+          own = own_macros ||= {} of String => Array(Macro)
+          Loader.add_macro(own, "#{scope}.#{a_macro.name}", a_macro)
+          if scope.empty? && a_macro.visibility == Visibility::Public
+            exports = @unit_macros[clean_fn] ||= {} of String => Array(Macro)
+            Loader.add_macro(exports, a_macro.name, a_macro)
+          end
+        else
+          key = entry.macro_owner.empty? ? a_macro.name : "#{entry.macro_owner}.#{a_macro.name}"
+          Loader.add_macro(@macros, key, a_macro)
+        end
         next
       end
       if call = entry.macro_call
         # Hosted expands a top-level macro call where it is written (top_level_visitor.cr visit(Call), expand_macro):
-        # the `require` it writes is read here, after the files required above it, whose macros it may call.
-        owner = call.obj
-        key = owner.is_a?(Path) ? "#{owner.as(Path).names.join("::")}.#{call.name}" : call.name
-        if a_macro = Loader.macro_for(@macros[key]?, call)
+        # the `import` or `require` it writes is read here, after the files loaded above it, whose macros it may call.
+        scope = entry.scope
+        a_macro = scope ? nil : Loader.macro_for(@macros[Loader.macro_key(call)]?, call)
+        # In a module body, or a macro an import brings: expanded here only when it can write something to load.
+        a_macro ||= loading_macro(call, scope, own_macros, macro_imports)
+        if a_macro
           if expansions < 1000
             expansions = expansions + 1
-            written = expand_macro_call(a_macro, call, clean_fn, user_import_paths)
+            written = expand_macro_call(a_macro, call, clean_fn, user_import_paths, scope)
             import_paths = import_paths[0, index] + written + import_paths[index, import_paths.size - index] unless written.empty?
           end
         end
@@ -1222,6 +1290,10 @@ pub class Loader
           chosen = target.as(ImportTarget)
           key = ImportResolution.key(context ? context[0] : "", mod_path)
           @resolutions[key] = ImportResolution.new(clean_res, chosen.canonical, chosen.expanded, using_segments(chosen.expanded, context)) unless @resolutions.has_key?(key)
+          unless @unit_macros.empty?
+            brought = macro_imports ||= [] of MacroImport
+            add_macro_import(brought, entry.decl, clean_res, chosen.canonical)
+          end
         end
       end
       required[mod_path] = named unless entry.is_import || required.has_key?(mod_path)
@@ -1628,7 +1700,7 @@ pub class Loader
   # what only the declarations pass knows, calls a macro method not ported, or ends the file) or its text does not parse
   # here, where no local of the file is known (`i += 1`): the declarations pass expands the call itself and refuses a
   # `require` the loader never saw.
-  private def expand_macro_call(a_macro : Macro, call : Call, filename : String, user_imports : Array(String)) : Array(ImportEntry)
+  private def expand_macro_call(a_macro : Macro, call : Call, filename : String, user_imports : Array(String), scope : String? = nil) : Array(ImportEntry)
     written = [] of ImportEntry
     # A copy: what the macro appends to a list of the call's block it appends once, where the declarations pass expands it.
     report = @macro_engine.report(a_macro, call.clone.as(Call))
@@ -1650,8 +1722,86 @@ pub class Loader
       task = g.spawn { written_parser.parse }
       task.value
     end
-    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports) unless parsed.is_a?(Panicked)
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports, [] of String, !scope.nil?, scope) unless parsed.is_a?(Panicked)
     written
+  end
+
+  # What an `import` of the module at *file* brings of macros: the module's own, and of the modules it re-exports
+  # (`pub import`), which are written by their paths alone.
+  private def add_macro_import(into : Array(MacroImport), decl : ImportDecl?, file : String, path : String) : Nil
+    into << MacroImport.new(decl, file, path) if @unit_macros.has_key?(file)
+    return unless info = @modules[file]?
+    info.exported_imports.each do |handed|
+      add_macro_import(into, nil, handed, @import_paths[handed]? || next)
+    end
+  end
+
+  # Another file's `private macro` is not *call*'s to expand.
+  def self.private_elsewhere?(a_macro : Macro, call : Call) : Bool
+    return false unless a_macro.visibility == Visibility::Private
+    defined = a_macro.location
+    written = call.location
+    return false unless defined && written
+    defined.filename != written.filename
+  end
+
+  def self.add_macro(table : Hash(String, Array(Macro)), key : String, a_macro : Macro) : Nil
+    list = table[key]? || [] of Macro
+    list << a_macro
+    table[key] = list
+  end
+
+  # The key of @macros a top-level *call* asks.
+  def self.macro_key(call : Call) : String
+    owner = call.obj
+    owner.is_a?(Path) ? "#{owner.as(Path).names.join("::")}.#{call.name}" : call.name
+  end
+
+  # The macro *call*, written in module body *scope* (nil: the file's top level), expands, when it may write an `import`
+  # or a `require`: one of that body's own, else in a module body a program's, else one an import of the file brought.
+  # The top level's program macros are the caller's, which expands them whatever they write.
+  private def loading_macro(call : Call, scope : String?, own : Hash(String, Array(Macro))?, imports : Array(MacroImport)?) : Macro?
+    owner = call.obj
+    a_macro : Macro? = nil
+    if scope
+      if own
+        key = owner.is_a?(Path) ? Loader.macro_key(call) : "#{scope}.#{call.name}"
+        a_macro = Loader.macro_for(own[key]?, call)
+      end
+      if a_macro.nil? && (found = Loader.macro_for(@macros[Loader.macro_key(call)]?, call))
+        a_macro = found unless Loader.private_elsewhere?(found, call)
+      end
+    end
+    if a_macro.nil? && imports
+      imports.each do |brought|
+        next unless owner.is_a?(Path) ? brought.named?(owner.as(Path)) : brought.brings?(call.name)
+        a_macro = Loader.macro_for(@unit_macros[brought.file][call.name]?, call)
+        break if a_macro
+      end
+    end
+    return nil unless a_macro
+    may_load?(a_macro, scope, own, imports, [] of Macro) ? a_macro : nil
+  end
+
+  # Whether *a_macro* writes `import` or `require`, itself or through a macro it names. Most macros a module body calls
+  # write declarations: those are left to the declarations pass alone.
+  private def may_load?(a_macro : Macro, scope : String?, own : Hash(String, Array(Macro))?, imports : Array(MacroImport)?, seen : Array(Macro)) : Bool
+    text = a_macro.body.to_s
+    return true if text.includes?("import") || text.includes?("require")
+    seen << a_macro
+    named = [] of Macro
+    Loader.macros_named_in(@macros, text, named)
+    Loader.macros_named_in(own, text, named) if scope && own
+    if imports
+      imports.each { |brought| Loader.macros_named_in(@unit_macros[brought.file], text, named) }
+    end
+    named.any? { |inner| !seen.includes?(inner) && may_load?(inner, scope, own, imports, seen) }
+  end
+
+  def self.macros_named_in(table : Hash(String, Array(Macro)), text : String, into : Array(Macro)) : Nil
+    table.each_value do |candidates|
+      into.concat(candidates) if text.includes?(candidates[0].name)
+    end
   end
 
   # The macro of *candidates* hosted picks for *call*: the last one defined that takes its arguments.

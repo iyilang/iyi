@@ -6913,14 +6913,14 @@ mutate_compiler_source "a call or macro after an unreadable skip_file site count
 # A macro written in a module is called as `Mod.name`: the loader keys it by its owner.
 mutate_compiler_source "a macro call on a type is looked up by its bare name" \
   "$LOADER_SRC" \
-  '        key = owner.is_a?(Path) ? "#{owner.as(Path).names.join("::")}.#{call.name}" : call.name' \
-  '        key = call.name' \
+  '    owner.is_a?(Path) ? "#{owner.as(Path).names.join("::")}.#{call.name}" : call.name' \
+  '    call.name' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_call.iyi" "$WORK/out_cr_compile_require_macro_call.txt"
 # A macro of a required file is known to the calls below that require.
 mutate_compiler_source "a macro defined in a loaded file is unknown to later calls" \
   "$LOADER_SRC" \
-  '        list << a_macro' \
-  '        list << a_macro if false' \
+  '    list << a_macro' \
+  '    list << a_macro if false' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_call.iyi" "$WORK/out_cr_compile_require_macro_call.txt"
 # The file a macro call requires runs at the require inside the expansion, between what the expansion writes before and
 # after it (1 p 2), not before the call or after the file.
@@ -13108,9 +13108,9 @@ mutate_compiler_source "the loader refuses a macro call that reads a local" \
       task = g.spawn { written_parser.parse }
       task.value
     end
-    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports) unless parsed.is_a?(Panicked)' \
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports, [] of String, !scope.nil?, scope) unless parsed.is_a?(Panicked)' \
   '    parsed = written_parser.parse
-    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports)' \
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports, [] of String, !scope.nil?, scope)' \
   -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "a macro's text knows no local that has no type where it is called" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

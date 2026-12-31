@@ -1,0 +1,34 @@
+# Every `import` of `a`, `b`, `c` and `d` is written by a macro a module body calls: one of this body's own that writes it
+# through another (`outer`), one an import brings (`bring`), one of a module another re-exports (`Q.fetch`) and one of a
+# nested module's own (`more`). The loader expands each such call, so the file reaches what they import (R-1) and each
+# imported module's initialiser runs.
+module main
+
+import m::{bring}
+import k
+
+macro pull(name, brought)
+  import {{name.id}}::{ {{brought.id}} }
+end
+
+macro outer
+  pull a, one
+end
+
+module In
+  macro more
+    import c::*
+  end
+
+  more
+
+  pub def self.go : String
+    three
+  end
+end
+
+puts "start"
+outer
+bring
+Q.fetch
+puts one + two + In.go + four

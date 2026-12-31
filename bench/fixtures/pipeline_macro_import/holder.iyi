@@ -1,0 +1,7 @@
+module holder
+
+import a::{one}
+
+pub def held : String
+  one
+end

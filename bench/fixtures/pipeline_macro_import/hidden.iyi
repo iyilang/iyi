@@ -1,0 +1,4 @@
+# Another file may not call this macro.
+private macro pull
+  import a
+end

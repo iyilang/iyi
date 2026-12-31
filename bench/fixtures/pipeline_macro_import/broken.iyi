@@ -1,0 +1,11 @@
+# `pull` here is the def below: the macro of that name is `hidden.iyi`'s own, so it brings `a` to nobody else.
+module main
+
+require "./hidden"
+import holder::{held}
+
+def self.pull : Nil
+end
+
+pull
+puts held + A.one

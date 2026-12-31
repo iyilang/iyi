@@ -1,0 +1,7 @@
+module c
+
+puts "init c"
+
+pub def three : String
+  "3"
+end

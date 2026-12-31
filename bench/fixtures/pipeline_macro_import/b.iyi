@@ -1,0 +1,7 @@
+module b
+
+puts "init b"
+
+pub def two : String
+  "2"
+end

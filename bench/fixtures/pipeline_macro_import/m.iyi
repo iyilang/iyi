@@ -1,0 +1,5 @@
+module m
+
+pub macro bring
+  import b::{two}
+end

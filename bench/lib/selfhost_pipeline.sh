@@ -8971,7 +8971,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
       'nil' -- nested_import_mutation_check \
       src/compiler/semantic/top_level.iyi '^`import pipeline_import_leaf_b` names a module this file does not reach ' || status=1
     prove_mutation "the loader omits module-scoped imports" "$REPO/src/compiler/loader.iyi" \
-      'collect_import_paths(node.as(ModuleDef).body, into, engine, filename, user_imports, [] of String, true)' \
+      'collect_import_paths(mod.body, into, engine, filename, user_imports, [] of String, true, inner)' \
       'nil' -- nested_import_mutation_check \
       src/compiler/semantic/top_level.iyi '^`import pipeline_import_leaf` names a module this file does not reach ' || status=1
   else
@@ -10377,6 +10377,51 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 else
   host_limited "selfhost_pipeline: the run check of pipeline_unit_nest needs a host that runs the programs it builds"
 fi
+
+# pipeline_macro_import: an `import` a macro writes in a module body. The loader expands the call, so the file reaches the
+# module and its initialiser runs; the port read no macro and no call in a module body, and refused the `import` as naming
+# a module the file does not reach. broken: another file's `private macro` is expanded for nobody. Each mutation puts one
+# part back.
+mkdir -p "$WORK/pipeline_macro_import"
+macro_import_refusal="\`A\` is not imported here"
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_import/main; then
+    echo "  pipeline_macro_import/main runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_import/main.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_macro_import/main does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a module body's calls are not read" "$REPO/src/compiler/loader.iyi" \
+    '      elsif (!in_body || scope) && (call_node.obj.nil? || call_node.obj.is_a?(Path))' \
+    '      elsif !in_body && (call_node.obj.nil? || call_node.obj.is_a?(Path))' -- \
+    closure_run_refusal_check pipeline_macro_import/main || status=1
+  prove_mutation "a module body's macros are not read" "$REPO/src/compiler/loader.iyi" \
+    'into << ImportEntry.of_macro(node.as(Macro), scope: scope) unless in_body && scope.nil?' \
+    'into << ImportEntry.of_macro(node.as(Macro), scope: scope) unless in_body' -- \
+    closure_run_refusal_check pipeline_macro_import/main || status=1
+  prove_mutation "a macro that writes its import through another is not expanded" "$REPO/src/compiler/loader.iyi" \
+    '    named.any? { |inner| !seen.includes?(inner) && may_load?(inner, scope, own, imports, seen) }' \
+    '    false' -- \
+    closure_run_refusal_check pipeline_macro_import/main || status=1
+  prove_mutation "an import brings the loader no macro" "$REPO/src/compiler/loader.iyi" \
+    '          unless @unit_macros.empty?' '          if @unit_macros.empty?' -- \
+    closure_run_refusal_check pipeline_macro_import/main || status=1
+  prove_mutation "a re-exported module's macros are not reached" "$REPO/src/compiler/loader.iyi" \
+    'into << MacroImport.new(decl, file, path) if @unit_macros.has_key?(file)' \
+    'into << MacroImport.new(decl, file, path) if decl && @unit_macros.has_key?(file)' -- \
+    closure_run_refusal_check pipeline_macro_import/main || status=1
+else
+  host_limited "selfhost_pipeline: the run check of pipeline_macro_import needs a host that runs the programs it builds"
+fi
+if port_refuses_fixture "$WORK/tool$EXE" pipeline_macro_import/broken "$macro_import_refusal"; then
+  echo "  pipeline_macro_import/broken refused: $macro_import_refusal"
+else
+  echo "  FAIL: the port did not refuse pipeline_macro_import/broken with '$macro_import_refusal'"
+  status=1
+fi
+prove_mutation "another file's private macro is expanded" "$REPO/src/compiler/loader.iyi" \
+  '    return false unless a_macro.visibility == Visibility::Private' '    return false' -- \
+  refuses_with_mutation_check pipeline_macro_import/broken "$macro_import_refusal" || status=1
 
 echo "== 4p. A call's argument unions are covered by a search over sets of arms, and copies are merged by what names them"
 # pipeline_cover_union_args: calls whose arguments are unions, in two and three positions, over a restricted and an

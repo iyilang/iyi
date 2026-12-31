@@ -379,6 +379,22 @@ check("iyi-tests is required by the result and runs the ledger and the tests und
       and "permissions: {contents: read, id-token: write}" in tests_steps
       and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"])
       and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
+uses = re.findall(r"^\s*(?:- )?uses: (jwaldrip/stoop@.*)$", workflow_text, re.M)
+moving = [use for use in uses if not re.fullmatch(r"jwaldrip/stoop@[0-9a-f]{40} # v\d+\.\d+\.\d+", use)]
+check("every use of the stoop action is pinned to a commit", uses and not moving, f"{moving}")
+check("the release job runs nothing through stoop", "stoop" not in planner.code(actual_jobs["release"]["text"]))
+# The action attests the cache it saves in any job with this permission, so no other job asks for it for that.
+identified = sorted(name for name, job in actual_jobs.items()
+                    if re.search(r"\bid-token: write\b", planner.code(job["text"])))
+check("only format, iyi-tests and release hold id-token: write",
+      identified == ["format", "iyi-tests", "release"], f"{identified}")
+# stoop traces what it runs on Linux. gdb and a wait for a stopped process do not survive that, and it moves the
+# moment a signal lands in a starting child, which std/process's broken copy is caught by.
+for job, step in (("selfhost", "The self-host gates"), ("std-siblings", "The module exercises of this shard"),
+                  ("samples-surfaces", "An hour of editing costs what is open, not how long")):
+    text = planner.code(actual_jobs[job]["text"])
+    body = re.search(rf"^      - name: {re.escape(step)}\n(?:        .*\n|\s*\n)*", text, re.M)
+    check(f"{job}: \"{step}\" runs outside stoop", body and re.search(r"^        shell: bash$", body[0], re.M))
 selfbuilt_steps = planner.code(actual_jobs["selfbuilt"]["text"])
 check("selfbuilt is read by the result, does not fail the run, uses the darwin runner, fetches the seed, and runs its tests",
       "selfbuilt" in actual_jobs["result"]["needs"]

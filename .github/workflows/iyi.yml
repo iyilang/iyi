@@ -133,6 +133,8 @@ env:
 # `lsp_session.py` step. A hundred-odd such opens in `bench/` read the
 # same on every runner this way.
   PYTHONUTF8: "1"
+  # Scheduled runs execute every check, even when stoop has a matching pass.
+  STOOP_FULL: ${{ github.event_name == 'schedule' && '1' || '0' }}
 # What `make` builds in every job but those that make the archives: the
 # compiler written in Crystal, which the gates compare iyi with and build it
 # by. The archives are built by an iyi (seed.lock), with no Crystal and no LLVM
@@ -148,6 +150,7 @@ concurrency:
 jobs:
   # Which jobs this run answers for: scripts/ci_plan.py. Every other job
   # needs it and runs when its id is in the list; `result` reads them all.
+  # The planner produces job-selection output rather than running a check.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -194,13 +197,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: docs
+
       - name: Put crystal-upstream files in place
+        shell: bash
         run: sh scripts/crystal-upstream.sh
 
       - name: Check crystal-upstream lock
+        shell: stoop sh {0}
         run: if [ -f crystal-upstream.lock ]; then sh scripts/crystal-upstream.sh check; fi
 
       - name: Exercise crystal-upstream
+        shell: stoop sh {0}
         run: bash bench/crystal_upstream_exercise.sh
 
       # iyi is a permanent fork, so Crystal's name standing in for iyi's is a
@@ -210,12 +220,14 @@ jobs:
       # because the first draft was `grep -P` and the grep a script resolves
       # has no `-P`, so every allowlist test errored and the gate failed open.
       - name: iyi owns its name
+        shell: stoop sh {0}
         run: python3 bench/identity_floor.py
 
       # The docs quote sizes as facts a reader can check. Three times a number
       # has gone stale unnoticed, the last one repeated in eleven places, so it
       # is measured here rather than trusted.
       - name: The numbers the docs state
+        shell: stoop sh {0}
         run: python3 bench/doc_numbers.py --list
 
       # And the numbers the docs quote from an instrument rather than from the
@@ -227,6 +239,7 @@ jobs:
       # produces. It found a table whose columns named a flag the script had
       # stopped passing, which is a measurement no reader could repeat.
       - name: The numbers the docs quote from a measurement
+        shell: stoop sh {0}
         run: python3 bench/measured_numbers.py
 
       # A gate nothing runs passes on the machine that wrote it. Three did
@@ -235,6 +248,7 @@ jobs:
       # ran on Linux and darwin while its sentence was Windows' own.
       # This check needs no compiler, so it runs with the tree-only gates.
       - name: Every gate is reached by something that runs it
+        shell: stoop sh {0}
         run: python3 bench/gates_reachable.py
 
       # The lexer cannot infer a source's language from its text, and a parse
@@ -242,9 +256,11 @@ jobs:
       # appeared in stdin, the token scanner, macro expansions and a macro
       # body's formatter, so the seam is checked rather than remembered.
       - name: Every parse names the language it reads
+        shell: stoop sh {0}
         run: python3 bench/language_is_named.py
 
       - name: Count iyi-authored specs
+        shell: stoop sh {0}
         run: |
           pin="$(python3 bench/spec_census.py --pin)"
           if ! git cat-file -e "$pin^{commit}" 2>/dev/null; then
@@ -258,6 +274,7 @@ jobs:
       # sat in, and ran no module exercise a script finds by a glob. Here,
       # because it reads only the tree and every tier runs this job.
       - name: The planner picks the jobs that run a change
+        shell: stoop sh {0}
         run: python3 bench/ci_plan_exercise.py
 
   build:
@@ -267,13 +284,20 @@ jobs:
     timeout-minutes: 30
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Build the compiler"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: build
+
       - name: Build
+        # Later jobs download this binary from the build artifact.
+        shell: stoop sh --restore .build/crystal {0}
         run: make crystal
 
       # v5 because it is current, and not because it silences the annotation
@@ -322,7 +346,7 @@ jobs:
           fi
           # Resolve the installed library path before tracing the formatter or build.
           ./bin/crystal --version
-      - uses: jwaldrip/stoop@a98ed5828cb791edc5b4ddafe2349e114331fa63 # v0.14.1
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
         with:
           scope: format
       - run: make format check=1
@@ -370,7 +394,7 @@ jobs:
           fi
           # Resolve the installed library path before tracing the formatter or build.
           ./bin/crystal --version
-      - uses: jwaldrip/stoop@a98ed5828cb791edc5b4ddafe2349e114331fa63 # v0.14.1
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
         with:
           scope: iyi-tests
       - run: make -o .build/crystal iyi
@@ -443,16 +467,21 @@ jobs:
     runs-on: ubuntu-24.04
     # The stale acceptance suite shares this job; the four-target effect
     # census runs separately so its result remains a fast-tier gate.
-    timeout-minutes: 90
+    # Job 154066447453 took 70 minutes against 47 in 153761410116.
+    timeout-minutes: 105
     container:
       image: crystallang/crystal:1.21.0-build
     env:
       STALE_TARGET: x86_64-linux-gnu
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The rules, the artifact and the import path"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: iyi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
@@ -460,6 +489,7 @@ jobs:
       - run: chmod +x .build/crystal
 
       - name: iyi's own specs
+        shell: stoop sh {0}
         run: |
           for part in 0 1 2 3; do
             SPEC_SPLIT="$part%4" ./bin/crystal spec \
@@ -475,10 +505,12 @@ jobs:
       # it was added: a spec still asking for a command this fork removed, and
       # `mod` refusing the prefixes every other command accepts.
       - name: The commands, and the daemon
+        shell: stoop sh {0}
         run: |
           IYI_PATH="lib:$(pwd)/src"
           export IYI_PATH
           make -o .build/crystal cli_spec
+      # The build also exports IYI to later steps through GITHUB_ENV.
       - name: Build the receipt producer compiler
         run: |
           make -o .build/crystal iyi
@@ -490,6 +522,7 @@ jobs:
       # compiles, runs and shows the `# =>` value it claims. The self-test
       # first, because a gate that cannot fail proves nothing.
       - name: The standard library's documentation
+        shell: stoop sh {0}
         run: |
           python3 bench/std_docs.py --self-test
           python3 bench/std_docs.py
@@ -502,6 +535,7 @@ jobs:
           # Name every failing row in one run, and fail at the end: a row that
           # fails on one platform should not hide the rows after it.
           STALE_TESTS_KEEP_GOING: "1"
+        shell: stoop sh {0}
         run: |
           status=0
           bash bench/stale_tests.sh || status=1
@@ -514,6 +548,7 @@ jobs:
       # reference: std/digest's SHA-256 to Python's hashlib, the IR
       # normalizer to three cases it must tell apart.
       - name: Stale receipt digest, RG8 oracle, and evidence self-tests
+        shell: stoop sh {0}
         run: |
           bash bench/stale_sha256.sh
           bash bench/stale_ir_normalize_selftest.sh
@@ -599,23 +634,31 @@ jobs:
       matrix:
         target: [x86_64-linux-gnu, aarch64-linux-gnu, aarch64-darwin, x86_64-windows-msvc]
         observe: ["0", "1"]
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "RG3 ${{ matrix.target }}, observe ${{ matrix.observe }}"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: stale-rg3
+          matrix: ${{ toJSON(matrix) }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build `iyi`
+        # The next step executes the compiler built here.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       - name: Effect classification (RG3)
         env:
           IYI: ${{ github.workspace }}/.build/iyi
           RG3_TARGET: ${{ matrix.target }}
           RG3_OBSERVE: ${{ matrix.observe }}
+        shell: stoop sh {0}
         run: bash bench/stale_effects.sh check
 
   # The stale key's own gates, which no job ran: `bench/gates_reachable.py`
@@ -625,39 +668,50 @@ jobs:
   # encoding to prove a mutation there is caught. That and RG9 over the
   # 140-program corpus took 41 minutes in one run here and 69 in the next
   # (43117744255, 43137318814; 17 on eighteen darwin arm64 cores), so this
-  # is a job of its own rather than more steps of `iyi`, with two hours.
+  # is a job of its own rather than more steps of `iyi`.
   stale-callpath:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-callpath') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # Job 154066447533 passed RG9 and the suite audit, then hit 120 minutes
+    # in the final two-writer check. The same job took 75 minutes on a
+    # faster runner (153761410087). Allow the same three hours as #303.
+    timeout-minutes: 180
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The stale key: link, reach, RG4, RG8 and RG9"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: stale-callpath
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+      # The build also exports IYI to later steps through GITHUB_ENV.
       - name: Build `iyi`
         run: |
           make -o .build/crystal iyi
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
 
       - name: Link once, RG4, the reach walk, the key's phases, RG8 and RG9
+        shell: stoop sh {0}
         run: bash bench/stale_callpath.sh all
 
       # The suite's cached runs under the audit: every fast serve must agree with the compiler (RG10).
       - name: Suite speed under the audit, 20 tests
+        shell: stoop sh {0}
         run: python3 bench/stale_suite_speed.py --tests 20 --iterations 0,0 --audit
 
       # Row 21: two processes record a thousand receipts each into one
       # store, and every record parses with the sequence at two thousand.
       - name: Two processes record into one store
+        shell: stoop sh {0}
         run: bash bench/stale_store_concurrency.sh
 
   # What observing a program changes about it, which has to be nothing.
@@ -680,16 +734,21 @@ jobs:
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "What observing a program changes: RG2, RG2a, RG2r and RG5"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: stale-equivalence
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+      # The build also exports IYI to later steps through GITHUB_ENV.
       - name: Build `iyi`
         run: |
           make -o .build/crystal iyi
@@ -699,7 +758,7 @@ jobs:
       # and pass; the rule is none excluded (STALE_TESTS_DESIGN, RG2), so
       # an exclusion fails here.
       - name: RG2, RG2a, RG2r and RG5, with no program excluded
-        shell: bash
+        shell: stoop sh {0}
         run: |
           bash bench/stale_equivalence.sh all | tee stale-equivalence.log
           if grep -E '^RG2a?: .* [1-9][0-9]* still excluded' stale-equivalence.log; then
@@ -717,19 +776,27 @@ jobs:
     needs: [plan, iyi]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-fresh') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The audit took 59 minutes under stoop (job 153073961707). The next
+    # run hit 60 during the census (153658000086), before the comparison.
+    timeout-minutes: 120
     permissions:
       actions: read
     container:
       image: crystallang/crystal:1.21.0-build
     env:
       STALE_TARGET: x86_64-linux-gnu
+      # This job checks fresh-run receipt behavior and must execute each time.
+      STOOP_FULL: "1"
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Fresh runner receipt audit"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: stale-fresh
 
       # v8: these two were uploaded with `archive: false`, which v5 cannot
       # download (it reads every artifact as a zip and failed after 5 retries).
@@ -757,7 +824,7 @@ jobs:
           path: stale-index
 
       - name: "Producer receipts on a fresh runner: hit on an equal profile, refused on another"
-        shell: bash
+        shell: stoop sh {0}
         run: |
           mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
           bash bench/stale_ci.sh pinned-iyi test --cached --json \
@@ -774,7 +841,7 @@ jobs:
         id: shadow_audit
         env:
           IYI_CI_PRODUCER: "1"
-        shell: bash
+        shell: stoop sh {0}
         run: |
           # A runner image may set PGPASSWORD (windows-2025 does, for its
           # preinstalled PostgreSQL). It is the image's, not a credential this
@@ -797,7 +864,7 @@ jobs:
             --fresh-snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
 
       - name: "The runner's own receipts hit on an emptied store"
-        shell: bash
+        shell: stoop sh {0}
         run: |
           cache_dir="$("$IYI" env IYI_CACHE_DIR | tr -d '\r')"
           if [ -z "$cache_dir" ]; then
@@ -814,14 +881,18 @@ jobs:
             --snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
 
       - name: Planted hidden-read shadow-audit proof
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh test-planted-hidden-read
       - name: Master snapshot path and Actions API proof
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh test-master-path
 
       - name: RG1 and RG7 with the producer compiler
+        shell: stoop sh {0}
         run: bash bench/stale_reproducible.sh
 
       - name: RG9 CallPathFp on the fresh runner
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh rg9
 
       # C3 gives the compiler a single credential-scoped route to master.
@@ -835,12 +906,14 @@ jobs:
             --target "$STALE_TARGET"
 
       - name: Master snapshot git-diff self-check
+        shell: stoop sh {0}
         run: |
           bash bench/stale_ci.sh master-self-check \
             --snapshot "stale-index/master-${STALE_TARGET}.json" \
             --out-json stale-index/master-cached.json
 
       - name: Census and overhead measurements
+        shell: stoop sh {0}
         run: bash bench/stale_census.sh
 
       # After required successful audits, publish canonical master snapshot once.
@@ -896,7 +969,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: stale-darwin
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           sw_vers
           xcodebuild -version
@@ -933,6 +1010,7 @@ jobs:
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -945,22 +1023,26 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
+      # The build also exports LLVM_CONFIG and IYI through GITHUB_ENV.
       - name: Build the compiler and `iyi`
         run: |
           echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
           make crystal iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
       - name: Stale compiler specs
+        shell: stoop sh {0}
         run: ./bin/crystal spec spec/compiler/stale
       - name: Stale test acceptance suite
         env:
           # Name every failing row in one run, and fail at the end: a row that
           # fails on one platform should not hide the rows after it.
           STALE_TESTS_KEEP_GOING: "1"
+        shell: stoop sh {0}
         run: |
           status=0
           bash bench/stale_tests.sh || status=1
@@ -969,6 +1051,7 @@ jobs:
           bash bench/stale_chmod_failure.sh || status=1
           exit "$status"
       - name: Stale receipt digest, RG8 oracle, and evidence self-tests
+        shell: stoop sh {0}
         run: |
           bash bench/stale_sha256.sh
           bash bench/stale_ir_normalize_selftest.sh
@@ -1062,7 +1145,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: stale-darwin-gates
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           sw_vers
           xcodebuild -version
@@ -1080,6 +1167,7 @@ jobs:
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -1092,22 +1180,28 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
+      # The build also exports LLVM_CONFIG and IYI through GITHUB_ENV.
       - name: Build the compiler and `iyi`
         run: |
           echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
           make crystal iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
       - name: Link once, RG4, the reach walk, the key's phases, RG8 and RG9
+        shell: stoop sh {0}
         run: bash bench/stale_callpath.sh all
       - name: Suite speed under the audit, 20 tests
+        shell: stoop sh {0}
         run: python3 bench/stale_suite_speed.py --tests 20 --iterations 0,0 --audit
       - name: Two processes record into one store
+        shell: stoop sh {0}
         run: bash bench/stale_store_concurrency.sh
       - name: RG2, RG2a, RG2r and RG5, with no program excluded
+        shell: stoop sh {0}
         run: |
           bash bench/stale_equivalence.sh all | tee stale-equivalence.log
           if grep -E '^RG2a?: .* [1-9][0-9]* still excluded' stale-equivalence.log; then
@@ -1130,12 +1224,18 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
       STALE_TARGET: aarch64-darwin
+      # This job checks fresh-run receipt behavior and must execute each time.
+      STOOP_FULL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: stale-darwin-fresh
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           sw_vers
           xcodebuild -version
@@ -1161,6 +1261,7 @@ jobs:
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -1173,10 +1274,12 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
+      # The compiler build exports LLVM_CONFIG through GITHUB_ENV.
       - name: Build the fork's compiler
         run: |
           echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
@@ -1211,6 +1314,7 @@ jobs:
           echo "IYI=$STALE_DIR/ws/.build/iyi" >> "$GITHUB_ENV"
       - name: "Producer receipts on a fresh runner: hit on an equal profile, refused on another"
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: |
           mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
           bash bench/stale_ci.sh pinned-iyi test --cached --json \
@@ -1224,6 +1328,7 @@ jobs:
         working-directory: ${{ env.STALE_WS }}
         env:
           IYI_CI_PRODUCER: "1"
+        shell: stoop sh {0}
         run: |
           # A runner image may set PGPASSWORD (windows-2025 does, for its
           # preinstalled PostgreSQL). It is the image's, not a credential this
@@ -1246,6 +1351,7 @@ jobs:
             --fresh-snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
       - name: "The runner's own receipts hit on an emptied store"
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: |
           cache_dir="$("$IYI" env IYI_CACHE_DIR | tr -d '\r')"
           if [ -z "$cache_dir" ]; then
@@ -1262,15 +1368,19 @@ jobs:
             --snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
       - name: Planted hidden-read shadow-audit proof
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh test-planted-hidden-read
       - name: Master snapshot path and Actions API proof
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh test-master-path
       - name: RG1 and RG7 with the producer compiler
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: bash bench/stale_reproducible.sh
       - name: RG9 CallPathFp on the fresh runner
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh rg9
       - name: Download master snapshot for git-diff audit
         working-directory: ${{ env.STALE_WS }}
@@ -1282,12 +1392,14 @@ jobs:
             --target "$STALE_TARGET"
       - name: Master snapshot git-diff self-check
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: |
           bash bench/stale_ci.sh master-self-check \
             --snapshot "stale-index/master-${STALE_TARGET}.json" \
             --out-json stale-index/master-cached.json
       - name: Census and overhead measurements
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: bash bench/stale_census.sh
       - name: Prepare audited master receipt snapshot
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -1322,6 +1434,7 @@ jobs:
         if: always()
         run: if [ -n "${STALE_DIR:-}" ]; then rm -rf "$STALE_DIR"; fi
 
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   stale-windows:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-windows') }}
@@ -1546,6 +1659,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   stale-windows-gates:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-windows-gates') }}
@@ -1635,6 +1749,7 @@ jobs:
             exit 1
           fi
 
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   stale-windows-fresh:
     needs: [plan, stale-windows]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-windows-fresh') }}
@@ -1833,11 +1948,15 @@ jobs:
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Crystal's compiler specs"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: compiler-specs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
@@ -1845,11 +1964,13 @@ jobs:
       - run: chmod +x .build/crystal
 
       - name: Sumdb vectors, on Linux
+        shell: stoop sh {0}
         run: ./bin/crystal spec -Dwithout_openssl -Dwithout_zlib -Dwithout_iconv spec/compiler/mod_sumdb_spec.cr
 
       # `-o .build/crystal` is make's "take this as up to date": the compiler
       # came from the job above and its timestamp is younger than the checkout.
       - name: Compiler specs
+        shell: stoop sh {0}
         run: |
           # Filter after randomization, so all parts must use the same seed.
           SPEC_SPLIT="0%4" make -o .build/crystal compiler_spec order="$GITHUB_RUN_ID"
@@ -1864,11 +1985,15 @@ jobs:
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Crystal's standard library specs"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: stdlib-specs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
@@ -1876,9 +2001,11 @@ jobs:
       - run: chmod +x .build/crystal
 
       - name: Primitives specs
+        shell: stoop sh {0}
         run: make -o .build/crystal primitives_spec
 
       - name: Standard library specs
+        shell: stoop sh {0}
         run: make -o .build/crystal std_spec threads=1
         env:
           CRYSTAL_WORKERS: 1
@@ -1947,28 +2074,39 @@ jobs:
         shard: [1, 2, 3, 4, 5]
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Every cursor question, everywhere in the library, shard ${{ matrix.shard }} of 5"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: lsp-positions
+          matrix: ${{ toJSON(matrix) }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build `iyi`
+        # The cursor check executes the built binary.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       # Unbuffered, so a shard that stops says where it was.
       - name: Every cursor question, everywhere in the library
         env:
           PYTHONUNBUFFERED: "1"
+        shell: stoop sh {0}
         run: python3 bench/lsp_positions.py 200 --shard ${{ matrix.shard }}/5
 
   samples:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'samples') }}
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: stoop sh {0}
     # Measured: 43 and 44 minutes on master's runs of 2026-09-29, 38 and a
     # cancellation at 45 on the next branch's - a budget the job had grown
     # into, so a slow runner ended it in whatever step it had reached. At 60
@@ -1996,20 +2134,27 @@ jobs:
     timeout-minutes: 75
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Samples, from source and from artifacts"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: samples
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+        shell: bash
 
       # Built here so that what runs the samples has `iyi`'s name, prelude
       # and search path, not the compiler under its Crystal name.
       - name: Build `iyi`
+        # Later sample checks execute the built binary.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
 
       # Each sample documents a part of the design, so a sample that stops
@@ -2035,7 +2180,9 @@ jobs:
       # answers a garbage offset before that. This builds with it, reads
       # the field offsets out of the compiler's own IR, and — where the
       # image has a debugger — asks it what the fields hold.
+      # The debugger failed under stoop's ptrace fallback: jwaldrip/stoop#442.
       - name: A program built with --debug, and its fields
+        shell: bash
         run: python3 bench/debug_info.py
 
       # The claim R-1 makes, taken literally: build, delete the modules'
@@ -2151,6 +2298,9 @@ jobs:
       # And the registry's price, measured so it cannot quietly grow:
       # the same loop with and without a defer, release mode, budgeted.
       - name: A defer costs nanoseconds, and stays priced
+        env:
+          # The timing measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: bash bench/defer_cost.sh
 
       # `Float64#to_s` is the shortest decimal that reads back, in
@@ -2286,7 +2436,11 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'samples-surfaces') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    defaults:
+      run:
+        shell: stoop sh {0}
+    # Job 153621866310 used 69 of the previous 75 minutes.
+    timeout-minutes: 105
     container:
       image: crystallang/crystal:1.21.0-build
     name: "Rebuilds, packages, the editor and agent surfaces and the floors"
@@ -2294,16 +2448,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: samples-surfaces
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+        shell: bash
 
       # `iyi` as in the samples job.
       - name: Build `iyi`
+        # Later checks execute both built programs.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-fetch {0}
         run: make -o .build/crystal iyi iyi-fetch
       - name: OpenSSL for local fetch gate certificates
+        shell: bash
         run: openssl version
       - name: The HTTPS fetch helper
         run: bash bench/fetch_helper.sh
@@ -2311,6 +2472,9 @@ jobs:
       # The rebuild loop, held: cheap on both arms, and the artifact
       # read inside its band — the corrected prediction is in SPEC.md.
       - name: The edit-rebuild loop stays cheap
+        env:
+          # The timing measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: python3 bench/rebuild_speed.py
 
       # A rebuild with nothing changed compiles nothing, `_main` included:
@@ -2324,6 +2488,9 @@ jobs:
       # another: the front end grew with the square of the defs. Held as a
       # ratio, 4,000 defs against 500, so the machine's speed is not in it.
       - name: Typing a def at its definition costs that def
+        env:
+          # The timing measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: python3 bench/definition_typing_scale.py
 
       # III.7 step 1: iyi.mod, minimal version selection, a git fetcher —
@@ -2350,6 +2517,9 @@ jobs:
       # the sources it replaces, and must carry no body. The rounds arm
       # needs a model and runs by hand: --agent 'claude -p'.
       - name: The context pack pays for itself
+        env:
+          # The cost measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: python3 bench/context_pack.py
 
       # AI_FIRST.md §2 #4: `iyi test`, the verify loop with no framework. A
@@ -2408,6 +2578,9 @@ jobs:
       # And the speed half of the same claim: percentiles per verb over
       # the sample corpus, a p95 over budget names its verb and fails.
       - name: The language server answers inside the budget
+        env:
+          # The latency measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: python3 bench/lsp_latency.py
 
       # The first screenshots found partially colored words (a reused
@@ -2435,6 +2608,9 @@ jobs:
       # worker outright, because "a crash is one bad answer" is the
       # other half of what the split bought.
       - name: An hour of editing costs what is open, not how long
+        # A memory measurement, so it runs each time, and not under stoop: it waits for a worker it stopped to read
+        # state T, and a process stoop traces reads t.
+        shell: bash
         run: python3 bench/lsp_memory.py
 
       # A library arriving with a feature is a decision, and this is where it
@@ -2511,17 +2687,23 @@ jobs:
     timeout-minutes: 90
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The native standard library and its module exercises"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: std
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build iyi binary
+        # Later steps execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       # The foundation's own sections; the modules' exercises are the
       # std-siblings shards below, side by side, and every exercise read
@@ -2530,11 +2712,13 @@ jobs:
         env:
           STD_SIBLINGS: "0"
           STD_PLATFORMS: "0"
+        shell: stoop sh {0}
         run: bash bench/std_exercise.sh
       # crystal-metric's port: twenty-six benchmarks that check their own
       # answers against the Crystal program's, over one program that uses
       # the library together; four broken modules prove it can fail.
       - name: crystal-metric's port answers as Crystal does
+        shell: stoop sh {0}
         run: bash bench/metric_port.sh
 
   # Every std exercise read from its own artifacts for darwin, Windows,
@@ -2549,19 +2733,26 @@ jobs:
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Every std exercise from its artifacts, for the platforms this runner is not"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: std-platforms
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build iyi binary
+        # The following platform check executes this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       - name: Every std exercise, read for darwin, Windows, aarch64 and musl
+        shell: stoop sh {0}
         run: bash bench/std_platforms.sh
 
   # Every module's own exercise, in four shards (bench/std_siblings.sh).
@@ -2586,24 +2777,33 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'std-siblings') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Shard 4 took 73 minutes in job 153761410720. The per-module
+    # timeout in std_siblings.sh still bounds each individual exercise.
+    timeout-minutes: 105
     container:
       image: crystallang/crystal:1.21.0-build
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The standard library's module exercises, shard ${{ matrix.shard }} of 4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: std-siblings
+          matrix: ${{ toJSON(matrix) }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build iyi binary
+        # Later steps execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       # The crypto modules' gates hold them to OpenSSL through Python's
       # cryptography - signatures, chains, a TLS server - and skip that
@@ -2634,12 +2834,20 @@ jobs:
           go-version: stable
           cache: false
       - name: The module exercises of this shard
+        # Not under stoop: std/process's gate has a broken copy that only a TERM landing between a child's clone and
+        # its execve catches, and stoop's tracer on Linux moves that moment. The step used the network, so stoop never
+        # saved a proof for it, and nothing that was skipped runs now.
+        shell: bash
         run: bash bench/std_siblings.sh ${{ matrix.shard }} 4
       # std/tls's reads and writes against OpenSSL, each set against its
       # cipher's own rate on the same machine (bench/tls_speed.sh): a share
       # needs no shard but one.
       - name: std/tls's throughput, against its cipher's
         if: matrix.shard == 4
+        env:
+          # Throughput is measured against the current runner's OpenSSL.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: bash bench/tls_speed.sh
 
   # heap22's gates (`-Dheap_partitions`, SPEC.md III.4.19), on each of its
@@ -2658,58 +2866,80 @@ jobs:
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "heap22's partitions, their gates"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: heap22
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build iyi binary
+        # The partition checks execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       - name: The partitions' plumbing, without the flag and with it
+        shell: stoop sh {0}
         run: |
           bash bench/heap_partition.sh
           IYI_OPTS=-Dheap_partitions bash bench/heap_partition.sh
       - name: Local collections, crossings and the verifier
+        shell: stoop sh {0}
         run: |
           bash bench/heap_local.sh
           bash bench/heap_crossings.sh
           FLAGS= bash bench/heap_crossings.sh
           bash bench/heap_verify.sh
       - name: The compiler's side, the lend protocol and the runs given back
+        shell: stoop sh {0}
         run: |
           bash bench/heap_codegen.sh
           FLAGS= bash bench/heap_codegen.sh
           bash bench/heap_lend.sh
           bash bench/heap_drain.sh
       - name: A partition's cost, its rows
+        env:
+          # The cost measurement must run on the current runner.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: bash bench/heap_local_cost.sh 1000 2 8 40
       - name: The crossings, fuzzed
         env:
           FUZZ_HEAVY: "0"
+        shell: stoop sh {0}
         run: python3 bench/heap_verify_fuzz.py run --programs 3 --seeds 2 --workers 1,4 --tmp "$RUNNER_TEMP/fuzz"
 
   targets:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'targets') }}
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 30
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The platforms the library still carries"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: targets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+        shell: bash
 
       # Cross-compiling type-checks that platform's `src/lib_c` and
       # `src/crystal/system` without needing the platform. It emits an object
@@ -2743,6 +2973,8 @@ jobs:
       # nothing and looks like a pass, which is exactly how two defects here
       # survived their first audit.
       - name: Build `iyi` for the per-target audit
+        # The following audit executes this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
 
       - name: What an iyi program asks each platform for
@@ -2790,25 +3022,37 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'cross-objects') }}
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 45
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Objects for other targets"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: cross-objects
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+        shell: bash
       - name: Build `iyi`
+        # The cross-compilation step executes this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
 
       # What the program prints here is what it has to print there. Taken from
       # a native run rather than written down, so the two cannot drift.
       - name: Cross-compile hello for musl, aarch64, Windows and wasm
+        # The following upload publishes this directory.
+        shell: stoop sh --restore cross {0}
         run: |
           mkdir -p cross
           ./bin/iyi run samples/iyi/hello.iyi > cross/expected.txt
@@ -2929,6 +3173,8 @@ jobs:
           name: cross-objects
           path: cross/
 
+  # Docker runs commands outside stoop's trace and downloads unpinned packages;
+  # this cross-run check stays plain and executes every time.
   cross-run:
     needs: [plan, cross-objects]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'cross-run') }}
@@ -3062,7 +3308,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: darwin-build
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           sw_vers
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
@@ -3084,11 +3334,14 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`, its daemon and fetch helper in release mode
+        # The following artifact upload needs all four generated binaries.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-daemon --restore .build/iyi-fetch --restore .build/iyi-native {0}
         run: make iyi iyi-daemon iyi-fetch iyi-native release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -3113,6 +3366,9 @@ jobs:
   # The archive a Mac downloads is `darwin-package`'s.
   darwin:
     needs: [plan, darwin-build]
+    defaults:
+      run:
+        shell: stoop sh {0}
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin') }}
     # macos-15, pinned. GitHub retires macos-14 on 2026-11-02, and its
     # scheduled brownouts cancelled every darwin job of two master runs
@@ -3171,8 +3427,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: darwin
 
       - name: Put crystal-upstream files in place
+        shell: bash
         run: sh scripts/crystal-upstream.sh
 
       # Crystal's compiler to bootstrap, coreutils for the gates' `timeout`,
@@ -3187,6 +3447,7 @@ jobs:
       # What the runner is, in every log: the jobs' times and the gates'
       # numbers are this machine's.
       - name: Install the bootstrap toolchain
+        shell: bash
         id: tools
         run: |
           sw_vers
@@ -3220,6 +3481,7 @@ jobs:
       # bench/stale_evidence.py on `str | None`, which needs 3.10 (job
       # 141399288248). The Linux jobs that run the oracles set up 3.14 too.
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -3256,6 +3518,7 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
@@ -3272,7 +3535,9 @@ jobs:
         with:
           name: iyi-release-darwin-arm64
           path: .build
+      # This check also sets executable bits and timestamps for later steps.
       - name: The compiler is the one make would have built
+        shell: bash
         run: |
           chmod +x .build/iyi .build/iyi-daemon .build/iyi-fetch .build/iyi-native
           touch .build/iyi
@@ -3310,6 +3575,7 @@ jobs:
         if: fromJSON(steps.tools.outputs.cores) >= 4
         run: bash bench/parallel_exercise.sh
       - name: "EXCLUDED: tasks across cores (III.4.13) needs four cores"
+        shell: bash
         if: fromJSON(steps.tools.outputs.cores) < 4
         run: |
           echo "EXCLUDED: bench/parallel_exercise.sh needs 4 cores and this runner has ${{ steps.tools.outputs.cores }}"
@@ -3430,6 +3696,9 @@ jobs:
       # Budgeted, unlike the pauses above: the budget is generous by design
       # and a defer that blew it on a shared runner would be a finding.
       - name: A defer costs nanoseconds, and stays priced
+        env:
+          # Timing must be measured on the current runner.
+          STOOP_FULL: "1"
         run: bash bench/defer_cost.sh
 
       - name: The language server session (III.8)
@@ -3452,6 +3721,7 @@ jobs:
           bash bench/packages_proxy.sh
 
       - name: OpenSSL for local fetch gate certificates (macOS)
+        shell: bash
         run: openssl version
       - name: The HTTPS fetch helper (macOS)
         run: bash bench/fetch_helper.sh
@@ -3525,7 +3795,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: darwin-std-siblings
+          matrix: ${{ toJSON(matrix) }}
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -3541,11 +3816,14 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
+        # The following checks execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       # Python 3.14, as on Linux: the oracles' modules answer as 3.14's do.
       # actions/setup-python failed on Namespace's image (a chmod in its tool
@@ -3553,6 +3831,7 @@ jobs:
       # of the job's own (brew's Python refuses a pip install outside one),
       # which is the same step on GitHub's image and on the project's Macs.
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -3593,6 +3872,7 @@ jobs:
           go-version: stable
           cache: false
       - name: The module exercises of this shard, on darwin
+        shell: stoop sh {0}
         run: bash bench/std_siblings.sh ${{ matrix.shard }} 4
 
   # The standard library's own gates, on the platform the darwin tarball
@@ -3637,7 +3917,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: darwin-std
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -3647,6 +3931,7 @@ jobs:
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -3659,15 +3944,19 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
+        # The following checks execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - name: The native standard library's foundation
         env:
           STD_SIBLINGS: "0"
+        shell: stoop sh {0}
         run: bash bench/std_exercise.sh
 
   # heap22's gates on darwin arm64, as the `heap22` job runs them on Linux
@@ -3687,7 +3976,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: darwin-heap22
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -3697,6 +3990,7 @@ jobs:
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -3709,33 +4003,44 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
+        # The following checks execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - name: The partitions' plumbing, without the flag and with it
+        shell: stoop sh {0}
         run: |
           bash bench/heap_partition.sh
           IYI_OPTS=-Dheap_partitions bash bench/heap_partition.sh
       - name: Local collections, crossings and the verifier
+        shell: stoop sh {0}
         run: |
           bash bench/heap_local.sh
           bash bench/heap_crossings.sh
           FLAGS= bash bench/heap_crossings.sh
           bash bench/heap_verify.sh
       - name: The compiler's side, the lend protocol and the runs given back
+        shell: stoop sh {0}
         run: |
           bash bench/heap_codegen.sh
           FLAGS= bash bench/heap_codegen.sh
           bash bench/heap_lend.sh
           bash bench/heap_drain.sh
       - name: A partition's cost, its rows
+        env:
+          # The measurement must run on the current runner.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: bash bench/heap_local_cost.sh 1000 2 8 40
       - name: The crossings, fuzzed
         env:
           FUZZ_HEAVY: "0"
+        shell: stoop sh {0}
         run: python3 bench/heap_verify_fuzz.py run --programs 3 --seeds 2 --workers 1,4 --tmp "$RUNNER_TEMP/fuzz"
 
   # A Windows binary, run twenty times, and every run held to the right
@@ -3750,6 +4055,7 @@ jobs:
   # twenty right and nothing else. Thirty-six in a row did — 720 runs, 36
   # million self-checks, no wrong output and no crash — and the watch is a
   # gate now: a wrong output or a crash fails the build by its tally.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-probe:
     needs: [plan, cross-objects]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-probe') }}
@@ -3825,6 +4131,7 @@ jobs:
           exit 0
 
   # The GC Stage 10 Windows collector exercise on a real windows-2022 runner.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-collector:
     needs: [plan, cross-objects]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-collector') }}
@@ -3880,6 +4187,7 @@ jobs:
           }
 
   # The concurrency runtime exercise on a real windows-2022 runner.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-runtime:
     needs: [plan, cross-objects]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-runtime') }}
@@ -4152,6 +4460,7 @@ jobs:
   # The runtime's exercises and the gates that carry Windows code, out of
   # `windows-native` so that they run beside it: 10, 4 and 20 minutes of
   # that job's 105 in run 42144468184. The same setup as `windows-native`.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-native-gates:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-native-gates') }}
@@ -4351,6 +4660,7 @@ jobs:
   # Linux (its comment says why they are here). The same setup as
   # `windows-native-gates`, whose 52 minutes of 75 in run 43610237136 leave
   # no room for them.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-heap22:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-heap22') }}
@@ -4421,6 +4731,7 @@ jobs:
 
   # The editor and agent surfaces, out of `windows-native` for the same
   # reason: 28 of its 105 minutes in run 42144468184, the longest step.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-native-surfaces:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-native-surfaces') }}
@@ -4495,6 +4806,7 @@ jobs:
   # in windows-std-siblings, and every exercise read for other platforms is
   # windows-std-platforms. Keep the existing timeout until the new schedule
   # has been measured across completed runs.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-std:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-std') }}
@@ -4552,6 +4864,7 @@ jobs:
   # and 2,794 on a slow one (jobs 127915909866, 128265739456), with the
   # build 111 and 180. Ninety minutes, under twice the slow one's 50.
   # On windows-2025, where those were measured.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-std-platforms:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-std-platforms') }}
@@ -4636,6 +4949,7 @@ jobs:
   # program also ends any process whose stale parent pid the program holds
   # - the runner's agent among them (bench/end_process.sh, which the stops
   # go through now).
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-std-siblings:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-std-siblings') }}
@@ -4710,6 +5024,7 @@ jobs:
   # a Windows machine before it came here; the two python gates that could
   # not start there ran `bin/iyi`, a shell script, or named a module by
   # its Windows path, and take the exe and a `/` now.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-gates:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-gates') }}
@@ -4900,6 +5215,7 @@ jobs:
   # `Crystal::System` while it was `Crystal::Loader` and to nothing once
   # it was `Iyi::Loader`. A job of its own because a codegen example is a
   # program built and run, and there are fourteen thousand.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-compiler-specs:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-compiler-specs') }}
@@ -4992,6 +5308,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: npm-recipe
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: iyi-linux-x86_64
@@ -5000,6 +5319,7 @@ jobs:
         with:
           node-version: 26
       - name: Build, pack and install offline
+        shell: stoop sh {0}
         run: |
           mkdir -p room && tar -xzf dist/*.tar.gz -C room
           IYI="$PWD/room/bin/iyi" bash bench/npm_recipe_exercise.sh
@@ -5010,6 +5330,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     name: "An iyi program, run on wasm32-wasi"
+    defaults:
+      run:
+        shell: stoop sh {0}
     steps:
       # Checkout first: it clears the workspace, so an artifact downloaded
       # before it is an artifact deleted by it. The checkout and the
@@ -5018,6 +5341,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: wasi-run
       # The artifact can be finalized before it is visible to a consumer
       # (run 45658043211: "Artifact not found" 4 s after it was created):
       # retry the download once, and still fail the job if it is unavailable.
@@ -5055,11 +5381,13 @@ jobs:
           path: ~/wasm-toolchain
           key: wasm-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-wasm-toolchain.sh') }}
       - name: Install wasi-sdk and wasmtime (cache miss)
+        shell: bash
         if: steps.wasm-cache.outputs.cache-hit != 'true'
         run: bash scripts/install-wasm-toolchain.sh "$HOME/wasm-toolchain"
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Put the toolchain where the steps below look
+        shell: bash
         run: |
           sudo ln -sfn "$HOME/wasm-toolchain/wasi-sdk" /opt/wasi-sdk
           mkdir -p "$HOME/.wasmtime"
@@ -5095,9 +5423,13 @@ jobs:
       # measurement behind SPEC.md III.4's "no concurrency on wasm32-wasi",
       # and it had never run anywhere either — long enough for its first
       # step to go stale on an answer that is true on arm64 and false here.
+      - name: Unpack the tarball the steps below run
+        # Setup: every later step needs these files, so it runs each time.
+        shell: bash
+        run: mkdir -p room && tar -xzf dist/*.tar.gz -C room
+
       - name: The sandbox story and the concurrency wall, driven
         run: |
-          mkdir -p room && tar -xzf dist/*.tar.gz -C room
           export IYI="$PWD/room/bin/iyi"
           bash bench/sandbox_story.sh
           bash bench/wasm_concurrency_probe.sh
@@ -5130,12 +5462,18 @@ jobs:
     needs: [plan, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'wasm-freestanding') }}
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 30
     name: "Freestanding wasm in Node and headless Chrome"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: wasm-freestanding
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: iyi-linux-x86_64
@@ -5147,11 +5485,13 @@ jobs:
           path: ~/wasm-toolchain
           key: wasm-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-wasm-toolchain.sh') }}
       - name: Install wasi-sdk and wasmtime (cache miss)
+        shell: bash
         if: steps.wasm-cache.outputs.cache-hit != 'true'
         run: bash scripts/install-wasm-toolchain.sh "$HOME/wasm-toolchain"
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Put the toolchain where the driver looks
+        shell: bash
         run: |
           sudo ln -sfn "$HOME/wasm-toolchain/wasi-sdk" /opt/wasi-sdk
           mkdir -p "$HOME/.wasmtime"
@@ -5159,9 +5499,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+      - name: Unpack the tarball the steps below run
+        # Setup: every later step needs these files, so it runs each time.
+        shell: bash
+        run: mkdir -p room && tar -xzf dist/*.tar.gz -C room
       - name: Exercise the host contract
         run: |
-          mkdir -p room && tar -xzf dist/*.tar.gz -C room
           cmp src/iyi/wasm/iyi.mjs room/share/iyi/src/iyi/wasm/iyi.mjs
           export PATH="/opt/wasi-sdk/bin:$HOME/.wasmtime/bin:$PATH"
           export IYI="$PWD/room/bin/iyi"
@@ -5214,6 +5557,9 @@ jobs:
     needs: [plan, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'wasm32-collector') }}
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 30
     name: "The collector on wasm32-wasi"
     steps:
@@ -5222,6 +5568,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: wasm32-collector
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: iyi-linux-x86_64
@@ -5235,11 +5584,13 @@ jobs:
           path: ~/wasm-toolchain
           key: wasm-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-wasm-toolchain.sh') }}
       - name: Install wasi-sdk and wasmtime (cache miss)
+        shell: bash
         if: steps.wasm-cache.outputs.cache-hit != 'true'
         run: bash scripts/install-wasm-toolchain.sh "$HOME/wasm-toolchain"
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Put the toolchain where the driver looks
+        shell: bash
         run: |
           sudo ln -sfn "$HOME/wasm-toolchain/wasi-sdk" /opt/wasi-sdk
           mkdir -p "$HOME/.wasmtime"
@@ -5765,6 +6116,9 @@ jobs:
       # Checkout first: it clears the workspace, so an artifact
       # downloaded before it is an artifact deleted by it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: clean-room
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: iyi-linux-x86_64
@@ -5775,6 +6129,8 @@ jobs:
       # Milliseconds, and it names the offender — where the docker run
       # below only says "cannot open shared object file".
       - name: The tarball names nothing it does not carry
+        # The following clean-room check consumes the extracted tarball.
+        shell: stoop sh --restore room {0}
         run: |
           mkdir -p room && tar -xzf dist/*.tar.gz -C room
           sh scripts/package-closed.sh room
@@ -5784,6 +6140,7 @@ jobs:
       - name: The weight of a program and of artifacts, out of the tarball
         run: python3 bench/size_budget.py room/bin
 
+      # Docker runs outside stoop's trace and this step fills the shared package cache.
       - name: Unpack it in a bare image and build a program there
         run: |
           printf 'module hi\n\nputs "hello from a machine with nothing on it"\n' \
@@ -5809,6 +6166,7 @@ jobs:
       # installer that verifies is only worth having if this step can
       # fail.
       - name: install.sh installs the tarball, and refuses a wrong checksum
+        shell: stoop sh {0}
         run: |
           (cd dist && sha256sum *.tar.gz > SHA256SUMS)
           set -- dist/*.tar.gz
@@ -5836,6 +6194,7 @@ jobs:
       # found it. This installs, plants such a file, installs again, and asks
       # for the file to be gone and a build to work.
       - name: Installing over an install leaves one install
+        shell: stoop sh {0}
         run: bash bench/install_upgrade.sh "$PWD/dist"
 
   # A release is a tag, and nothing else is manual: push `v*` and this
@@ -5955,12 +6314,17 @@ jobs:
       SELFHOST_HOST: linux-x86_64
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The same-head Linux LLVM references"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: selfhost-ir-oracle
       - name: Put crystal-upstream files in place
+        shell: bash
         run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -5983,11 +6347,16 @@ jobs:
           fi
 
       - name: Build `iyi` and its daemon
+        # The next gate executes both generated binaries.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-daemon {0}
         run: make -o .build/crystal iyi iyi-daemon
 
       - name: The native IR gate and its Linux LLVM references
         env:
           IR_ORACLE_EXPORT_DIR: ${{ runner.temp }}/selfhost-ir-oracle
+          # The following upload needs the current run's external output.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/native_ir_exercise.sh
@@ -6018,7 +6387,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: selfhost-build-linux
       - name: Put crystal-upstream files in place
+        # Setup: the build reads these files, so it runs each time.
         run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -6027,6 +6400,7 @@ jobs:
       - run: chmod +x .build/crystal
 
       - name: Provision llvm-config
+        # Setup: links on this machine and sets a variable for the steps below.
         run: |
           cfg="$(src/llvm/ext/find-llvm-config.sh 2>/dev/null || true)"
           if [ -n "$cfg" ] && [ -x "$cfg" ]; then
@@ -6041,8 +6415,11 @@ jobs:
           fi
 
       - name: Build `iyi` and its daemon in release mode
+        # The stamp and the upload below need both binaries.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-daemon {0}
         run: make -o .build/crystal iyi iyi-daemon release=1
       - name: Stamp what was built
+        # It writes the directory the upload takes, so it runs each time.
         run: sh scripts/selfhost_hosted.sh stamp
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -6130,6 +6507,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Put crystal-upstream files in place
+        shell: bash
         run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -6180,6 +6558,9 @@ jobs:
           # and each gate's largest process at the end, which is what bench/selfhost_gates.memory's rows are.
           SELFHOST_MEMORY_LOG: "30"
           SELFHOST_GATE_PEAKS: "1"
+        # Not under stoop: it traces the command, and gdb, which the debug-info gates run, cannot trace a process
+        # that is already traced. The uploads below need this run's files, so it could not skip either.
+        shell: bash
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15
@@ -6261,8 +6642,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: selfhost-darwin
+          matrix: ${{ toJSON(matrix) }}
 
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           sw_vers
           xcodebuild -version
@@ -6284,6 +6670,7 @@ jobs:
 
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -6297,6 +6684,7 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
@@ -6310,7 +6698,9 @@ jobs:
         with:
           name: iyi-release-darwin-arm64
           path: .build
+      # This check also sets executable bits and timestamps for later steps.
       - name: The compiler is the one make would have built
+        shell: bash
         run: |
           chmod +x .build/iyi .build/iyi-daemon
           touch .build/iyi .build/iyi-daemon
@@ -6337,6 +6727,9 @@ jobs:
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES_DARWIN || '1' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           LC_ALL: C
+          # The next step uploads logs written outside the checkout.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15
 
       - *keep_fixed_point_seed
@@ -6526,11 +6919,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: selfhost-linux-arm64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: selfhost-elf-aarch64
           path: ${{ runner.temp }}/selfhost-elf
       - name: Execute the same-head image on the target kernel
+        env:
+          # The downloaded executable lives outside the checkout and must run here.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: |
           bash bench/native_elf_run.sh \
             "$RUNNER_TEMP/selfhost-elf/elf-aarch64" \
@@ -6595,6 +6995,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: vscode
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -6602,6 +7005,11 @@ jobs:
 
       - name: Package the extension
         working-directory: editors/vscode
+        env:
+          # Publishing uses the tools installed by npm ci in this run.
+          STOOP_FULL: "1"
+        # npm ci downloads dependencies and installs tools used by publishing.
+        shell: stoop sh {0}
         run: |
           npm ci --ignore-scripts
           npx --no-install vsce package
@@ -6611,6 +7019,7 @@ jobs:
       - name: The tag names the version the manifest carries
         if: startsWith(github.ref, 'refs/tags/editor-v')
         working-directory: editors/vscode
+        shell: stoop sh {0}
         run: |
           manifest=$(node -p "require('./package.json').version")
           tag="${GITHUB_REF_NAME#editor-v}"
@@ -6624,6 +7033,7 @@ jobs:
       # `if` cannot read the `secrets` context, so the step asks its own
       # environment: a registry whose token is not set yet is skipped
       # instead of failing the tag that publishes to the other one.
+      # Publishing must run for its external side effect.
       - name: Publish to the Visual Studio Marketplace
         if: startsWith(github.ref, 'refs/tags/editor-v')
         working-directory: editors/vscode
@@ -6640,6 +7050,7 @@ jobs:
       # The same file, to the registry every VS Code fork reads. `ovsx`
       # takes the token from OVSX_PAT, and the namespace must exist first:
       # `npx ovsx create-namespace iyilang`, once.
+      # Publishing must run for its external side effect.
       - name: Publish to Open VSX
         if: startsWith(github.ref, 'refs/tags/editor-v')
         working-directory: editors/vscode
@@ -6661,6 +7072,7 @@ jobs:
   # One check requires every selected job to succeed. Only jobs the plan
   # left out may be skipped. The planner must succeed and supply its job
   # list; scripts/ci_plan.py also checks that needs includes every job.
+  # This step aggregates upstream job results rather than running a check.
   result:
     needs: [plan, docs, build, format, iyi, iyi-tests, selfbuilt, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
             stale-darwin, stale-darwin-gates, stale-darwin-fresh, stale-windows, stale-windows-gates, stale-windows-fresh, compiler-specs, stdlib-specs, lsp-positions, samples, samples-surfaces, std,

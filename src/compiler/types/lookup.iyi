@@ -204,6 +204,9 @@ pub class TypeLookup
   def find_path(scope : ModuleType, path : Path, include_private : Bool) : Type?
     root : ModuleType = scope
     curr : Type? = nil
+    outer = program.named_path
+    program.named_path = path
+    defer program.named_path = outer
     if path.global
       root = program
       curr = program.lookup_global_first(path.names[0], path)

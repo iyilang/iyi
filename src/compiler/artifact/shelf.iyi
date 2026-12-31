@@ -107,7 +107,7 @@ pub class ArtifactShelf
       here = File.expand_path(source)
       return "\"#{name}\" is #{here} now, and this was written from #{File.expand_path(written)}" if !written.empty? && here != File.expand_path(written)
       BuildInputs.observe(source)
-      changed = "#{HostNames.native(source)} has changed since it was written" unless IyiMod.digest(File.read(source)) == summary.hashes.source
+      changed = "#{HostNames.native(here)} has changed since it was written" unless IyiMod.digest(File.read(source)) == summary.hashes.source
       expected = package_of.call(name, source)
       unless summary.package_name == expected
         was = summary.package_name.empty? ? "outside any package" : "under the package name `#{summary.package_name}`"

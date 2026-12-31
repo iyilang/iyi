@@ -1,0 +1,6 @@
+module ambiguous_const
+
+import ambiguous/left::*
+import ambiguous/right::*
+
+puts LIMIT

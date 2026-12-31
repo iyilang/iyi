@@ -1,0 +1,9 @@
+module ambiguous_superclass
+
+import ambiguous/left::*
+import ambiguous/right::*
+
+class Crate < Box
+end
+
+puts 1

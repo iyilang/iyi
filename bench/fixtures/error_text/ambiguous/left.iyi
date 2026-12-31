@@ -1,0 +1,9 @@
+module ambiguous/left
+
+pub LIMIT = 1
+
+pub trait Named
+end
+
+pub class Box
+end

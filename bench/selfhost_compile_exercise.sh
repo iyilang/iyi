@@ -3431,7 +3431,7 @@ fi
 rm -f "$WORK/why"
 if refusal_shipped recursive_alias_value_refused "$REPO/bench/fixtures/compile_recursive_alias_value_refused" main.iyi prelude \
    && prelude_shipped recursive_alias_value "$REPO/bench/fixtures/compile_recursive_alias_value" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_alias_value.txt")" = "$(printf '0\ntrue\nArray(Nest)\n[]\ntrue\ntrue\nNest\n[[[]]]\n[1]\n0\ntrue\nArray(Nest)\nArray(Other)\n{1, []}\n1\n0\n2\n1\n[]\nNamedTuple(n: Int32, kids: Array(Row))\n2\n0\n{"a" => {"b" => {}}}\n1\n["b"]\n1\n5\n1\n1\n64\n8\n16\ntrue\ntrue\ntrue\n(Proc((Call | Nil), Nil) | Nil)\nProc((Proc((Call | Nil), Nil) | Nil), Nil)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_recursive_alias_value.txt")" = "$(printf '0\ntrue\nArray(Nest)\n[]\ntrue\ntrue\nNest\n[[[]]]\n[1]\n0\nfalse\ntrue\nno\ntrue\nArray(Nest)\nArray(Other)\n{1, []}\n1\n0\n2\n1\n[]\nNamedTuple(n: Int32, kids: Array(Row))\n2\n0\n{"a" => {"b" => {}}}\n1\n["b"]\n1\n5\n1\n1\n64\n8\n16\ntrue\ntrue\ntrue\n(Proc((Call | Nil), Nil) | Nil)\nProc((Proc((Call | Nil), Nil) | Nil), Nil)')" ] \
    && recursive_alias_value_port; then
   echo "  compile_recursive_alias_value: identical stdout, the missing method refused in hosted's words"
 else
@@ -7674,6 +7674,11 @@ mutate_compiler_source "a restriction reads a recursive alias's value again" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      found = TypeLookup.new(ts.instances).alias_target(current.as(AliasType))' \
   '      found = TypeLookup.new(ts.instances).alias_value(current.as(AliasType))' \
+  -- check_port_fn recursive_alias_value_port
+mutate_compiler_source "a recursive alias answers responds_to? by what it stands for" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  return false if written.is_a?(AliasType)' \
+  '' \
   -- check_port_fn recursive_alias_value_port
 mutate_compiler_source "a missing method on a recursive alias does not name it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

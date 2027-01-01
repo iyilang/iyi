@@ -310,7 +310,8 @@ def plain_sums(fn : Function) : Nil
 end
 
 # A number read from memory for one operation of its block is read right ahead of it, when nothing between them writes: no register holds
-# it meanwhile, and the operation may take it from memory itself.
+# it meanwhile, and the operation may take it from memory itself. An operation takes one operand from memory, the second: where that is a
+# load that stands right ahead of it, the first one's load is made right ahead of that one.
 MOST_BETWEEN = 64
 
 def read_late(fn : Function) : Bool
@@ -327,14 +328,17 @@ def read_late(fn : Function) : Bool
         while at < insts.size - 1 && at - k < MOST_BETWEEN && insts[at] != user && !writes_memory?(insts[at]) && !opaque?(insts[at]) # late-written
           at = at + 1
         end
-        if at > k + 1 && insts[at] == user
-          from = k
-          while from + 1 < at
-            insts[from] = insts[from + 1]
-            from = from + 1
+        if insts[at] == user
+          at = at - 1 if second_in_place?(user, load, insts[at - 1], uses) # late-second
+          if at > k + 1
+            from = k
+            while from + 1 < at
+              insts[from] = insts[from + 1]
+              from = from + 1
+            end
+            insts[from] = load
+            changed = true
           end
-          insts[from] = load
-          changed = true
         end
       end
       k = k - 1
@@ -342,6 +346,18 @@ def read_late(fn : Function) : Bool
   end
   KeptTables.forget(fn) if changed
   changed
+end
+
+# Whether the operation's second operand is a load that stands where it is read from. Not where the result goes back where `load`
+# read it: that is one operation on the memory itself, which wants the first operand's load next to it.
+def second_in_place?(user : Inst, load : Inst, ahead : Inst, uses : DefUse) : Bool
+  user.args[1] != load && user.args[1] == ahead && ahead.op == Op::Load && uses.use_count(ahead) == 1 && !stored_back?(user, load, uses)
+end
+
+def stored_back?(user : Inst, load : Inst, uses : DefUse) : Bool
+  return false unless uses.use_count(user) == 1
+  store = uses.uses(user)[0].user
+  store.op == Op::Store && store.args[1] == load.args[0] # late-back
 end
 
 def taken_from_memory?(load : Inst, user : Inst) : Bool

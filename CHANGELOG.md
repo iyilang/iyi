@@ -157,6 +157,10 @@ repaired (see Fixed).
   number written on the left of a sum, a product or a bit operation is used as
   one written on the right is: `std/password`'s checks take a fifth fewer
   instructions.
+- **`--release` adds two words of memory in one instruction fewer.** One of them
+  is read by the addition (or the bit operation) itself, and the low byte of a
+  value that is used again is taken in one move: `std/password`'s checks take a
+  further 8% fewer instructions.
 - **JSON numbers of 16 to 18 digits are read without a copy of their text.** A
   double written in full has seventeen: reading such a document with
   `PullParser` or `from_json` takes a fifth fewer instructions, and nothing is

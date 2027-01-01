@@ -1168,8 +1168,9 @@ def flags_wanted?(insts : Array(MInst), k : Int32) : Bool
   false
 end
 
-# `mov a, d; add $n, d` is `lea n(a), d`, and `mov a, d; add b, d` is `lea (a, b), d`, when nothing reads the sum's flags. A product
-# with a number names the register it is of itself.
+# `mov a, d; add $n, d` is `lea n(a), d`, and `mov a, d; add b, d` is `lea (a, b), d`, and `mov a, d; and $0xff, d` is
+# `movzbl a, d` (`$0xffff`, `movzwl`), when nothing reads the operation's flags. A product with a number names the register it is of
+# itself.
 def fold_copied_sums(block : MBlock) : Int32
   insts = block.insts
   return 0 if insts.size < 2
@@ -1180,7 +1181,7 @@ def fold_copied_sums(block : MBlock) : Int32
     copy = insts[k]
     sum = insts[k + 1]
     op = amd64_op(sum.opcode)
-    if (op == XOp::ImulImm || ((op == XOp::AddImm || op == XOp::SubImm || op == XOp::Add) && sum.size == 64)) && amd64_op(copy.opcode) == XOp::Mov && copy.asm.nil? && sum.asm.nil? && copy.defs.size == 1 && copy.uses.size == 1 && copy.defs[0].kind == OperandKind::Physical && copy.uses[0].kind == OperandKind::Physical
+    if (op == XOp::ImulImm || op == XOp::AndImm || ((op == XOp::AddImm || op == XOp::SubImm || op == XOp::Add) && sum.size == 64)) && amd64_op(copy.opcode) == XOp::Mov && copy.asm.nil? && sum.asm.nil? && copy.defs.size == 1 && copy.uses.size == 1 && copy.defs[0].kind == OperandKind::Physical && copy.uses[0].kind == OperandKind::Physical
       d = copy.defs[0].reg
       a = copy.uses[0].reg
       tied = sum.defs.size == 1 && sum.defs[0].kind == OperandKind::Physical && sum.defs[0].reg == d && sum.uses[0].kind == OperandKind::Physical && sum.uses[0].reg == d
@@ -1194,7 +1195,13 @@ def fold_copied_sums(block : MBlock) : Int32
         removed = removed + 1
       elsif op != XOp::ImulImm && tied && a != d && a != 4 && a != 5 && !flags_wanted?(insts, k + 1) # sum-flags-unread
         m = nil.as(MInst?)
-        if op != XOp::Add
+        if op == XOp::AndImm
+          if (sum.imm == 255_i64 || sum.imm == 65535_i64) && (sum.size == 32 || sum.size == 64) # masked-copy-width
+            m = MInst.new(XOp::Movzx.value.to_i32)
+            m.imm = sum.imm == 255_i64 ? 8_i64 : 16_i64
+            m.uses << copy.uses[0]
+          end
+        elsif op != XOp::Add
           offset = op == XOp::AddImm ? sum.imm : 0_i64 &- sum.imm
           if offset >= -2147483648_i64 && offset <= 2147483647_i64
             m = MInst.new(XOp::Lea.value.to_i32)

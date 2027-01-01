@@ -1,0 +1,44 @@
+; iyi-ir 1
+source_filename = "second_load"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; An operation takes its second operand from memory: of two loads, the second one's stays next to it.
+define external i32 @both(ptr %p, ptr %q) {
+entry:
+  %x = load i32, ptr %p, align 4
+  %y = load i32, ptr %q, align 4
+  %r = add i32 %x, %y
+  ret i32 %r
+}
+define external i32 @turned(ptr %p, ptr %q) {
+entry:
+  %x = load i32, ptr %p, align 4
+  %y = load i32, ptr %q, align 4
+  %r = xor i32 %y, %x
+  ret i32 %r
+}
+define external i32 @far(ptr %p, ptr %q, i32 %n) {
+entry:
+  %x = load i32, ptr %p, align 4
+  %z = add i32 %n, 1
+  %y = load i32, ptr %q, align 4
+  %r = add i32 %x, %y
+  %s = mul i32 %r, %z
+  ret i32 %s
+}
+define external void @back(ptr %p, ptr %q) {
+entry:
+  %x = load i32, ptr %p, align 4
+  %y = load i32, ptr %q, align 4
+  %r = xor i32 %x, %y
+  store i32 %r, ptr %p, align 4
+  ret void
+}
+define external i32 @again(ptr %p, ptr %q) {
+entry:
+  %x = load i32, ptr %p, align 4
+  %y = load i32, ptr %q, align 4
+  %r = add i32 %x, %y
+  %s = mul i32 %r, %y
+  ret i32 %s
+}

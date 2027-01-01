@@ -1273,7 +1273,7 @@ pub abstract class ModuleType < NamedType
         place_by_strictness(l, a_def)
       end
       if (l.size > 1 || replaced) && l.any? { |d| d.args.any? { |arg| DeclarationOrder.writes_generic?(arg.restriction) } }
-        @program.compare_generics(self, a_def.name)
+        @program.compare_generics(self, a_def)
       end
     end
   end
@@ -1325,12 +1325,19 @@ pub abstract class ModuleType < NamedType
   # Hosted compares a new def with each of its name before it (restrictions.cr compare_strictness), and to compare a
   # written generic it looks the instance up, which makes it: `def m(x : G(String) | Bb)` beside `def m(x : H)` makes
   # G(String), a subclass of G's parent that a virtual argument then meets. The same comparisons, in the same order,
-  # once instances can be made (DeclarationOrder.note_compared).
-  def compare_as_added(name : String) : Nil
-    list = @defs[name]?
-    return if list.nil?
-    placed = [] of Def
-    added_defs(list).each do |a_def|
+  # once instances can be made (DeclarationOrder.note_compared): *held* says how far they have been made, and they go
+  # on through *upto*.
+  def compare_as_added(held : ComparedOverloads, upto : Def) : Nil
+    defs = held.defs
+    if defs.empty?
+      list = @defs[upto.name]?
+      return if list.nil?
+      defs = held.defs = added_defs(list)
+    end
+    placed = held.placed
+    while held.at < defs.size
+      a_def = defs[held.at]
+      held.at += 1
       yields = DeclarationOrder.yields?(a_def)
       taken = false
       i = 0
@@ -1350,6 +1357,7 @@ pub abstract class ModuleType < NamedType
         i += 1
       end
       placed << a_def unless taken
+      break if a_def.node_id == upto.node_id
     end
   end
 
@@ -2576,7 +2584,7 @@ pub class DeclarationOrder
   end
 
   private def self.make_written(written : ASTNode, owner : ModuleType, vars : Array(String)?) : Nil
-    return if writes_free?(written, vars) || writes_underscore?(written)
+    return if writes_free?(written, vars) || writes_underscore?(written) || writes_unbound_subclass?(written, owner)
     # A written union is no instance of a class, its generic members are (and one of a recursive alias is not to be
     # merged here).
     if written.is_a?(Generic) && (name = written.name).is_a?(Path) && name.names.size == 1 && name.names[0] == "Union"
@@ -2590,6 +2598,20 @@ pub class DeclarationOrder
     program.lookup_written_type?(written, owner)
     program.private_paths_unresolved = saved_private
     nil
+  end
+
+  # Whether *node* writes, at any depth, a generic class whose own generic superclass is not bound yet
+  # (SemanticProgram#resolve_pending_generic_superclasses): it is declared further down than the comparison being made
+  # again, where hosted's lookup found nothing, and an instance made now would take no superclass arguments.
+  private def self.writes_unbound_subclass?(node : ASTNode, owner : ModuleType) : Bool
+    return node.types.any? { |member| writes_unbound_subclass?(member, owner) } if node.is_a?(Union)
+    return writes_unbound_subclass?(node.name, owner) if node.is_a?(Metaclass)
+    return false unless node.is_a?(Generic)
+    return true if node.type_vars.any? { |arg| writes_unbound_subclass?(arg, owner) }
+    name = node.name
+    return false unless name.is_a?(Path)
+    base = path_type(name, owner)
+    base.is_a?(GenericClassType) && base.superclass.is_a?(GenericClassType)
   end
 
   # Hosted looks a written instance up to compare two defs of a name (restrictions.cr Path#restriction_of?(Generic),
@@ -6846,8 +6868,12 @@ pub class SemanticProgram < NonGenericModuleType
   @generated_news : Set(UInt64)
   @typing_news : Set(UInt64)
   @generated_initializes : Set(UInt64)
-  # The overloads that write a generic, whose comparisons make instances (ModuleType#compare_as_added).
-  @generic_compared : Array({ModuleType, String}) = [] of {ModuleType, String}
+  # The overloads that write a generic, whose comparisons make instances (ModuleType#compare_as_added): what waits for
+  # instances to be made, in the order it was declared, how much of that is done, and each name's comparisons by its
+  # owner's object id and its name.
+  @waiting_comparisons : Array(WaitingComparisons) = [] of WaitingComparisons
+  @comparisons_done : Int32 = 0
+  @compared_overloads : Hash({UInt64, String}, ComparedOverloads) = Hash({UInt64, String}, ComparedOverloads).new
   # Set while those comparisons are made again.
   getter? making_compared : Bool = false
   # The classes define_default_new_single has completed once (by object id; a type lives as long as its
@@ -7585,16 +7611,41 @@ pub class SemanticProgram < NonGenericModuleType
     true
   end
 
-  # The comparisons of *owner*'s defs of *name* that make instances, now where they can be made and else once they can.
-  def compare_generics(owner : ModuleType, name : String) : Nil
+  # The comparisons of *owner*'s defs through *added* that make instances, now where they can be made and else once they
+  # can: hosted makes them as the def is added, between the instances of the generic superclasses declared before and
+  # after it, which a virtual value then meets in that order (resolve_pending_generic_superclasses).
+  def compare_generics(owner : ModuleType, added : Def) : Nil
     if @merge_hook
       @making_compared = true
-      owner.compare_as_added(name)
+      owner.compare_as_added(ComparedOverloads.new(owner), added)
       @making_compared = false
-    elsif !@generic_compared.any? { |held| held[0].object_id == owner.object_id && held[1] == name }
-      @generic_compared << {owner, name}
+      return
+    end
+    key = {owner.object_id, added.name}
+    held = @compared_overloads[key]?
+    if held.nil?
+      held = ComparedOverloads.new(owner)
+      @compared_overloads[key] = held
+    end
+    after = @pending_generic_superclasses.size
+    last = @waiting_comparisons.last?
+    if last && last.after == after && last.held.object_id == held.object_id
+      last.upto = added
+    else
+      @waiting_comparisons << WaitingComparisons.new(held, added, after)
     end
     nil
+  end
+
+  # The waiting comparisons declared before the generic superclass numbered *bound* was.
+  private def compare_declared_generics(bound : Int32) : Nil
+    @making_compared = true
+    while @comparisons_done < @waiting_comparisons.size && @waiting_comparisons[@comparisons_done].after <= bound
+      waiting = @waiting_comparisons[@comparisons_done]
+      waiting.held.owner.compare_as_added(waiting.held, waiting.upto)
+      @comparisons_done += 1
+    end
+    @making_compared = false
   end
 
   # iyi: the declaration pass resolves a generic type node to its base only, since no type system is
@@ -7603,10 +7654,10 @@ pub class SemanticProgram < NonGenericModuleType
   # `fun get(p : Pointer(Int32))` takes `Pointer(Int32)`, as the hosted pass has it.
   def resolve_declared_types : Nil
     resolve_impl_traits
-    @making_compared = true
-    @generic_compared.each { |held| held[0].compare_as_added(held[1]) }
-    @making_compared = false
-    @generic_compared.clear
+    compare_declared_generics(2147483647)
+    @waiting_comparisons.clear
+    @comparisons_done = 0
+    @compared_overloads.clear
     saved = @current_imports
     @early_alias_sites.each do |site|
       next if resolve_recursive_alias(site)
@@ -8836,7 +8887,8 @@ pub class SemanticProgram < NonGenericModuleType
 
   def resolve_pending_generic_superclasses : Nil
     saved_imports = @current_imports
-    @pending_generic_superclasses.each do |pending|
+    @pending_generic_superclasses.each_with_index do |pending, index|
+      compare_declared_generics(index)
       owner = pending.owner
       old = owner.superclass
       @current_imports = pending.imports
@@ -9895,6 +9947,29 @@ end
 pub class BodyImports
   getter types : Hash(String, Type) = Hash(String, Type).new
   getter defs : Hash(String, Array(Def)) = Hash(String, Array(Def)).new
+end
+
+# One name's defs of one owner as far as their comparisons have been made (ModuleType#compare_as_added): the defs in the
+# order they were added, how many of them are compared, and where each of those stands.
+pub class ComparedOverloads
+  getter owner : ModuleType
+  property defs : Array(Def) = [] of Def
+  property at : Int32 = 0
+  getter placed : Array(Def) = [] of Def
+
+  def initialize(@owner : ModuleType)
+  end
+end
+
+# Comparisons that wait for instances to be made: those of *held* through *upto*, and how many generic superclasses were
+# declared before *upto* was.
+pub class WaitingComparisons
+  getter held : ComparedOverloads
+  property upto : Def
+  getter after : Int32
+
+  def initialize(@held : ComparedOverloads, @upto : Def, @after : Int32)
+  end
 end
 
 # A generic subclass declared before the type system is installed resolves its

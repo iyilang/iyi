@@ -1,0 +1,140 @@
+# Hosted makes the instance an overload's parameter writes as the overloads are compared, where they are declared:
+# between the instances of the generic superclasses declared before and after. `forall T` given a virtual value takes
+# the first instance below it, so that order decides what runs.
+module main
+
+abstract class Root
+end
+
+class Box(T) < Root
+end
+
+def named(x : Box(Array(Int32))) : String
+  "array"
+end
+
+def named(x : Nil) : String
+  "nil"
+end
+
+class IntBox < Box(Int32)
+end
+
+class ListBox(T) < Box(T)
+end
+
+def pick(x : Box(T)) : String forall T
+  "box of #{T}"
+end
+
+def pick(x) : String
+  "any"
+end
+
+abstract class Base
+end
+
+class Cell(T) < Base
+end
+
+def split(x : Cell(Char)) : String
+  "char"
+end
+
+def split(x : Nil) : String
+  "nil"
+end
+
+class IntCell < Cell(Int32)
+end
+
+def split(x : Cell(String)) : String
+  "string"
+end
+
+def split(x : Cell(T)) : String forall T
+  "cell of #{T}"
+end
+
+def split(x) : String
+  "any"
+end
+
+abstract class Shape
+  def mix(x) : String
+    "shape"
+  end
+end
+
+class Frame(T) < Shape
+  def mix(x : Frame(Array(Int32))) : String
+    "frame of arrays"
+  end
+
+  def mix(x : Int32) : String
+    "int"
+  end
+end
+
+class Nested(T) < Frame(Array(T))
+  def mix(x : Frame(T)) : String forall T
+    "nested #{T}"
+  end
+end
+
+class IntFrame < Frame(Int32)
+end
+
+boxes = [IntBox.new] of Root
+boxes << ListBox(Array(Int32)).new
+boxes.each { |box| puts pick(box) }
+
+cells = [IntCell.new] of Base
+cells << Cell(Char).new
+cells << Cell(String).new
+cells.each { |cell| puts split(cell) }
+
+shapes = [Nested(Int32).new] of Shape
+shapes.each { |shape| puts shape.mix(shape) }
+
+# A class an overload writes further up than it is declared is no instance where the two are compared: one made there
+# would stand under no `Chair(T)` with arguments.
+module Mark
+end
+
+abstract class Seat
+  def sit(x) : String
+    "seat"
+  end
+end
+
+class Chair(T) < Seat
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def sit(x : Chair(Array(Int32)) | Stool(Seat)) : String
+    "first"
+  end
+
+  def sit(x : Chair(Array(Int32)) | Stool(Seat)) : String
+    "again"
+  end
+
+  def sit(x : Mark) : String
+    "mark"
+  end
+end
+
+class Stool(T) < Chair(T)
+end
+
+seats = [Chair(Int32).new(7)] of Seat
+seats << Chair(Seat).new(seats[0])
+seats.each do |seat|
+  puts seat.sit(seat)
+  if seat.is_a?(Stool)
+    puts seat.v.class
+  end
+end

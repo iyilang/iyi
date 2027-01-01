@@ -151,6 +151,12 @@ repaired (see Fixed).
   `Shown` after `is_a?`: `typeof` named it, and `pick(x : Held(T)) forall T`
   could take a value 0.22.0 gives to `pick(x)`.
 
+- **`forall T` given a value of a class hierarchy picks as 0.22.0 does when an
+  overload writes an instance of the generic.** `def h(x : Box(Array(Int32)))`
+  beside `def h(x : Nil)` makes that instance where the two are declared, before
+  `class IntBox < Box(Int32)` below them: `pick(x : Box(T)) forall T` binds `T`
+  from the first of the two, and the other order ran another overload.
+
 - **A recursive alias named in a union inside its own value builds, as in
   0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a
   `Union(...)`, a proc type or `Tree.class`, was refused as an "infinite

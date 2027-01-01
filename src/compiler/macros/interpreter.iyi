@@ -239,8 +239,7 @@ pub class MacroInterpreter
       i = 0
       while i < binding.members.size
         member = binding.members[i]
-        if colon = member.index(':')
-          key = member[0, colon]
+        if (colon = MacroMethods.named_member_colon(member)) && (key = MacroMethods.named_member_key(member))
           typ = member[colon + 1, member.bytesize - (colon + 1)]
           held = TypeNode.new(typ)
           held.facts = binding.member_facts[i]?

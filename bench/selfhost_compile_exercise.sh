@@ -4639,7 +4639,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_named_tuple_index" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt")" = "$(printf 'a:Int32 b:(String | Nil) nil false\nx:Array(Int64) nil true\nplain\nb c:Int32 e?:Char b:Bool nil false\nNamedTuple("b c": Int32, "e?": Char, d: Bool)\n[b c, e?]\nb c=Int32\nq"t=Char')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt")" = "$(printf 'a:Int32 b:(String | Nil) nil false\nx:Array(Int64) nil true\nplain\nb c:Int32 e?:Char b:Bool nil false\nNamedTuple("b c": Int32, "e?": Char, d: Bool)\n[b c, e?]\nb c=Int32\nq"t=Char\n[b c, d:e]\nb c=Int32\nd:e=String\n[f:g]')" ] \
    && macro_named_tuple_index_port; then
   echo "  compile_macro_named_tuple_index: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt" | tr '\n' ' '))"
 else
@@ -10283,6 +10283,13 @@ mutate_compiler_source "a named tuple type a macro writes quotes a key that is n
   '        args << "#{quote_for_named_argument(a.name)}: #{type_arg_text(a.value, base)}"
 ' \
   '        args << "#{a.name}: #{type_arg_text(a.value, base)}"
+' \
+  -- check_port_fn macro_named_tuple_index_port
+mutate_compiler_source "a named tuple type bound from a value quotes its keys" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  'entries << "#{quote_for_named_argument(entry.name)}:#{entry.type.devirtualize.spelled}" }
+' \
+  'entries << "#{entry.name}:#{entry.type.devirtualize.spelled}" }
 ' \
   -- check_port_fn macro_named_tuple_index_port
 mutate_compiler_source "a quoted key of a named tuple type is read without its quotes" \

@@ -73,6 +73,18 @@ def late(b : Pointer(UInt64), n : Int32) : Nil
   end
 end
 
+# A sum of 32 bits beside a fill of bytes: four turns at once, the lanes of the bytes four of a register.
+def beside(b : Pointer(UInt8), n : Int32, c : Int32) : Int32
+  s = 0
+  i = 0
+  while i < n
+    s = s &+ c
+    b[i] = i.unsafe_to_u8
+    i += 1
+  end
+  s
+end
+
 def run : Nil
   b = Pointer(UInt8).malloc(2048_u64)
   w = Pointer(Int32).malloc(256_u64)
@@ -87,6 +99,9 @@ def run : Nil
     clear(b, 2048)
     back(b, 3, n, 11)
     puts "back #{n} #{sum(b, 2048)}"
+    clear(b, 2048)
+    s = beside(b, n, 100003)
+    puts "beside #{n} #{s} #{sum(b, 2048)}"
     m = n.unsafe_mod(256)
     words(w, m, 9)
     longs(l, m, 5)

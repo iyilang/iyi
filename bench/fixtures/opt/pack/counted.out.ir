@@ -168,3 +168,55 @@ pack.done:
   br label %head
 }
 
+define external i32 @beside_sum(ptr %b, i32 %c, i32 %n) {
+entry:
+  %0 = sext i32 %n to i64
+  %1 = icmp sge i64 %0, 8
+  br i1 %1, label %pack.room, label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ], [ %19, label %pack.done ]
+  %s = phi i32 [ 0, label %entry ], [ %t, label %body ], [ %21, label %pack.done ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %t = add i32 %s, %c
+  %u = trunc i32 %i to i8
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i8, ptr %b, i64 %w
+  store i8 %u, ptr %p, align 1
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret i32 %s
+pack.room:
+  %2 = splat i32 %c to <4 x i32>
+  %3 = trunc i32 0 to i8
+  %4 = splat i8 %3 step 1 to <4 x i8>
+  %5 = splat i8 4 to <4 x i8>
+  %6 = sub nsw i64 %0, 8
+  %7 = splat i32 0 to <4 x i32>
+  br label %pack.head
+pack.turn:
+  %8 = add <4 x i32> %16, %2
+  %9 = getelementptr i8, ptr %b, i64 %15
+  store <4 x i8> %17, ptr %9, align 1
+  %10 = add <4 x i8> %17, %5
+  %11 = add <4 x i32> %8, %2
+  %12 = getelementptr [1 x i8], ptr %b, i64 %15, i64 4
+  store <4 x i8> %10, ptr %12, align 1
+  %13 = add <4 x i8> %10, %5
+  %14 = add nsw i64 %15, 8
+  br label %pack.head
+pack.head:
+  %15 = phi i64 [ 0, label %pack.room ], [ %14, label %pack.turn ]
+  %16 = phi <4 x i32> [ %7, label %pack.room ], [ %11, label %pack.turn ]
+  %17 = phi <4 x i8> [ %4, label %pack.room ], [ %13, label %pack.turn ]
+  %18 = icmp sle i64 %15, %6
+  br i1 %18, label %pack.turn, label %pack.done
+pack.done:
+  %19 = trunc i64 %15 to i32
+  %20 = fold add <4 x i32> %16
+  %21 = add i32 0, %20
+  br label %head
+}
+

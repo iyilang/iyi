@@ -92,3 +92,24 @@ resume:
 done:
   ret void
 }
+
+; Bytes counted beside a sum of 32 bits: four turns at once, so the counted lanes fill four bytes of a register.
+define external i32 @beside_sum(ptr %b, i32 %c, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %s = phi i32 [ 0, label %entry ], [ %t, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %t = add i32 %s, %c
+  %u = trunc i32 %i to i8
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i8, ptr %b, i64 %w
+  store i8 %u, ptr %p, align 1
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret i32 %s
+}

@@ -138,6 +138,18 @@ repaired (see Fixed).
 - **An arm64 function with a small frame makes it in one step** (#477,
   @jwaldrip): the pair that saves the frame record moves the stack pointer down
   for the slots too.
+- **Smaller code on x86-64.** A register is zeroed with `xor` wherever nothing
+  reads the flags afterwards, and only a register that may have held an address is
+  emptied when its value dies. On Windows iyi-metric's code is 31 KB smaller (5%)
+  and kilim's `bench/core` 61 KB smaller (5%). An address a fixed distance into a
+  global, as a string literal's bytes are, is one instruction, for another 12 KB
+  and 19 KB (2%).
+- **A `--release` loop that carries a borrow is shorter.** Where a branch picks
+  a number and the opposite of its test, as a subtraction of long numbers does
+  for the borrow, the test is compared again with the opposite predicate
+  instead of keeping its first answer in a register and flipping it: the
+  per-limb loops of `BigInt`'s subtraction and division wait 3 instructions for
+  the borrow of the limb before, where they waited 5.
 - **Reversing and translating ASCII text is faster:** `String#reverse` copies an
   ASCII byte without looking back for the character it ends, and `tr` with two
   ASCII sets reads each byte through a table of bytes.

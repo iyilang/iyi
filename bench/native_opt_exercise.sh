@@ -2979,9 +2979,10 @@ prove_mutation 'R1L: an only caller takes in no more than a callee of a loop may
   '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
   -- mutation_check R1L inline only_caller_large || fail 'R1L was not caught'
 mutation_result R1L
-prove_mutation 'MC1: a callee a quarter over the old size stays a call' src/compiler/ir/opt/inline.iyi \
-  '  unless match_helper || cost <= 52 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit' \
-  '  unless match_helper || cost <= 40 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit' \
+# Both places that know the usual size: a call that hands no struct is let through by the second where the first refuses it.
+prove_mutation_all 'MC1: a callee a quarter over the old size stays a call' src/compiler/ir/opt/inline.iyi \
+  'cost <= 52' \
+  'cost <= 40' \
   -- mutation_check MC1 inline mid_callee || fail 'MC1 was not caught'
 mutation_result MC1
 prove_mutation 'R1C: a raise-path call adds no call-graph edge' src/compiler/ir/opt/callgraph.iyi \

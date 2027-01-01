@@ -37,7 +37,8 @@ EXE = ".exe" if os.name == "nt" else ""
 # more, which leaves room for an ordinary change and not for the proof's heavier library. A plain `hello` has been optimized since
 # aba64e6d09: 320, 228 and 191 KB on x86-64 Linux, macOS and Windows, and the heavier library's 375, 269 and 223.
 # An arm64 Linux program's segments start at 64 KiB, so its file grows with its constants, and with its code only a segment at a
-# time: `hello` was 446 and 389 KB there, the heavier library's 464 and 401, and the bounds lie between.
+# time: `hello` was 446 and 389 KB there, the heavier library's 464 and 401, and the bounds lie between. `--release` `hello` has
+# since come down to 375 KB there and the heavier library's to 388, so that bound lies between those two.
 # macOS pays a whole 16 KB page for each step. Since 5060e49380 `__got` has a `__DATA_CONST` page of its own, which dyld
 # makes read-only as 0.22.0's linker had it, and `--release` code, with its loops made of tail calls and its wider
 # inlining, crossed a page: `hello` went from 246 and 200 KB to 263 and 232, the heavier library's is 288 and 269, and
@@ -45,7 +46,7 @@ EXE = ".exe" if os.name == "nt" else ""
 # its bound is that 207 and a tenth.
 BOUNDS = {
     "linux-x86_64": (479, 352, 258),
-    "linux-arm64": (479, 455, 395),
+    "linux-arm64": (479, 455, 381),
     "darwin-arm64": (482, 278, 228),
     "windows-x86_64": (480, 210, 193),
 }

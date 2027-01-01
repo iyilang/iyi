@@ -1858,7 +1858,7 @@ class RuleFunction(code.Function):
                     self.words, self.slot_phis, self.structs, self.narrow, self.narrow, self.neutral, self.floats, self.list_loop, self.list_loop, self.runs,
                     self.updates, self.updates, self.wide_updates, self.casts, self.address_kept, self.carried, self.allocate, self.allocate, self.flag_loop, self.word_loop, self.wraps, self.twins, self.recurring, self.recurring,
                     self.own_halves, self.narrow_calls, self.addresses, self.word_places, self.word_places, self.three_ways, self.low_halves, self.low_halves, self.low_halves, self.chosen_bits, self.struct_copies, self.struct_copies, self.one_raise, self.read_far, self.read_far, self.word_of_bytes, self.word_of_bytes, self.wide_words, self.wide_words, self.set_up_once, self.set_up_once, self.shared_index, self.shared_index, self.fits_behind, self.widened_loads, self.moves, self.turns_back,
-                    self.clamps, self.clamps, self.dispatch, self.dispatch, self.spans, self.bump, self.type_ends, self.widened_pair, self.element_loop])()
+                    self.clamps, self.clamps, *([self.dispatch, self.dispatch, self.spans] if type(self) is RuleFunction else []), self.bump, self.type_ends, self.widened_pair, self.element_loop])()
 
     def finish(self):
         self.own_calls()
@@ -1934,7 +1934,7 @@ def module(first, last, maker=RuleFunction, header=HEADER):
             leaves.append(seed)
         parts.append(made.text())
     entry = ENTRY.replace("HEADED", HEADED if first // 50 % 4 != 2 else "").replace("TAKEN", TAKEN_APART if first // 50 % 8 == 2 else TAKEN).replace("ONCE", ONCE if first // 50 % 4 == 1 else "").replace("TWICE", TWICE if first // 50 % 4 == 3 else "")
-    if first // 50 % 8 == 4:
+    if maker is RuleFunction and first // 50 % 8 == 4:
         entry = ENTRY.replace("HEADED", HALF).replace("ONCE", "").replace("TWICE", "").replace("declare external ptr @take", "declare external i64 @take")
         entry = entry.replace("TAKEN", TAKEN.replace("%at = call ptr", "%number = call i64") + "  %at = inttoptr i64 %number to ptr\n")
     return header + entry + copy_text(first // 50) + "\n".join(parts)

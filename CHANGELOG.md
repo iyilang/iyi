@@ -267,8 +267,9 @@ one on `{{ @type }}` read back from an artifact build without a word and answer
 otherwise than with 0.22.0. Each needs an uncommon shape, and there may be more.
 
 - **A block inside a `defer` in a class body that assigns a name no line has
-  declared** (`[1].each { x = 5 }`): behind the body, `x = nil if` a false test
-  reads what the cleanup wrote, where 0.22.0 prints `nil`.
+  declared, and that the cleanup assigns again behind the block**
+  (`[1].each { x = 5 }`, then `x = 6`): behind the body, `x = nil if` a false
+  test reads what the cleanup wrote, where 0.22.0 prints `nil`.
 - **The sign of a NaN**: `0.0 / 0.0` of two locals in a build without
   `--release` is positive, 0.22.0's negative. `puts` prints `NaN` either way;
   `Math.copysign` and the bits show it.

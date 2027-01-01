@@ -470,9 +470,10 @@ These build with both releases and print something else. Most were faults.
 an uncommon shape, and there may be more:
 
 - A block inside a `defer` in a class body that assigns a name no line has
-  declared (`[1].each { x = 5 }`): behind the body, `x = nil if` a false test
-  reads what the cleanup wrote, where 0.22.0 prints `nil`. Declare the name in
-  the block under another name.
+  declared, where the cleanup assigns it again behind the block
+  (`[1].each { x = 5 }`, then `x = 6`): behind the body, `x = nil if` a false
+  test reads what the cleanup wrote, where 0.22.0 prints `nil`. Give the
+  cleanup's local a name of its own.
 - `0.0 / 0.0` of two locals, built without `--release`, is a positive NaN;
   0.22.0's is negative. `puts` prints `NaN` either way.
 - A macro's `union_types` of an alias with `Nil` can list the members in another

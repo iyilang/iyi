@@ -136,7 +136,9 @@ repaired (see Fixed).
 - **Smaller code on x86-64.** A register is zeroed with `xor` wherever nothing
   reads the flags afterwards, and only a register that may have held an address is
   emptied when its value dies. On Windows iyi-metric's code is 31 KB smaller (5%)
-  and kilim's `bench/core` 61 KB smaller (5%).
+  and kilim's `bench/core` 61 KB smaller (5%). An address a fixed distance into a
+  global, as a string literal's bytes are, is one instruction, for another 12 KB
+  and 19 KB (2%).
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.

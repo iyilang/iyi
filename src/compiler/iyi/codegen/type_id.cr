@@ -10,6 +10,10 @@ class Iyi::CodeGenVisitor
   end
 
   private def type_id_impl(value, type : NilableType)
+    # iyi: a union under a nilable answers the union's own id, which is no
+    # member's, so the class-name table keeps its name (codegen.cr).
+    not_nil_type = type.not_nil_type.remove_indirection
+    iyi_nilable_unions << not_nil_type if not_nil_type.is_a?(UnionType)
     builder.select null_pointer?(value), type_id(@program.nil), type_id(type.not_nil_type)
   end
 

@@ -1486,7 +1486,8 @@ derive_reads_defs_port() {
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
 }
-# A failed cast says the same on both sides: its message names the type as written.
+# A failed cast says the same on both sides: its message names the type as written. A nilable value's cast names
+# what it may be on both, though the shipped compiler names the union and the port the object's class.
 cast_failure_port() {
   local side
   (cd "$REPO/bench/fixtures/compile_cast_failure" && "$COMPILE" main.iyi -o "$WORK_NATIVE/iyi_cast_failure$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_cast_failure.log" 2>&1 || {
@@ -1495,8 +1496,28 @@ cast_failure_port() {
   }
   "$WORK/iyi_cast_failure$EXE" > /dev/null 2> "$WORK/iyi_cast_failure.err"
   side=$(grep -o 'Cast from .* failed' "$WORK/iyi_cast_failure.err")
-  [ "$side" = "Cast from Line to Round failed" ] && return 0
-  printf '%s\n' "the port's failed cast says: $(head -1 "$WORK/iyi_cast_failure.err")" > "$WORK/why"
+  [ "$side" = "Cast from Line to Round failed" ] || {
+    printf '%s\n' "the port's failed cast says: $(head -1 "$WORK/iyi_cast_failure.err")" > "$WORK/why"
+    return 1
+  }
+  (cd "$REPO/bench/fixtures/compile_cast_failure" && "$IYI" build -o "$WORK_NATIVE/cr_cast_nilable$EXE" nilable.iyi) > "$WORK/cr_cast_nilable.log" 2>&1 || {
+    printf '%s\n' "the shipped compiler does not build nilable.iyi: $(tail -n 5 "$WORK/cr_cast_nilable.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/cr_cast_nilable$EXE" > /dev/null 2> "$WORK/cr_cast_nilable.err"
+  side=$(grep -o 'Cast from .* failed' "$WORK/cr_cast_nilable.err")
+  [ "$side" = "Cast from (GB(Int32) | GB(T) | GB(UInt8) | GD(UInt8)) to GD(UInt8) failed" ] || {
+    printf '%s\n' "the shipped build's nilable cast says: $(head -1 "$WORK/cr_cast_nilable.err")" > "$WORK/why"
+    return 1
+  }
+  (cd "$REPO/bench/fixtures/compile_cast_failure" && "$COMPILE" nilable.iyi -o "$WORK_NATIVE/iyi_cast_nilable$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_cast_nilable.log" 2>&1 || {
+    printf '%s\n' "nilable.iyi is refused: $(port_message "$WORK/iyi_cast_nilable.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_cast_nilable$EXE" > /dev/null 2> "$WORK/iyi_cast_nilable.err"
+  side=$(grep -o 'Cast from .* failed' "$WORK/iyi_cast_nilable.err")
+  [ "$side" = "Cast from GB(Int32) to GD(UInt8) failed" ] && return 0
+  printf '%s\n' "the port's nilable cast says: $(head -1 "$WORK/iyi_cast_nilable.err")" > "$WORK/why"
   return 1
 }
 # A module in a union stands for its includers, one made after the call was typed too.

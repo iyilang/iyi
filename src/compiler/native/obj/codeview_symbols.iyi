@@ -90,7 +90,7 @@ pub class CodeViewSymbols
       w.put_le(0_i64, 4)
       w.put_le(0_i64, 4)
       w.put_le(0_i64, 2)
-      base = frame.on_sp ? 1_i64 : 2_i64         # 1 is rsp, 2 is rbp
+      base = frame.on_sp ? 1_i64 : 2_i64       # 1 is rsp, 2 is rbp
       w.put_le((base << 14) | (base << 16), 4) # the register of the locals and of the arguments
     end
     children = Array(Array(Int32)).new(body.scopes.size) { [] of Int32 }

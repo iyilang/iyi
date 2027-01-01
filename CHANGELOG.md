@@ -1252,6 +1252,12 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   `Int64` took two elements a register, and now takes four: the loop in #462
   runs about a quarter faster on x86-64.
 
+- **`--release` copies a few more methods into their callers, in the
+  self-hosted compiler.** A method handed a struct is copied in wherever it is
+  called, outside loops too, when the struct's fields make up what it has over
+  the usual size, unless the caller may call itself again. The HPKE and P-384
+  checks run 4 to 5% fewer instructions.
+
 - **`--release` programs that compare or pass structs run faster, in the
   self-hosted compiler.** A field of a struct read from an array is read where it
   is first compared or used, not every field ahead of the first, and a large

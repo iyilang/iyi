@@ -463,8 +463,12 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   return false if grown && may_recurse?(fn, graph)                                                                                     # loop-site-grown
   unless match_helper || cost <= 52 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit
     handed = handed_fields(call)
-    return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed
-    return false if may_recurse?(fn, graph)                                                                                   # loop-site-recursive
+    # A struct by value is stored and loaded a field at a time at each call, in a loop or not: a callee over the usual size by
+    # no more than that many is copied, as the modular add takes the subtraction it hands two numbers of six words.
+    unless cost <= 52 + handed                                                                                                  # call-site-handed
+      return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed
+    end
+    return false if may_recurse?(fn, graph) # loop-site-recursive
     grown = true
   end
   budget.grew(fn) if grown

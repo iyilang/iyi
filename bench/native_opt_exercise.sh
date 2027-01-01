@@ -454,6 +454,8 @@ unroll_fixture_check inline loop_site_large inline
 # takes a callee it hands a struct at twice that size.
 unroll_fixture_check inline loop_site_handed inline
 unroll_fixture_check inline loop_site_moved inline
+# A struct handed by value takes a callee by its fields over the usual size in any call.
+unroll_fixture_check inline call_site_handed inline
 # None of that in a function that leads back to itself or calls through a pointer, nor of a function that took such a copy.
 unroll_fixture_check inline loop_site_recursive inline
 # A function that only makes one call takes the callee in place of it.
@@ -3784,8 +3786,8 @@ prove_mutation 'IN6: a callee of one caller handed numbers alone is moved as one
   -- mutation_check IN6 inline loop_site_moved inline || fail 'IN6 was not caught'
 mutation_result IN6
 prove_mutation 'IN7: a recursive function takes the larger callee' src/compiler/ir/opt/inline.iyi \
-  '    return false if may_recurse?(fn, graph)                                                                                   # loop-site-recursive' \
-  '    nil                                                                                   # loop-site-recursive' \
+  '    return false if may_recurse?(fn, graph) # loop-site-recursive' \
+  '    nil # loop-site-recursive' \
   -- mutation_check IN7 inline loop_site_recursive inline || fail 'IN7 was not caught'
 mutation_result IN7
 prove_mutation 'IN8: a recursive function takes a callee that took one' src/compiler/ir/opt/inline.iyi \
@@ -3798,6 +3800,11 @@ prove_mutation 'IN9: a call through a pointer is no recursion' src/compiler/ir/o
   '  false # loop-site-pointer' \
   -- mutation_check IN9 inline loop_site_recursive inline || fail 'IN9 was not caught'
 mutation_result IN9
+prove_mutation 'IN10: a struct handed by value takes nothing off a call outside a loop' src/compiler/ir/opt/inline.iyi \
+  '    unless cost <= 52 + handed                                                                                                  # call-site-handed' \
+  '    unless cost <= 52                                                                                                           # call-site-handed' \
+  -- mutation_check IN10 inline call_site_handed inline || fail 'IN10 was not caught'
+mutation_result IN10
 prove_mutation 'TH15: a block inside a run is asked for the way into the run' src/compiler/ir/opt/thread.iyi \
   'inst.targets.index(n == 0 ? pred : run[n - 1])' \
   'inst.targets.index(pred)' \

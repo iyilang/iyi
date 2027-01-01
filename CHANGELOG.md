@@ -131,6 +131,12 @@ repaired (see Fixed).
   copies of one check fail in one place, and a long literal of numbers is copied
   from a constant. On Windows kilim's `bench/core` is 15% smaller and iyi-metric
   20% smaller than without these.
+  An array index out of range is refused by one def out of line, so a site
+  passes the index and the size instead of building the message: on x86-64
+  Windows the code those sites take is 73% smaller in kilim's `bench/core` and
+  63% smaller in iyi-metric.
+  A program carries the class names a failed `.as` can print, those its source
+  types allow, and no longer every type's.
 - **A `--release` build runs the last part of the optimizer on the code
   generator's threads** (#476, @jwaldrip). The passes after escape analysis run
   on a copy of each function where its code is made, and a rebuild takes an
@@ -147,6 +153,12 @@ repaired (see Fixed).
   `pop rbp`, and rbp holds values. Its unwind data describes it without them and
   CodeView finds its variables from rsp. iyi-metric's Threadring takes about 6%
   less time on Windows.
+- **Smaller code on x86-64.** A register is zeroed with `xor` wherever nothing
+  reads the flags afterwards, and only a register that may have held an address is
+  emptied when its value dies. On Windows iyi-metric's code is 31 KB smaller (5%)
+  and kilim's `bench/core` 61 KB smaller (5%). An address a fixed distance into a
+  global, as a string literal's bytes are, is one instruction, for another 12 KB
+  and 19 KB (2%).
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.

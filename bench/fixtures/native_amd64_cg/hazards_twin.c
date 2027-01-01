@@ -132,6 +132,8 @@ __attribute__((noinline)) static i64 live_out(i64 a, i64 b) {
   return v - c;
 }
 
+__attribute__((noinline)) static i64 deref(const i64 *p) { return *p; }
+
 static i64 ripdata(i64 a) {
   cells[0] = a;
   cells[1] = a + 11;
@@ -143,7 +145,10 @@ static i64 ripdata(i64 a) {
   r = mix(r, *mid);
   r = mix(r, (i64)pair.a);
   r = mix(r, pair.b);
-  return mix(r, called);
+  r = mix(r, called);
+  r = mix(r, deref(&cells[1]));
+  r = mix(r, deref(&cells[2]));
+  return mix(r, cells[3]);
 }
 
 static int64_t sparse(int64_t v) {

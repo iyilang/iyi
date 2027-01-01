@@ -76,7 +76,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 38,805 lines, of which 4,914 are the library held to the 4,914 ceiling (7,969 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 159,581 lines of Crystal |
+| hosted compiler | 159,636 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -648,7 +648,7 @@ buffer through `Pointer#[]` and `Pointer#[]=`, which LLVM had to assume could
 change the array's own `@size` and `@buffer`: a product loop reloaded both
 for every element, checked bounds against what it reloaded and was never
 vectorised. The buffer is now reached only through `Pointer#array_slot`,
-`array_at` and `array_put`, whose loads and stores carry an alias tag of
+`array_at`, `array_put` and `array_store`, whose loads and stores carry an alias tag of
 their own, and `[]` takes an index in range after one unsigned comparison.
 That is 22 lines of `array.iyi`; plb2's matmul runs in 0.31x of 0.22.0's
 time and sudoku in 0.82x. The owner chose the number, as measured with it
@@ -1249,7 +1249,7 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 159,581 lines, Crystal, forked |
+| Compiler | 24,984 lines, **written in Crystal** | 159,636 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 38,805-line own prelude + 177,128 in std |
 | Specs | 21,146 lines | 20,164 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
@@ -3278,7 +3278,7 @@ may run once a parallel task has started, behind no lock the compiler can
 name: the block `spawn(unit: :new)` runs as a parallel task, at
 unguarded.iyi:22:5, which calls `ask` ``, followed by the three ways to be
 accepted. What writes is found through std and the prelude too, since
-`Array#<<` writes its receiver only through `Pointer#array_put`: whether a def
+`Array#<<` writes its receiver only through `Pointer#array_store`: whether a def
 may write its receiver, a parameter or its block's value - a field
 assigned, memory set through a pointer, an address taken, a value handed
 to a C function - through every call that passes the value on. A value

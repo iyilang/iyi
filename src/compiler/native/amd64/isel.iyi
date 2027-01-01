@@ -720,7 +720,41 @@ class X64Isel
     address = reduced.as(ConstAddress)
     base = address.base
     return [const_gpr(address.offset)] if base.nil?
+    near = near_address(base.as(Value), address.offset)
+    return [near.as(Int32)] unless near.nil?
     return [add_imm(first_leaf(base.as(Value)), address.offset)]
+  end
+
+  # The address `off` bytes past a symbol as one `lea sym+off(%rip)`, the distance in the relocation's addend, and nil
+  # where that cannot be: `v` is no symbol plus a constant, the symbol is read from the GOT or the import table or is a
+  # thread-local, its code is another image's, or the distance does not fit.
+  def near_address(v : Value, off : Int64) : Int32?
+    if v.is_a?(Inst)
+      return nil unless v.as(Inst).op == Op::ConstExpr
+      reduced = reduce_const(@layout, v)
+      return nil if reduced.is_a?(String)
+      address = reduced.as(ConstAddress)
+      base = address.base
+      return nil if base.nil?
+      return near_address(base.as(Value), address.offset &+ off)
+    end
+    return nil unless fits_simm32?(off)
+    sym = -1
+    if v.is_a?(Function)
+      sym = symbol_index(v.as(Function).name) unless v.as(Function).declaration? # near-defined-code
+    else
+      found = direct_global(v) # near-not-through-got
+      sym = found.as(Int32) unless found.nil?
+    end
+    return nil if sym < 0
+    d = gpr
+    @mf.mark_pointer(d)
+    m = xop(XOp::LeaSym)
+    m.defs << vop(d)
+    m.sym = sym
+    m.imm = off # near-addend
+    emit(m)
+    d
   end
 
   def zero_leaves(t : IrType) : Array(Int32)
@@ -1528,6 +1562,9 @@ class X64Isel
   # The global an access through `pointer` names itself and how far into it the access goes: a field of a constant struct, or an element
   # at a constant index, is `sym + off(%rip)` as the global's first word is `sym(%rip)`.
   def direct_place(pointer : Value) : {Int32, Int64}?
+    if pointer.is_a?(Inst) && pointer.as(Inst).op == Op::ConstExpr
+      return constant_place(pointer)
+    end
     unless pointer.is_a?(Inst) && @deferred[pointer]? == DeferredKind::Address
       sym = direct_global(pointer)
       return sym.nil? ? nil : {sym.as(Int32), 0_i64}
@@ -1538,6 +1575,20 @@ class X64Isel
     offset = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan).const_off
     return nil unless offset >= 0_i64 && offset < @layout.alloc_size(gep.args[0].as(Global).value_type) # direct-inside
     {sym.as(Int32), offset}
+  end
+
+  # The same for a pointer written as a constant expression, a global and a distance inside it.
+  def constant_place(pointer : Value) : {Int32, Int64}?
+    return nil unless pointer.type.address_space == 0
+    reduced = reduce_const(@layout, pointer)
+    return nil if reduced.is_a?(String)
+    address = reduced.as(ConstAddress)
+    base = address.base
+    return nil if base.nil?
+    sym = direct_global(base.as(Value))
+    return nil if sym.nil?
+    return nil unless address.offset >= 0_i64 && address.offset < @layout.alloc_size(base.as(Global).value_type)
+    {sym.as(Int32), address.offset}
   end
 
   # Whether a global is C's in another image of a Windows program: its symbol is the import table's slot for it.
@@ -1804,13 +1855,20 @@ class X64Isel
   # getelementptr: the first index scales the source type; each later one walks into the type it indexes.
   def lower_gep(i : Inst) : Nil
     aux = i.aux.as(GepAux)
-    base = first_leaf(i.args[0])
     plan = plan_gep(@layout, aux.source_type, i.args)
     if plan.is_a?(String)
       fail(plan.as(String))
       return
     end
     gep = plan.as(GepPlan)
+    if gep.terms.empty?
+      near = near_address(i.args[0], gep.const_off)
+      unless near.nil?
+        bind_result(i, [near.as(Int32)])
+        return
+      end
+    end
+    base = first_leaf(i.args[0])
     dyn = base
     k = 0
     while k < gep.terms.size

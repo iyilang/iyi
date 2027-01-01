@@ -556,6 +556,79 @@ def asks_again?(before : Array(MInst), insts : Array(MInst), k : Int32, to : Int
   true
 end
 
+# Writes a move of zero into a general register as `xor r32, r32`, two or three bytes against five or six, wherever no
+# instruction reads the flags as they were before it. The `xor` writes them all, so it is the last change made to a
+# function: the frame's code and the compares drop_repeated_tests drops are already in place. A block is entered with
+# flags that are read when some way from its start reaches a reader before an instruction that writes every one of them.
+# How many it writes.
+pub def xor_zeros(fn : MFunction) : Int32
+  n = fn.blocks.size
+  succs = Array(Array(Int32)).new(n) { |b| block_successors(fn, b) }
+  wanted = bool_row(n)
+  changed = true
+  while changed
+    changed = false
+    b = n - 1
+    while b >= 0
+      if !wanted[b] && walk_flags(fn.blocks[b], succs[b], wanted, false)[1] # flags-into-block
+        wanted[b] = true
+        changed = true
+      end
+      b = b - 1
+    end
+  end
+  written = 0
+  b = 0
+  while b < n
+    written = written + walk_flags(fn.blocks[b], succs[b], wanted, true)[0]
+    b = b + 1
+  end
+  written
+end
+
+# Walks a block from its end with whether the flags are read from there on, and with `write` changes the moves of zero
+# where they are not: how many it changed, and whether the flags the block is entered with are read.
+def walk_flags(block : MBlock, succs : Array(Int32), wanted : Array(Bool), write : Bool) : {Int32, Bool}
+  read = false
+  succs.each { |s| read = true if wanted[s] } # flags-out-of-block
+  written = 0
+  insts = block.insts
+  k = insts.size - 1
+  while k >= 0
+    inst = insts[k]
+    op = amd64_op(inst.opcode)
+    if reads_flags?(op, inst) || !inst.asm.nil? || op == XOp::JmpInd # flags-read-here
+      read = true
+    elsif writes_every_flag?(op, inst)
+      read = false
+    elsif write && !read && op == XOp::MovImm && inst.imm == 0_i64 && zeroable?(inst) # zero-flags-dead
+      inst.opcode = XOp::ZeroReg.value.to_i32
+      written = written + 1
+    end
+    k = k - 1
+  end
+  {written, read}
+end
+
+def zeroable?(inst : MInst) : Bool
+  inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical && inst.defs[0].reg < 32
+end
+
+# Whether the instruction leaves none of the flags it was reached with. writes_flags? says whether one may write any,
+# which is not enough here: a shift by nothing keeps them all, a rotate and `bt` keep some, and `not` writes none.
+def writes_every_flag?(op : XOp, inst : MInst) : Bool
+  case op
+  when XOp::Add, XOp::AddImm, XOp::Sub, XOp::SubImm, XOp::And, XOp::AndImm, XOp::Or, XOp::OrImm, XOp::Xor, XOp::XorImm, XOp::Neg, XOp::Imul, XOp::ImulImm,
+       XOp::Mul1, XOp::FrameMul, XOp::Idiv, XOp::Div, XOp::Cmp, XOp::CmpImm, XOp::Test, XOp::TestImm, XOp::Ucomi, XOp::LockCmpxchg, XOp::LockXadd,
+       XOp::SpAdjust, XOp::ProbeSp, XOp::FrameAluImm, XOp::FrameUpdate, XOp::MemAlu, XOp::MemAluImm, XOp::Call, XOp::CallInd
+    true
+  when XOp::OpMem, XOp::OpMemIdx, XOp::OpMemSym, XOp::OpMemTpOff, XOp::FrameAlu
+    !inst.fp
+  else
+    false
+  end
+end
+
 # `mov a, t; and $c, t` whose result nothing reads, only its flags, is `test $c, a`, and so with a register in place of the number.
 def fold_bit_tests(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts

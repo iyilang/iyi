@@ -194,8 +194,15 @@ neg:
   ret i64 %r2
 }
 
-; Globals reached rip-relative: stores and loads at offsets, a constant struct, an address held in data, and a
-; function reached through a pointer read from data.
+define internal i64 @deref(ptr %p) {
+entry:
+  %v = load i64, ptr %p, align 8
+  ret i64 %v
+}
+
+; Globals reached rip-relative: stores and loads at offsets, a constant struct, an address held in data, a
+; function reached through a pointer read from data, and addresses inside a global handed on as values, written as
+; a constant expression and as a getelementptr with constant indices.
 define internal i64 @ripdata(i64 %a) {
 entry:
   %p0 = getelementptr [4 x i64], ptr @cells, i64 0, i64 0
@@ -226,7 +233,13 @@ entry:
   %r3 = call i64 (i64, i64) @mix(i64 %r2, i64 %w0e)
   %r4 = call i64 (i64, i64) @mix(i64 %r3, i64 %w1)
   %r5 = call i64 (i64, i64) @mix(i64 %r4, i64 %called)
-  ret i64 %r5
+  %c1 = call i64 (ptr) @deref(ptr getelementptr (i64, ptr @cells, i64 1))
+  %c2 = call i64 (ptr) @deref(ptr %p2)
+  %c3 = load i64, ptr getelementptr (i64, ptr @cells, i64 3), align 8
+  %r6 = call i64 (i64, i64) @mix(i64 %r5, i64 %c1)
+  %r7 = call i64 (i64, i64) @mix(i64 %r6, i64 %c2)
+  %r8 = call i64 (i64, i64) @mix(i64 %r7, i64 %c3)
+  ret i64 %r8
 }
 
 ; A switch of eleven sparse cases, which no table takes: a search through its keys. Each case adds a number of its own, and

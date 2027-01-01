@@ -1721,9 +1721,10 @@ def cast_type_name(type : Type) : String
   TypeRenderer.message_name(type)
 end
 
-# Hosted codegen.cr:2095-2127 builds this table on the first checked cast. The
-# runtime id indexes the same strings used for a value's dynamic class name.
-def cast_class_name(low : Lowerer, type_id : Value) : Value
+# Hosted codegen.cr's iyi_define_type_id_to_class_name_map declares this table on the first checked cast; its rows are
+# written once every cast is lowered (define_cast_class_names). The runtime id indexes it.
+def cast_class_name(low : Lowerer, type_id : Value, source : Type) : Value
+  low.cast_sources << source
   name = abi_name(low, "type_id_to_class_name_map")
   ptr = low.module.types.ptr(0)
   table = low.module.get_global?(name)
@@ -1733,23 +1734,6 @@ def cast_class_name(low : Lowerer, type_id : Value) : Value
     created = low.module.add_global(name, array_type)
     created.linkage = Linkage::Internal
     created.global_constant = true
-    values = [] of Value
-    i = 0
-    while i < count
-      values << low.builder.const_null(ptr)
-      i = i + 1
-    end
-    # The hosted hash is walked in insertion order, not id order; that order
-    # also decides the names LLVM gives the string globals.
-    types = low.type_ids.numbered_types
-    i = 0
-    while i < types.size
-      type = types[i]
-      id = low.type_ids.type_id(type)
-      values[id] = build_string_constant(low, cast_type_name(type), "str")
-      i = i + 1
-    end
-    created.initializer = low.builder.const_array(ptr, values)
     table = created
   end
   index = low.builder.const_int(low.module.types.int32, 0_i64)
@@ -1757,9 +1741,73 @@ def cast_class_name(low : Lowerer, type_id : Value) : Value
   load_aligned(low, ptr, address)
 end
 
+# The table's rows (hosted iyi_fill_type_id_to_class_name_map): a type a cast's value may be has its name, and every
+# other row the one fallback, so a program carries no class name a failed cast cannot print.
+pub def define_cast_class_names(low : Lowerer) : Nil
+  table = low.module.get_global?(abi_name(low, "type_id_to_class_name_map"))
+  return if table.nil?
+  wanted = Hash(Int32, Bool).new
+  every = false
+  low.cast_sources.each { |source| every = true unless mark_cast_ids(low, source, wanted) }
+  count = table.as(Global).value_type.array_length
+  ptr = low.module.types.ptr(0)
+  fallback = build_string_constant(low, "(unnamed type)", "str")
+  values = [] of Value
+  i = 0
+  while i < count
+    values << fallback
+    i = i + 1
+  end
+  # The hosted hash is walked in insertion order, not id order; that order
+  # also decides the names LLVM gives the string globals.
+  types = low.type_ids.numbered_types
+  i = 0
+  while i < types.size
+    type = types[i]
+    id = low.type_ids.type_id(type)
+    values[id] = build_string_constant(low, cast_type_name(type), "str") if id < count && (every || wanted.has_key?(id))
+    i = i + 1
+  end
+  table.as(Global).initializer = low.builder.const_array(ptr, values)
+end
+
+# Marks the ids a value of static type *type* may carry, the ones match_any_type_id takes; false when it may carry
+# any, as a value of Object, Value or Class may: a class value's metaclass id lies in no class's range.
+private def mark_cast_ids(low : Lowerer, type : Type, wanted : Hash(Int32, Bool)) : Bool
+  r = TypeIndirection.remove_indirection(type)
+  return mark_cast_ids(low, r.as(TypeDefType).typedef, wanted) if r.is_a?(TypeDefType)
+  if r.is_a?(UnionType)
+    r.as(UnionType).union_types.each do |member|
+      return false unless mark_cast_ids(low, member, wanted)
+    end
+    return true
+  end
+  if r.is_a?(VirtualMetaclassType)
+    TypeIndirection.concrete_types(r.as(VirtualMetaclassType).instance_type.base_type, true).each do |sub|
+      meta = sub.is_a?(GenericClassInstanceType) ? sub.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(sub)
+      if found = meta
+        if pair = low.type_ids.min_max(found.as(Type))
+          wanted[pair[1]] = true
+        end
+      end
+    end
+    return true
+  end
+  base = r.is_a?(VirtualType) ? r.as(VirtualType).base_type : r
+  return false if base.full_name == "Object" || base.full_name == "Value" || base.full_name == "Class"
+  if pair = low.type_ids.min_max(base)
+    id = pair[0]
+    while id <= pair[1]
+      wanted[id] = true
+      id = id + 1
+    end
+  end
+  true
+end
+
 # Hosted codegen.cr:2066-2085: the prelude supplies the ABI function; a
 # prelude-free program without it still needs the hosted AST fallback.
-pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : ASTNode) : Nil
+pub def raise_cast_failed(low : Lowerer, type_id : Value, source : Type, target : Type, node : ASTNode) : Nil
   name = abi_name(low, "raise_cast_failed")
   fn = low.module.get_function?(name)
   if fn.nil?
@@ -1775,7 +1823,7 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
     fn_type = low.module.types.func([ptr, ptr, ptr] of IrType, low.module.types.void)
     fn = low.module.add_function(name, fn_type, CallConv::C)
   end
-  from_name = cast_class_name(low, type_id)
+  from_name = cast_class_name(low, type_id, source)
   to_name = build_string_constant(low, cast_type_name(target), "str")
   set_debug_location(low, node) # hosted codegen_raise_cast_failed (codegen.cr:2111)
   location : Value = low.builder.const_null(low.module.types.ptr(0))

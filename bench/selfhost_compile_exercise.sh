@@ -9347,8 +9347,8 @@ mutate_compiler_source "a class in a union a container holds is only itself, not
 # The message of a failed cast names the type as written.
 mutate_compiler_source "a failed cast to a module names the classes that include it" \
   "$REPO/src/compiler/lower/lower.iyi" \
-  '    raise_cast_failed(low, tid, TypeQueries.virtual_type(to_raw.as(Type)), node)' \
-  '    raise_cast_failed(low, tid, to_type, node)' \
+  '    raise_cast_failed(low, tid, obj_type, TypeQueries.virtual_type(to_raw.as(Type)), node)' \
+  '    raise_cast_failed(low, tid, obj_type, to_type, node)' \
   -- check_port_fn cast_failure_port
 # `x.as?(T)` in a condition does not narrow x.
 mutate_compiler_source "a cast that is truthy narrows the variable it casts" \

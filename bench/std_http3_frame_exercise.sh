@@ -102,15 +102,12 @@ import subprocess
 import sys
 
 import aioquic
-from aioquic.buffer import Buffer
+from aioquic.buffer import encode_uint_var
 from aioquic.h3.connection import encode_frame, parse_settings
 
 print(f'  aioquic {aioquic.__version__}')
 
-def varint(n):
-    b = Buffer(capacity=8)
-    b.push_uint_var(n)
-    return b.data
+varint = encode_uint_var
 
 vectors = [
     (0, b'hi', '00026869'),

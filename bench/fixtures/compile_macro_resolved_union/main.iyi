@@ -76,6 +76,18 @@ def bound(x : T) forall T
   {% end %}
 end
 
+# A resolved union is the same type as another with the same members as they stand: one inside is not the members it
+# holds, and a member written twice is not once.
+def compared(x : T) forall T
+  puts {{ parse_type("(T | Nil) | Nil").resolve.union_types.includes?(T) }}
+  puts {{ parse_type("T | Nil").resolve.union_types.includes?(T) }}
+  puts {{ parse_type("(Int32 | Nil) | Nil").resolve == parse_type("Int32 | Nil").resolve }}
+  puts {{ parse_type("Low | Low").resolve == parse_type("Low | Lower").resolve }}
+  puts {{ parse_type("Lower | Low").resolve == parse_type("Low | Lower").resolve }}
+  puts {{ parse_type("Low | Low").resolve <= Reference }}
+  puts {{ parse_type("(Nil | Low) | Int32").resolve.nilable? }}
+end
+
 # The class of a class is `Object.class` to hosted where it is written as a type, and `Class` where a macro asks for it.
 def classes
   {% for written in ["Lf.class.class", "Ab.class.class", "Alone.class"] %}
@@ -99,5 +111,6 @@ bound(1 == 1 ? Low.new : Lower.new)
 bound(Ab1.new.as(Ab))
 bound(1.as(Int32 | Char))
 bound(Low.new.as(Low | Nil))
+compared(1.as(Int32 | Nil))
 classes
 module_class

@@ -11381,6 +11381,16 @@ mutate_compiler_source "a resolved union lists Nil last beside a reference type"
   '!beside[0].facts.hierarchy && reference_union_member?(beside[1])' \
   'false' \
   -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "a union inside a resolved union is compared as one of its members" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    node = written_union(UnionType.new(program, held.map { |member| member[1] }), program)' \
+  '    node = written_union(UnionType.new(program, held.map { |member| member[1].is_a?(UnionType) ? member[1].as(UnionType).union_types.last : member[1] }), program)' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "a union with a member twice is the one that holds it once beside another" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' && theirs.all? { |their| @union_types.any? { |member| their.macro_same?(member) } }' \
+  '' \
+  -- check_port_fn typing_port macro_resolved_union
 mutate_compiler_source "a union member holds no one pointer in a resolved union" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return type.union_types.all? { |one| reference_union_member?(one.devirtualize) } if type.is_a?(UnionType)' \

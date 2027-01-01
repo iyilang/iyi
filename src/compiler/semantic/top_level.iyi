@@ -4776,7 +4776,8 @@ pub class UnionType < Type
     return false unless other.is_a?(UnionType)
     theirs = other.as(UnionType).union_types
     return false unless theirs.size == @union_types.size
-    @union_types.all? { |member| theirs.any? { |their| member.macro_same?(their) } }
+    # Both ways: a union `resolve` made may hold a type twice.
+    @union_types.all? { |member| theirs.any? { |their| member.macro_same?(their) } } && theirs.all? { |their| @union_types.any? { |member| their.macro_same?(member) } }
   end
 
   def name_without_arguments : String?
@@ -5288,7 +5289,6 @@ pub class MacroTypeLinks
   # no hierarchy. Nil where a member is no type the program made.
   def self.resolved_union(members : Array(ASTNode)) : ASTNode?
     held = [] of {MacroMemberNode, Type, String}
-    flat = [] of Type
     members.each do |member|
       return nil unless member.is_a?(TypeNode) && (facts = member.facts) && facts.type_key != 0_u64
       type = MacroTypeKeys.made_type(facts.type_key)
@@ -5296,10 +5296,6 @@ pub class MacroTypeLinks
       shape = MacroMemberNode.new(member.name, member.type_args, member.sized, facts, member.member_facts)
       order = type.nil_type? ? "" : (facts.hierarchy ? "#{type}+" : type.to_s)
       held << {shape, type, order}
-      (type.is_a?(UnionType) ? type.union_types : [type] of Type).each do |one|
-        plain = one.devirtualize
-        flat << plain unless flat.any? { |was| was.object_id == plain.object_id }
-      end
     end
     held = held.sorted_by { |member| member[2] }
     if held[0][2].empty?
@@ -5308,8 +5304,10 @@ pub class MacroTypeLinks
         held << held.delete_at(0)
       end
     end
-    program = flat[0].program
-    node = written_union(UnionType.new(program, flat), program)
+    # The union the program compares is of these very types: one that is a union stays one, and one written twice is there
+    # twice.
+    program = held[0][1].program
+    node = written_union(UnionType.new(program, held.map { |member| member[1] }), program)
     facts = node.facts.as(MacroTypeFacts)
     facts.union_members = held.map { |member| member[0] }
     facts.members_repeat = true

@@ -46,7 +46,7 @@ src/compiler/backend/llvm/translate.iyi 66
 # file shrank: the file holds 13 nodes and every one matches; this row was 22 while the file held more
 src/compiler/backend/native.iyi 13
 src/compiler/codegen/codegen.iyi 291
-src/compiler/collector_growth.iyi 55
+src/compiler/collector_growth.iyi 70
 src/compiler/command/affected_check.iyi 52
 src/compiler/command/analysis.iyi 65
 src/compiler/command/build_inputs.iyi 160

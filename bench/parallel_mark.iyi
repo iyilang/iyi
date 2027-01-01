@@ -36,6 +36,24 @@
       total = total + right.sum if right.is_a?(Node)
       total
     end
+
+    # This subtree's nodes, counted by the arena each lies in.
+    def place(arenas : Array(UInt64), nodes : Array(UInt64)) : Nil
+      arena = IyiHeap.arena_of(self.as(Void*).address)
+      at = 0
+      while at < arenas.size && arenas[at] != arena
+        at = at + 1
+      end
+      if at == arenas.size
+        arenas << arena
+        nodes << 0_u64
+      end
+      nodes[at] = nodes[at] + 1_u64
+      left = @left
+      right = @right
+      left.place(arenas, nodes) if left.is_a?(Node)
+      right.place(arenas, nodes) if right.is_a?(Node)
+    end
   end
 
   def build(depth : Int32, seed : Int64) : Node
@@ -72,6 +90,33 @@
     {% end %}
   end
 
+  # Every object a mark blackened is in its arena's count, which is what
+  # the scavenge reads: a count a worker kept on its page leaves its arena
+  # reading empty, and an empty arena is unmapped. The tree is 1,048,575
+  # objects and little else is alive beside it. The total first, since a
+  # count that short has unmapped the tree's arenas; then each arena
+  # against the nodes it holds, since a count added to the wrong arena
+  # keeps the total.
+  def expect_counted(tree : Node, phase : String) : Nil
+    counted = 0_u64
+    arena = IyiHeap.first_arena
+    while arena != 0
+      counted = counted + IyiHeap.arena_live(arena)
+      arena = IyiHeap.arena_next(arena)
+    end
+    fail("counts: the arenas hold #{counted.to_i64} live objects after a mark #{phase} of a tree of 1048575") if counted < 1048575_u64 || counted > 1100000_u64
+    arenas = Array(UInt64).new
+    nodes = Array(UInt64).new
+    tree.place(arenas, nodes)
+    at = 0
+    while at < arenas.size
+      live = IyiHeap.arena_live(arenas[at])
+      fail("counts: an arena holding #{nodes[at].to_i64} of the tree's nodes counts #{live.to_i64} live objects after a mark #{phase}") if live < nodes[at]
+      at = at + 1
+    end
+    puts "counts: #{counted.to_i64} live objects counted in their arenas after a mark #{phase}, no arena under its tree nodes (#{arenas.size} arenas)"
+  end
+
   # Five explicit collections, the mean pause and the last mark's helper
   # count, with the tree checked after each.
   def collect_five(tree : Node, expected : Int64) : Tuple(Int64, Int64)
@@ -100,6 +145,7 @@
   # on a runner then says where.
   puts "phase: two marks alone"
   IyiMark.collect
+  expect_counted(tree, "alone")
   IyiMark.collect
   puts "phase: five marks alone"
   alone = collect_five(tree, expected)
@@ -127,6 +173,7 @@
   IyiMark.collect
   puts "phase: five marks with helpers"
   helped = collect_five(tree, expected)
+  expect_counted(tree, "with helpers")
   # One core runs one thread at a time, and the marker finishes its own
   # stack before a helper is scheduled to ask for a share: nothing to
   # blacken is the right answer there, not a marker that never shares.

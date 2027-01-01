@@ -1,0 +1,16 @@
+# A failed cast of a nilable value names what the value may be, though no cast's type lists it: hosted answers the
+# union's own id, the port reads the object's.
+class Base
+end
+
+class GB(T) < Base
+end
+
+class GD(T) < GB(T)
+end
+
+def made(i : Int32) : Base
+  i == 0 ? Base.new : (i == 1 ? GB(Int32).new : GD(UInt8).new)
+end
+
+made(1).as?(GB).as(GD(UInt8))

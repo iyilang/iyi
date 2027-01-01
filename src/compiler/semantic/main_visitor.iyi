@@ -21,6 +21,7 @@ import compiler/macros/trace::{MacroTrace}
 import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
+import compiler/loader::{Loader}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeDefType, UnionType, UnresolvedType, WrittenRestriction}
 import compiler/semantic/top_level::{InstanceVarInitializer, TypeDefType}
 import compiler/semantic/top_level::{NoReturnType, symbol_enum_target}
@@ -5182,6 +5183,23 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # *value* was typed once for the whole program while a statement list settles: what was typed for it stays with it, and
+  # no pass thrown away takes back what was on the classes then (take_back_traces). The library's values hold no class of
+  # the program's.
+  private def note_kept_typing(value : ASTNode, entry_mark : Int32) : Nil
+    return nil unless @program.settling > 0
+    entries = @speculation.entries
+    (entry_mark...entries.size).each { |i| entries[i].traces = 0 }
+    @program.kept_at = @program.traces.size unless simple_literal?(value) || library_value?(value)
+    nil
+  end
+
+  # Whether *value* is written in the prelude's directory or in `std/` beside it.
+  private def library_value?(value : ASTNode) : Bool
+    return false unless (place = value.location) && (dir = @program.iyi_prelude_dir)
+    place.filename.starts_with?(dir + "/") || place.filename.starts_with?(Loader.dirname(dir) + "/std/")
+  end
+
   def simple_literal?(node : ASTNode) : Bool
     node.is_a?(Nop) || node.is_a?(NilLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NumberLiteral) ||
       node.is_a?(CharLiteral) || node.is_a?(StringLiteral) || node.is_a?(SymbolLiteral)
@@ -5579,6 +5597,7 @@ pub class MainVisitor < TypeNodeHost
             end
             inner.initializer_type_vars = names
           end
+          kept_entries = @speculation.entries.size
           # A generic's value is typed where its instance is made, with the names of the file it is written in.
           saved_imports = @program.current_imports
           saved_import_defs = @program.current_import_defs
@@ -5587,6 +5606,7 @@ pub class MainVisitor < TypeNodeHost
           @program.current_imports = saved_imports
           @program.current_import_defs = saved_import_defs
           keep_locals(value, inner)
+          note_kept_typing(value, kept_entries)
         end
         ivar = if type.is_a?(GenericClassInstanceType)
                  type.as(GenericClassInstanceType).lookup_instance_var?(entry.name)
@@ -6968,8 +6988,10 @@ pub class MainVisitor < TypeNodeHost
         @speculation.met = nil
         around_once = @speculation.once
         @speculation.once = true
+        kept_entries = @speculation.entries.size
         c.value.accept(inner)
         @speculation.once = around_once
+        note_kept_typing(c.value, kept_entries)
         changed = @speculation.met_outputs.find { |output| !output.same? }
         @speculation.const_typing = outer_typing
         @speculation.const_frames = outer_frames
@@ -7593,7 +7615,10 @@ pub class MainVisitor < TypeNodeHost
         end
         @settle_depth = @settle_depth - 1
         @program.settling = @program.settling - 1
-        @program.traces.clear if @program.settling == 0
+        if @program.settling == 0
+          @program.traces.clear
+          @program.kept_at = 0
+        end
         if @settle_depth == 0
           @settle_undo.truncate(0, 0)
           @speculation.variants.clear
@@ -9185,6 +9210,8 @@ pub class MainVisitor < TypeNodeHost
     (pass.entry_mark...entries.size).each do |i|
       stale += 1 if entries[i].traces > from
     end
+    # A constant or a generic's initializer typed since is not typed again, and holds what was there then.
+    return nil if @program.kept_at > from
     return nil if @program.stray_instances + stale > STRAY_BUDGET
     traces = @program.traces
     stays = [] of Trace

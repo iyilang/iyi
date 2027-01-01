@@ -865,7 +865,8 @@ sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, timeout=60).retu
 }
 discarded_pass_port() {
   prelude_port discarded_main "$DISCARDED_DIR" main.iyi && prelude_port discarded_closed "$DISCARDED_DIR" closed.iyi \
-    && prelude_port discarded_twice "$DISCARDED_DIR" twice.iyi && prelude_port discarded_retyped "$DISCARDED_DIR" retyped.iyi
+    && prelude_port discarded_twice "$DISCARDED_DIR" twice.iyi && prelude_port discarded_retyped "$DISCARDED_DIR" retyped.iyi \
+    && prelude_port discarded_constant "$DISCARDED_DIR" constant.iyi
 }
 closed_over_port() {
   prelude_port closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi && typed_once_port compile_closed_over
@@ -2884,6 +2885,7 @@ else
 fi
 if prelude_shipped discarded_main "$DISCARDED_DIR" main.iyi && prelude_shipped discarded_closed "$DISCARDED_DIR" closed.iyi \
    && prelude_shipped discarded_twice "$DISCARDED_DIR" twice.iyi && prelude_shipped discarded_retyped "$DISCARDED_DIR" retyped.iyi \
+   && prelude_shipped discarded_constant "$DISCARDED_DIR" constant.iyi \
    && discarded_pass_port \
    && prelude_shipped discarded_chain "$DISCARDED_DIR" chain.iyi && discarded_chain_port; then
   echo "  compile_discarded_pass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_discarded_main.txt" | tr '\n' ' '))"
@@ -7567,6 +7569,21 @@ mutate_compiler_source "a closed-over local that widened again leaves what stand
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'behind = ClosuredHints.active.traces_before_widening(pass.closured_mark)' \
   'behind = -1' \
+  -- check_port_fn discarded_pass_port
+mutate_compiler_source "what a constant or a generic's initializer was typed with is taken back" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'return nil if @program.kept_at > from' \
+  'return nil if false' \
+  -- check_port_fn discarded_pass_port
+mutate_compiler_source "a generic's initializer typed in a pass is not noted" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'note_kept_typing(value, kept_entries)' \
+  'nil' \
+  -- check_port_fn discarded_pass_port
+mutate_compiler_source "the library's values hold what a pass gave the program's classes" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '@program.kept_at = @program.traces.size unless simple_literal?(value) || library_value?(value)' \
+  '@program.kept_at = @program.traces.size' \
   -- check_port_fn discarded_pass_port
 mutate_compiler_source "defs that widen a local and call the next are typed again without end" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -6209,6 +6209,8 @@ pub class SemanticProgram < NonGenericModuleType
   property settling : Int32 = 0
   property nesting : Int32 = 0
   getter traces : Array(Trace) = [] of Trace
+  # The size of `traces` when a constant or a generic's initializer was last typed.
+  property kept_at : Int32 = 0
   property strays : Int32 = 0
   # The instances typed again for that (MainVisitor::STRAY_BUDGET).
   property stray_instances : Int32 = 0

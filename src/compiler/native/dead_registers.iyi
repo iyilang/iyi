@@ -13,9 +13,9 @@ module compiler/native/dead_registers
 # names as an output keeps what it held before the template. A function with exception funclets, a naked body or a debugger to
 # tell of its variables where they are keeps its registers as they were allocated.
 
-import compiler/native/mir::{MFunction, MInst, Operand, OperandKind}
+import compiler/native/mir::{MFunction, MInst, Operand, OperandKind, Role}
 import compiler/ir/rows::{bool_row}
-import compiler/native/target::{regs_of, new_literal, block_branch?, table_branch?, leaves_block?, terminator?}
+import compiler/native/target::{regs_of, new_literal, block_branch?, table_branch?, leaves_block?, terminator?, is_role?}
 
 # The registers of `set` an instruction names in its operands.
 def named_in(inst : MInst, set : UInt64, defined : Bool) : UInt64
@@ -79,7 +79,9 @@ class DeadRegisters
     @state.called = @state.called & (written ^ 18446744073709551615_u64)
     if inst.call
       @fn.blocks[block].eh_succs.each { |t| join(t) }
-      @state.called = @set
+      # A block that ends in a trap is a checked operation's failure and never goes on: a move of zero in front of its
+      # calls held nothing back from any later collection, and there is one such block behind most checks.
+      @state.called = @set unless is_role?(@fn.isa, @fn.blocks[block].insts[-1], Role::Trap)
     end
   end
 

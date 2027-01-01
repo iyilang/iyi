@@ -505,6 +505,7 @@ fixture_check fixed-params one changed
 fixture_check fixed-params unread changed
 fixture_check fixed-params keep keep
 fixture_check fixed-params wide_keep keep
+fixture_check fixed-params memory_routine keep
 fixture_check cfg-simplify tags changed
 fixture_check cfg-simplify tags_keep keep
 fixture_check ifconv wrap changed
@@ -3560,6 +3561,11 @@ prove_mutation 'FP3: a number of two words is passed as its low one' src/compile
   'value.as(Inst).op == Op::ConstInt # fixed-params-one-word' \
   -- mutation_check FP3 fixed-params wide_keep || fail 'FP3 was not caught'
 mutation_result FP3
+prove_mutation 'FP4: the calls the back end makes of memcpy go unseen' src/compiler/ir/opt/deadfn.iyi \
+  ' || memory_routine?(fn) # entered-memory-routine' \
+  ' # entered-memory-routine' \
+  -- mutation_check FP4 fixed-params memory_routine || fail 'FP4 was not caught'
+mutation_result FP4
 prove_mutation 'WM1: a signed step that may leave its type is a wrap around' src/compiler/ir/opt/ifconv.iyi \
   '    next unless phi.args[at] == sum && (sum.args[0] == x || sum.args[1] == x) && signed_same?(test.args[0], x) # wrap-same-index' \
   '    next unless phi.args[at] == sum && (sum.args[0] == x || sum.args[1] == x) && true # wrap-same-index' \

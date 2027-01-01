@@ -3903,7 +3903,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped lib_intrinsics "$REPO/bench/fixtures/compile_lib_intrinsics" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_intrinsics.txt")" = "$(printf '1024.0\n0.125\n1.0\n10.0\n-1.0\n2.0\n-0.0\n0.0\nfalse\nfalse\n4611967493404098560\n2\n55\n70\n128\n128\n2147483648\n510274632\n7\n-2147483648\n3\n-7\n4000000000\n3\n2147483647\n-2147483648\n4\n255\n-32768\n0\n{-2147483648, true}\n{4, false}\n{0, true}\n{9, false}\n{127, true}\n{2, false}\n7\n-7\n2\n4\n-2\n0\n2\n72623859790382856\n72340172838076673')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_intrinsics.txt")" = "$(printf '1024.0\n0.125\n1.0\n10.0\n-1.0\n2.0\n-0.0\n0.0\nfalse\nfalse\n4611967493404098560\n2\n55\n70\n128\n128\n2147483648\n510274632\n9223372036854775808\n17848844570815808640\n7\n-2147483648\n3\n-7\n4000000000\n3\n2147483647\n-2147483648\n4\n255\n-32768\n0\n{-2147483648, true}\n{4, false}\n{0, true}\n{9, false}\n{127, true}\n{2, false}\n7\n-7\n2\n4\n-2\n0\n2\n72623859790382856\n72340172838076673')" ] \
    && lib_intrinsics_port; then
   echo "  compile_lib_intrinsics: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_intrinsics.txt" | tr '\n' ' '))"
 else

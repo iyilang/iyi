@@ -185,6 +185,70 @@ def from_bytes(p : Pointer(UInt8), i : Int32) : UInt64
   word ^ written_between(q, 200_u8 &- q[0]).to_u64 &* 11_u64
 end
 
+# Words stored a byte at a time: the highest byte first, the lowest first, the lower half of a wider word, at places that are
+# not in a row, bytes that are not in their order, and with a byte read between two stores through another pointer.
+@[NoInline]
+def put_high(p : Pointer(UInt8), v : UInt32) : Nil
+  p[0] = v.unsafe_shr(24).unsafe_to_u8
+  p[1] = v.unsafe_shr(16).unsafe_to_u8
+  p[2] = v.unsafe_shr(8).unsafe_to_u8
+  p[3] = v.unsafe_to_u8
+end
+
+@[NoInline]
+def put_low(p : Pointer(UInt8), i : Int64, v : UInt64) : Nil
+  q = p + i
+  q[0] = v.unsafe_to_u8
+  q[1] = v.unsafe_shr(8).unsafe_to_u8
+  q[2] = v.unsafe_shr(16).unsafe_to_u8
+  q[3] = v.unsafe_shr(24).unsafe_to_u8
+  q[4] = v.unsafe_shr(32).unsafe_to_u8
+  q[5] = v.unsafe_shr(40).unsafe_to_u8
+  q[6] = v.unsafe_shr(48).unsafe_to_u8
+  q[7] = v.unsafe_shr(56).unsafe_to_u8
+end
+
+@[NoInline]
+def put_half(p : Pointer(UInt8), v : UInt64) : Nil
+  p[0] = v.unsafe_to_u8
+  p[1] = v.unsafe_shr(8).unsafe_to_u8
+  p[2] = v.unsafe_shr(16).unsafe_to_u8
+  p[3] = v.unsafe_shr(24).unsafe_to_u8
+  p[4] = v.unsafe_shr(32).unsafe_to_u8
+end
+
+@[NoInline]
+def put_gapped(p : Pointer(UInt8), v : UInt32) : Nil
+  p[0] = v.unsafe_to_u8
+  p[2] = v.unsafe_shr(8).unsafe_to_u8
+  p[4] = v.unsafe_shr(16).unsafe_to_u8
+  p[6] = v.unsafe_shr(24).unsafe_to_u8
+end
+
+@[NoInline]
+def put_crossed(p : Pointer(UInt8), v : UInt32) : Nil
+  p[0] = v.unsafe_to_u8
+  p[1] = v.unsafe_shr(16).unsafe_to_u8
+  p[2] = v.unsafe_shr(8).unsafe_to_u8
+  p[3] = v.unsafe_shr(24).unsafe_to_u8
+end
+
+@[NoInline]
+def put_read(p : Pointer(UInt8), other : Pointer(UInt8), v : UInt32) : UInt8
+  p[0] = v.unsafe_to_u8
+  p[1] = v.unsafe_shr(8).unsafe_to_u8
+  seen = other[0]
+  p[2] = v.unsafe_shr(16).unsafe_to_u8
+  p[3] = v.unsafe_shr(24).unsafe_to_u8
+  seen
+end
+
+def stored(p : Pointer(UInt8)) : UInt64
+  digest = 0_u64
+  16.times { |i| digest = digest &* 131_u64 &+ p[i].to_u64 }
+  digest
+end
+
 @[NoInline]
 def turned(w : UInt64) : UInt64
   six = (w & 0xff_u64).unsafe_shl(40) | (w.unsafe_shr(8) & 0xff_u64).unsafe_shl(32) | (w.unsafe_shr(16) & 0xff_u64).unsafe_shl(24) | (w.unsafe_shr(24) & 0xff_u64).unsafe_shl(16) | (w.unsafe_shr(32) & 0xff_u64).unsafe_shl(8) | (w.unsafe_shr(40) & 0xff_u64)
@@ -307,6 +371,18 @@ apart = Cell.new(7_i64)
 bytes = Pointer(UInt8).malloc(32)
 32.times { |i| bytes[i] = (i &* 77 &+ 130).unsafe_to_u8 }
 8.times { |i| puts from_bytes(bytes, i), turned(0x8192a3b4c5d6e7f8_u64 &* (i &+ 1).to_u64) }
+4.times do |i|
+  w = 0x8192a3b4c5d6e7f8_u64 &* (i &+ 3).to_u64
+  h = w.unsafe_to_u32
+  put_high(bytes + i, h)
+  put_low(bytes, (i + 5).to_i64, w)
+  puts stored(bytes)
+  put_half(bytes + i, w &* 5_u64)
+  put_gapped(bytes + 7, h &* 3_u32)
+  puts stored(bytes)
+  put_crossed(bytes + i, h &* 7_u32)
+  puts put_read(bytes + 9, bytes + 9 + (i >> 2), h &* 11_u32), stored(bytes)
+end
 quads = Pointer(Quad).malloc(8)
 8.times { |i| quads[i] = Quad.new(i.to_i64 &* 1000003, i.to_i64 &- 5, i &* 77, i &* 91 &+ 1) }
 [[0, 3], [3, 3], [2, 4], [4, 2], [5, 6]].each { |pair| puts moved(quads, pair[0], pair[1]) }

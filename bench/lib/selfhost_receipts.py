@@ -241,11 +241,14 @@ def main():
         os.chmod(os.path.join(shut, "test-receipts"), 0o500)
         asked = [("blank", dict(unset, IYI_CACHE_DIR=""), checks.project), ("spaces", dict(unset, IYI_CACHE_DIR="  "), checks.project),
                  ("test-receipts a file", dict(unset, IYI_CACHE_DIR=taken), checks.project),
-                 ("test-receipts read-only", dict(unset, IYI_CACHE_DIR=shut), checks.project),
-                 ("a file", dict(unset, IYI_CACHE_DIR="a_file"), checks.project),
-                 ("under a read-only one", dict(unset, IYI_CACHE_DIR=os.path.join(sealed, "cc")), checks.project),
-                 ("a read-only one", dict(unset, IYI_CACHE_DIR=os.path.join(sealed, "there")), checks.project),
-                 ("no candidate", dict(unset, HOME=sealed), sealed)]
+                 ("a file", dict(unset, IYI_CACHE_DIR="a_file"), checks.project)]
+        # Root writes a directory whatever its mode says (the Linux CI container runs as root), so only a user that
+        # the mode holds can be asked about a read-only one.
+        if os.geteuid() != 0:
+            asked += [("test-receipts read-only", dict(unset, IYI_CACHE_DIR=shut), checks.project),
+                      ("under a read-only one", dict(unset, IYI_CACHE_DIR=os.path.join(sealed, "cc")), checks.project),
+                      ("a read-only one", dict(unset, IYI_CACHE_DIR=os.path.join(sealed, "there")), checks.project),
+                      ("no candidate", dict(unset, HOME=sealed), sealed)]
         try:
             for label, env, cwd in asked:
                 plain, off = [subprocess.run([checks.iyi, "test", *flags, os.path.join(checks.project, "uncached_test.iyi")], cwd=cwd, env=env, capture_output=True, timeout=600)

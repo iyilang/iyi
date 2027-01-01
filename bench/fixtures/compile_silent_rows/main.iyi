@@ -62,6 +62,35 @@ both = [CharKid.new, Kid(Int32).new] of Root
 both.each { |r| show(r) }
 puts Int32 | Nil, Root | Nil
 
+# Includes written one after another make their arguments' instances in that order, a nested one's too.
+abstract class Base
+end
+
+class Cell(T) < Base
+end
+
+class Box(T)
+end
+
+module First
+  include Marked(Box(Cell(UInt8)))
+end
+
+class Second
+  include Marked(Cell(Float64))
+end
+
+def held(x : Cell(T)) : String forall T
+  "cell of #{T}"
+end
+
+def held(x) : String
+  "any"
+end
+
+cells = [Cell(Float64).new] of Base
+cells.each { |b| puts held(b) }
+
 # A default whose restriction's walk does not reach the private name is taken.
 class Shelf
   private class Inn

@@ -148,7 +148,10 @@ static i64 ripdata(i64 a) {
   r = mix(r, called);
   r = mix(r, deref(&cells[1]));
   r = mix(r, deref(&cells[2]));
-  return mix(r, cells[3]);
+  r = mix(r, cells[3]);
+  r = mix(r, 2147483647ll);
+  r = mix(r, 2147483647ll);
+  return mix(r, 2147483647ll);
 }
 
 static int64_t sparse(int64_t v) {

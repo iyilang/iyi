@@ -222,6 +222,10 @@ repaired (see Fixed).
   block, or a `defer` cleanup, declares under a name also declared later
   (`variable 'a' already declared`).
 
+- **`--release` no longer reads a local ahead of a call that writes it.** Where
+  one of two locals was read after a branch, and a branch ended in a call that
+  writes it and may raise into a `rescue`, the read was made before the call.
+
 - **A call on one of several classes runs the class's own method after a local
   is given another type further down, as in 0.22.0.** With a method that asks
   `{{ @type }}` in the class above and a local declared with a type or held by a

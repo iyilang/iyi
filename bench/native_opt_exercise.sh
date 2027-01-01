@@ -538,6 +538,7 @@ fixture_check sroa words_wasm32 changed
 fixture_check sroa slot_phi_written changed
 fixture_check sroa slot_phi_offset changed
 fixture_check sroa slot_phi_offset_written keep
+fixture_check sroa slot_phi_invoke keep
 
 echo '== 2e. inliner chain decisions and callee cache invalidation'
 if ! "$PY" - "$(native_path "$DRV")" "$(native_path "$WORK")" <<'PY'
@@ -3458,6 +3459,11 @@ prove_mutation 'SO1: a field read of a phi of slots is sunk past a store to one 
   '    elsif opaque?(inst) # phi-offset-written' \
   -- mutation_check SO1 sroa slot_phi_offset_written || fail 'SO1 was not caught'
 mutation_result SO1
+prove_mutation 'SO2: a load through a phi of slots goes ahead of the invoke that writes one of them' src/compiler/ir/opt/sroa.iyi \
+  '    !writes_memory?(last) && !opaque?(last) # phi-way-written' \
+  '    true # phi-way-written' \
+  -- mutation_check SO2 sroa slot_phi_invoke || fail 'SO2 was not caught'
+mutation_result SO2
 prove_mutation 'UW6: a field of a phi of structs is given for the wrong way in' src/compiler/ir/opt/sroa.iyi \
   '        scalar[0].add_incoming(value, from) # aggregate-phi-way' \
   '        scalar[0].add_incoming(ways[phi.targets[0]], from) # aggregate-phi-way' \

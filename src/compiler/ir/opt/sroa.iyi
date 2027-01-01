@@ -684,7 +684,7 @@ def sink_phi_geps(fn : Function) : Bool
                     end
                   end
       # Only where split_slot_phis then reads through: nothing writes before the last of the loads.
-      next if geps.empty? || !read_unwritten?(block, phi, loads)
+      next if geps.empty? || !ways_unwritten?(phi) || !read_unwritten?(block, phi, loads)
       instead[phi] = phi unless direct # nothing reads it once its GEPs are gone
       geps.each do |gep|
         way = new_phi(gep.type)
@@ -753,6 +753,15 @@ def constant_offsets?(gep : Inst) : Bool
   true
 end
 
+# Whether every way into `phi` ends in a terminator that writes no memory: a load put at the end of a way stands before its
+# terminator, and one behind an `invoke` that writes the slot would read what was there before the call.
+def ways_unwritten?(phi : Inst) : Bool
+  phi.targets.all? do |from|
+    last = from.terminator
+    !writes_memory?(last) && !opaque?(last) # phi-way-written
+  end
+end
+
 # Whether every one of `loads` is a plain load of `block` after `phi`, with nothing that may write memory in between.
 def read_unwritten?(block : Block, phi : Inst, loads : Array(Inst)) : Bool
   found = 0
@@ -808,7 +817,7 @@ def split_slot_phis(mod : Module, fn : Function) : Bool
         break
       end
     end
-    next unless loads.size == wanted
+    next unless loads.size == wanted && ways_unwritten?(phi)
     n = 0
     while n < loads.size
       load = loads[n]

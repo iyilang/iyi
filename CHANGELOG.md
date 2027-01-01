@@ -77,6 +77,8 @@ repaired (see Fixed).
   coding agents.
 - **`iyi test --cached`** runs what changed, and `--explain` says why.
 - **Property tests and allocation budgets**, `std/property` and `std/budget`.
+- **`std/region`**, raw bytes bump-allocated and freed all at once,
+  `@[Unsafe]` (#431, @jwaldrip).
 - **`iyi lsp`** in one process: references, renames and calls through a whole
   workspace while hover and completion go on.
 - **`--debug` together with `--release`**, on three systems.
@@ -2425,6 +2427,13 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   block that allocates more often than it promised, `bytes:` bounds the bytes
   too, and `count_allocs { ... }` answers both. `iyi test` builds a test that
   imports it with the counters, `-Diyi_count_allocs`; no other program has them.
+
+- **`std/region`, a low-level raw-memory allocator with bulk free.**
+  `Region#alloc` carves zeroed bytes from chunks the collector owns; `free`
+  makes every object in the region dead at once, zeroes and keeps its chunks,
+  and gives an oversized request's chunk back; `release` gives the rest back.
+  It knows no types and checks no lifetime, and the module is `@[Unsafe]`: a
+  reference that outlives `free` dangles (#431, @jwaldrip).
 
 - **There is an archive for Linux on arm64**, `iyi-<version>-linux-arm64.tar.gz`,
   and `install.sh` takes it. Its compiler is one static program that asks for

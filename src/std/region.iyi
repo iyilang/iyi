@@ -1,0 +1,180 @@
+# `Region`, a low-level raw-memory allocator: bytes carved from chunks the
+# collector owns by moving a cursor, and ended all at once.
+#
+# ```iyi compile
+# @[Unsafe("the node lives in the region until free")]
+# import std/region::{Region}
+#
+# region = Region.new
+# node = Pointer(UInt64).new(region.alloc(16).address)
+# node[0] = 7_u64
+# region.free
+# ```
+#
+# `alloc` answers zeroed, 16-byte aligned memory. The region knows nothing of
+# the types put there and checks no lifetime: it is the raw layer, which a
+# checked, typed region could be built over or stand beside.
+#
+# The collector scans a chunk and keeps it alive while the region holds it, so
+# a reference stored there keeps its object alive. Store such a reference
+# through a pointer of its own type (`Pointer(T)#[]=`), never as a raw
+# `UInt64`: an integer store has no write barrier, so a mark running beside
+# the program may miss the object and the collector free it.
+#
+# `free` makes every object in the region dead at once. It zeroes the chunks
+# and keeps them as spares, so a dead object keeps nothing alive and the next
+# allocations reuse the chunks without a trip to the collector. A request past
+# half a chunk has a chunk to itself, which `free` gives back to the collector
+# instead. `release` gives the spares back too, and a region the program no
+# longer holds gives its chunks to the collector as well.
+#
+# A reference into the region that outlives `free` points at memory the
+# region will hand out again, or has given back: the program vouches that none
+# does. A region is not synchronized: one thread at a time allocates from it
+# or frees it.
+#
+# The chunks come from iyi's own collector. A wasm32 target, whose heap takes
+# no chunk back, is refused at compile time.
+@[Unsafe("a region hands out raw memory and frees it in bulk: a reference to it that outlives `free` dangles, and the program vouches that none does")]
+module std/region
+
+# `give_back` holds the only call the wasm32 heap lacks: a module's defs are
+# typed before its macro `raise` is reported, and an unknown `IyiHeap.free`
+# would be the error heard instead.
+{% if flag?(:wasm32) %}
+  {% raise "std/region takes its chunks from iyi's own collector on Linux, macOS and " \
+           "Windows; the wasm32 heap takes no chunk back. Drop the import for this target." %}
+{% end %}
+
+REGION_FIRST  =   256_u64
+REGION_CHUNK  = 65536_u64
+REGION_HEADER =    16_u64
+
+# A raw bump allocator: `alloc` carves bytes from chunks, and `free` ends them all at once.
+pub class Region
+  # Three lists, linked through each chunk's first word; the second word is its
+  # size. Every link is stored as a `Void*`, for the collector's write barrier.
+  @head : Void*
+  @large : Void*
+  @spare : Void*
+  @cursor : UInt64
+  @limit : UInt64
+  @grow : UInt64
+
+  def initialize
+    @head = Pointer(Void).new(0_u64)
+    @large = Pointer(Void).new(0_u64)
+    @spare = Pointer(Void).new(0_u64)
+    @cursor = 0_u64
+    @limit = 0_u64
+    @grow = REGION_FIRST
+  end
+
+  # Zeroed bytes, `size` rounded up to 16, and 16 for none. A request past
+  # half a chunk gets a chunk of its own, and leaves the current one in place.
+  def alloc(size : UInt64) : Void*
+    need = (size + 15_u64) & 0xFFFFFFFFFFFFFFF0_u64
+    need = 16_u64 if need == 0_u64
+    if need > REGION_CHUNK // 2_u64
+      chunk = IyiHeap.alloc(need + REGION_HEADER).address
+      Pointer(Void*).new(chunk)[0] = @large
+      @large = Pointer(Void).new(chunk)
+      return Pointer(Void).new(chunk + REGION_HEADER)
+    end
+    if @cursor + need > @limit
+      size = @grow
+      while size < need + REGION_HEADER
+        size = size * 2_u64
+      end
+      chunk = link(size)
+      @cursor = chunk + REGION_HEADER
+      @limit = chunk + size
+      @grow = size < REGION_CHUNK ? size * 2_u64 : size
+    end
+    start = @cursor
+    @cursor = start + need
+    Pointer(Void).new(start)
+  end
+
+  # Every object in the region is dead. The oversized chunks go back to the
+  # collector; the others are zeroed and kept for reuse, the oldest first, so
+  # the same requests again land at the same addresses.
+  def free : Nil
+    large = @large.address
+    @large = Pointer(Void).new(0_u64)
+    while large != 0_u64
+      following = Pointer(Void*).new(large)[0].address
+      give_back(large)
+      large = following
+    end
+    chunk = @head.address
+    while chunk != 0_u64
+      following = Pointer(Void*).new(chunk)[0].address
+      word = chunk + REGION_HEADER
+      past = chunk + Pointer(UInt64).new(chunk)[1]
+      while word < past
+        Pointer(UInt64).new(word)[0] = 0_u64
+        word = word + 8_u64
+      end
+      Pointer(Void*).new(chunk)[0] = @spare
+      @spare = Pointer(Void).new(chunk)
+      chunk = following
+    end
+    @head = Pointer(Void).new(0_u64)
+    @cursor = 0_u64
+    @limit = 0_u64
+    @grow = REGION_FIRST
+  end
+
+  # Returns the spare chunks to the collector. The list is dropped first, so
+  # the region never names a chunk that has been freed.
+  def release : Nil
+    chunk = @spare.address
+    @spare = Pointer(Void).new(0_u64)
+    while chunk != 0_u64
+      following = Pointer(Void*).new(chunk)[0].address
+      give_back(chunk)
+      chunk = following
+    end
+  end
+
+  private def give_back(chunk : UInt64) : Nil
+    {% unless flag?(:wasm32) %}
+      IyiHeap.free(Pointer(Void).new(chunk))
+    {% end %}
+  end
+
+  # A chunk of *bytes* at the head of the in-use list, its address: a spare
+  # of that size if there is one, else a new one from the collector. Both are
+  # zeroed past the header.
+  private def link(bytes : UInt64) : UInt64
+    chunk = take_spare(bytes)
+    if chunk == 0_u64
+      chunk = IyiHeap.alloc(bytes).address
+      Pointer(UInt64).new(chunk)[1] = bytes
+    end
+    Pointer(Void*).new(chunk)[0] = @head
+    @head = Pointer(Void).new(chunk)
+    chunk
+  end
+
+  # Unlinks and answers the first spare of *bytes*, or 0.
+  private def take_spare(bytes : UInt64) : UInt64
+    previous = 0_u64
+    chunk = @spare.address
+    while chunk != 0_u64
+      following = Pointer(Void*).new(chunk)[0]
+      if Pointer(UInt64).new(chunk)[1] == bytes
+        if previous == 0_u64
+          @spare = following
+        else
+          Pointer(Void*).new(previous)[0] = following
+        end
+        return chunk
+      end
+      previous = chunk
+      chunk = following.address
+    end
+    0_u64
+  end
+end

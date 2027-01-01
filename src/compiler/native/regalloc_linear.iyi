@@ -2548,6 +2548,7 @@ class LinearScan
       end
       block.insts = rebuilt
     end
+    @loop_loads.each { |load| @fn.loop_copies << {load.value, load.reg} }
     nil
   end
 end

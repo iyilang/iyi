@@ -116,11 +116,31 @@ def looped : Nil
   puts held.call
 end
 
+# The two calls of the loop are typed again for what `w` comes to hold, each by a key of its own, and the first block is
+# asked for again by a key it had: `w`, nil after the first turn, is still tested there.
+def nulled : Nil
+  u = true
+  w = 1
+  i = 0
+  while i < 3
+    i += 1
+    v = passed(w) do |x|
+      puts show(u) if w
+    end
+    w = passed(w) do |x|
+    end
+    u = w
+  end
+  held = -> { show(v) }
+  v = true
+end
+
 told
 captured
 nested
 before
 looped
+nulled
 single(0)
 single(5)
 cleaned(1)

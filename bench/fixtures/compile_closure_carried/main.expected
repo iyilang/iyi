@@ -8,6 +8,7 @@ Proc((String | Nil))
 (String | Nil) nil
 (String | Nil) nil
 (Bool | Char) 'c'
+(Bool | Nil) true
 small
 big
 in

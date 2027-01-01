@@ -549,6 +549,7 @@ pub class NativePiece < ParallelPiece
     @encoded[at] = made.code
     @mfs[at] = made.mf
     @kept << entry
+    @stream.done_with(fn)
     true
   end
 
@@ -599,6 +600,7 @@ pub class NativePiece < ParallelPiece
     @encoded[at] = encoded
     @mfs[at] = made
     keep(digest, made, encoded) if digest
+    @stream.done_with(fn)
     nil
   end
 end
@@ -673,8 +675,19 @@ pub class NativeStream < FunctionSink
     made = NativeStream.of(feed, mod, threads, cache, passes, facts)
     return nil if made.nil?
     made.paces = true
+    made.consumes = true
     made.compile_all(fns)
     made
+  end
+
+  # Nothing writes in a module that is whole, and a thread reads no body but the one it compiles (the code's digest says so):
+  # the body of a function whose code is made is given up at once. For the compiler's own source with --release the bodies
+  # left after the head are a large part of what every collection of the tail marked.
+  property consumes : Bool = false
+
+  def done_with(fn : Function) : Nil
+    fn.release_body if @consumes
+    nil
   end
 
   # The function as its code is made of it: itself, or a copy the passes ran on. The lowering reads the functions it handed
@@ -985,6 +998,7 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
     end
     pace_collector unless ahead || stream
     streamed = stream ? stream.made?(fn) : nil
+    return "BUG: #{fn.name}: its body was given up and no code was made of it" if streamed.nil? && fn.released?
     mf = (ahead ? ahead.mfs[at] : nil) || (streamed ? streamed[0] : nil) || function_mir(mod, stream ? stream.optimized(fn, 0) : fn, syms, darwin, desc)
     return mf if mf.is_a?(String)
     declare_jump_tables(obj, mf.as(MFunction))

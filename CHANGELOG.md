@@ -132,6 +132,10 @@ repaired (see Fixed).
   optimizing, generating and linking it: iyi-web's hello 6.8 to 2.5 s, a
   program of `std/json` 1.16 to 0.43 s. The bytes are a full build's; `--force`
   compiles. A program another linker links is always compiled.
+- **A `--release` build of a large program needs less memory and processor
+  time.** A function's optimizer form is given up when its machine code is made:
+  the compiler building itself peaks at 6.4 GB for 6.8, with 7 % less processor
+  time, and writes the same program.
 - **A `--release` build runs the last part of the optimizer on the code
   generator's threads** (#476, @jwaldrip). The passes after escape analysis run
   on a copy of each function where its code is made, and a rebuild takes an

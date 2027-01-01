@@ -184,6 +184,10 @@ pub class Function < Value
     @blocks.empty? && !@released
   end
 
+  def released? : Bool
+    @released
+  end
+
   def param_count : Int32
     @params.size
   end

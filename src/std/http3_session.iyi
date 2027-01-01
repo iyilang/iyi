@@ -117,9 +117,17 @@ pub class Http3Settings
   # Maximum concurrent requests across sessions sharing the same `Http3Stats`;
   # `Http3Server` shares this count across its connections (default `1024`).
   property max_requests : Int32
+  # The requests a server takes on one connection before it sends `GOAWAY`
+  # (default `1000`); zero or negative values set no limit. A connection keeps
+  # something for every stream it has finished, so without a limit one client
+  # grows the server for as long as it goes on. A client asks its next request
+  # on a new connection.
+  property max_requests_per_connection : Int32
   # Server shutdown grace period, in milliseconds, measured from queueing
   # `GOAWAY` and shared by in-flight request draining and pending writes
-  # (default `5000`); not read by `Http3Session`.
+  # (default `5000`); not read by `Http3Session`. `Http3Server` also gives a
+  # connection that reached `max_requests_per_connection` this long, once its
+  # requests are done, to be closed by the client.
   property drain_ms : Int32
   # Adapter timeout, in milliseconds, to wait for a final response head
   # (default `0`). Positive values arm the deadline; zero or negative values
@@ -146,6 +154,7 @@ pub class Http3Settings
     @request_timeout_ms = 300000
     @write_timeout_ms = 60000
     @max_requests = 1024
+    @max_requests_per_connection = 1000
     @drain_ms = 5000
     @response_timeout_ms = 0
     @pause_timeout_ms = 0
@@ -165,6 +174,7 @@ pub class Http3Settings
     copy.request_timeout_ms = @request_timeout_ms
     copy.write_timeout_ms = @write_timeout_ms
     copy.max_requests = @max_requests
+    copy.max_requests_per_connection = @max_requests_per_connection
     copy.drain_ms = @drain_ms
     copy.response_timeout_ms = @response_timeout_ms
     copy.pause_timeout_ms = @pause_timeout_ms
@@ -833,6 +843,8 @@ pub class Http3Session
   @goaway_lowered : UInt64? = nil
   @goaway_sent : UInt64? = nil
   @highest_request : UInt64? = nil
+  # Whether the server has sent `GOAWAY` for `max_requests_per_connection`.
+  getter? capped : Bool = false
 
   # Peer `SETTINGS` decoded from the peer's control stream, or nil before they
   # arrive.
@@ -1099,6 +1111,11 @@ pub class Http3Session
     previous = @failure
     return previous if previous
     return fail(Http3Error::STREAM_CREATION_ERROR, "server opened a bidirectional stream") unless @server
+    # Request stream ids go up by four from zero, so this one is the
+    # connection's `id // 4 + 1`th request.
+    cap = @settings.max_requests_per_connection
+    number = id // 4_u64
+    cap_reached if cap > 0 && number >= cap.to_u64
     unless accepts?(id)
       @stats.rejected = @stats.rejected + 1
       return Http3Error.new(Http3Error::REQUEST_REJECTED, "request is past GOAWAY", false, false, true)
@@ -1112,7 +1129,13 @@ pub class Http3Session
     track_request(id)
     message = Http3Message.new(id, self, true, false, @max_field_section_size)
     @messages[id] = message
+    cap_reached if cap > 0 && number + 1_u64 >= cap.to_u64
     message
+  end
+
+  private def cap_reached : Nil
+    @capped = true
+    goaway
   end
 
   # Opens and tracks a client-initiated request stream *id*, returning its

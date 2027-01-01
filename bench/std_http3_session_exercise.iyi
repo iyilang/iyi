@@ -568,7 +568,10 @@ def test_resource_bounds : Nil
   result = source.feed_decoder_stream(Bytes.new(feedback.size) { |j| feedback[j] })
   check(!result.is_a?(QpackError) && source.known_received_count == 1000_u64, "coalesced increment changed value")
 
-  decoder = Http3Session.new(true)
+  # Far more requests than one connection is given.
+  uncapped = Http3Settings.new
+  uncapped.max_requests_per_connection = 0
+  decoder = Http3Session.new(true, uncapped)
   decoder.take_decoder
   i = 0
   while i < 40000 && decoder.failure.nil?

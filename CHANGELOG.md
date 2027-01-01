@@ -352,8 +352,10 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   and the client against an `aioquic` server. UDP says nothing of an address
   where nothing listens, so of a name's addresses each but the last gets
   1.5 s before the others have their turn. A connection keeps about 1.5 KB
-  of the server's memory for each request it has served, until it closes
-  (#304, @jwaldrip).
+  of the server's memory for each request it has served, so a server takes
+  `max_requests_per_connection` requests on one (1000 by default, 0 for no
+  limit), then sends GOAWAY and closes it once they are answered; what comes
+  after is `unprocessed`, to be asked on a new connection (#304, @jwaldrip).
 
 - **A QUIC endpoint over UDP.** `std/quic_endpoint` adds `QuicServer` and
   `QuicClient`, which carry `std/quic_core` connections over UDP sockets and

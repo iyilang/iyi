@@ -136,6 +136,9 @@ class H3Connection
     @exchanges = Hash(UInt64, H3Exchange).new
     @control_writing = false
     @probe_tasks = 0
+    @done_bell = QuicBell.new
+    @running = 0
+    @retiring = false
   end
 
   def server? : Bool
@@ -202,6 +205,7 @@ class H3Connection
     @decoder_bell.ring_all
     @watchdog_bell.ring_all
     wake_exchanges
+    @done_bell.ring_all
   end
 
   # Rings every parked request, so each reads or resumes its message and sees a
@@ -237,6 +241,10 @@ class H3Connection
       while true
         stream = @transport.accept_stream
         break unless stream.is_a?(QuicStream)
+        if too_many_streams?(stream.id)
+          fail(Http3Error.new(Http3Error::EXCESSIVE_LOAD, "too many streams on one connection"))
+          break
+        end
         if (stream.id & 2_u64) != 0_u64
           spawn_uni(g, stream)
         else
@@ -436,17 +444,48 @@ class H3Connection
     end
   end
 
+  # Past the request cap a peer that heeds GOAWAY opens only what it had in
+  # flight. One that goes on opening streams, of either kind, would grow the
+  # connection without end.
+  private def too_many_streams?(id : UInt64) : Bool
+    cap = @settings.max_requests_per_connection
+    cap > 0 && id // 4_u64 >= cap.to_u64 * 2_u64 + 1024_u64
+  end
+
   private def spawn_request(g : IyiGroup, stream : QuicStream, handler : Proc(Request, Response)) : Nil
     {% if flag?(:h3_probe) %}
       probe_begin
     {% end %}
+    @running += 1
     g.spawn(unit: :same) do
       {% if flag?(:h3_probe) %}
         defer probe_end
       {% end %}
       serve_request(stream, handler)
+      @running -= 1
+      retire_capped
       0
     end
+  end
+
+  # Closes a connection that reached the request cap, once its requests are
+  # done and their answers acknowledged. The client closes it when it has read
+  # them; one that has not within `drain_ms` is closed on.
+  private def retire_capped : Nil
+    return unless @session.capped? && @running == 0 && !@retiring
+    @retiring = true
+    deadline = Time.monotonic.total_milliseconds.to_i64 + @settings.drain_ms.to_i64
+    while !control_flushed? && !@transport.closed? && Time.monotonic.total_milliseconds.to_i64 < deadline
+      return if @done_bell.wait(10).is_a?(Cancelled)
+    end
+    left = deadline - Time.monotonic.total_milliseconds.to_i64
+    return if left > 0_i64 && @transport.drain(left.to_i32).is_a?(Cancelled)
+    while !@transport.closed?
+      left = deadline - Time.monotonic.total_milliseconds.to_i64
+      break if left <= 0_i64
+      return if @done_bell.wait(left.to_i32).is_a?(Cancelled)
+    end
+    @transport.close(Http3Error::NO_ERROR, "")
   end
 
   # One request: its head, its body read whole, then the handler in a task of
@@ -454,6 +493,8 @@ class H3Connection
   private def serve_request(stream : QuicStream, handler : Proc(Request, Response)) : Nil
     stream.write_timeout_ms = @settings.write_timeout_ms if @settings.write_timeout_ms > 0
     message = @session.peer_bidi(stream.id)
+    # The request cap queues a GOAWAY there.
+    changed if @session.capped?
     if message.is_a?(Http3Error)
       if message.connection
         fail(message)

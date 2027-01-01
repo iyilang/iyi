@@ -98,6 +98,11 @@ repaired (see Fixed).
 
 ### Changed
 
+- **`--release` on x86-64 Linux and macOS keeps a `Float32` or `Float64` that a loop
+  updates in a register** across the loop's calls. A sum or a position carried
+  through a loop with calls on some of its ways waited at every turn for memory:
+  kilim's Markdown relayout took 1.3 to 1.45 times what it takes built by 0.22.0,
+  and takes 1.05 to 1.15 times now.
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
   than 0.22.0's did; `hello` is a quarter smaller than 0.22.0's, with `--release` half its size.
 - **A `--release` program is smaller.** A constant nothing reads leaves nothing

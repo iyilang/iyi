@@ -1,0 +1,102 @@
+module loop_float_cross
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, Role, RegList}
+import compiler/native/target::{isa_amd64, is_role?, regs_of}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{allocate_linear}
+
+# A floating sum a loop carries past more calls than a save around each is worth by the static count: System V has no
+# callee-saved floating register, so it was read from its slot at every turn. It lives in a caller-saved register instead,
+# its slot written once behind the sum and read behind each call. aarch64 has callee-saved floating registers and takes one.
+# Prints, for each target, the reads of another value than the last sum over three turns, and the slot stores and loads
+# of the loop's block.
+def vr(v : Int32) : Operand
+  Operand.new(OperandKind::Virtual, v)
+end
+
+def crossing(amd64 : Bool) : String
+  fn = MFunction.new("carried")
+  if amd64
+    fn.isa = isa_amd64
+    fn.regs = x86_64_target(false).regs
+  end
+  movimm = amd64 ? XOp::MovImm.value.to_i32 : MOp::MovImm.value.to_i32
+  fadd = amd64 ? XOp::FAdd.value.to_i32 : MOp::FAdd.value.to_i32
+  call_op = amd64 ? XOp::Call.value.to_i32 : MOp::Bl.value.to_i32
+  branch = amd64 ? XOp::Jcc.value.to_i32 : MOp::Bcond.value.to_i32
+  regs = regs_of(fn)
+  entry = MBlock.new(0, "entry")
+  loop_block = MBlock.new(1, "loop")
+  out = MBlock.new(2, "out")
+  fn.blocks << entry
+  fn.blocks << loop_block
+  fn.blocks << out
+  sum = fn.new_vreg(RegClass::Fpr)
+  step = fn.new_vreg(RegClass::Fpr)
+  last = fn.new_vreg(RegClass::Fpr)
+  [sum, step].each do |v|
+    m = MInst.new(movimm)
+    m.defs << vr(v)
+    entry.insts << m
+  end
+  4.times do
+    call = MInst.new(call_op)
+    call.call = true
+    call.clobbers = RegList.new(regs.caller_gprs.to_a + regs.caller_fprs.to_a)
+    loop_block.insts << call
+  end
+  add = MInst.new(fadd)
+  add.fp = true
+  add.uses << vr(sum)
+  add.uses << vr(step)
+  add.defs << vr(sum)
+  loop_block.insts << add
+  back = MInst.new(branch)
+  back.target = 1
+  loop_block.insts << back
+  read = MInst.new(fadd)
+  read.fp = true
+  read.uses << vr(sum)
+  read.uses << vr(sum)
+  read.defs << vr(last)
+  out.insts << read
+  out.insts << MInst.new(amd64 ? XOp::Ret.value.to_i32 : MOp::Ret.value.to_i32)
+  allocate_linear(fn)
+  # What each register and slot holds: the number of the sum's write, -1 for anything else.
+  registers = Array(Int32).new(64, -1)
+  slots = Hash(Int32, Int32).new
+  written = 0
+  wrong = 0
+  [entry, loop_block, loop_block, loop_block, out].each do |block|
+    defined = 0
+    block.insts.each do |inst|
+      if is_role?(fn.isa, inst, Role::SlotStore)
+        slots[inst.uses[1].reg] = registers[inst.uses[0].reg]
+      elsif is_role?(fn.isa, inst, Role::SlotLoad)
+        registers[inst.defs[0].reg] = slots[inst.uses[0].reg]? || -1
+      elsif inst.call
+        inst.clobbers.to_a.each { |r| registers[r] = -1 }
+      elsif inst.opcode == fadd
+        wrong = wrong + 1 if registers[inst.uses[0].reg] != written
+        if block.name != "out"
+          written = written + 1
+          registers[inst.defs[0].reg] = written
+        end
+      elsif inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical
+        # The first of the entry's two constants is the sum.
+        registers[inst.defs[0].reg] = block.name == "entry" && defined == 0 ? 0 : -1
+        defined = defined + 1
+      end
+    end
+  end
+  stores = 0
+  loads = 0
+  loop_block.insts.each do |inst|
+    stores = stores + 1 if is_role?(fn.isa, inst, Role::SlotStore)
+    loads = loads + 1 if is_role?(fn.isa, inst, Role::SlotLoad)
+  end
+  "#{wrong} #{stores} #{loads}"
+end
+
+puts "aarch64 #{crossing(false)} amd64 #{crossing(true)}"

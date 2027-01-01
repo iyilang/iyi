@@ -126,7 +126,8 @@ pub class EnvironmentCommand
     end
   end
 
-  private def self.quote(value : String) : String
+  # One argument written for the host shell, for `iyi env` and test reruns.
+  def self.quote(value : String) : String
     {% if flag?(:win32) %}
       # Crystal's Process.quote_windows: quotes when there is a blank, and a backslash doubled only before a quote.
       wrap = value.empty? || value.includes?(" ") || value.includes?("\t")

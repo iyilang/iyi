@@ -734,8 +734,9 @@ class Iyi::Command
     # %TEMP%.
     binary = File.tempname("iyi-test", {{ flag?(:win32) ? ".exe" : nil }})
     report = File.tempname("iyi-test-report", ".txt")
-    environment = {"IYI_TEST_REPORT" => report}
+    environment = {"IYI_TEST_REPORT" => report} of String => String?
     environment["IYI_TEST_RUN"] = only if only
+    environment["IYI_TEST_BUILD_FLAGS"] = build_flags.empty? ? nil : build_flags.map { |flag| Process.quote(flag) }.join(" ")
     begin
       arguments = ["build", file, "-o", binary] + build_flags
       arguments << "-Diyi_chaos" if chaos
@@ -820,7 +821,7 @@ class Iyi::Command
   # the program wrote them. As two pipes, each copied by a fiber of its own,
   # a failed case's `FAIL - name` (stdout) landed above or below the panic
   # that failed it (stderr) as the two copies happened to be scheduled.
-  private def run_built_test(binary : String, deadline : Float64, output : IO::Memory, environment : Hash(String, String)) : {String, String}
+  private def run_built_test(binary : String, deadline : Float64, output : IO::Memory, environment : Hash(String, String?)) : {String, String}
     reader, writer = IO.pipe(write_blocking: true)
     begin
       process, tree = TestTree.start(strict: false) do |before_resume|

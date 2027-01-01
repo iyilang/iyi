@@ -2,6 +2,7 @@ module compiler/command/test_runner
 
 import compiler/command/driver::{CommandDriver}
 import compiler/command/endings::{Endings}
+import compiler/command/environment::{EnvironmentCommand}
 import compiler/command/imports::{SourceImports}
 import compiler/command/receipts::{TestReceipts, TestRecord}
 import compiler/foundation/output_files::{OutputFiles}
@@ -263,6 +264,11 @@ pub class TestRunner
     verdict
   end
 
+  # Also passed to the test itself: std/property prints its own seed before shrinking.
+  private def replay_flags : String
+    @options.build_flags.map { |flag| EnvironmentCommand.quote(flag) }.join(" ")
+  end
+
   private def print_report(verdicts : Array(TestVerdict), failed : Int32, unmatched : String?) : Nil
     if @options.explain
       verdicts.each do |verdict|
@@ -277,7 +283,7 @@ pub class TestRunner
       STDOUT.puts "#{verdict.file}: #{verdict.status}#{seed ? " (chaos seed #{seed}, run #{verdict.run} of #{@options.chaos_runs})" : ""}"
       verdict.output.each_line { |line| STDOUT.puts "  #{line}" }
       # With the flags the test was built with, or the seed reruns another program.
-      flags = @options.build_flags.map { |flag| " " + flag }.join
+      flags = @options.build_flags.empty? ? "" : " " + replay_flags
       # A property names its seed as it fails, and none does when the test hung or its process died.
       if (drawn = @options.drawn_seed) && verdict.status != "pass" && verdict.status != "does not build" && !verdict.output.includes?("--seed #{drawn}")
         STDOUT.puts "  --seed random drew #{drawn}: iyi test --seed #{drawn}#{flags} #{verdict.file}"
@@ -399,9 +405,10 @@ pub class TestRunner
       return TestVerdict.new(file, "does not build", build.output, [] of TestCase)
     end
 
-    environment = {"IYI_TEST_REPORT" => report}
+    environment = {"IYI_TEST_REPORT" => report} of String => String?
     only = @options.only
     environment["IYI_TEST_RUN"] = only if only
+    environment["IYI_TEST_BUILD_FLAGS"] = @options.build_flags.empty? ? nil : replay_flags
     return run_built(binary, file, report, environment, build.output) if @options.chaos_runs == 0
     environment["IYI_WORKERS"] = @workers
     passed : TestVerdict? = nil
@@ -423,7 +430,7 @@ pub class TestRunner
     passed || TestVerdict.new(file, "pass", "", [] of TestCase)
   end
 
-  private def run_built(binary : String, file : String, report : String, environment : Hash(String, String), built : String) : TestVerdict | ProcessError
+  private def run_built(binary : String, file : String, report : String, environment : Hash(String, String?), built : String) : TestVerdict | ProcessError
     spawned = Process.spawn(binary, input: Redirect::Null, output: Redirect::Pipe, error: Redirect::Output, env: environment)
     return spawned if spawned.is_a?(ProcessError)
     ran = watched(spawned, @options.timeout)

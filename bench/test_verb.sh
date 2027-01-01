@@ -381,6 +381,31 @@ printf '{%% if flag?(:release) && flag?(:probe_flag) %%}\nputs "built as asked"\
   { echo "-D with nothing after it was taken:"; cat flags_none.txt; exit 1; }
 rm flags_test.iyi
 
+step "a property's seed replays the build that failed"
+cat > replay_test.iyi <<'IYI'
+module replay_test
+
+import std/property::{for_all, Gen}
+
+for_all "build flags", Gen.bool, cases: 1 do |_|
+  assert_nil(Program.env("IYI_TEST_BUILD_FLAGS"))
+  {% if flag?(:release) && flag?(:probe_flag) %}
+    assert(false, "both flags set")
+  {% else %}
+    assert(false, "plain build")
+  {% end %}
+end
+IYI
+"$IYI" test --seed 42 --release -D probe_flag replay_test.iyi > replay.txt 2>&1
+[ $? -eq 1 ] && grep -q 'both flags set' replay.txt &&
+  grep -Eq 'reproduce: +iyi test --seed 42 --release -Dprobe_flag .*replay_test[.]iyi' replay.txt ||
+  { echo "the property's command lost the seed or build flags:"; cat replay.txt; exit 1; }
+IYI_TEST_BUILD_FLAGS=-Dstale "$IYI" test --seed 42 replay_test.iyi > plain.txt 2>&1
+[ $? -eq 1 ] && grep -q 'plain build' plain.txt &&
+  grep -Eq 'reproduce: +iyi test --seed 42 .*replay_test[.]iyi' plain.txt && ! grep -qF -- '-Dstale' plain.txt ||
+  { echo "the plain build inherited flags:"; cat plain.txt; exit 1; }
+rm replay_test.iyi
+
 step "a failed case's panic is between the verdicts around it, under load"
 # Standard output and standard error were two pipes, copied by two fibers,
 # and a test's panic landed above or below all of its stdout as the two

@@ -76,6 +76,12 @@ repaired (see Fixed).
 - **`iyi guide`**, the language guide in the binary, and `iyi guide skill` for
   coding agents.
 - **`iyi test --cached`** runs what changed, and `--explain` says why.
+- **Post-quantum TLS and certificates** (#303, @jwaldrip): `std/mldsa`
+  (ML-DSA-44, -65, -87) in `std/x509` and TLS 1.3, ML-KEM-1024, and the
+  SecP256r1MLKEM768 and SecP384r1MLKEM1024 hybrid groups.
+- **`std/mtc`** (#305, @jwaldrip): Merkle Tree Certificates
+  (draft-ietf-plants-merkle-tree-certs-09), verified by `std/x509` and
+  negotiated by `std/tls`.
 - **Property tests and allocation budgets**, `std/property` and `std/budget`.
 - **`iyi lsp`** in one process: references, renames and calls through a whole
   workspace while hover and completion go on.
@@ -2401,6 +2407,59 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **An inline asm input in a callee-saved register is saved, and the reference allocator pins no value to one (present since amd64-m3 on x86_64 Linux; on AArch64 the selector had the same staging).** An input the constraints put in a callee-saved register (`{r12}`, `{x19}`) is copied there before the asm, and the frame saved only the registers an output or a clobber named, so code from the linear allocator returned with the caller's registers holding the inputs: `__iyi_thread_clone` on x86_64 Linux handed `rbx` and `r12`–`r15` back changed in every program that starts a thread. A function now saves every callee-saved register it writes. Under `IYI_NATIVE_REGALLOC=pin` the clone's parameters were pinned to those same registers and the copies overwrote each other, so every input became the first and a mark helper started executing at its stack top; pin now leaves out any register an instruction names. `asm_rt.ir` checks both on x86_64 Linux under both allocators against C, `native_regalloc/asm_named.ir` on macOS arm64, and a broken copy of each fix is caught at run time on Linux.
 
 #### The language, the library and the runtime
+
+- **std/mtc: Merkle Tree Certificate proof verification.** Reads the
+  draft-ietf-plants-merkle-tree-certs-09 MTCProof, SHA-256 CA parameters,
+  and certificate log entry; checks subtree inclusion, configured
+  landmarks, serial revocation, and CA and cosigner signatures with
+  ML-DSA, Ed25519, ECDSA or RSA. `bench/std_mtc_exercise.sh` checks
+  published large-tree vectors, certificates from the IETF demo, and
+  signatures from Python cryptography, and catches a removed CA signature
+  check. `std/x509` verifies a policy-bound MTC leaf with the existing
+  path checks, and `std/tls` negotiates standalone CA IDs and can present
+  a configured standalone MTC. Landmark updates and server-side
+  landmark-relative selection remain outside this module (#305, @jwaldrip).
+
+- **std/mlkem: ML-KEM-1024 (FIPS 203).** `MlKem1024` and
+  `MlKem1024PrivateKey` beside ML-KEM-768's, the parameter set CNSA 2.0
+  asks for, over the same K-PKE, which now takes k, du and dv (ML-KEM-768's
+  code and its machine-code checks are unchanged).
+  `bench/std_mlkem1024_exercise.sh` holds it to a subset of NIST's ACVP
+  vectors (key generation, encapsulation, decapsulation with implicit
+  rejection, both key checks), plain and `--release`, and to Python's
+  `cryptography`.
+
+- **ML-DSA certificates and TLS 1.3 authentication.** `std/x509` reads
+  and signs RFC 9881 ML-DSA-44, -65 and -87 certificates and PKCS #8
+  private keys. `std/tls` offers and verifies their CertificateVerify
+  schemes and presents ML-DSA identities in TLS 1.3, including mutual TLS.
+  ML-DSA is not used in TLS 1.2.
+
+- **std/tls: RFC 10024 P-curve and ML-KEM hybrid groups.**
+  TLS 1.3 clients and servers support SecP256r1MLKEM768 and
+  SecP384r1MLKEM1024, including HelloRetryRequest and peer key checks.
+  `TlsConfig#groups` chooses the exact client offer; by default the
+  ClientHello sends the same X25519MLKEM768 and X25519 shares as before.
+  The server prefers the three hybrids in `TlsServerConfig#groups` order.
+
+- **std/mldsa: ML-DSA (FIPS 204), the post-quantum signature, in iyi.**
+  ML-DSA-44, ML-DSA-65 and ML-DSA-87: key generation from a 32-byte seed
+  (Algorithm 6), the key read back from its 2,560, 4,032 or 4,896 bytes
+  and checked (a coefficient of s1 or s2 out of range, a tr or t0 the rest of
+  the key does not compute), signing with a context, hedged or
+  deterministic (Algorithms 2 and 7), and verification (Algorithms 3 and 8).
+  It imports std/digest's SHAKE128 and SHAKE256 and nothing else.
+  `bench/std_mldsa_exercise.sh` holds it to a subset of NIST's ACVP vectors
+  (`bench/std_mldsa_fixture`: key generation, signing on the external and
+  internal interfaces, deterministic and hedged, and verification with its
+  modified-signature cases), plain and `--release`, and to Python's
+  `cryptography`, each side's keys signed by and verified under the other's,
+  and a copy of the module with one rounding constant changed is caught at
+  the first ACVP signature. `sign_mu` and `verify_mu` are FIPS 204's
+  external mu, and the gate also runs a subset of Project Wycheproof's
+  vectors, its harness from Onurcan Genç (#464). Not yet: SLH-DSA (FIPS
+  205), a timing measurement of the signing path, and the pre-hash
+  interface (HashML-DSA). Both post-quantum PRs are @jwaldrip's (#303).
 
 - **A thread holds nothing its parent had in a register, on Linux.** `clone`
   gives a new thread its parent's registers, and the thread's first frames kept

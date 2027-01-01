@@ -40,13 +40,27 @@ pub class UnreachableTool < Visitor
   @visited : Set(UInt64) = Set(UInt64).new
   @tallied : Set(UInt64) = Set(UInt64).new
   @tallies : Array(ReachTally) = [] of ReachTally
+  # Every def a walked call reaches, with the receiver a dispatched arm was typed for, for a caller that asks
+  # (`iyi test --list --reaching`): the tally counts by location, as hosted's does, which cannot tell two defs
+  # written at one place apart.
+  property targets : Array(Tuple(Def, Type?))? = nil
 
   def initialize(@typed : TypedProgram, @filter : PathFilter)
   end
 
-  def tallies : Array(ReachTally)
+  # Follows every call the program's tree and its instance variable initializers make.
+  def walk : Nil
     @typed.root.accept(self)
-    follow_initializers(@typed.prog, Set(UInt64).new)
+    if @targets
+      # A generic instance types its own copy of an initializer, and is no type's inner type.
+      @typed.visitor.instance_var_initializer_lists.each_value { |entries| entries.each { |entry| entry.value.accept(self) } }
+    else
+      follow_initializers(@typed.prog, Set(UInt64).new)
+    end
+  end
+
+  def tallies : Array(ReachTally)
+    walk
     judge(@typed.prog, Set(UInt64).new)
     @tallies.sorted { |a, b| order(a.location, b.location) }
   end
@@ -95,15 +109,18 @@ pub class UnreachableTool < Visitor
       return true
     end
     if target = @typed.visitor.target_def?(node)
-      reach(target)
+      reach(target, nil)
     end
     if arms = @typed.visitor.dispatch_targets?(node)
-      arms.each { |arm| reach(arm.definition) }
+      arms.each { |arm| reach(arm.definition, arm.receiver) }
     end
     true
   end
 
-  private def reach(target : Def) : Nil
+  private def reach(target : Def, receiver : Type?) : Nil
+    if found = @targets
+      found << {target, receiver}
+    end
     if (location = target.location) && own?(location)
       key = location.to_s
       @used[key] = (@used[key]? || 0) + 1

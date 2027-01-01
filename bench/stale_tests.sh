@@ -2011,6 +2011,14 @@ expect_eq "$(cd "$r60" && "$IYI" test --list-imports)" "no imported receipts" "a
 row60_hit="$(cd "$r60" && GITHUB_RUN_ID="$r60_id" "$IYI" test --cached --json --import-index "run:$r60_id=$r60/good.json" .)"
 expect_eq "$(printf '%s' "$row60_hit" | json_cached)" 1 "the snapshot whose records check out is imported and hit"
 expect_contains "$(cd "$r60" && "$IYI" test --list-imports)" "run:$r60_id: 1 receipts for " "the import is listed"
+for store_flag in --list-imports --clear-imports; do
+  set +e
+  row60_opt="$(cd "$r60" && "$IYI" test "$store_flag" --no-cached 2>&1)"
+  row60_opt_status=$?
+  set -e
+  expect_eq "$row60_opt_status" 1 "$store_flag refuses --no-cached"
+  expect_contains "$row60_opt" "cannot pass both $store_flag and --no-cached"
+done
 (cd "$r60" && "$IYI" test --cached --list-imports --json) | python3 -c '
 import json, sys
 doc = json.load(sys.stdin)

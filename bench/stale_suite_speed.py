@@ -161,7 +161,7 @@ def run(compiler, args, cwd, env, timeout=None):
 
 def suite_run(compiler, mode, cwd, env):
     """One whole-suite run. *mode* is "plain", "fresh" or "cached"."""
-    flags = {"plain": [], "fresh": ["--fresh"], "cached": ["--cached"]}[mode]
+    flags = {"plain": ["--no-cached"], "fresh": ["--fresh"], "cached": ["--cached"]}[mode]
     wall, done = run(compiler, ["test", *flags, "--json", "."], cwd, env)
     text = done.stdout
     try:

@@ -316,7 +316,7 @@ the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
 **4,914 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
-floor of 3,054 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
+floor of 3,055 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
 below settles and explains. Opening `src/iyi/` counts 7,968 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
@@ -552,7 +552,7 @@ where most of the 1,040 lines are.
 by hand.** Counting the lines inside a macro conditional whose condition
 names an OS, architecture or ABI flag — every arm of it, `else` included,
 since an `else` under `flag?(:linux)` is what the other platforms take and
-exists for the same reason, the platform floor measures **3,054 lines**
+exists for the same reason, the platform floor measures **3,055 lines**
 today (1,871 of the 4,803 that day), and Windows is the largest arm of it
 by a wide margin, which is what a platform whose every path, console byte
 and integer division needs its own answer costs.
@@ -9080,6 +9080,34 @@ other program pays for them; without the flag the calls panic and say how to
 build. `iyi test` adds the flag to a test that imports `std/budget`, directly
 or through a project module. Allocations of other tasks running while the
 block runs are counted too.
+
+#### Which tests reach a definition: **BUILT — `iyi test --list --reaching`, both compilers**
+
+`iyi test --list` prints the tests a run would run and runs none.
+`--reaching NAME` keeps only those whose program reaches NAME, written
+`Type#method`, `Type.method` or `module/path::name`, a type's arguments left
+off; a bare method name serves when one definition has it, and a name several
+have lists them. With no test selected (`--affected`), the list is empty. Tests
+whose import closure cannot hold NAME are left out unread; each other one is
+type-checked and the calls its program reaches walked (the receipt runner's
+walk), with nothing compiled. A call counts whether the back end inlines it
+or not, and a def counts for the type it ran on and the one that wrote it.
+Code after a call that never returns is counted too, so a listed test may not
+run NAME; one that runs it is not left out. A test that does not type-check
+is listed, and `--json` says so. The MCP `test` tool takes `reaching`.
+
+#### `iyi perf`: **BUILT — `tools/iyi-perf`, shipped beside `iyi` as its extension**
+
+`iyi perf FILE` builds a program with allocation counting, runs it on one
+worker `--runs` times (3 by default) and reports what it cost: allocations,
+bytes and, where the system counts them (macOS `time -l`, Linux `perf stat`),
+instructions. `--save BASELINE` records them with the target, tier and
+compiler, and `--compare BASELINE` exits 1 when the program allocates more or
+asks for more bytes: both are exact, so their tolerance is zero.
+Instructions vary with collector helper threads and gate only under
+`--max-instructions PCT`. A baseline measured another way is refused rather
+than compared, and a metric the host cannot count is shown as `not counted`
+and cannot be gated on. A program that fails fails the run.
 
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 

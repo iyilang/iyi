@@ -44,7 +44,7 @@ src/compiler/command/json_report.iyi 3
 src/compiler/command/mcp.iyi 2
 src/compiler/command/mod_commands.iyi 4
 src/compiler/command/path_filter.iyi 3
-src/compiler/command/receipts.iyi 3
+src/compiler/command/receipts.iyi 4
 src/compiler/command/release.iyi 2
 src/compiler/command/removed.iyi 3
 src/compiler/command/sandbox.iyi 2
@@ -52,7 +52,9 @@ src/compiler/command/source_tools.iyi 3
 src/compiler/command/surface.iyi 5
 src/compiler/command/surface_build.iyi 3
 src/compiler/command/table.iyi 4
-src/compiler/command/test_runner.iyi 6
+src/compiler/command/test_list.iyi 2
+# file shrank: the file declares 5 types and every one is identical; this row was 6 while the file declared more
+src/compiler/command/test_runner.iyi 5
 src/compiler/command/tool_commands.iyi 2
 src/compiler/command/unreachable.iyi 3
 src/compiler/command/using_rewrite.iyi 5

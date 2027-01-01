@@ -4,6 +4,7 @@
 # listed) and everything else that could make the run another one: the compiler, the working directory, the environment, the
 # timeout and the limits the system sets. While all of it is as it was, building and running the test again would do what it did
 # then. That is said only of a test that asks nothing else of the world (RunEffects); any other has no receipt, and runs.
+# It also keeps the named cases the run reported, so an answer says what the run said.
 
 module compiler/command/receipts
 
@@ -42,8 +43,18 @@ pub class TestRecord
   end
 end
 
+# One named case a test reported (`test "name" { }`): `ok`, `skip` with why, or `fail` with the message.
+pub class TestCase
+  getter verdict : String
+  getter name : String
+  getter detail : String
+
+  def initialize(@verdict : String, @name : String, @detail : String)
+  end
+end
+
 pub class TestReceipts
-  FORMAT = "1"
+  FORMAT = "2"
 
   # What is the same for every test of one run, each under the words that say it changed.
   @world : Array({String, String})
@@ -62,16 +73,23 @@ pub class TestReceipts
     ]
   end
 
-  # Why the test in *file* has to run, or nil when its receipt answers for it.
-  def stale(file : String) : String?
+  # The named cases the receipt of the test in *file* answers with, or why the test has to run.
+  def answer(file : String) : String | Array(TestCase)
     return "the compiler's own file cannot be read" if @world[1][1].empty?
     text = File.read?(path_of(file))
     return "fresh run" unless text.is_a?(String)
     lines = text.lines
     return "the receipt is damaged" if lines.size < @world.size + 1 || lines[lines.size - 1] != "end"
     @world.each_with_index { |part, at| return part[0] if lines[at] != SHA256.hexdigest(part[1]) }
+    cases = [] of TestCase
     lines[@world.size, lines.size - @world.size - 1].each do |line|
       parts = line.split(' ')
+      if parts[0] == "case"
+        reported = parts.size == 4 ? reported_case(parts) : nil
+        return "the receipt is damaged" if reported.nil?
+        cases << reported
+        next
+      end
       return "the receipt is damaged" unless parts.size == 3
       name = BuildInputs.unhex(parts[1])
       was = BuildInputs.unhex(parts[2])
@@ -79,30 +97,52 @@ pub class TestReceipts
       now = stamp(parts[0], name)
       return BuildInputs.changed(name, was, now, parts[0] == "d") unless now == was
     end
-    nil
+    cases
   end
 
-  # Keeps what *record* says for a test that has just passed. A test that must run each time has no receipt.
-  def keep(file : String, record : TestRecord) : Nil
+  # A `case VERDICT xNAME xDETAIL` line's case; the `x` keeps an empty name or detail a word of its own.
+  private def reported_case(parts : Array(String)) : TestCase?
+    return nil unless parts[2].starts_with?("x") && parts[3].starts_with?("x")
+    name = BuildInputs.unhex(parts[2][1, parts[2].bytesize - 1])
+    detail = BuildInputs.unhex(parts[3][1, parts[3].bytesize - 1])
+    return nil if name.nil? || detail.nil?
+    TestCase.new(parts[1], name, detail)
+  end
+
+  # Keeps what *record* says for a test that has just passed, with the cases it reported. A test that must run each time
+  # has no receipt.
+  def keep(file : String, record : TestRecord, cases : Array(TestCase)) : Nil
     return drop(file) if record.reason
     path = path_of(file)
     Dir.mkdir_p(File.dirname(path))
     staged = "#{path}.#{Process.pid}"
     lines = @world.map { |part| SHA256.hexdigest(part[1]) }.join("\n")
-    File.write(staged, "#{lines}\n#{record.inputs}end\n")
+    told = cases.map { |one| "case #{one.verdict} x#{BuildInputs.hex(one.name)} x#{BuildInputs.hex(one.detail)}\n" }.join
+    File.write(staged, "#{lines}\n#{record.inputs}#{told}end\n")
     File.rename(staged, path)
     nil
   end
 
   # Forgets the pass: the test did not pass this time.
   def drop(file : String) : Nil
-    path = path_of(file)
-    File.delete(path) if File.exists?(path)
+    TestReceipts.forget(@root, file)
+  end
+
+  # `drop` for a run that keeps no receipts, which has no use for what a receipt is held against: taking that reads the
+  # compiler, where it carries no build ID, and a failed test's report would wait on it. A cache that cannot be written
+  # keeps its receipt, and nothing reads it: a plain run keeps none there, and `--cached` refuses it.
+  def self.forget(root : String, file : String) : Nil
+    path = TestReceipts.path_in(root, file)
+    File.delete?(path) if File.exists?(path)
     nil
   end
 
+  def self.path_in(root : String, file : String) : String
+    File.join(root, "test-receipts", SHA256.hexdigest(File.expand_path(file)))
+  end
+
   private def path_of(file : String) : String
-    File.join(@root, "test-receipts", SHA256.hexdigest(File.expand_path(file)))
+    TestReceipts.path_in(@root, file)
   end
 
   # The stamp of one line's path now, "" when none can be made: no receipt holds that.

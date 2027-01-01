@@ -111,6 +111,7 @@ class Iyi::Command
     paths = [] of String
     affected = [] of String
     cached = false
+    no_cached = false
     fresh = false
     explain = false
     shard = nil : String?
@@ -132,6 +133,8 @@ class Iyi::Command
     # flags a test can need to be built the way the program it tests is.
     build_flags = [] of String
     seed = nil.as(String?)
+    list = false
+    reaching = nil.as(String?)
 
     while option = options.shift?
       case option
@@ -162,6 +165,8 @@ class Iyi::Command
         affected << value
       when "--cached"
         cached = true
+      when "--no-cached"
+        no_cached = true
       when "--fresh"
         fresh = true
       when "--explain"
@@ -225,6 +230,10 @@ class Iyi::Command
         seed = value
       when "-v", "--verbose"
         verbose = true
+      when "--list"
+        list = true
+      when "--reaching"
+        reaching = options.shift?.presence || abort! "--reaching takes a definition: Type#method, Type.method or module/path::name", :USAGE_ERROR
       when "--release"
         build_flags << "--release"
       when "-D", "--define"
@@ -248,6 +257,9 @@ class Iyi::Command
     if cached && fresh
       abort! "cannot pass both --cached and --fresh", :USAGE_ERROR
     end
+    if no_cached && (cached || fresh || explain || shard || !import_indices.empty? || !export_indices.empty?)
+      abort! "cannot pass --no-cached with receipt options", :USAGE_ERROR
+    end
     # Imports persist: every later `--cached` run reads them. These two show
     # and drop them, and run no test, so an option about running one is refused.
     if store_action = (list_imports ? "--list-imports" : (clear_imports ? "--clear-imports" : nil))
@@ -255,6 +267,8 @@ class Iyi::Command
                 "--clear-imports"
               elsif fresh
                 "--fresh"
+              elsif no_cached
+                "--no-cached"
               elsif explain
                 "--explain"
               elsif shard
@@ -265,6 +279,10 @@ class Iyi::Command
                 "--export-index"
               elsif !affected.empty?
                 "--affected"
+              elsif list
+                "--list"
+              elsif reaching
+                "--reaching"
               elsif only
                 "--run"
               elsif seed
@@ -306,6 +324,12 @@ class Iyi::Command
                elsif !export_indices.empty?
                  "--export-index"
                end
+    abort! "--reaching lists tests: pass --list with it", :USAGE_ERROR if reaching && !list
+    if list
+      if refused = receipts || (chaos && "--chaos") || (only && "--run") || (seed && "--seed") || (verbose && "-v")
+        abort! "--list runs no test, so it does not take #{refused}", :USAGE_ERROR
+      end
+    end
     if receipts
       if only
         abort! "cannot pass both --run and #{receipts}: a receipt is for a test's every named case", :USAGE_ERROR
@@ -411,6 +435,11 @@ class Iyi::Command
         skipped = files.size - selected.size
         files = selected
       end
+    end
+
+    if list
+      list_tests(files, reaching, as_json, build_flags, skipped)
+      return
     end
 
     if files.empty?
@@ -1080,16 +1109,24 @@ class Iyi::Command
     <<-USAGE
     Usage: #{Command.program_name} test [--json] [-v] [--timeout SECONDS] [-p N] [--run TEXT] [--seed N|random]
                                         [--release] [-D FLAG]...
-                                        [--affected FILE]... [--cached | --fresh] [--explain] [--shard K/N]
+                                        [--affected FILE]... [--cached | --no-cached | --fresh] [--explain] [--shard K/N]
                                         [--import-index NS=FILE]... [--export-index NS=FILE]...
                                         [--list-imports | --clear-imports]
                                         [--chaos[=SEED]] [--chaos-runs N] [paths]
+           #{Command.program_name} test --list [--reaching NAME] [--json] [--affected FILE]... [paths]
 
     Runs every `*_test.iyi` under the given paths (default: `.`), but not
     under `lib`, a dot directory or another module's directory. A test is
     a plain iyi program: exit 0 is a pass, anything else is a failure that
     prints its own evidence. `--json` reports the run as data, each named
     case (`test "name" { }`) with its verdict.
+
+    `--list` prints the tests a run would run and runs none. With
+    `--reaching NAME`, only those whose program reaches NAME, written
+    `Type#method`, `Type.method` or `module/path::name` (a bare method name
+    when one definition has it). Each candidate is type-checked and nothing
+    is built. Code after a call that never returns still counts, so the list
+    can hold a test that would not run it, never miss one that would.
 
     `-p N` (`--parallel N`) builds and runs N tests at once, receipts included;
     half as many as the machine has cores unless given. The report is in file order.
@@ -1116,6 +1153,7 @@ class Iyi::Command
     tests that imported it unaffected.
 
     `--cached` reuses passing test results when code and observed inputs match.
+    `--no-cached` runs tests without reusing receipts.
     `--fresh` forces execution and records new receipts.
     `--explain` prints decision lines explaining hits and misses.
     `--shard K/N` runs shard K of N shards dealt round-robin.

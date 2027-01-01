@@ -139,6 +139,11 @@ reason, jobs = planned("tools/iyi-fetch/" + "fetch.iyi")
 check("the fetch helper selects its exercising jobs",
       {"samples-surfaces", "samples", "darwin"} <= jobs, f"{reason}: {sorted(jobs)}")
 
+reason, jobs = planned("tools/iyi-perf/" + "perf.iyi")
+check("iyi perf selects its gate's jobs and the packages that carry it",
+      {"samples", "darwin", "windows-native-gates", "binary", "darwin-package", "windows-package"} <= jobs,
+      f"{reason}: {sorted(jobs)}")
+
 # Spelled in two pieces: this file runs in the docs job, and a name written
 # whole in its code would be a file the docs job runs.
 reason, jobs = planned("bench/" + "share_count" + ".cr")

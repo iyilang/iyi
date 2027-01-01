@@ -59,7 +59,7 @@ src/compiler/command/diagnostic.iyi 29
 src/compiler/command/doc.iyi 84
 src/compiler/command/doctor.iyi 24
 # file shrank: the file holds 331 nodes and every one matches; this row was 353 while the file held more
-src/compiler/command/driver.iyi 332
+src/compiler/command/driver.iyi 336
 src/compiler/command/endings.iyi 12
 src/compiler/command/environment.iyi 41
 src/compiler/command/execute.iyi 165
@@ -76,7 +76,7 @@ src/compiler/command/json_report.iyi 20
 src/compiler/command/mcp.iyi 35
 src/compiler/command/mod_commands.iyi 90
 src/compiler/command/path_filter.iyi 22
-src/compiler/command/receipts.iyi 39
+src/compiler/command/receipts.iyi 49
 src/compiler/command/release.iyi 69
 src/compiler/command/removed.iyi 16
 src/compiler/command/sandbox.iyi 23
@@ -84,9 +84,11 @@ src/compiler/command/source_tools.iyi 55
 src/compiler/command/surface.iyi 48
 src/compiler/command/surface_build.iyi 39
 src/compiler/command/table.iyi 18
-src/compiler/command/test_runner.iyi 127
+src/compiler/command/test_list.iyi 58
+# file shrank: the file holds 126 nodes and every one matches; this row was 132 while the file held more
+src/compiler/command/test_runner.iyi 126
 src/compiler/command/tool_commands.iyi 36
-src/compiler/command/unreachable.iyi 79
+src/compiler/command/unreachable.iyi 81
 src/compiler/command/using_rewrite.iyi 55
 # t20-refuse deleted the retries probe by probe: of the 149 matches 14 were in the deleted lines and 3 in lines written anew,
 # which match as written now; 10 are new. The 8 of 150 nodes that do not match are `@x : T` declarations, as the 11 of 160 were

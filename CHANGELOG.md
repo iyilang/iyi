@@ -87,6 +87,12 @@ repaired (see Fixed).
 - **Property tests and allocation budgets**, `std/property` and `std/budget`.
 - **`std/region`**, raw bytes bump-allocated and freed all at once,
   `@[Unsafe]` (#431, @jwaldrip).
+- **`iyi test --list`** prints the tests a run would run, and `--reaching NAME`
+  only those whose program reaches a definition (#444, @jwaldrip). The MCP
+  `test` tool takes `reaching`.
+- **`iyi perf FILE`** builds a program that counts its allocations, runs it and
+  reports what it cost; `--save` keeps that as a baseline, and `--compare` fails
+  a change that allocates more (#445, @jwaldrip).
 - **`iyi lsp`** in one process: references, renames and calls through a whole
   workspace while hover and completion go on.
 - **`--debug` together with `--release`**, on three systems.
@@ -103,6 +109,11 @@ repaired (see Fixed).
   through a loop with calls on some of its ways waited at every turn for memory:
   kilim's Markdown relayout took 1.3 to 1.45 times what it takes built by 0.22.0,
   and takes 1.05 to 1.15 times now.
+- **`iyi test` answers a test from its last pass** while nothing it was built
+  from has changed (#471, @jwaldrip). A plain run does what `--cached` did,
+  `--json` and the named cases included. A test that reads the clock, files or
+  the network, or starts processes, always runs; `--no-cached` runs every test,
+  and Windows runs every test unless `--cached` is given.
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
   than 0.22.0's did; `hello` is a quarter smaller than 0.22.0's, with `--release` half its size.
 - **A `--release` program is smaller.** A constant nothing reads leaves nothing

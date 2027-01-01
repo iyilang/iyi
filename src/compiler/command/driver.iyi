@@ -3,6 +3,8 @@ module compiler/command/driver
 import compiler/command/json_report::{JsonReport}
 import compiler/command/removed::{Removed}
 import compiler/foundation/output_files::{OutputFiles}
+import compiler/macros/runner::{macro_cache_root}
+import compiler/mod/cache::{ModCache}
 import compiler/mod/modfile::{ModErrors, ModFile}
 import compiler/platform/cpu_names::{CpuNames}
 import std/colorize::{Colorize}
@@ -380,14 +382,22 @@ pub class CommandDriver
     <<-USAGE
     Usage: #{CommandDriver.program_name} test [--json] [-v] [--timeout SECONDS] [-p N] [--run TEXT] [--seed N|random]
                                         [--release] [-D FLAG]...
-                                        [--affected FILE]... [--cached | --fresh] [--explain] [--shard K/N]
+                                        [--affected FILE]... [--cached | --no-cached | --fresh] [--explain] [--shard K/N]
                                         [--chaos[=SEED]] [--chaos-runs N] [paths]
+           #{CommandDriver.program_name} test --list [--reaching NAME] [--json] [--affected FILE]... [paths]
 
     Runs every `*_test.iyi` under the given paths (default: `.`), but not
     under `lib`, a dot directory or another module's directory. A test is
     a plain iyi program: exit 0 is a pass, anything else is a failure that
     prints its own evidence. `--json` reports the run as data, each named
     case (`test "name" { }`) with its verdict.
+
+    `--list` prints the tests a run would run and runs none. With
+    `--reaching NAME`, only those whose program reaches NAME, written
+    `Type#method`, `Type.method` or `module/path::name` (a bare method name
+    when one definition has it). Each candidate is type-checked and nothing
+    is built. Code after a call that never returns still counts, so the list
+    can hold a test that would not run it, never miss one that would.
 
     `-p N` (`--parallel N`) builds and runs N tests at once, receipts included;
     half as many as the machine has cores unless given. The report is in file order.
@@ -414,6 +424,7 @@ pub class CommandDriver
     tests that imported it unaffected.
 
     `--cached` reuses passing test results when code and observed inputs match.
+    `--no-cached` runs tests without reusing receipts.
     `--fresh` forces execution and records new receipts.
     `--explain` prints decision lines explaining hits and misses.
     `--shard K/N` runs shard K of N shards dealt round-robin.
@@ -1335,8 +1346,11 @@ pub class CommandDriver
     paths = [] of String
     affected = [] of String
     cached = false
+    no_cached = false
     fresh = false
     explain = false
+    list = false
+    reaching : String? = nil
     shard : String? = nil
     chaos = false
     chaos_seed : UInt64? = nil
@@ -1383,8 +1397,19 @@ pub class CommandDriver
           return
         end
         affected << value
+      when option == "--list"
+        list = true
+      when option == "--reaching"
+        value = @options.shift?
+        if value.nil? || value.empty?
+          abort "--reaching takes a definition: Type#method, Type.method or module/path::name", Exit::USAGE_ERROR
+          return
+        end
+        reaching = value
       when option == "--cached"
         cached = true
+      when option == "--no-cached"
+        no_cached = true
       when option == "--fresh"
         fresh = true
       when option == "--explain"
@@ -1486,6 +1511,10 @@ pub class CommandDriver
       abort "cannot pass both --cached and --fresh", Exit::USAGE_ERROR
       return
     end
+    if no_cached && (cached || fresh || explain || shard)
+      abort "cannot pass --no-cached with receipt options", Exit::USAGE_ERROR
+      return
+    end
     @test_build_flags = build_flags
     @test_run = only
     @test_timeout = timeout
@@ -1498,6 +1527,17 @@ pub class CommandDriver
                elsif shard
                  "--shard"
                end
+    if reaching && !list
+      abort "--reaching lists tests: pass --list with it", Exit::USAGE_ERROR
+      return
+    end
+    if list
+      refused = receipts || (chaos ? "--chaos" : nil) || (only ? "--run" : nil) || (@test_seed ? "--seed" : nil) || (verbose ? "-v" : nil)
+      if refused
+        abort "--list runs no test, so it does not take #{refused}", Exit::USAGE_ERROR
+        return
+      end
+    end
     if receipts
       if only
         abort "cannot pass both --run and #{receipts}: a receipt is for a test's every named case", Exit::USAGE_ERROR
@@ -1517,6 +1557,17 @@ pub class CommandDriver
       abort "cannot pass both --chaos and #{receipts}", Exit::USAGE_ERROR
       return
     end
+    # Modes that change the run keep their plain behavior. So does a cache that cannot be written, which `--cached`
+    # refuses and a plain run never needed.
+    # Asking makes no directory and stops nothing: a blank name, no usable candidate, or a file or a directory that
+    # may only be read where the receipts go, is a run without receipts.
+    {% unless flag?(:win32) %}
+      if !cached && !fresh && !no_cached && !list && !only && !@test_seed && !verbose && build_flags.empty? && !chaos && !shard
+        named = Program.env("IYI_CACHE_DIR") || Program.env("CRYSTAL_CACHE_DIR")
+        cache = named && named.blank? ? nil : macro_cache_root
+        cached = !cache.nil? && ModCache.usable?(File.join(cache, "test-receipts"))
+      end
+    {% end %}
     paths << "." if paths.empty?
 
     files = [] of String
@@ -1551,6 +1602,8 @@ pub class CommandDriver
     @test_files = files
 
     @subcommand_options["json"] = as_json.to_s
+    @subcommand_options["list"] = list.to_s
+    @subcommand_options["reaching"] = reaching if reaching
     @subcommand_options["timeout"] = timeout.to_s
     @subcommand_options["affected"] = affected.join("\n") unless affected.empty?
     @subcommand_options["cached"] = cached.to_s

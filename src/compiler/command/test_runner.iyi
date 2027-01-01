@@ -1,9 +1,10 @@
 module compiler/command/test_runner
 
 import compiler/command/driver::{CommandDriver}
+import compiler/command/test_list::{TestList}
 import compiler/command/endings::{Endings}
 import compiler/command/imports::{SourceImports}
-import compiler/command/receipts::{TestReceipts, TestRecord}
+import compiler/command/receipts::{TestCase, TestReceipts, TestRecord}
 import compiler/foundation/output_files::{OutputFiles}
 import compiler/loader::{IyiPath}
 import compiler/macros/runner::{macro_cache_root}
@@ -24,6 +25,9 @@ pub class TestOptions
   property only : String? = nil
   property timeout : Float64 = 60.0
   property json : Bool = false
+  property list : Bool = false
+  property reaching : String? = nil
+  property config_path : String? = nil
   property verbose : Bool = false
   # How many tests are built and run at once.
   property parallel : Int32 = 1
@@ -44,16 +48,6 @@ pub class TestOptions
   property fresh : Bool = false
   # Says of each test why it ran or did not.
   property explain : Bool = false
-end
-
-# One named case a test reported (`test "name" { }`): `ok`, `skip` with why, or `fail` with the message.
-class TestCase
-  getter verdict : String
-  getter name : String
-  getter detail : String
-
-  def initialize(@verdict : String, @name : String, @detail : String)
-  end
 end
 
 # One test's verdict as the report prints it: its status, the evidence under it, how long it took, the named cases it
@@ -122,6 +116,9 @@ pub class TestRunner
       return 1
     end
     files = selected
+    if @options.list
+      return TestList.run(files, @options.reaching, @options.json, @skipped, @options.build_flags, @options.config_path)
+    end
     if @options.shards > 0
       dealt = [] of String
       files.each_with_index { |file, at| dealt << file if at % @options.shards == @options.shard - 1 }
@@ -241,10 +238,17 @@ pub class TestRunner
       receipts.drop(file) if receipts
       return TestVerdict.new(file, "does not build", "Error: #{refusal}\n", [] of TestCase)
     end
-    return run_one(executable, file, nil) if receipts.nil?
-    stale = @options.cached ? receipts.stale(file) : "fresh run"
-    if stale.nil?
-      verdict = TestVerdict.new(file, "pass", "", [] of TestCase)
+    if receipts.nil?
+      verdict = run_one(executable, file, nil)
+      if verdict.is_a?(TestVerdict) && verdict.status != "pass"
+        root = macro_cache_root
+        TestReceipts.forget(root, file) if root
+      end
+      return verdict
+    end
+    stale = @options.cached ? receipts.answer(file) : "fresh run"
+    if stale.is_a?(Array(TestCase))
+      verdict = TestVerdict.new(file, "pass", "", stale)
       verdict.cached = true
       return verdict
     end
@@ -258,7 +262,7 @@ pub class TestRunner
       return verdict
     end
     record = TestRecord.read(kept)
-    verdict.status == "pass" ? receipts.keep(file, record) : receipts.drop(file)
+    verdict.status == "pass" ? receipts.keep(file, record, verdict.cases) : receipts.drop(file)
     verdict.reason = record.reason || stale
     verdict
   end

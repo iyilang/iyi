@@ -53,7 +53,8 @@ pub class McpServer
             "path": {"type": "string", "description": "directory or test file (default: .)"},
             "affected": {"type": "array", "items": {"type": "string"}, "description": "files that changed; only tests that can reach them run"},
             "cached": {"type": "boolean", "description": "reuse test receipts when code and environment have not changed"},
-            "run": {"type": "string", "description": "text a named case's name holds; the other named cases do not run"}
+            "run": {"type": "string", "description": "text a named case's name holds; the other named cases do not run"},
+            "reaching": {"type": "string", "description": "Type#method, Type.method or module/path::name: list the tests whose program reaches it, running none"}
           }
         }
       },
@@ -158,8 +159,12 @@ pub class McpServer
       command << file
     when "test"
       command = ["test", "--json"]
-      cached = arguments["cached"]?
-      command << "--cached" if cached && cached.as_bool?
+      if reaching = text(arguments, "reaching")
+        command << "--list" << "--reaching" << reaching
+      end
+      asked = arguments["cached"]?
+      cached = asked ? asked.as_bool? : nil
+      command << (cached ? "--cached" : "--no-cached") unless cached.nil?
       affected = arguments["affected"]?
       if changed = affected ? affected.as_a? : nil
         changed.each do |one|

@@ -106,11 +106,16 @@ iyi test                       # everything under .
 iyi test app                   # only under app/
 iyi test --run "pops"          # named cases whose name holds "pops"
 iyi test --affected stack.iyi  # only tests that import a changed file
-iyi test --cached              # reuse passes whose code and inputs match
+iyi test --no-cached           # run every test, reusing no earlier pass
 iyi test --chaos               # shuffle task scheduling, to find races
-iyi test --json                # results as data
+iyi test --json                # results as data, with each named case
 iyi test -v                    # show what passing tests printed
 ```
+
+A plain run answers a test from its last pass while everything the test was
+built from is the same, and says how many it answered so. A test that reads
+the clock, files, the network or starts processes always runs. On Windows every
+test runs unless `--cached` is given.
 
 `test "name", skip: "why" do ... end` skips a case and says why. Code outside
 a named case runs too, and a panic there fails the file.

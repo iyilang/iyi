@@ -102,9 +102,9 @@ repaired (see Fixed).
   than 0.22.0's did; `hello` is a quarter smaller than 0.22.0's, with `--release` half its size.
 - **A `--release` program is smaller.** A constant nothing reads leaves nothing
   behind (std's Unicode tables stayed in programs that never read them), the
-  places where a function fails the same check are one, and a long literal of
-  numbers is copied from a constant. On Windows kilim's `bench/core` is 16%
-  smaller and iyi-metric 22% smaller than without these.
+  copies of one check fail in one place, and a long literal of numbers is copied
+  from a constant. On Windows kilim's `bench/core` is 15% smaller and iyi-metric
+  20% smaller than without these.
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.

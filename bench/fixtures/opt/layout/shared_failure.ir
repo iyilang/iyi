@@ -2,7 +2,8 @@
 source_filename = "shared_failure"
 target triple = "x86_64-unknown-linux-gnu"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-; Two traps that do the same become one: the same call with the same constant arguments, each address written on its own.
+; Two traps that do the same become one: the same call, written at the same place, with the same constant arguments, each
+; address written on its own.
 @message = private constant [4 x i8] c"bad\00"
 declare external void @raise_overflow()
 declare external void @raise_at(ptr, i32)
@@ -19,10 +20,10 @@ three:
 done:
   ret i32 %value
 first:
-  call void () @raise_overflow()
+  call void () @raise_overflow() !loc(0, 5, 9)
   unreachable
 second:
-  call void () @raise_overflow()
+  call void () @raise_overflow() !loc(0, 5, 9)
   unreachable
 third:
   %p = getelementptr inbounds i8, ptr @message, i64 0

@@ -1,0 +1,7 @@
+module app/written_refused
+
+import app/reader::{below}
+import app/animals::{Animal}
+import app/strays
+
+below(Animal)

@@ -1,0 +1,30 @@
+module app/posted
+
+import app/written_kinds::{Status, LIMIT}
+
+private enum Hidden
+  Seen
+  Unseen
+end
+
+# Its default is its own to call: written by another module it is refused, at this line.
+pub class Guarded
+  def initialize
+  end
+
+  protected def self.made : Int32
+    1
+  end
+
+  def go(count : Int32 = Guarded.made) : Nil
+  end
+end
+
+pub class Post
+  def initialize
+  end
+
+  def go(status : Status = Status::Live, hidden : Hidden = Hidden::Unseen, most : Int32 = (LIMIT + 1) * 2) : Status
+    status
+  end
+end

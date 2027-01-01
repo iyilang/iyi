@@ -1,0 +1,8 @@
+module app/written_kinds
+
+pub enum Status
+  Draft
+  Live
+end
+
+pub LIMIT = 7

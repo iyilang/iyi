@@ -1,0 +1,10 @@
+module burrow
+
+import people::{Animal}
+
+private class Rat < Animal
+end
+
+pub def rat : Animal
+  Rat.new
+end

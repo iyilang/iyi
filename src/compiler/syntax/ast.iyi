@@ -52,6 +52,8 @@ pub class StringBuilder
   property placing : Bool = false
   # Hosted ToSVisitor @emit_doc: a node's comment is written above it, for the text a macro's `{{ }}` makes.
   property emits_docs : Bool = false
+  # Marks the paths the compiler named (Path#iyi_synthetic), for the text a macro's `{{ }}` makes in a def's body.
+  property marks_named : Bool = false
   # Hosted ToSVisitor @indent: the depth of the block, proc literal or parenthesized sequence being written.
   property indent : Int32
   # Hosted ToSVisitor @inside_macro: how many macro bodies the text is inside, whose pieces stand one after another.
@@ -1885,6 +1887,7 @@ pub class Path < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "::" if @global
+    sb.add_mark(LocMark.named(sb.bytesize)) if sb.marks_named && @iyi_synthetic
     i = 0
     while i < @names.size
       sb << "::" if i > 0

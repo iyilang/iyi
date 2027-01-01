@@ -1080,6 +1080,11 @@
 
 ### Added
 
+- **`T.as_written(node)` in a macro**: a type, default value or annotation
+  argument read from `T` is written out with the meaning it has in the file that
+  wrote it, private and imported names included, and so is a relative of `T`: an
+  ancestor, an includer, or a subclass that is `pub` or of the listed class's
+  module. Names the macro writes itself still need an import (SPEC.md II.11).
 - **`iyi guide`, the language guide in the binary.** Pages on getting started,
   syntax, types, errors, modules, tests, concurrency, unsafe code, the standard
   library, coming from Ruby or Crystal, and the tools, printed with no network

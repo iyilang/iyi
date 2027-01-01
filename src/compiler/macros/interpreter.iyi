@@ -14,7 +14,7 @@ import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
 import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/tools/formatter::{Formatter}
-import compiler/macros/type_facts::{MacroLayout, MacroMemberNode, MacroTypeFacts}
+import compiler/macros/type_facts::{MacroLayout, MacroMemberNode, MacroTypeFacts, MacroWrittenNames}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/answers::{MacroAnswers}
@@ -1369,7 +1369,7 @@ pub class MacroInterpreter
     end
     if node.is_a?(Path)
       path = node.as(Path)
-      if path.names.size == 1
+      if path.names.size == 1 && !path.iyi_synthetic
         if bound = @free_bindings[path.names[0]]?
           return resolve_free_binding(bound)
         end
@@ -1552,6 +1552,7 @@ pub class MacroInterpreter
         return NilLiteral.new if cl.name == "resolve?" && !resolves?(receiver)
         return resolve_written_type(receiver)
       end
+      return as_written(receiver, cl) if cl.name == "as_written" && receiver.is_a?(TypeNode)
       if (cl.name == "sort_by" || cl.name == "sort") && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
         return sort_by_call(receiver, cl)
       end
@@ -1584,7 +1585,8 @@ pub class MacroInterpreter
       MacroMethods.in_derive = false
       if value
         # `@type.superclass` of a class under a generic instance, before the program holds the instance.
-        return resolve_written_type(written) if value.is_a?(TypeNode) && (written = value.written)
+        value = resolve_written_type(written) if value.is_a?(TypeNode) && (written = value.written)
+        mark_relatives(value, receiver, cl.name) if receiver.is_a?(TypeNode) && gives_relatives?(receiver, cl.name)
         return value
       end
       if err = MacroMethods.take_error
@@ -1838,6 +1840,56 @@ pub class MacroInterpreter
       (output.nil? || resolves?(output)) && (inputs.nil? || inputs.all? { |written| resolves?(written) })
     else true
     end
+  end
+
+  # Whether what *asked* of *type* gives are types its own declaration or those below it lead to. The subclasses of a root
+  # are the whole program's types, private ones with them, so a root's are no relatives.
+  private def gives_relatives?(type : TypeNode, asked : String) : Bool
+    return true if asked == "ancestors" || asked == "superclass" || asked == "includers"
+    return false unless asked == "subclasses" || asked == "all_subclasses"
+    name = type.name
+    !(name == "Object" || name == "Reference" || name == "Value" || name == "Struct" || name == "Enum")
+  end
+
+  # Marks what *asked* of *type* gave. A type listed as below another, and what it leads to, keeps that other's key.
+  private def mark_relatives(found : ASTNode, type : TypeNode, asked : String) : Nil
+    below = type.below
+    if below == 0_u64 && (asked == "subclasses" || asked == "all_subclasses")
+      facts = type.facts
+      return if facts.nil? || facts.type_key == 0_u64
+      below = facts.type_key
+    end
+    if found.is_a?(TypeNode)
+      mark_relative(found, below)
+    elsif found.is_a?(ArrayLiteral)
+      found.elements.each { |one| mark_relative(one, below) if one.is_a?(TypeNode) }
+    end
+    nil
+  end
+
+  private def mark_relative(found : TypeNode, below : UInt64) : Nil
+    found.relative = true
+    found.below = below
+    nil
+  end
+
+  # `T.as_written(node)`: *node*, which the program wrote in T, with each name in it standing for what it names there.
+  private def as_written(type : TypeNode, call : Call) : ASTNode
+    values = checked_args(type, call, false, 1, 1)
+    return Nop.new if values.nil?
+    if @macro_def.nil?
+      fail_at(call, "`TypeNode#as_written` is for the body of a method: what a macro writes in a type or a file is a declaration, and its names are looked up in the file it is written in")
+      return Nop.new
+    end
+    facts = type.facts
+    if facts.nil? || facts.type_key == 0_u64
+      fail_at(call, "`TypeNode#as_written` cannot tell where #{type.name} is written")
+      return Nop.new
+    end
+    answer = MacroWrittenNames.read(facts.type_key, values[0])
+    return answer if answer.is_a?(ASTNode)
+    fail_at(call, answer.as(String))
+    Nop.new
   end
 
   # The type a written type names. The macro has failed when it names none.
@@ -2395,7 +2447,9 @@ pub class MacroInterpreter
             @str << " end"
           else
             @str.emits_docs = true
+            @str.marks_named = !@macro_def.nil?
             val.to_s(@str)
+            @str.marks_named = false
             @str.emits_docs = false
           end
         end

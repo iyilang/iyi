@@ -1,0 +1,7 @@
+module app/strays
+
+import app/animals::{Animal}
+
+# Not `pub`: another module's subclass that `as_written` does not name (SPEC.md II.11).
+class Fox < Animal
+end

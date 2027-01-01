@@ -1,0 +1,4 @@
+import gate::{beside}
+import users::{User}
+
+beside(User.new)

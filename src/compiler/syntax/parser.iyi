@@ -3992,6 +3992,7 @@ pub class Parser < Lexer
     end
 
     check(TokenKind::CONST)
+    named = named_path_at?(@token.start)
     names = [@token.value] of String
     end_location = token_end_location
     @wants_regex = false
@@ -4010,7 +4011,9 @@ pub class Parser < Lexer
       next_token
     end
 
-    Path.new(names, global).at(location).at_end(end_location)
+    path = Path.new(names, global)
+    path.iyi_synthetic = named
+    path.at(location).at_end(end_location)
   end
 
   def inside_def? : Bool

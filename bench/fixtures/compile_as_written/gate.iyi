@@ -1,0 +1,76 @@
+module gate
+
+# Each def writes, as a library would, one thing T.as_written refuses. It imports no module the user's names come from.
+import lib::{Tag}
+
+pub def written(obj : T) : Nil forall T
+  {% begin %}
+    puts Tag({{ T.as_written(Kinds::Status) }}).new.told
+  {% end %}
+end
+
+pub def parsed(obj : T) : Nil forall T
+  {% begin %}
+    puts Tag({{ T.as_written(parse_type("Kinds::Status")) }}).new.told
+  {% end %}
+end
+
+pub def text_of(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts Tag({{ T.as_written(m.args[0].restriction).stringify.id }}).new.told
+  {% end %}
+end
+
+pub def type_of(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts Tag({{ T.as_written(m.args[0].restriction).resolve }}).new.told
+  {% end %}
+end
+
+pub def beside(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts Tag({{ T.as_written(m.args[0].restriction) }} | ::Kinds::Status).new.told
+  {% end %}
+end
+
+pub def another(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts Tag({{ String.as_written(m.args[0].restriction) }}).new.told
+  {% end %}
+end
+
+pub def root(obj : T) : Nil forall T
+  {% begin %}
+    {% for one in Value.subclasses %}
+      puts Tag({{ T.as_written(one) }}).new.told
+    {% end %}
+  {% end %}
+end
+
+pub def lower(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.subclasses %}
+      puts Tag({{ T.as_written(one) }}).new.told
+    {% end %}
+  {% end %}
+end
+
+# The superclass of what was listed below T is below T too.
+pub def above(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.all_subclasses %}
+      puts Tag({{ T.as_written(one.superclass) }}).new.told
+    {% end %}
+  {% end %}
+end
+
+pub def call_of(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts ({{ T.as_written(m.args[0].default_value) }}).to_s
+  {% end %}
+end

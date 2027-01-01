@@ -1,0 +1,37 @@
+module people
+
+import faces::{Named}
+
+private class Hid
+  def initialize
+  end
+end
+
+impl Named for Hid
+  def name : String
+    "hid"
+  end
+end
+
+pub def hid : String
+  Hid.new.name
+end
+
+pub class Animal
+  def initialize
+  end
+
+  def sound : String
+    "..."
+  end
+end
+
+private class Dog < Animal
+  def sound : String
+    "woof"
+  end
+end
+
+pub def dog : Animal
+  Dog.new
+end

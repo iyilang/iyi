@@ -44,7 +44,8 @@ entry:
   %a0 = mul i64 %x, 3
   %a1 = mul i64 %a0, 5
   %a2 = mul i64 %a1, 7
-  ret i64 %a2
+  %a3 = mul i64 %a2, 9
+  ret i64 %a3
 }
 
 define external i64 @caller(i64 %x) {
@@ -92,9 +93,10 @@ entry4:
   %29 = mul i64 %c, 3
   %30 = mul i64 %29, 5
   %31 = mul i64 %30, 7
+  %32 = mul i64 %31, 9
   br label %inline.cont5
 inline.cont5:
-  %32 = phi i64 [ %31, label %entry4 ]
-  ret i64 %32
+  %33 = phi i64 [ %32, label %entry4 ]
+  ret i64 %33
 }
 

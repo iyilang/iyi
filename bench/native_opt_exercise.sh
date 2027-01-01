@@ -577,6 +577,25 @@ def dispatch(name, count, cycle, expected_calls):
         raise RuntimeError('%s retained %d leaf calls, expected %d' % (name, found, expected_calls))
     print('  ok: %s' % name)
 
+# A caller past the size at which it takes no other callee still takes a comparison or a field read.
+def full_caller():
+    path = os.path.join(root, 'inline', 'full_caller.ir')
+    expected = os.path.join(root, 'inline', 'full_caller.out.ir')
+    adds = ''.join('  %%a%d = add i64 %%a%d, %%x\n' % (i + 1, i) for i in range(3000))
+    head = '; iyi-ir 1\nsource_filename = "full-caller"\n' + layout
+    field = ('define internal i64 @field(ptr %p) {\nentry:\n  %g = getelementptr i64, ptr %p, i64 1\n'
+             '  %v = load i64, ptr %g, align 8\n  ret i64 %v\n}\n')
+    caller = 'define external i64 @full(ptr %p, i64 %x) {\nentry:\n  %a0 = add i64 %x, 1\n' + adds
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(head + field + caller + '  %c = call i64 (ptr) @field(ptr %p)\n  %s = add i64 %a3000, %c\n  ret i64 %s\n}\n')
+    with open(expected, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(head + field + caller + '  br label %entry1\nentry1:\n  %0 = getelementptr i64, ptr %p, i64 1\n'
+                '  %1 = load i64, ptr %0, align 8\n  br label %inline.cont\ninline.cont:\n'
+                '  %2 = phi i64 [ %1, label %entry1 ]\n  %s = add i64 %a3000, %2\n  ret i64 %s\n}\n')
+    if execute(['run', '--verify-each', 'inline'], path) != execute(['print'], expected):
+        raise RuntimeError('a field read was kept out of a caller of 3,000 instructions')
+    print('  ok: full_caller')
+
 def cache_cleanup():
     path = os.path.join(root, 'release', 'cache_cleanup.ir')
     expected = os.path.join(root, 'release', 'cache_cleanup.out.ir')
@@ -595,7 +614,11 @@ define internal i64 @callee(i64 %x) {
 entry:
   br i1 true, label %good, label %cold
 good:
-  ret i64 %x
+  %s0 = mul i64 %x, %x
+  %s1 = xor i64 %s0, %x
+  %s2 = mul i64 %s1, %x
+  %s3 = xor i64 %s2, %s0
+  ret i64 %s3
 cold:
   call void () @sink()
   call void () @sink()
@@ -636,11 +659,23 @@ entry:
 }
 define internal i64 @callee(i64 %x) {
 entry:
-  ret i64 %x
+  %s0 = mul i64 %x, %x
+  %s1 = xor i64 %s0, %x
+  %s2 = mul i64 %s1, %x
+  %s3 = xor i64 %s2, %s0
+  ret i64 %s3
 }
 define external i64 @late(i64 %x) {
 entry:
-  ret i64 %x
+  %0 = mul i64 %x, %x
+  %1 = xor i64 %0, %x
+  %2 = mul i64 %1, %x
+  %3 = xor i64 %2, %0
+  %4 = mul i64 %3, %3
+  %5 = xor i64 %4, %3
+  %6 = mul i64 %5, %3
+  %7 = xor i64 %6, %4
+  ret i64 %7
 }
 define external i64 @padding(i64 %x) {
 entry:
@@ -658,6 +693,7 @@ try:
     dispatch('dispatch5', 5, False, 5)
     dispatch('dispatch_cycle', 5, True, 0)
     cache_cleanup()
+    full_caller()
 except RuntimeError as exc:
     print(str(exc), file=sys.stderr)
     sys.exit(1)
@@ -2596,10 +2632,10 @@ prove_mutation 'IL6: a function that makes one call keeps it when the callee lea
   '  if graph.same_component?(fn, callee)' \
   -- mutation_check IL6 inline wrapper || fail 'IL6 was not caught'
 mutation_result IL6
-prove_mutation 'IL7: a comparison or a field read is held to the budget' src/compiler/ir/opt/inline.iyi \
+prove_mutation "IL7: a comparison or a field read is held to the caller's size" src/compiler/ir/opt/inline.iyi \
   '  return true if trivial?(callee) # trivial-callee' \
-  '  return true if trivial?(callee) && budget.used + instruction_count(callee) <= budget.limit # trivial-callee' \
-  -- mutation_check IL7 inline trivial_callee || fail 'IL7 was not caught'
+  '  return true if trivial?(callee) && instruction_count(fn) < 3000 # trivial-callee' \
+  -- generated_mutation_check IL7 inline full_caller || fail 'IL7 was not caught'
 mutation_result IL7
 prove_mutation 'CSE-class: an element of an array is read as any memory' src/compiler/ir/opt/cse.iyi \
   '    return 2 # mutation CSE-class: an element is read as any memory' \

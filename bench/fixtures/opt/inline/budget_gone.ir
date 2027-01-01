@@ -42,7 +42,8 @@ entry:
   %a0 = mul i64 %x, 3
   %a1 = mul i64 %a0, 5
   %a2 = mul i64 %a1, 7
-  ret i64 %a2
+  %a3 = mul i64 %a2, 9
+  ret i64 %a3
 }
 define external i64 @caller(i64 %x) {
 entry:

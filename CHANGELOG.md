@@ -145,6 +145,12 @@ repaired (see Fixed).
   `Held(Char)` that 0.22.0 gives to `pick(x)`. The same for a generic module the
   class includes with its arguments written, `include Shown(Int32)`.
 
+- **An abstract generic class that includes a module gives the module no
+  value of its own, as in 0.22.0.** `abstract class Held(T)` with
+  `include Shown` left `Held(Int32)` among the types of a value typed as
+  `Shown` after `is_a?`: `typeof` named it, and `pick(x : Held(T)) forall T`
+  could take a value 0.22.0 gives to `pick(x)`.
+
 - **A recursive alias named in a union inside its own value builds, as in
   0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a
   `Union(...)`, a proc type or `Tree.class`, was refused as an "infinite

@@ -2059,7 +2059,7 @@ free_union_virtual_port() {
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends; what is asked of a jump that typing gives
 # a type.
-TYPING_FIXTURES="dead_capture generic_includer_subclasses generic_module_includer_subclasses macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives macro_generic_hierarchy uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output macro_union_instances splat_dispatch alias_argument_again arrow_parts macro_union_merged macro_body_defer"
+TYPING_FIXTURES="dead_capture generic_includer_subclasses generic_module_includer_subclasses abstract_generic_includer macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives macro_generic_hierarchy uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output macro_union_instances splat_dispatch alias_argument_again arrow_parts macro_union_merged macro_body_defer"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -12614,9 +12614,14 @@ mutate_compiler_source "a class below a generic includer is left out of the modu
   -- check_port_fn typing_port generic_includer_subclasses
 mutate_compiler_source "a generic module written with its arguments leaves out the classes below its includer" \
   "$REPO/src/compiler/types/intersect.iyi" \
-  '    return nil unless (mod.is_a?(ModuleType) || mod.is_a?(GenericModuleInstanceType)) && inc.is_a?(GenericClassInstanceType)' \
-  '    return nil unless mod.is_a?(ModuleType) && inc.is_a?(GenericClassInstanceType)' \
+  '    return false unless mod.is_a?(ModuleType) || mod.is_a?(GenericModuleInstanceType)' \
+  '    return false unless mod.is_a?(ModuleType)' \
   -- check_port_fn typing_port generic_module_includer_subclasses
+mutate_compiler_source "an abstract instance of a generic includer is one of the module's values" \
+  "$REPO/src/compiler/types/intersect.iyi" \
+  '        unless mod.is_a?(ModuleType) && inc.is_a?(GenericClassInstanceType) && inc.abstract? && generic_includes?(inc, mod)' \
+  '        unless false' \
+  -- check_port_fn typing_port abstract_generic_includer
 mutate_compiler_source "a def written again stays beside the first" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        if same_def_signature?(l[i], a_def)' \

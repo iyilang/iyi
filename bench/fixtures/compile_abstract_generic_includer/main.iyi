@@ -1,0 +1,63 @@
+# An abstract instance of a generic class that includes a module is none of the module's values, what is below it is.
+module main
+module Shown
+end
+
+module Held(E)
+end
+
+abstract class Root
+end
+
+abstract class Base(T) < Root
+  include Shown
+end
+
+abstract class Mid(U) < Base(U)
+end
+
+class Below < Base(Int32)
+end
+
+class Leaf < Mid(Char)
+end
+
+class Plain < Root
+  include Shown
+  include Held(Int32)
+end
+
+abstract class Keep(T) < Root
+  include Held(Int32)
+end
+
+class Kept < Keep(String)
+end
+
+def pick(x : Base(T)) : String forall T
+  "base of #{T}"
+end
+
+def pick(x) : String
+  "any"
+end
+
+def probe(value)
+  puts pick(value)
+  if value.is_a?(Root)
+    puts typeof(value), value.class
+  end
+end
+
+values = [Plain.new] of Shown
+values << Below.new
+values << Leaf.new
+values.each { |value| probe(value) }
+
+held = [Plain.new] of Held(Int32)
+held << Kept.new
+held.each do |value|
+  if value.is_a?(Root)
+    puts typeof(value), value.class
+  end
+end

@@ -97,7 +97,8 @@ repaired (see Fixed).
   worker keeps a live count for each of up to 64 arenas and adds each once,
   where it added one count, atomically, at every change of arena. Building the
   compiler with itself took 49% fewer cycles in a debug build and 30% fewer
-  with `--release` on an 18-core arm64 Mac, as measured on the change.
+  with `--release` on an 18-core arm64 Mac, as measured on the change; on a
+  32 GB x86-64 Linux machine the difference was within the noise.
 - **A server's memory stops growing with the time it runs**: task stacks are
   shared by its threads.
 - **`--release` compares with a string literal and reads digits with fewer
@@ -113,7 +114,9 @@ repaired (see Fixed).
   4 GiB everywhere; it is now a quarter of physical memory, from 4 to 8 GiB,
   and on Linux of the control group's limit where that is lower. A machine of
   16 GB or less and Windows keep 4 GiB. A larger machine spends more memory on
-  a large compile and less processor time.
+  a large compile and less processor time: on a 32 GB Linux machine, building
+  the compiler peaks at 5.3 GB for 4.2 without `--release` and 6.9 for 4.9
+  with it, for about 30% and 40% less processor time.
 - **Windows** says which request for memory failed, finds its name servers after
   an adapter has gone, and asks them over TCP when UDP is silent.
 

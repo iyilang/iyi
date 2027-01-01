@@ -463,7 +463,7 @@ pub struct OcspResponse
     data = OcspAsn1.values(basic[0].sequence)!
     if data.size > 0 && data[0].context?(0)
       number = OcspAsn1.int(OcspAsn1.value(data[0].explicit(0))!.integer)!
-      return OcspError.new("a ResponseData of version #{number + 1}, where v1 is the one there is") unless number == 0
+      return OcspError.new("a ResponseData of version #{number &+ 1}, where v1 is the one there is") unless number == 0
       # X.690 section 11.5: DER leaves a value its DEFAULT out.
       return OcspError.new("a ResponseData whose version v1 is written out, which DER leaves out as the default")
     end

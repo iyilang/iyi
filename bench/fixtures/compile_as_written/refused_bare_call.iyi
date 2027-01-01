@@ -1,0 +1,4 @@
+import gate::{call_of}
+import users::{User}
+
+call_of(User.new)

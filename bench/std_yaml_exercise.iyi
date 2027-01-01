@@ -323,6 +323,8 @@ refused("\"\\q\"\n", "unknown escape '\\q' at line 1, column 2")
 # A Windows path in double quotes: `\U` is an escape, short of its eight
 # digits, and was reported as unknown.
 refused("path: \"C:\\Users\\bob\"\n", "escape '\\U' wants 8 hexadecimal digits: a backslash in double quotes is '\\\\', or single-quote the scalar at line 1, column 10")
+# Eight digits of `\U` overflowed the number they were read into.
+assert_str("true", panic_of(-> { YAML.parse?("\"\\U94775808\"\n").nil?.to_s }), "eight digits of \\U are refused, not overflowed")
 refused("? a: 1\n", "an explicit '?' key is not supported at line 1, column 1")
 # The sentences say what the header lists: `? a` on a first line was "a
 # scalar cannot start with '?'", an anchor on a key "an alias, anchor or

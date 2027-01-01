@@ -1,0 +1,115 @@
+; iyi-ir 1
+source_filename = "pack-counted"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare void @__iyi_preempt()
+; The bytes of a pattern: the lanes count by 31 from 7, and no product is made in the loop.
+define external void @pattern(ptr %b, i64 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %w = sext i32 %i to i64
+  %more = icmp slt i64 %w, %n
+  br i1 %more, label %body, label %done
+body:
+  %m = mul nsw i32 %i, 31
+  %a = add nsw i32 %m, 7
+  %t = trunc i32 %a to i8
+  %p = getelementptr inbounds i8, ptr %b, i64 %w
+  store i8 %t, ptr %p, align 1
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; Numbers that go down, from one the loop does not change, cut to halves: a turn adds -56.
+define external void @down(ptr %b, i32 %c, i32 %from, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ %from, label %entry ], [ %j, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %m = mul i32 %i, 7
+  %s = sub i32 %c, %m
+  %t = trunc i32 %s to i16
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i16, ptr %b, i64 %w
+  store i16 %t, ptr %p, align 2
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; The counter itself, and a shift of it, in two buffers that are asked to lie apart.
+define external void @two(ptr %a, ptr %b, i64 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %p = getelementptr inbounds i64, ptr %a, i64 %i
+  store i64 %i, ptr %p, align 8
+  %s = shl i64 %i, 3
+  %t = trunc i64 %s to i32
+  %q = getelementptr inbounds i32, ptr %b, i64 %i
+  store i32 %t, ptr %q, align 4
+  %j = add nsw i64 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; A loop that may give its worker up: a packed turn asks the word once and gives it up as the loop does.
+define external void @polled(ptr %b, i32 %n, i64 %at) {
+entry:
+  %word = inttoptr i64 %at to ptr addrspace(257)
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %resume ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %t = trunc i32 %i to i8
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i8, ptr %b, i64 %w
+  store i8 %t, ptr %p, align 1
+  %j = add nsw i32 %i, 1
+  %u = volatile load i64, ptr addrspace(257) %word, align 8
+  %asked = icmp ne i64 %u, 0
+  br i1 %asked, label %slow, label %resume
+slow:
+  call void () @__iyi_preempt()
+  br label %resume
+resume:
+  br label %head
+done:
+  ret void
+}
+
+; Bytes counted beside a sum of 32 bits: four turns at once, so the counted lanes fill four bytes of a register.
+define external i32 @beside_sum(ptr %b, i32 %c, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %s = phi i32 [ 0, label %entry ], [ %t, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %t = add i32 %s, %c
+  %u = trunc i32 %i to i8
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i8, ptr %b, i64 %w
+  store i8 %u, ptr %p, align 1
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret i32 %s
+}

@@ -78,6 +78,9 @@ pub class RunEffects
         made(low, target)
       elsif (primitive == "pointer_new" || primitive == "pointer_address" || primitive == "object_id") && !runtime?(low, node)
         tell(low, "an address as a number", node)
+      elsif primitive == "object_id" && hashing?(low) # address-hashed
+        # `Reference#hash` is the address, unseeded: where it only finds a table's slot it tells nothing, as a seed does.
+        note(@@hashes, low, "an object's address as its hash", node)
       end
     elsif INTERNAL.includes?(kind)
       tell(low, "the runtime's #{target.name}", node) unless ret.is_a?(NilType) || ret.is_a?(NoReturnType) || runtime?(low, node)
@@ -114,6 +117,12 @@ pub class RunEffects
   # Code that is not iyi's: *what* is a C function, a C variable or an instruction.
   def self.foreign(low : Lowerer, node : ASTNode, what : String) : Nil
     tell(low, what, node) if @@asked
+  end
+
+  # Whether the def being lowered is a `hash`.
+  private def self.hashing?(low : Lowerer) : Bool
+    definition = low.current_context.definition
+    !definition.nil? && definition.name == "hash"
   end
 
   private def self.here(low : Lowerer) : UInt64

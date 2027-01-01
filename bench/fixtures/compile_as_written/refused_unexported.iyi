@@ -1,0 +1,5 @@
+import gate::{lower}
+import people::{Animal}
+import strays
+
+lower(Animal)

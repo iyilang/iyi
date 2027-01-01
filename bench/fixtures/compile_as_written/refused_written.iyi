@@ -1,0 +1,4 @@
+import gate::{written}
+import users::{User}
+
+written(User.new)

@@ -14,6 +14,7 @@ def assert_str(expected : String, actual : String, msg : String) : Nil
 end
 
 import std/semantic_version::{SemanticVersion}
+import std/time::{Time}
 
 puts "== parse"
 v = SemanticVersion.parse("1.2.3")
@@ -77,5 +78,12 @@ assert_true SemanticVersion.parse("2147483647.0.1").satisfies?("^2147483647.0.0"
 ["", "1..2", "1.x.2", "01.2", "1.2.3 ||", "*,", ">", "* || invalid"].each do |bad|
   assert_true !v.satisfies?(bad), "invalid range #{bad}"
 end
+
+# A prerelease was written by adding each identifier to the text so far:
+# 20,000 of them took 2.4 s.
+many = SemanticVersion.parse("1.0.0-" + "a." * 100_000 + "a")
+started = Std::Time::Time.monotonic
+assert_true many.to_s.bytesize == 200_007, "100,001 identifiers written"
+assert_true (Std::Time::Time.monotonic - started).total_milliseconds < 5000.0, "100,001 identifiers are written in under 5 s"
 
 puts "\nALL CHECKS PASSED"

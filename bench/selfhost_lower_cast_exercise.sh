@@ -394,6 +394,10 @@ checked_downcast_check() {
 checked_downcast_check || { echo "  baseline: checked cast metadata differs"; status=1; }
 prove_mutation "checked cast swaps target and location" "$REPO/src/compiler/lower/primitives.iyi" \
   '  call_raise(low, raise_fn, [from_name, to_name, location] of Value)' '  call_raise(low, raise_fn, [from_name, location, to_name] of Value)' -- checked_downcast_check || status=1
+# The table names the types a failed cast's value may be, its subclasses included: a copy that names the static
+# type alone differs from hosted's table.
+prove_mutation "a failed cast names no subclass of its source" "$REPO/src/compiler/lower/primitives.iyi" \
+  '    id = pair[0]' '    id = pair[1]' -- checked_downcast_check || status=1
 # Hosted writes the node's own line after the place only under the iyi ABI (codegen.cr 2115-2118): the oracle here is built
 # with no prelude, where the place is `file:line:column` alone.
 prove_mutation "a failed cast's place ends with the node's own line under the crystal ABI too" "$REPO/src/compiler/lower/primitives.iyi" \

@@ -518,6 +518,14 @@ raise "utf8: a set names a byte that begins no character" unless lead_a.lstrip(l
 raise "utf8: lstrip a set by each_char's characters" unless (trail + "b").lstrip("é").bytes == [0xA9_u8, 0x62_u8]
 raise "utf8: rstrip a set by each_char's characters" unless (trail + "b").rstrip(stray) == "é" && lead_a.rstrip(lead_a) == ""
 raise "utf8: an ascii tr writes U+FFFD too" unless lead_a.tr("AB", "bc") == "\uFFFDb"
+
+# `reverse` copies an ASCII byte without the walk back and an ASCII `tr`
+# reads every byte through one table, so ASCII stands between characters of
+# two and three bytes and `C0 80` here, and a source is named twice.
+mixed = String.new([0x61_u8, 0xC3_u8, 0xA9_u8, 0x62_u8, 0xC0_u8, 0x80_u8, 0x63_u8, 0xE2_u8, 0x98_u8, 0x83_u8])
+raise "utf8: reverse of ASCII among the rest" unless mixed.reverse.bytes == [0xE2_u8, 0x98_u8, 0x83_u8, 0x63_u8, 0x80_u8, 0xC0_u8, 0x62_u8, 0xC3_u8, 0xA9_u8, 0x61_u8]
+raise "utf8: an ascii tr keeps the bytes it does not name" unless "héllo ☃".tr("hl", "HL") == "HéLLo ☃" && "héllo ☃".tr("l", "") == "héo ☃"
+raise "string: tr takes a source's first naming" unless "banana".tr("aa", "xy") == "bxnxnx"
 raise "utf8: a tr run has no surrogates" unless "ab".tr("ab", "\uD7FF-\uE000") == "\uD7FF\uE000"
 puts "    reverse, chop, strip with a set and tr read it the way each_char does"
 

@@ -5,8 +5,11 @@
 # Measured on darwin-arm64 (tmac) at f37e8aebc: the same eleven rows as linux-x86_64; compile_require_body_refused's
 # line is the run_order refusal as reworded in 0a377a15a.
 # compile_static_array_signed and compile_static_array_suffix (new in train17): measured on darwin-arm64 (tmac) at 5c817ad24.
+# compile_macro_defer_after_ok and compile_macro_defer_scope (t23-rc2's refusals of 0.22.0), measured on darwin-arm64.
 cg_call_on_call iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_macro_site iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_macro_target iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_splat_loop iyi-compile-native: bodies: undefined method 'size' for Tuple(Int32)
 cg_undefined_raise iyi-compile-native: bodies: undefined method 'raise' for top-level
+compile_macro_defer_after_ok iyi-compile-native: bodies: undefined method 'puts' for Store.class
+compile_macro_defer_scope iyi-compile-native: bodies: undefined method 'puts' for top-level

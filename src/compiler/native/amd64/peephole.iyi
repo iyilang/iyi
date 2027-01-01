@@ -2,9 +2,10 @@ module compiler/native/amd64/peephole
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind}
 import std/env::{ENV}
-import compiler/native/amd64/opcodes::{XOp, amd64_op, register_alu_digit, frame_alu_digit, store_imm_operand, store_imm_disp, store_imm_value}
+import compiler/native/amd64/opcodes::{XOp, amd64_op, register_alu_digit, memory_imul, frame_alu_digit, store_imm_operand, store_imm_disp, store_imm_value}
 import compiler/native/regalloc_linear::{block_successors}
 import compiler/native/target::{invert_branch}
+import compiler/native/amd64/regs::{cc_invert}
 import compiler/ir/rows::{bool_row, int_row, word_row}
 
 # Copies the allocator left in the code, after it has run: a register that holds a copy of another is read through the
@@ -51,7 +52,268 @@ def pure_write?(op : XOp, inst : MInst) : Bool
   end
 end
 
-# The halves of 128-bit results that nothing reads, dropped before registers are given out: the back end makes both of each. From the
+# A sum wider than 64 bits is made a limb at a time, and each limb's carry was made a word (`adc $0, h`) that the next limb
+# then added (`add h, l`). Where that word is read nowhere else, the adds that make it move down to the next limb's add,
+# which takes the carry flag with it (`adc h, l`): the word is what it was before the carry, which the flag brings. The sum
+# of a limb so stays one chain of add and adc, as LLVM writes it. Before registers are given out.
+#
+# A word the carry is added to must not wrap for that to be the same: selection says so of the `adc $0` (MInst#signed, on a
+# CarryImm), or the word is zero and holds the carry alone.
+pub def chain_carries(fn : MFunction) : Nil
+  return unless peephole_enabled? && fn.blocks.any? { |block| block.insts.any? { |inst| carry_word?(inst) } }
+  limbs = Limbs.new(fn)
+  fn.blocks.each { |block| limbs.chain(block) }
+end
+
+# `adc $0, h` on a value.
+def carry_word?(inst : MInst) : Bool
+  amd64_op(inst.opcode) == XOp::CarryImm && inst.cond == 2 && inst.imm == 0_i64 && tied_values?(inst, 1)
+end
+
+# Whether the instruction is a two-address operation on values, with `uses` operands.
+def tied_values?(inst : MInst, uses : Int32) : Bool
+  inst.asm.nil? && inst.defs.size == 1 && inst.uses.size == uses && inst.defs[0].kind == OperandKind::Virtual && inst.uses.all? { |u| u.kind == OperandKind::Virtual } && inst.uses[0].reg == inst.defs[0].reg
+end
+
+class Limbs
+  # How often each value is read, how often written over by a two-address operation, and the one instruction that makes
+  # it without reading it.
+  @reads : Array(Int32)
+  @tied : Array(Int32)
+  @made : Array(MInst?)
+  @several : Array(Bool)
+
+  def initialize(@fn : MFunction)
+    n = @fn.vreg_count
+    @reads = int_row(n, 0)
+    @tied = int_row(n, 0)
+    @made = Array(MInst?).new(n, nil)
+    @several = bool_row(n)
+    @fn.blocks.each do |block|
+      block.insts.each do |inst|
+        inst.uses.each { |op| @reads[op.reg] = @reads[op.reg] + 1 if op.kind == OperandKind::Virtual }
+        inst.defs.each do |op|
+          next unless op.kind == OperandKind::Virtual
+          if defines_and_reads?(inst, op.reg)
+            @tied[op.reg] = @tied[op.reg] + 1
+          else
+            @several[op.reg] = true unless @made[op.reg].nil?
+            @made[op.reg] = inst
+          end
+        end
+      end
+    end
+  end
+
+  private def defines_and_reads?(inst : MInst, v : Int32) : Bool
+    inst.uses.any? { |op| op.kind == OperandKind::Virtual && op.reg == v }
+  end
+
+  def chain(block : MBlock) : Nil
+    # By the word its last `adc $0` leaves: the adds that carry into one another up to it, that one last.
+    chains = Hash(Int32, Array(MInst)).new
+    line = Array(MInst).new(block.insts.size)
+    block.insts.each do |inst|
+      if carry_word?(inst)
+        at = flag_writer(line)
+        if at >= 0 && amd64_op(line[at].opcode) == XOp::Add && tied_values?(line[at], 2)
+          chains[inst.defs[0].reg] = link(line, at, inst, chains)
+        end
+      end
+      line << inst
+    end
+    block.insts = line
+  end
+
+  # The last instruction that writes the flags, or -1.
+  private def flag_writer(line : Array(MInst)) : Int32
+    k = line.size - 1
+    while k >= 0 && line[k].asm.nil? && !writes_flags?(amd64_op(line[k].opcode))
+      k = k - 1
+    end
+    k
+  end
+
+  # What a copy into `v` reads, or -1.
+  private def copied_from(v : Int32) : Int32
+    inst = @made[v]
+    return -1 if inst.nil? || @several[v]
+    from = inst.as(MInst)
+    amd64_op(from.opcode) == XOp::Mov && from.uses.size == 1 && from.uses[0].kind == OperandKind::Virtual ? from.uses[0].reg : -1
+  end
+
+  # The value a chain ends in that `v` is, or is copied from through copies each read once; where there is none, the
+  # first of them that is no such copy.
+  private def ends_in(v : Int32, chains : Hash(Int32, Array(MInst))) : Int32
+    while !chains.has_key?(v) && @reads[v] == 1 && copied_from(v) >= 0
+      v = copied_from(v)
+    end
+    v
+  end
+
+  # Whether `v` is a copy of `of`, through copies each read once.
+  private def copy_of?(v : Int32, of : Int32) : Bool
+    v = copied_from(v)
+    while v >= 0 && v != of && @reads[v] == 1
+      v = copied_from(v)
+    end
+    v == of
+  end
+
+  # Whether `v` is zero but for the `over` two-address operations that write over it.
+  private def zero?(v : Int32, over : Int32) : Bool
+    return false if @several[v] || @tied[v] != over
+    inst = @made[v]
+    return false if inst.nil?
+    from = inst.as(MInst)
+    return from.imm == 0_i64 if amd64_op(from.opcode) == XOp::MovImm
+    source = copied_from(v)
+    source >= 0 && zero?(source, 0)
+  end
+
+  # `line[at]` is an add whose carry `word`, the `adc $0` to come, takes. Where one of its operands is the word of a chain,
+  # read nowhere else, the chain moves down to it and it becomes an adc; the chain the word ends is the answer.
+  private def link(line : Array(MInst), at : Int32, word : MInst, chains : Hash(Int32, Array(MInst))) : Array(MInst)
+    add = line[at]
+    low = add.defs[0].reg
+    added = add.uses[1].reg
+    alone = [add, word]
+    # The word before: the register added, or the one the sum was copied from, either through copies.
+    h = ends_in(added, chains)
+    by_added = chains.has_key?(h)
+    unless by_added
+      from = copied_from(low)
+      h = from >= 0 ? ends_in(from, chains) : -1
+    end
+    before = h >= 0 ? chains[h]? : nil
+    return alone if before.nil? || @reads[h] != 2 || @several[h] # chain-word-read-once
+    chain = before.as(Array(MInst))
+    tail = chain.last
+    pure = zero?(h, 1)
+    return alone unless tail.signed || pure # chain-word-cannot-wrap
+    # A carry alone costs no register on the way down. A word of more than that is live until the adc that takes it, so
+    # only one add moves down with it: a longer chain would keep a word for each of its limbs.
+    return alone unless pure || chain.count { |i| writes_flags?(amd64_op(i.opcode)) } == 2 # chain-one-word
+    # A carry alone, added to a sum whose own word holds nothing else yet: its add becomes the adc, and the two words one.
+    first = nil.as(MInst?)
+    second = nil.as(MInst?)
+    own = -1
+    own_word = copied_from(word.defs[0].reg)
+    own_word = ends_in(own_word, chains) if own_word >= 0
+    if by_added && own_word >= 0 && zero?(h, 1) && zero?(own_word, 1) && @reads[own_word] == 2 # chain-two-adds
+      mine = chains[own_word]?
+      if !mine.nil? && mine.size == 2 && mine.last.defs[0].reg == own_word
+        own = mine.first.defs[0].reg
+        if @reads[own] == 2 && copy_of?(low, own)
+          first = mine.first
+          second = mine.last
+        end
+      end
+    end
+    wanted = chain[0...chain.size - 1]
+    from = line.size - 1
+    while from >= 0 && !same?(line[from], wanted[0])
+      from = from - 1
+    end
+    return alone if from < 0 || at - from > chain_reach
+    going = movable(line, from, at, wanted, tail, first, second)
+    return alone if going.nil?
+    moved = going.as(Array(MInst))
+    kept = [] of MInst
+    k = from
+    while k < at
+      inst = line[k]
+      kept << inst unless among?(moved, inst) || same?(inst, tail) || same?(inst, first) || same?(inst, second)
+      k = k + 1
+    end
+    operand = add.uses[1]
+    if one = first
+      operand = one.uses[1]
+      @tied[own] = @tied[own] - 1
+      @tied[own_word] = @tied[own_word] - 1
+      chains.delete(own_word)
+    end
+    @tied[h] = @tied[h] - 1
+    chains.delete(h)
+    none = operand.reg == h && zero?(h, 0)
+    m = MInst.new((none ? XOp::CarryImm : XOp::Adc).value.to_i32)
+    m.size = add.size
+    m.cond = none ? 2 : 0
+    m.loc = add.loc
+    m.defs << add.defs[0]
+    m.uses << add.uses[0]
+    m.uses << operand unless none # chain-carry-alone
+    rest = line[at + 1...line.size]
+    line.truncate(0, from)
+    kept.each { |i| line << i }
+    moved.each { |i| line << i }
+    line << m
+    rest.each { |i| line << i }
+    moved << m
+    moved << word
+    moved
+  end
+
+  private def same?(a : MInst, b : MInst?) : Bool
+    !b.nil? && a.object_id == b.as(MInst).object_id
+  end
+
+  private def among?(list : Array(MInst), inst : MInst) : Bool
+    list.any? { |i| i.object_id == inst.object_id }
+  end
+
+  # What goes from `line[from...at]` to stand right before `line[at]`, in its order: the instructions of `wanted`, and
+  # the copies of what they make, or nil where that cannot be. Nothing they pass may read what they make or write what
+  # they read, and no instruction but one of theirs may read the flags they or the dropped `tail` leave. `first` and
+  # `second`, dropped too, are the add the adc takes the place of and its word.
+  private def movable(line : Array(MInst), from : Int32, at : Int32, wanted : Array(MInst), tail : MInst, first : MInst?, second : MInst?) : Array(MInst)?
+    going = [] of MInst
+    made = [] of Int32
+    read = [] of Int32
+    found = 0
+    flags = false      # whether the flags are the ones an instruction that goes left
+    late = [] of Int32 # what the dropped add reads beside the value it writes over
+    seen = 0           # how many of `first` and `second` are among them
+    k = from
+    while k < at
+      inst = line[k]
+      goes = among?(wanted, inst)
+      found = found + 1 if goes
+      dropped = same?(inst, tail) || same?(inst, first) || same?(inst, second)
+      if !goes && !dropped
+        return nil unless inst.asm.nil? && !inst.call && !inst.terminator && inst.target < 0 && inst.table < 0
+        if inst.uses.any? { |op| op.kind == OperandKind::Virtual && made.includes?(op.reg) }
+          return nil unless amd64_op(inst.opcode) == XOp::Mov && inst.defs[0].kind == OperandKind::Virtual # chain-read-between
+          goes = true
+        end
+      end
+      if goes
+        inst.defs.each { |op| made << op.reg }
+        inst.uses.each { |op| read << op.reg if op.kind == OperandKind::Virtual }
+        flags = true if writes_flags?(amd64_op(inst.opcode))
+        going << inst
+      elsif dropped
+        late << inst.uses[1].reg if same?(inst, first)
+        seen = seen + 1 if same?(inst, first) || same?(inst, second)
+        flags = true
+      else
+        return nil if inst.defs.any? { |op| op.kind == OperandKind::Virtual && (made.includes?(op.reg) || read.includes?(op.reg) || late.includes?(op.reg)) } # chain-written-between
+        op = amd64_op(inst.opcode)
+        return nil if flags && reads_flags?(op, inst) # chain-flags-read
+        flags = false if writes_flags?(op)
+      end
+      k = k + 1
+    end
+    found == wanted.size && (first.nil? || seen == 2) ? going : nil # chain-two-adds-between
+  end
+
+  # How far back a chain may begin: a few limbs' worth of instructions.
+  private def chain_reach : Int32
+    96
+  end
+end
+
+# The halves of 128-bit results that nothing reads, dropped before registers are given line: the back end makes both of each. From the
 # last instruction to the first, so what only a dropped one read goes with it. An operation reads the register it writes over: what
 # made that stays with it, and a register that several blocks write is left alone.
 pub def drop_unread_halves(fn : MFunction) : Int32
@@ -356,6 +618,7 @@ pub def peephole_function(fn : MFunction) : Int32
     removed = removed + fold_carried_bits(fn.blocks[b], succs[b], rows)
     removed = removed + fold_memory_operands(fn.blocks[b], succs[b], rows)
     removed = removed + fold_copied_sums(fn.blocks[b])
+    removed = removed + fold_flag_values(fn.blocks[b]) # flag-values-behind-lea
     b = b + 1
   end
   copy_loop_tests(fn)
@@ -554,6 +817,79 @@ def asks_again?(before : Array(MInst), insts : Array(MInst), k : Int32, to : Int
   return false unless other.asm.nil? && other.opcode == test.opcode && other.size == test.size && other.imm == test.imm && other.sym == test.sym && other.uses.size == test.uses.size # repeated-same
   other.uses.each_with_index { |use, u| return false unless use.kind == OperandKind::Physical && use.reg == test.uses[u].reg }
   true
+end
+
+# Writes a move of zero into a general register as `xor r32, r32`, two or three bytes against five or six, wherever no
+# instruction reads the flags as they were before it. The `xor` writes them all, so it is the last change made to a
+# function: the frame's code and the compares drop_repeated_tests drops are already in place. A block is entered with
+# flags that are read when some way from its start reaches a reader before an instruction that writes every one of them.
+# How many it writes.
+pub def xor_zeros(fn : MFunction) : Int32
+  n = fn.blocks.size
+  succs = Array(Array(Int32)).new(n) { |b| block_successors(fn, b) }
+  wanted = bool_row(n)
+  changed = true
+  while changed
+    changed = false
+    b = n - 1
+    while b >= 0
+      if !wanted[b] && walk_flags(fn.blocks[b], succs[b], wanted, false)[1] # flags-into-block
+        wanted[b] = true
+        changed = true
+      end
+      b = b - 1
+    end
+  end
+  written = 0
+  b = 0
+  while b < n
+    written = written + walk_flags(fn.blocks[b], succs[b], wanted, true)[0]
+    b = b + 1
+  end
+  written
+end
+
+# Walks a block from its end with whether the flags are read from there on, and with `write` changes the moves of zero
+# where they are not: how many it changed, and whether the flags the block is entered with are read.
+def walk_flags(block : MBlock, succs : Array(Int32), wanted : Array(Bool), write : Bool) : {Int32, Bool}
+  read = false
+  succs.each { |s| read = true if wanted[s] } # flags-out-of-block
+  written = 0
+  insts = block.insts
+  k = insts.size - 1
+  while k >= 0
+    inst = insts[k]
+    op = amd64_op(inst.opcode)
+    if reads_flags?(op, inst) || !inst.asm.nil? || op == XOp::JmpInd # flags-read-here
+      read = true
+    elsif writes_every_flag?(op, inst)
+      read = false
+    elsif write && !read && op == XOp::MovImm && inst.imm == 0_i64 && zeroable?(inst) # zero-flags-dead
+      inst.opcode = XOp::ZeroReg.value.to_i32
+      written = written + 1
+    end
+    k = k - 1
+  end
+  {written, read}
+end
+
+def zeroable?(inst : MInst) : Bool
+  inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical && inst.defs[0].reg < 32
+end
+
+# Whether the instruction leaves none of the flags it was reached with. writes_flags? says whether one may write any,
+# which is not enough here: a shift by nothing keeps them all, a rotate and `bt` keep some, and `not` writes none.
+def writes_every_flag?(op : XOp, inst : MInst) : Bool
+  case op
+  when XOp::Add, XOp::AddImm, XOp::Sub, XOp::SubImm, XOp::And, XOp::AndImm, XOp::Or, XOp::OrImm, XOp::Xor, XOp::XorImm, XOp::Neg, XOp::Imul, XOp::ImulImm,
+       XOp::Mul1, XOp::FrameMul, XOp::Idiv, XOp::Div, XOp::Cmp, XOp::CmpImm, XOp::Test, XOp::TestImm, XOp::Ucomi, XOp::LockCmpxchg, XOp::LockXadd,
+       XOp::SpAdjust, XOp::ProbeSp, XOp::FrameAluImm, XOp::FrameUpdate, XOp::MemAlu, XOp::MemAluImm, XOp::Call, XOp::CallInd
+    true
+  when XOp::OpMem, XOp::OpMemIdx, XOp::OpMemSym, XOp::OpMemTpOff, XOp::FrameAlu
+    !inst.fp
+  else
+    false
+  end
 end
 
 # `mov a, t; and $c, t` whose result nothing reads, only its flags, is `test $c, a`, and so with a register in place of the number.
@@ -998,6 +1334,82 @@ def memory_update(insts : Array(MInst), k : Int32) : MInst?
   m
 end
 
+# A flag made a number, `mov $0, r; setcc r`, is 0 or 1. Behind it, with the flags as they were, `test r, r` asks what the
+# setcc's condition does, and what reads the test reads the flags themselves; `xor $1, r`, with nothing reading r between,
+# is the opposite condition's setcc; and `and $1, r` is nothing. The last two where no instruction reads their own flags.
+def fold_flag_values(block : MBlock) : Int32
+  insts = block.insts
+  removed = 0
+  k = 2
+  while k < insts.size
+    inst = insts[k]
+    op = amd64_op(inst.opcode)
+    test = op == XOp::Test && inst.uses.size == 2 && inst.uses[0].kind == OperandKind::Physical && inst.uses[1].kind == OperandKind::Physical && inst.uses[0].reg == inst.uses[1].reg
+    turn = (op == XOp::XorImm || op == XOp::AndImm) && inst.imm == 1_i64 && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical
+    if inst.asm.nil? && (test || turn)
+      r = bit_of(test ? inst.uses[0].reg : inst.defs[0].reg)
+      from = k - 1
+      read = false
+      flags = false # whether an instruction between writes the flags
+      while from > 0 && insts[from].asm.nil? && (writes_of(insts[from]) & r) == 0_u64
+        between = amd64_op(insts[from].opcode)
+        read = true unless (reads_of(insts[from], between) & r) == 0_u64
+        flags = true if writes_flags?(between)
+        from = from - 1
+      end
+      if from > 0 && flag_number?(insts, from)
+        flag = insts[from]
+        gone = false
+        if test
+          gone = !flags && read_as_zero_or_not?(insts, k, flag.cond)   # flag-test-same-flags
+        elsif (op == XOp::AndImm || !read) && !flags_wanted?(insts, k) # flag-value-unread
+          flag.cond = cc_invert(flag.cond) if op == XOp::XorImm        # flag-value-inverted
+          gone = true
+        end
+        if gone
+          insts.delete_at(k)
+          removed = removed + 1
+          next
+        end
+      end
+    end
+    k = k + 1
+  end
+  removed
+end
+
+# Where every reader of the flags instruction k leaves asks for equal or not equal, writes each the condition it asks of a
+# number made of `cc`: not equal to zero is `cc`, equal is its opposite. Whether it did.
+def read_as_zero_or_not?(insts : Array(MInst), k : Int32, cc : Int32) : Bool
+  return false unless zero_flag_only?(insts, k)
+  j = k + 1
+  while j < insts.size
+    op = amd64_op(insts[j].opcode)
+    if reads_flags?(op, insts[j])
+      return false unless op == XOp::Jcc || op == XOp::Setcc || op == XOp::Cmov
+    elsif writes_flags?(op) || !insts[j].asm.nil?
+      break
+    end
+    j = j + 1
+  end
+  stop = j
+  j = k + 1
+  while j < stop
+    if reads_flags?(amd64_op(insts[j].opcode), insts[j])
+      insts[j].cond = insts[j].cond == 5 ? cc : cc_invert(cc) # flag-test-condition
+    end
+    j = j + 1
+  end
+  true
+end
+
+# Whether instruction k is a setcc of a register the instruction ahead of it set to zero.
+def flag_number?(insts : Array(MInst), k : Int32) : Bool
+  flag = insts[k]
+  zero = insts[k - 1]
+  amd64_op(flag.opcode) == XOp::Setcc && amd64_op(zero.opcode) == XOp::MovImm && zero.imm == 0_i64 && zero.defs[0].reg == flag.defs[0].reg
+end
+
 # `mov $0, r; setb r; add r, d` adds the carry flag, which `adc $0, d` does alone, and with `setae` its complement, `sbb $-1, d`.
 # The sum's own flags are the same, but for the carry of the second, a borrow.
 def fold_carried_bits(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
@@ -1082,8 +1494,18 @@ end
 # The operation of `user` with the register `r` read from the memory `load` reads, or nil when there is no such form.
 def memory_form(load : MInst, lop : XOp, user : MInst, uop : XOp, r : Int32, zero_only : Bool) : MInst?
   return nil unless user.asm.nil? && user.uses.all? { |u| u.kind == OperandKind::Physical }
+  # `mul` with its factor from where it was loaded.
+  if uop == XOp::Mul1
+    return nil unless lop == XOp::Load && !load.fp && load.size == 64 && r != 0 && user.uses[0].reg == r && user.uses[1].reg != r # memory-factor
+    m = MInst.new(XOp::MemMul.value.to_i32)
+    m.imm = load.imm # memory-factor-place
+    user.defs.each { |d| m.defs << d }
+    m.uses << load.uses[0]
+    m.uses << user.uses[1]
+    return m
+  end
   float = sse_opcode(uop)
-  digit = register_alu_digit(uop)
+  digit = uop == XOp::Imul ? memory_imul : register_alu_digit(uop)
   left = false
   zero = false
   if float >= 0

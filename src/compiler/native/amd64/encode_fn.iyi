@@ -12,23 +12,24 @@ module compiler/native/amd64/encode_fn
 #
 # A branch to a block is the rel32 form, fixed up once every block is placed. A block that a branch from at or below it
 # goes back to, a loop's head, starts on a 16-byte boundary of the function, which itself does: a loop of a few
-# instructions that straddles a boundary runs markedly slower. A constant is never written as `xor`: MovImm leaves the
-# flags alone (amd64/opcodes.iyi, "Flags").
+# instructions that straddles a boundary runs markedly slower. MovImm is never written as `xor`: it leaves the flags
+# alone (amd64/opcodes.iyi, "Flags"); ZeroReg is the `xor`.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, FrameInfo}
 import compiler/native/obj/object::{Reloc, RelocKind, FrameEvent, FrameOp}
 import compiler/native/emit::{EncodedFunction, EncodeError}
-import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name, packed_plain, store_imm_value, store_imm_disp}
+import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name, packed_plain, memory_imul, store_imm_value, store_imm_disp}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, shld_imm, shrd_imm, bswap, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_sym, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse, packed_digit, with_imm, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
+import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, shld_imm, shrd_imm, bswap, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc8, jcc32, jmp8, jmp32, jmp_sym, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse, packed_digit, with_imm, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att, att_name}
 
-# A rel32 field the encoder must write once the target block is placed.
+# A displacement field of *size* bytes, 1 or 4, the encoder must write once the target block is placed.
 class BranchFixup
   getter at : Int64
   getter target : Int32
+  getter size : Int32
 
-  def initialize(@at : Int64, @target : Int32)
+  def initialize(@at : Int64, @target : Int32, @size : Int32)
   end
 end
 
@@ -47,10 +48,15 @@ pub class FnEncoder
   property in_funclet : Bool
   # rbp minus rsp in the parent's body (EhInfo#parent_rbp)
   property parent_rbp : Int64
+  # where each block written so far begins
+  getter offsets : Array(Int64)
   # Appends to @bytes and @relocs, the function's own: an instruction is written where it goes.
   @writer : XWriter
 
-  def initialize(@frame : FrameInfo)
+  # *long* says which branches take the rel32 form, by their place in the order they are written; a pass that finds a
+  # short one out of reach adds to it.
+  def initialize(@frame : FrameInfo, @long : Array(Bool))
+    @offsets = [] of Int64
     @bytes = [] of UInt8
     @relocs = [] of Reloc
     @writer = XWriter.new(@bytes, @relocs)
@@ -158,6 +164,8 @@ pub class FnEncoder
       put(alu_imm_mem(7, inst.size, m, 0_i64)) # memory-compare-zero
     elsif inst.signed
       put(with_mem(alu(7, inst.size, reg(inst.uses[0]), 0), m)) # memory-on-the-left
+    elsif inst.cond == memory_imul
+      put(with_mem(imul_rm(inst.size, reg(inst.uses[0]), 0), m)) # memory-product
     else
       put(with_mem(alu_load(inst.cond, inst.size, reg(inst.uses[0]), 0), m))
     end
@@ -176,7 +184,23 @@ pub class FnEncoder
   end
 
   def branch_fixup(target : Int32) : Nil
-    @fixups << BranchFixup.new(here - 4_i64, target)
+    @fixups << BranchFixup.new(here - 4_i64, target, 4)
+  end
+
+  # A jump to a block, on condition *cond* or always for -1: rel8 where the target lies within a byte's reach, rel32
+  # where it does not. A branch back knows where its target is; one ahead is written short until a pass has found it
+  # too far, and the function is written again.
+  def branch(cond : Int32, target : Int32) : Nil
+    at = @fixups.size
+    far = at < @long.size && @long[at]
+    far = true if !far && target < @offsets.size && @offsets[target] - (here + 2_i64) < -128_i64 # branch-back-reach
+    if far
+      put(cond < 0 ? jmp32(0_i64) : jcc32(cond, 0_i64))
+      branch_fixup(target)
+    else
+      put(cond < 0 ? jmp8(0_i64) : jcc8(cond, 0_i64))
+      @fixups << BranchFixup.new(here - 1_i64, target, 1)
+    end
   end
 
   def emit(inst : MInst) : Nil
@@ -194,6 +218,8 @@ pub class FnEncoder
       put(movq_from_xmm(inst.size, reg(inst.uses[0]), reg(inst.defs[0])))
     elsif op == XOp::MovImm
       move_imm(reg(inst.defs[0]), inst.imm)
+    elsif op == XOp::ZeroReg
+      put(alu(6, 32, reg(inst.defs[0]), reg(inst.defs[0]))) # zero-is-xor
     elsif op == XOp::Lea
       put(with_mem(lea(reg(inst.defs[0]), 0), mem_base(reg(inst.uses[0]), inst.imm)))
     elsif op == XOp::LeaFrame
@@ -343,6 +369,8 @@ pub class FnEncoder
       put(unary(6, width(inst), reg(inst.uses[0]))) # divide-width
     elsif op == XOp::FrameMul
       put(with_mem(unary(4, 64, 0), slot_mem(inst.uses[0])))
+    elsif op == XOp::MemMul
+      put(with_mem(unary(4, 64, 0), mem_base(reg(inst.uses[0]), inst.imm)))
     elsif op == XOp::Mul1
       put(unary(4, 64, reg(inst.uses[0])))
     elsif op == XOp::Movsx
@@ -388,11 +416,9 @@ pub class FnEncoder
     elsif op == XOp::Cmov
       put(cmov(inst.cond, 64, reg(inst.defs[0]), reg(inst.uses[1])))
     elsif op == XOp::Jmp
-      put(jmp32(0_i64))
-      branch_fixup(inst.target)
+      branch(-1, inst.target)
     elsif op == XOp::Jcc
-      put(jcc32(inst.cond, 0_i64))
-      branch_fixup(inst.target)
+      branch(inst.cond, inst.target)
     elsif op == XOp::Call
       put(call_sym(inst.sym))
     elsif op == XOp::CallInd
@@ -515,9 +541,9 @@ pub class FnEncoder
     put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared
   end
 
-  # rd <- value, in the shortest form that holds it and never as `xor`: the flags are left alone. A value of at
-  # most 32 unsigned bits is `mov r32, imm32`, which zero-extends; a negative one of 32 signed bits is the
-  # sign-extending `mov r64, simm32`; any other is movabs with the whole 64 bits.
+  # rd <- value, in the shortest form that holds it and never as `xor`: the flags are left alone (ZeroReg is the
+  # `xor`). A value of at most 32 unsigned bits is `mov r32, imm32`, which zero-extends; a negative one of 32 signed
+  # bits is the sign-extending `mov r64, simm32`; any other is movabs with the whole 64 bits.
   def move_imm(rd : Int32, value : Int64) : Nil
     if value >= 0_i64 && value <= 4294967295_i64
       put(mov_reg_imm(32, rd, value))
@@ -528,20 +554,31 @@ pub class FnEncoder
     end
   end
 
-  # Writes every branch's rel32 field: the distance from the end of the field to the target block.
-  def finish(block_offsets : Array(Int64)) : Nil
-    @fixups.each do |f|
-      delta = block_offsets[f.target] - (f.at + 4_i64)
+  # Writes every branch's displacement field: the distance from the end of the field to the target block. False when a
+  # short one does not reach: it is marked long, and the function is to be written again.
+  def finish : Bool
+    reached = true
+    @fixups.each_with_index do |f, at|
+      delta = @offsets[f.target] - (f.at + f.size.to_i64)
+      if f.size == 1 && (delta < -128_i64 || delta > 127_i64) # short-branch-reach
+        while @long.size <= at
+          @long << false
+        end
+        @long[at] = true
+        reached = false
+        next
+      end
       unless simm32?(delta)
         refuse("branch displacement #{delta} is outside the signed 32-bit range")
-        return
+        return true
       end
       i = 0
-      while i < 4
+      while i < f.size
         @bytes[(f.at + i.to_i64).to_i32] = ((delta >> (i * 8)) & 255_i64).to_u8
         i = i + 1
       end
     end
+    reached
   end
 end
 
@@ -599,7 +636,17 @@ end
 # rsp`, a `pop` or `ret` for one inside the epilogue, and then calls no handler for the frame, so a `nop` stands
 # between them, as LLVM writes one for the target.
 pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
-  enc = FnEncoder.new(fn.frame)
+  long = [] of Bool
+  while true
+    if encoded = encode_once(fn, long)
+      return encoded
+    end
+  end
+end
+
+# One pass over the function: nil when a short branch did not reach its block and *long* has learnt of it.
+def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeError | Nil
+  enc = FnEncoder.new(fn.frame, long)
   fn.jump_tables.each do |t|
     enc.table_syms << t.sym
   end
@@ -609,7 +656,6 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   rows = [] of {Int32, Int32}
   starts = [] of Int32
   events = [] of FrameEvent
-  offsets = [] of Int64
   after_call = false
   # The unwinder's table follows the stack pointer, as LLVM's does: the distance from rsp to the CFA, which a
   # `push rbp` and each frame adjustment change, and which a return's epilogue undoes in turn. The frame pointer is
@@ -627,7 +673,7 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   heads = loop_heads(fn)
   fn.blocks.each_with_index do |b, at|
     put_nops(enc.bytes, ((16_i64 - (enc.here & 15_i64)) & 15_i64).to_i32) if heads[at] # loop-head-aligned
-    offsets << enc.here
+    enc.offsets << enc.here
     enc.in_funclet = b.funclet >= 0
     b.insts.each do |inst|
       if eh && after_call
@@ -674,11 +720,12 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
       end
     end
   end
-  enc.finish(offsets)
+  reached = enc.finish
   if msg = enc.failure
     return EncodeError.new(msg)
   end
-  encoded = EncodedFunction.new(enc.bytes, enc.relocs, offsets)
+  return nil unless reached
+  encoded = EncodedFunction.new(enc.bytes, enc.relocs, enc.offsets)
   encoded.calls = calls
   encoded.rows = rows
   encoded.starts = starts

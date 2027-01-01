@@ -38,6 +38,7 @@ RUNS = {
     "a hash's seed": ("entropy", 'puts "abc".hash\n'),
     "a hash of a table": ("entropy", 'puts({"a" => 1}.hash)\n'),
     "an address": ("an address", "class A\nend\nputs A.new.object_id\n"),
+    "an object's hash": ("an object's address", "class A\nend\nputs A.new.hash\n"),
     "a C function": ("C's abs", '@[Unsafe("asks C")]\nmodule c_test\n\nlib LibOwn\n  fun abs(n : Int32) : Int32\nend\nputs LibOwn.abs(-1)\n'),
     "an instruction": ("asm", '@[Unsafe("an instruction")]\nmodule asm_test\n\nasm("nop" :::: "volatile")\n'),
     "through a proc": ("clock", CLOCK + "ask = -> { Time.monotonic }\nputs ask.call\n"),
@@ -59,6 +60,7 @@ RUNS = {
 }
 KEPT = {
     "text and tables": 'puts "a,b".split(",").join("-"), {"a" => 1}["a"], { {1, "b"} => 2 }.size, 10_i128, 1.0 / 3\n',
+    "objects as keys": "class A\nend\na = A.new\nputs({a => 1}[a])\n",
     "named cases": 'test "adds" { assert_eq(1 + 1, 2) }\ntest "panics" { assert_panics { raise "x" } }\ntest "not now", skip: "later" { raise "x" }\n',
     "a property": 'import std/property::{for_all, Gen}\nfor_all("holds", Gen.array(Gen.int32)) { |xs| assert_eq(xs.reversed.reversed, xs) }\n',
     "a budget": 'import std/budget::{assert_max_allocs}\ntest("adds") { assert_max_allocs(0) { 1 + 2 } }\n',

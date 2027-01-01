@@ -28,9 +28,9 @@ import compiler/ir/opt/mem2reg::{run_mem2reg}
 # loop itself stays as it is behind the copy: it takes the turn at which a check fails, with everything the turns before it did done
 # and nothing else, and raises as it always did. When none fails there is no turn left for it.
 #
-# Everything a check compares is a sum: a number, values the loop does not change, and the counter once, taken away once, or a power of
-# two times. The sums are of the numbers as they are, not of what is left of them in 32 bits, and reckoned in 64: that no step of an
-# index wraps is one more thing that has to hold.
+# Everything a check compares is a sum: a number, values the loop does not change, and the counter some number of times. The sums are
+# of the numbers as they are, not of what is left of them in 32 bits, and reckoned in 64: that no step of an index wraps is one more
+# thing that has to hold.
 #
 # A check of something no turn changes, a flag of the object the loop writes, is one the copy has no part of: when it would raise, the
 # limit is before the first turn.
@@ -64,7 +64,7 @@ class Sum
   end
 
   def times(k : Int64) : Sum?
-    return nil unless k == 1_i64 || k == -1_i64 || (@plus.empty? && @minus.empty? && k > 0_i64 && k <= 65536_i64)
+    return nil unless k == 1_i64 || k == -1_i64 || (@plus.empty? && @minus.empty? && k != 0_i64 && k <= 65536_i64 && k >= -65536_i64)
     return Sum.new(0_i64 - @way, 0_i64 - @fixed, @minus, @plus) if k == -1_i64
     made = Sum.new(@way * k, @fixed * k, @plus, @minus)
     made.small? ? made : nil
@@ -72,8 +72,7 @@ class Sum
 
   def small? : Bool
     return false if @plus.size + @minus.size > 4 || @fixed > 1099511627776_i64 || @fixed < -1099511627776_i64
-    size = @way < 0_i64 ? 0_i64 - @way : @way
-    size <= 65536_i64 && (size & (size - 1_i64)) == 0_i64 # a power of two, or none
+    @way <= 65536_i64 && @way >= -65536_i64
   end
 
   def narrow? : Bool
@@ -851,7 +850,6 @@ class Bounds
   def copyable?(block : Block) : Bool
     term = block.terminator
     return false unless term.op == Op::Br || term.op == Op::Switch || (term.op == Op::CondBr && term.targets[0] != term.targets[1])
-    return false if term.loop_mark != 0 || block.loop_id != 0
     block.insts.none? do |inst|
       inst.op == Op::Alloca || inst.op == Op::ThreadLocalAddr || inst.op == Op::ThreadPointer || (inst.op == Op::Phi && inst.targets.size != block.preds.size)
     end
@@ -1037,16 +1035,29 @@ class LoopCopy
   # The number the counter has to be below, or above when it goes down, for a sum to be below zero.
   def limit_of(asked : Sum) : Value
     size = asked.way < 0_i64 ? 0_i64 - asked.way : asked.way
-    shift = 0
-    while (1_i64 << shift) < size
-      shift = shift + 1
-    end
     if asked.way > 0_i64
       made = reckon(Sum.new(0_i64, size - 1_i64 - asked.fixed, asked.minus, asked.plus)) # bounds-round-up
     else
       made = reckon(Sum.new(0_i64, asked.fixed, asked.plus, asked.minus))
     end
-    shift == 0 ? made : ahead(Op::AShr, @mod.types.int64, [made, number(shift.to_i64)] of Value)
+    size == 1_i64 ? made : divided_down(made, size)
+  end
+
+  # `v` divided by `size`, which is above zero, rounded down.
+  def divided_down(v : Value, size : Int64) : Value
+    i64 = @mod.types.int64
+    if (size & (size - 1_i64)) == 0_i64
+      shift = 0
+      while (1_i64 << shift) < size
+        shift = shift + 1
+      end
+      return ahead(Op::AShr, i64, [v, number(shift.to_i64)] of Value)
+    end
+    # The division cuts towards zero: one less where something is left below it.
+    cut = ahead(Op::SDiv, i64, [v, number(size)] of Value)
+    left = ahead(Op::SRem, i64, [v, number(size)] of Value)
+    below = ahead(Op::AShr, i64, [left, number(63_i64)] of Value) # bounds-divide-down
+    ahead(Op::Add, i64, [cut, below] of Value)
   end
 
   # Whether a sum without the counter is below zero, compared without a step that could wrap.
@@ -1096,6 +1107,8 @@ class LoopCopy
     @wide.clear
     @loop.blocks.each { |b| @blocks[b] = @fn.append_basic_block("bounds.turn") if @loop.live?(b) }
     first = @blocks[@loop.header]
+    # A loop that may give its worker up (lower/preempt.iyi) is copied with its check, and with what marks its back-edge.
+    @head.loop_id = header.loop_id
     phis = [] of {Inst, Inst}
     header.insts.each do |phi|
       break unless phi.op == Op::Phi
@@ -1228,6 +1241,7 @@ class LoopCopy
     end
     jump = Inst.new(stays ? Op::Br : term.op, term.type, stays ? nil : term.args.map { |arg| value(arg) }, 0_i64, nil, aims, stays ? nil : term.stored_cases, "")
     jump.loc = term.loc # bounds-jump-place
+    jump.loop_mark = term.loop_mark
     into.insts << jump
   end
 

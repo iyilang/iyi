@@ -402,7 +402,7 @@ pub class Certificate
     version = 1
     if tbs.size > 0 && tbs[0].context?(0)
       number = X509Asn1.int(X509Asn1.value(tbs[0].explicit(0))!.integer)!
-      return X509Error.new("a certificate of version #{number + 1}, past 3") unless number >= 0 && number <= 2
+      return X509Error.new("a certificate of version #{number &+ 1}, past 3") unless number >= 0 && number <= 2
       version = (number + 1).to_i32
       at = 1
     end
@@ -762,7 +762,9 @@ pub struct X509
   #
   # Each name must be a DNS host name, letters, digits and hyphens in
   # labels of up to 63, or `*.` and one; anything else, an empty list or
-  # *not_after* before *not_before* answers an `X509Error`.
+  # *not_after* before *not_before* answers an `X509Error`. So do a time
+  # outside the years 0000 to 9999, which DER cannot write, and an extension
+  # whose `oid` is not an object identifier.
   #
   # ```iyi
   # import std/x509::{Certificate, X509, SigningKey, X509Error}
@@ -779,6 +781,12 @@ pub struct X509
                        serial : Array(UInt8)? = nil, extensions : Array(X509Extension) = [] of X509Extension) : Array(UInt8) | X509Error
     alt = X509Der.alt_names(names)!
     return X509Error.new("a certificate valid until #{not_after}, before it is valid from #{not_before}") if not_after < not_before
+    if not_before.to_utc.year < 0 || not_after.to_utc.year > 9999
+      return X509Error.new("a certificate valid from #{not_before} until #{not_after}, outside the years 0000 to 9999 DER writes")
+    end
+    extensions.each do |e|
+      return X509Error.new("#{e.oid.inspect} is not an object identifier") unless X509Der.oid?(e.oid)
+    end
     if names[0].bytesize > MAX_COMMON_NAME
       return X509Error.new("#{names[0]} is #{names[0].bytesize} characters, past the #{MAX_COMMON_NAME} RFC 5280 allows a common name, and a self-signed certificate's subject cannot be left empty")
     end
@@ -2152,6 +2160,24 @@ struct X509Der
       size = size + 1
     end
     raise "unreachable"
+  end
+
+  # Whether `oid` can write *text*: two arcs or more of digits that fit an
+  # Int32, the first 0 to 2 and under 0 or 1 the second below 40.
+  def self.oid?(text : String) : Bool
+    arcs = text.split('.')
+    return false if arcs.size < 2
+    numbers = arcs.map do |arc|
+      return false if arc.empty? || arc.bytesize > 10 || (arc.bytesize == 10 && arc > "2147483647")
+      i = 0
+      while i < arc.bytesize
+        b = arc.byte_at(i)
+        return false unless b >= 48_u8 && b <= 57_u8
+        i = i + 1
+      end
+      arc.to_i
+    end
+    numbers[0] <= 2 && (numbers[0] == 2 || numbers[1] < 40)
   end
 
   def self.oid(text : String) : Array(UInt8)

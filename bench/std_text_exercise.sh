@@ -185,6 +185,14 @@ prove_fails "rstrip groups continuation bytes" rstrip_cont "utf8: rstrip a set b
   's/^      start = char_start(last)$/      start = last - 1\n      while start > 0 \&\& (to_unsafe[start] \& 0xC0_u8) == 0x80_u8\n        start = start - 1\n      end/'
 prove_fails "the byte table keeps a byte that begins no character" tr_lone "utf8: an ascii tr writes U+FFFD too" \
   's/ \&\& well_formed?$//'
+# The ASCII paths: a continuation byte taken for ASCII, a byte the table
+# does not name changed, and a source's last naming winning.
+prove_fails "reverse copies a continuation byte as ASCII" reverse_ascii "utf8: reverse content" \
+  's/^        if last < 0x80_u8$/        if last < 0xC0_u8/'
+prove_fails "an ascii tr loses the bytes past ASCII" tr_identity "utf8: an ascii tr keeps the bytes it does not name" \
+  's/^      table\[i\] = i.to_u8$/      table[i] = i < 0x80 ? i.to_u8 : 63_u8/'
+prove_fails "a tr source named twice takes the last" tr_twice "string: tr takes a source's first naming" \
+  '/^    table = Pointer(UInt8).malloc(256_u64)$/,/^    String.new(bytesize) do |buffer|$/ { s/^    i = sources.size - 1$/    i = 0/; s/^    while i >= 0$/    while i < sources.size/; s/^      i = i - 1$/      i = i + 1/; }'
 prove_fails "a tr run through the surrogates" tr_surrogate "utf8: a tr run has no surrogates" \
   's/^          named << cp.unsafe_chr unless cp >= 0xD800 \&\& cp < 0xE000$/          named << cp.unsafe_chr/'
 

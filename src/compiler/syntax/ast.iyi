@@ -52,6 +52,8 @@ pub class StringBuilder
   property placing : Bool = false
   # Hosted ToSVisitor @emit_doc: a node's comment is written above it, for the text a macro's `{{ }}` makes.
   property emits_docs : Bool = false
+  # Marks the paths `as_written` wrote (Path#iyi_written), for the text a macro's `{{ }}` makes in a def's body.
+  property marks_named : Bool = false
   # Hosted ToSVisitor @indent: the depth of the block, proc literal or parenthesized sequence being written.
   property indent : Int32
   # Hosted ToSVisitor @inside_macro: how many macro bodies the text is inside, whose pieces stand one after another.
@@ -1902,6 +1904,9 @@ pub class Path < ASTNode
   property answer : Int32 = 0
   # Asks for a written union as a type's argument holds it: two classes of one hierarchy are the class above them.
   property written_argument : Bool = false
+  # TypeNode#as_written wrote this path: `iyi_synthetic`, and a macro's `{{ }}` keeps it so (LocMark::NAMED). The other
+  # paths the compiler makes synthetic lose that in a macro's text, as the program's own names do.
+  property iyi_written : Bool = false
 
   def initialize(@names : Array(String) = [] of String, @global : Bool = false)
   end
@@ -1933,6 +1938,7 @@ pub class Path < ASTNode
     # The names of a path are not written once it is made, so its copies hold the same list.
     copy = Path.new(@names, @global)
     copy.iyi_synthetic = @iyi_synthetic
+    copy.iyi_written = @iyi_written
     # An alias told by its name is told by it in a copy too: read as its value it has no end.
     copy.written_type = copy if @written_type
     copy
@@ -1959,12 +1965,14 @@ pub class Path < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "::" if @global
+    start = sb.bytesize
     i = 0
     while i < @names.size
       sb << "::" if i > 0
       sb << @names[i]
       i = i + 1
     end
+    sb.add_mark(LocMark.named(start, sb.bytesize - start)) if sb.marks_named && @iyi_written
   end
 end
 

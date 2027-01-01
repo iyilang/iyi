@@ -12,10 +12,15 @@ module compiler/native/dead_registers
 # that one of its readers branches past. A move leaves the flags alone on both targets. A register an inline asm template
 # names as an output keeps what it held before the template. A function with exception funclets, a naked body or a debugger to
 # tell of its variables where they are keeps its registers as they were allocated.
+#
+# On x86_64 only a register that may have held an object's address is emptied: a count, a flag or a byte marks nothing. Which
+# values may hold one is asked before the allocator gives them homes (root_values): the ones the selector flagged as pointers,
+# and whatever a load of 64 bits, a call, a parameter or a template hands over, followed through copies and 64-bit arithmetic.
 
 import compiler/native/mir::{MFunction, MInst, Operand, OperandKind, Role}
 import compiler/ir/rows::{bool_row}
-import compiler/native/target::{regs_of, new_literal, block_branch?, table_branch?, leaves_block?, terminator?, is_role?}
+import compiler/native/target::{regs_of, new_literal, block_branch?, table_branch?, leaves_block?, terminator?, is_role?, isa_amd64}
+import compiler/native/amd64/opcodes::{XOp, AddressFrom, amd64_op, amd64_address_from}
 
 # The registers of `set` an instruction names in its operands.
 def named_in(inst : MInst, set : UInt64, defined : Bool) : UInt64
@@ -205,10 +210,81 @@ class DeadRegisters
   end
 end
 
-pub def empty_dead_registers(fn : MFunction) : Nil
+# What root_values found before the function's values had homes.
+pub class RootValues
+  # Whether each virtual register may hold an address.
+  getter values : Array(Bool)
+  # The physical registers an instruction that may make one names as written.
+  getter named : UInt64
+
+  def initialize(@values : Array(Bool), @named : UInt64)
+  end
+end
+
+# The values that may hold an object's address, worked out on the selector's instructions, whose operands are still values.
+# Nil where every register is to be taken as holding one.
+pub def root_values(fn : MFunction) : RootValues?
+  return nil if fn.isa != isa_amd64 || fn.naked || fn.debug_in_place? || !fn.eh.nil?
+  values = bool_row(fn.vreg_count)
+  v = 0
+  while v < fn.vreg_count
+    values[v] = fn.vreg_pointer[v] # flagged-pointers-are-roots
+    v = v + 1
+  end
+  named = 0_u64
+  changed = true
+  while changed
+    changed = false
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        from = inst.asm.nil? ? amd64_address_from(inst) : AddressFrom::Anywhere
+        next if from == AddressFrom::Nowhere
+        next if from == AddressFrom::Operands && !inst.uses.any? { |use| use.kind != OperandKind::Virtual || values[use.reg] }
+        inst.defs.each do |d|
+          if d.kind == OperandKind::Physical
+            named = named | (1_u64 << d.reg) if d.reg < 64
+          elsif d.kind == OperandKind::Virtual && !values[d.reg]
+            values[d.reg] = true
+            changed = true
+          end
+        end
+      end
+    end
+  end
+  RootValues.new(values, named)
+end
+
+# The registers that may hold an address once the allocator has run: the home of every value that may, the ones named
+# before, and those that hold such a value outside its home: a loop's copy of a spilled one, which is loaded or written
+# there, and what a load from the frame or a template writes.
+def rooted_registers(fn : MFunction, roots : RootValues) : UInt64
+  found = roots.named
+  v = 0
+  while v < fn.vreg_home.size
+    home = fn.vreg_home[v]
+    found = found | (1_u64 << home) if home >= 0 && home < 64 && (v >= roots.values.size || roots.values[v]) # home-of-an-address
+    v = v + 1
+  end
+  fn.loop_copies.each do |copy|
+    v = copy[0]
+    found = found | (1_u64 << copy[1]) if v >= roots.values.size || roots.values[v] # loop-copy-of-an-address
+  end
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next if inst.asm.nil? && amd64_op(inst.opcode) != XOp::LoadFrame
+      found = found | named_in(inst, 18446744073709551615_u64, true) # reload-is-a-root
+    end
+  end
+  found
+end
+
+pub def empty_dead_registers(fn : MFunction, roots : RootValues?) : Nil
   return if fn.naked || fn.debug_in_place? || !fn.eh.nil?
   saved = 0_u64
   regs_of(fn).callee_gprs.each { |r| saved = saved | (1_u64 << r) }
+  unless roots.nil?
+    saved = saved & rooted_registers(fn, roots) # only-addresses-are-emptied
+  end
   written = 0_u64
   calls = false
   fn.blocks.each do |block|

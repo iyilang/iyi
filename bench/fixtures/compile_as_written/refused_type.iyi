@@ -1,0 +1,4 @@
+import gate::{type_of}
+import users::{User}
+
+type_of(User.new)

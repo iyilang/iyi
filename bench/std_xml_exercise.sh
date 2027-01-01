@@ -461,6 +461,13 @@ PY
     echo "  $label: caught"
   fi
 }
+mutate "an XPath expression nested without limit" \
+  '    if @nesting == MAX_NESTING' '    if false' 'nested more than 64'
+mutate "an XPath tree of any depth" \
+  '    if @error.empty? && deeper_than?(expression, MAX_DEPTH)' '    if false' '128 levels'
+mutate "a chain of operators evaluated by descent" \
+  '    return operator(e, evaluate(first, node, position, size), node, position, size) unless first.operator?' \
+  '    return operator(e, evaluate(first, node, position, size), node, position, size)' 'stack overflow'
 mutate "a repeated attribute accepted" \
   '        fail_at(attr_line, attr_col, "attribute '"'"'#{attr_name}'"'"' given twice on <#{name}>")' \
   '        # duplicate attributes accepted' 'given twice'

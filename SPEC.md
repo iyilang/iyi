@@ -45,7 +45,7 @@ The compilation model, stated only as far as Part II needs it.
 
 | Rule | Premise |
 |---|---|
-| R-1 | A module is the unit of compilation. `import` forms a DAG. Compiling a module reads only its dependencies' **export metadata**, never their bodies. |
+| R-1 | A module is the unit of compilation. `import` forms a DAG. Compiling a module reads only its dependencies' **export metadata**, never their bodies. A macro writes a type it read from a signature with `as_written` (II.11). |
 | R-2 | Everything a module exports (`pub`) carries full parameter and return types. Non-exported code infers. |
 | R-2b | One keyword loads a module and names what it brings into scope, written by the consumer. `import X` loads `X` and leaves its names qualified (`X::f`); `import X::{a, b}` also brings `a` and `b` into unqualified scope; `import X::*` brings every exported name. `pub import X` re-exports the module, never names. |
 | R-2c | **Definition-site typing.** A def whose parameters and return are all written is typed at its definition, caller or no caller — R-2's declared types stand in for the missing call. A trait-restricted parameter is typed too: the bound is written, and a bound is enough — the compiler synthesizes one witness type per simple trait, implements its abstract requirements as stubs, and types the body against exactly the bound, so a generic body cannot quietly use what it did not declare (the half duck-typed generics never check and Rust checks always). `pub` is not the condition: a module's unmarked function, a type's `private def`, a type the module never marked `pub`, and a method an `impl` block gives a type are typed at their definition too, since the probe is the definition asking about itself and R-2's wall is for callers. A script's top-level defs, class methods, an abstract class's methods and parameters (through its virtual type, as a caller's value arrives), a parameter with a default, an external name, a splat (one element) and a named-only parameter are all in reach. Each def is typed on its own, so every one that does not type is reported, not the first. Out of reach and stated: supertrait/generic/associated-type traits, block-taking and unannotated defs, operator-named defs, defs of a mixin `module` (whose `self` is the includer's), defs of a generic type and `forall` defs (no one type to probe with), an abstract class's class methods (`self` there is a subclass), a double splat, a parameter typed by a module, a metaclass or one of the library's abstract roots (`Int`, `Number`, `Value`), defs a macro writes, `.cr` sources. *(Added with the agentic waves: a build, `check`, and the LSP may not disagree about what "clean" means. Mechanism: `semantic/definition_typing.cr`, probes from resolved signatures under `if false`, anchored at the def. First catch: this spec's own gate fixture — a signature edited to `Int64` over a body still returning `Int32`.)* |
@@ -75,8 +75,8 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 38,747 lines, of which 4,914 are the library held to the 4,914 ceiling (7,969 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 159,581 lines of Crystal |
+| iyi's own prelude | 38,805 lines, of which 4,914 are the library held to the 4,914 ceiling (7,969 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| hosted compiler | 159,636 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -100,7 +100,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 38,747 lines
+> "No standard library worth the name" is still true of iyi's own 38,805 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -282,7 +282,7 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 38,747 lines,
+**3. A deliberately tiny prelude, written in iyi. Done: 38,805 lines,
 primitives included, of which the library is 4,914.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
@@ -648,7 +648,7 @@ buffer through `Pointer#[]` and `Pointer#[]=`, which LLVM had to assume could
 change the array's own `@size` and `@buffer`: a product loop reloaded both
 for every element, checked bounds against what it reloaded and was never
 vectorised. The buffer is now reached only through `Pointer#array_slot`,
-`array_at` and `array_put`, whose loads and stores carry an alias tag of
+`array_at`, `array_put` and `array_store`, whose loads and stores carry an alias tag of
 their own, and `[]` takes an index in range after one unsigned comparison.
 That is 22 lines of `array.iyi`; plb2's matmul runs in 0.31x of 0.22.0's
 time and sudoku in 0.82x. The owner chose the number, as measured with it
@@ -1249,8 +1249,8 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 159,581 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 38,747-line own prelude + 177,098 in std |
+| Compiler | 24,984 lines, **written in Crystal** | 159,636 lines, Crystal, forked |
+| Library | 8,161 lines (3,551 of it core) | 38,805-line own prelude + 177,287 in std |
 | Specs | 21,146 lines | 20,164 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -2241,6 +2241,67 @@ does not depend on what it was measured against.
   And Crystal caches the compiled `run` script, so without a fresh
   `IYI_CACHE_DIR` every build after the first reports `macro_run` as free.
   The 8 s cost was visible only as an outlier in the spread.
+
+### II.11 Macros × names: **BUILT**
+
+A macro in a method reads what another file wrote: the types in a signature, a
+default value, an annotation's arguments. Written back with `{{ }}`, a name is
+looked up in the macro's own file, where it may be nothing, be refused (R-1),
+or be another type of that name.
+
+`T.as_written(node)` answers *node* with each name in it standing for what it
+names where T's author wrote it: looked up from T, with the imports of that
+file, and refused as it would be there. A private type and a name that file
+imported can both be written so.
+
+```
+pub def describe(obj : T) : Nil forall T
+  {% for m in T.methods %}
+    {% for a in m.args %}
+      reg.add(Tag({{ T.as_written(a.restriction) }}).new)
+    {% end %}
+  {% end %}
+end
+```
+
+It takes what was read from T (a restriction, a return type, a default value,
+an annotation's argument) and a type that `ancestors`, `superclass`,
+`includers`, `subclasses` or `all_subclasses` gave.
+
+**R-1 is unchanged.** T is a type the code was given and did not name: a type
+parameter, `@type`, and what one of those declares (its relatives, `type_vars`,
+`union_types`, `class`, `instance`, and what `T.as_written(...).resolve`
+names). A type argument is written at a call, where the wall reads it. A type
+the macro names, by a path, by `constant` or by `parse_type`, is asked nothing,
+and its relatives are not relatives `as_written` takes: a library that could
+ask a type it names would write whatever that type's signatures name, `self`
+among them, with no import. A name the macro writes, parses or builds from text
+is its own file's, and a module that file does not import is refused. What
+passes the wall is the answer itself; its text, its `resolve` and its `id` do
+not. Text appended to it (`::Other`, a longer last name) is no answer: the wall
+reads that path as it reads any other.
+
+A subclass is the one name a library has no other way to write, and listing
+subclasses reaches types no signature of the class names. So what `subclasses`
+or `all_subclasses` gave, and what is read from those, is written only when it
+is `pub` or declared in the module of the class listed; another one is refused,
+by name, until it is `pub`. That holds of every type a written name is made of,
+type arguments among them, and of a listed type's class object, asked or
+written. The subclasses of `Object`, `Reference`, `Value`,
+`Struct` and `Enum` are the whole program's types, and none of them is written.
+
+It is for a method's body. What a macro writes in a type or a file is a
+declaration, which an artifact carries as text, so its names are its file's. A
+method's body is expanded where its instance is typed, and gives the same
+answer from source and from a `.iyimod`.
+
+A default value may hold literals, types, constants and calls made on them. A
+bare call, a local and a block are read only where they are written, and are
+refused.
+
+Ask the type the node was read from, and `T.superclass.as_written(...)` for a
+superclass's method: asked of another type in the same file, a nested type of
+the same short name wins.
 
 ---
 
@@ -3278,7 +3339,7 @@ may run once a parallel task has started, behind no lock the compiler can
 name: the block `spawn(unit: :new)` runs as a parallel task, at
 unguarded.iyi:22:5, which calls `ask` ``, followed by the three ways to be
 accepted. What writes is found through std and the prelude too, since
-`Array#<<` writes its receiver only through `Pointer#array_put`: whether a def
+`Array#<<` writes its receiver only through `Pointer#array_store`: whether a def
 may write its receiver, a parameter or its block's value - a field
 assigned, memory set through a pointer, an address taken, a value handed
 to a C function - through every call that passes the value on. A value
@@ -14874,7 +14935,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 38,747-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 38,805-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler

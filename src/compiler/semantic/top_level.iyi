@@ -2602,6 +2602,11 @@ pub class DeclarationOrder
     node.is_a?(Generic)
   end
 
+  # The instance *argument* of a written include names, made where the include stands.
+  def self.make_argument(argument : ASTNode, owner : ModuleType) : Nil
+    make_written(argument, owner, owner.generic_type_vars) if argument.is_a?(Generic)
+  end
+
   private def self.make_written(written : ASTNode, owner : ModuleType, vars : Array(String)?) : Nil
     return if writes_free?(written, vars) || writes_underscore?(written) || writes_unbound_subclass?(written, owner)
     # A written union is no instance of a class, its generic members are (and one of a recursive alias is not to be
@@ -3833,6 +3838,17 @@ pub class VoidType < NamedType
     super(program, namespace, name)
     @struct = true
   end
+
+  def metaclass : MetaclassType
+    if meta = @metaclass
+      return meta
+    end
+    meta = MetaclassType.new(@program, @namespace, "#{@name}:Class", self)
+    @metaclass = meta
+    meta
+  end
+
+  @metaclass : MetaclassType? = nil
 
   # Hosted Type#type_desc: no kind of its own, so its name.
   def type_desc : String
@@ -6962,11 +6978,11 @@ pub class SemanticProgram < NonGenericModuleType
   @generated_news : Set(UInt64)
   @typing_news : Set(UInt64)
   @generated_initializes : Set(UInt64)
-  # The overloads that write a generic, whose comparisons make instances (ModuleType#compare_as_added): what waits for
-  # instances to be made, in the order it was declared, how much of that is done, and each name's comparisons by its
-  # owner's object id and its name.
-  @waiting_comparisons : Array(WaitingComparisons) = [] of WaitingComparisons
-  @comparisons_done : Int32 = 0
+  # What waits for instances to be made, in the order it was declared: the overloads that write a generic, whose
+  # comparisons make instances (ModuleType#compare_as_added), and the includes whose arguments name one. How much of
+  # that is done, and each name's comparisons by its owner's object id and its name.
+  @waiting_instances : Array(WaitingInstances) = [] of WaitingInstances
+  @waiting_done : Int32 = 0
   @compared_overloads : Hash({UInt64, String}, ComparedOverloads) = Hash({UInt64, String}, ComparedOverloads).new
   # Set while those comparisons are made again.
   getter? making_compared : Bool = false
@@ -7741,24 +7757,40 @@ pub class SemanticProgram < NonGenericModuleType
       @compared_overloads[key] = held
     end
     after = @pending_generic_superclasses.size
-    last = @waiting_comparisons.last?
-    if last && last.after == after && last.held.object_id == held.object_id
+    last = @waiting_instances.last?
+    if last.is_a?(WaitingComparisons) && last.after == after && last.held.object_id == held.object_id
       last.upto = added
     else
-      @waiting_comparisons << WaitingComparisons.new(held, added, after)
+      @waiting_instances << WaitingComparisons.new(held, added, after)
     end
     nil
   end
 
-  # The waiting comparisons declared before the generic superclass numbered *bound* was.
-  private def compare_declared_generics(bound : Int32) : Nil
-    @making_compared = true
-    while @comparisons_done < @waiting_comparisons.size && @waiting_comparisons[@comparisons_done].after <= bound
-      waiting = @waiting_comparisons[@comparisons_done]
-      waiting.held.owner.compare_as_added(waiting.held, waiting.upto)
-      @comparisons_done += 1
+  # An include whose written arguments name instances (`include M(G(Int32))`): hosted makes them where it stands, and a
+  # virtual value meets the instances of `G` in that order.
+  def wait_for_arguments(entry : PendingGenericInclude) : Nil
+    return nil unless entry.node.type_vars.any? { |argument| argument.is_a?(Generic) }
+    @waiting_instances << WaitingInclude.new(entry, @pending_generic_superclasses.size)
+    nil
+  end
+
+  # Makes what was declared before the generic superclass numbered *bound* was, of the first *count* that wait.
+  private def make_declared_instances(bound : Int32, count : Int32) : Nil
+    saved_imports = @current_imports
+    while @waiting_done < count && @waiting_instances[@waiting_done].after <= bound
+      waiting = @waiting_instances[@waiting_done]
+      if waiting.is_a?(WaitingComparisons)
+        @making_compared = true
+        waiting.held.owner.compare_as_added(waiting.held, waiting.upto)
+        @making_compared = false
+      elsif waiting.is_a?(WaitingInclude)
+        entry = waiting.entry
+        @current_imports = entry.imports
+        entry.node.type_vars.each { |argument| DeclarationOrder.make_argument(argument, entry.owner) }
+        @current_imports = saved_imports
+      end
+      @waiting_done += 1
     end
-    @making_compared = false
   end
 
   # iyi: the declaration pass resolves a generic type node to its base only, since no type system is
@@ -7767,9 +7799,9 @@ pub class SemanticProgram < NonGenericModuleType
   # `fun get(p : Pointer(Int32))` takes `Pointer(Int32)`, as the hosted pass has it.
   def resolve_declared_types : Nil
     resolve_impl_traits
-    compare_declared_generics(2147483647)
-    @waiting_comparisons.clear
-    @comparisons_done = 0
+    make_declared_instances(2147483647, @waiting_instances.size)
+    @waiting_instances.clear
+    @waiting_done = 0
     @compared_overloads.clear
     saved = @current_imports
     @early_alias_sites.each do |site|
@@ -9001,7 +9033,7 @@ pub class SemanticProgram < NonGenericModuleType
   def resolve_pending_generic_superclasses : Nil
     saved_imports = @current_imports
     @pending_generic_superclasses.each_with_index do |pending, index|
-      compare_declared_generics(index)
+      make_declared_instances(index, @waiting_instances.size)
       owner = pending.owner
       old = owner.superclass
       @current_imports = pending.imports
@@ -9034,6 +9066,13 @@ pub class SemanticProgram < NonGenericModuleType
   # Includes are prepended, so replace repeated template inclusions in reverse
   # declaration order, retaining each inclusion's own type arguments.
   def resolve_pending_generic_includes : Nil
+    # The instances the includes' arguments name, in the order they are written, ahead of the walk below: it takes the
+    # includes last first.
+    last = @waiting_instances.size
+    while last > @waiting_done && !@waiting_instances[last - 1].is_a?(WaitingInclude)
+      last -= 1
+    end
+    make_declared_instances(2147483647, last)
     saved_imports = @current_imports
     @pending_generic_includes.reversed.each do |pending|
       @current_imports = pending.imports
@@ -10141,14 +10180,30 @@ pub class ComparedOverloads
   end
 end
 
-# Comparisons that wait for instances to be made: those of *held* through *upto*, and how many generic superclasses were
-# declared before *upto* was.
-pub class WaitingComparisons
-  getter held : ComparedOverloads
-  property upto : Def
+# What waits for instances to be made, and how many generic superclasses were declared before it was.
+pub abstract class WaitingInstances
   getter after : Int32
 
-  def initialize(@held : ComparedOverloads, @upto : Def, @after : Int32)
+  def initialize(@after : Int32)
+  end
+end
+
+# Comparisons that wait: those of *held* through *upto*.
+pub class WaitingComparisons < WaitingInstances
+  getter held : ComparedOverloads
+  property upto : Def
+
+  def initialize(@held : ComparedOverloads, @upto : Def, after : Int32)
+    super(after)
+  end
+end
+
+# An include's written arguments that wait.
+pub class WaitingInclude < WaitingInstances
+  getter entry : PendingGenericInclude
+
+  def initialize(@entry : PendingGenericInclude, after : Int32)
+    super(after)
   end
 end
 
@@ -15004,6 +15059,7 @@ pub class TopLevelVisitor < Visitor
     entry.noted = noted
     entry.names = names
     @program.pending_generic_includes << entry
+    @program.wait_for_arguments(entry)
     type.include_log << GenericInclude.new(owner, node.location) if type.is_a?(GenericModuleType)
     nil
   end

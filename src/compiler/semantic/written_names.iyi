@@ -1,0 +1,247 @@
+module compiler/semantic/written_names
+
+import compiler/foundation/location::{Location}
+import compiler/semantic/top_level::{normalize_path, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, SemanticProgram, Type, TypeParameterType, UnionType}
+import compiler/types/types::{GenericInstanceType}
+import compiler/macros/ast::{TypeNode}
+import compiler/syntax/ast::{And, ArrayLiteral, ASTNode, BoolLiteral, Call, Cast, CharLiteral, Expressions, Generic, HashLiteral, Metaclass, NamedArgument, NamedTupleLiteral, NilLiteral, Not, NumberLiteral, Or, Path, ProcNotation, RangeLiteral, RegexLiteral, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Union}
+import compiler/syntax/transformer::{SourceTransformer}
+import compiler/syntax/visitor::{Visitor}
+import compiler/types/to_restriction::{TypeToRestriction}
+
+# Writes each name of a node out as what it names where the node was written: a restriction, a return type, a default value
+# or an annotation's argument that a macro read from a type. The names are looked up as the typing of that type's own defs
+# looks them up, from the type and with the imports of the file that wrote them, and refused as they would be there.
+pub class WrittenNames < SourceTransformer
+  getter failure : String? = nil
+  @holder : ModuleType
+
+  def initialize(@program : SemanticProgram, @type : Type, @holder : ModuleType)
+  end
+
+  def self.read(key : UInt64, below : UInt64, node : ASTNode) : ASTNode | String
+    if node.is_a?(TypeNode)
+      facts = node.facts
+      relative = facts && facts.type_key != 0_u64 ? MacroTypeKeys.made_type(facts.type_key) : nil
+      return "`TypeNode#as_written` takes what the program wrote or a type's own relatives (`T.ancestors`, `T.superclass`, `T.includers`, `T.subclasses`), not a type a macro has named" if relative.nil? || !node.relative
+      if node.below != 0_u64 && (hidden = hidden_below(relative, node.below))
+        return hidden
+      end
+      made = TypeToRestriction.new(relative.program, true).convert(relative)
+      return "#{relative.to_s} cannot be written out" if made.nil?
+      made.accept(NamedPaths.new(Location.new))
+      return made
+    end
+    type = MacroTypeKeys.made_type(key)
+    return "`TypeNode#as_written` cannot tell where this type is written" if type.nil?
+    # A listed type that may not be named may not be asked what its own signatures name either.
+    if below != 0_u64 && (hidden = hidden_below(type, below))
+      return hidden
+    end
+    holder = type.is_a?(ModuleType) ? type : type.generic_base
+    return "#{type.to_s} is written nowhere" unless holder.is_a?(ModuleType)
+    names = new(type.program, type, holder)
+    made = node.clone.transform(names)
+    names.failure || made
+  end
+
+  # Why *type*, listed as below the type whose key is *below*, cannot be named, or nil. A library that lists the subclasses
+  # of a class it names would otherwise write every private one: it names those that are `pub` or of that class's module.
+  private def self.hidden_below(type : Type, below : UInt64) : String?
+    base = MacroTypeKeys.made_type(below)
+    return "`TypeNode#as_written` cannot tell where #{type.to_s} is declared" if base.nil?
+    hidden = hidden_part(type, declared(base))
+    return nil if hidden.nil?
+    "`#{hidden.to_s}` is not `pub` and is declared in another module than #{base.to_s}: make it `pub` for `as_written` to name it"
+  end
+
+  # The first type *type* is made of that may not be named beside *base*: a class object is its instance's, a union its
+  # members', and an instance writes its arguments beside its generic.
+  private def self.hidden_part(type : Type, base : Type) : Type?
+    plain = type.devirtualize
+    return hidden_part(plain.as(MetaclassType).instance_type, base) if plain.is_a?(MetaclassType)
+    if plain.is_a?(UnionType)
+      plain.as(UnionType).union_types.each do |member|
+        hidden = hidden_part(member, base)
+        return hidden if hidden
+      end
+      return nil
+    end
+    if plain.is_a?(GenericInstanceType)
+      plain.as(GenericInstanceType).type_args.each do |arg|
+        hidden = hidden_part(arg, base)
+        return hidden if hidden
+      end
+    end
+    one = declared(plain)
+    exported?(one) || same_module?(one, base) ? nil : one
+  end
+
+  # *type* as the program declares it: an instance's generic.
+  private def self.declared(type : Type) : Type
+    return type if type.is_a?(ModuleType)
+    base = type.generic_base
+    base.is_a?(ModuleType) ? base : type
+  end
+
+  # Whether a program outside *type*'s module can name it: nothing around it is `private`, as what a module does not mark
+  # `pub` is.
+  private def self.exported?(type : Type) : Bool
+    current : Type? = type
+    while current && !current.is_a?(SemanticProgram)
+      return false if current.private?
+      current = current.namespace
+    end
+    true
+  end
+
+  # Whether one module declares both. A file without a `module` header is one of its own.
+  private def self.same_module?(type : Type, base : Type) : Bool
+    mine = type.program.unit_around(type)
+    theirs = base.program.unit_around(base)
+    return !mine.nil? && !theirs.nil? && mine.object_id == theirs.object_id if mine || theirs
+    return false unless type.is_a?(ModuleType) && base.is_a?(ModuleType)
+    files = (base.locations || [] of Location).map { |one| normalize_path(one.import_file) }
+    (type.locations || [] of Location).any? { |one| files.includes?(normalize_path(one.import_file)) }
+  end
+
+  private def refuse(node : ASTNode, message : String) : ASTNode
+    @failure = message if @failure.nil?
+    node
+  end
+
+  # Whether *place* is in a file that writes *@type* or one of its defs.
+  private def written_here?(place : Location) : Bool
+    file = normalize_path(place.import_file)
+    (@holder.locations || [] of Location).any? { |one| normalize_path(one.import_file) == file } ||
+      @holder.macro_methods(false).any? { |written| (one = written.location) ? normalize_path(one.import_file) == file : false }
+  end
+
+  # Where a name written at *place* is looked up from: the type's body, and for what its own annotations hold, which stand
+  # above it, the scope around it.
+  private def scope_of(place : Location) : ModuleType
+    above = MacroTypeLinks.all_annotations(@holder).any? do |one|
+      from = one.location
+      to = one.end_location
+      !from.nil? && !to.nil? && from.filename == place.filename && place.between?(from, to)
+    end
+    outer = @holder.namespace
+    above ? (outer.is_a?(ModuleType) ? outer : @program) : @holder
+  end
+
+  def transform(node : Path) : ASTNode
+    return node if node.iyi_written || @failure
+    place = node.location
+    # What the parser writes for `{A, B}`, `A*` and `A?`: a name of the prelude's, which every file has.
+    return node if place.nil? && node.global && node.names.size == 1
+    return refuse(node, "`#{node.to_s}` was not written in #{@type.to_s}: `as_written` takes what was read from it") if place.nil? || !written_here?(place)
+    # The compiler wrote the program's own name out in full already.
+    if node.iyi_synthetic
+      node.iyi_written = true
+      return node
+    end
+    scope = scope_of(place)
+    if node.names.size == 1 && !node.global && scope.object_id == @holder.object_id && (bound = @type.type_var?(node.names[0])) && !bound.is_a?(TypeParameterType)
+      return named(bound, place, node)
+    end
+    file = place.import_file
+    saved = @program.current_imports
+    @program.current_imports = @program.file_imports[file]? || @program.file_imports[normalize_path(file)]? || Hash(String, Type).new
+    defer @program.current_imports = saved
+    asked = Path.new(node.names, node.global)
+    asked.at(Location.new(file, place.line_number, place.column_number))
+    found = @program.lookup_type_path_any?(asked, scope)
+    if found.nil? || @program.file_private_elsewhere?(found, asked, scope)
+      return refuse(node, "undefined constant #{node.to_s}")
+    end
+    if wall = @program.private_path_error?(asked, scope) || @program.import_wall_error?(asked, found, scope)
+      return refuse(node, wall)
+    end
+    return refuse(node, "`#{node.to_s}` is a type parameter of #{@type.to_s}, which is no instance") if found.is_a?(TypeParameterType)
+    node.names = found.full_name.split("::")
+    node.global = true
+    node.iyi_synthetic = true
+    node.iyi_written = true
+    node
+  end
+
+  def transform(node : Self) : ASTNode
+    place = node.location
+    place ? named(@type, place, node) : node
+  end
+
+  # *type* as a program writes it, in place of *node*.
+  private def named(type : Type, place : Location, node : ASTNode) : ASTNode
+    made = TypeToRestriction.new(@program, true).convert(type)
+    return refuse(node, "#{type.to_s} cannot be written out") if made.nil?
+    made.accept(NamedPaths.new(place))
+    made
+  end
+
+  # Every kind of node whose names this walk reaches, and no other: a name it passed over would be read where the macro is.
+  def before_transform(node : ASTNode) : Nil
+    case node
+    when Path, Generic, Union, Metaclass, ProcNotation, Self, Splat, Underscore, NamedArgument
+    when NumberLiteral, StringLiteral, CharLiteral, BoolLiteral, NilLiteral, SymbolLiteral, RegexLiteral, StringInterpolation
+    when ArrayLiteral, HashLiteral, RangeLiteral, TupleLiteral, NamedTupleLiteral
+    when Expressions, Not, And, Or, Cast
+    when Call
+      refuse(node, out_of_reach(node.to_s)) if node.obj.nil? || node.block || node.block_arg
+    else
+      refuse(node, out_of_reach(node.to_s))
+    end
+  end
+
+  # The writer's parentheses stay: the base walk takes them off a list of one, and `(a || b) && c` would be written out
+  # as `a || b && c`, another value.
+  def transform(node : Expressions) : ASTNode
+    transform_many(node.expressions)
+    node
+  end
+
+  def transform(node : Generic) : ASTNode
+    super
+    if named = node.named_args
+      named.each { |one| one.value = one.value.transform(self) }
+    end
+    node
+  end
+
+  def transform(node : ArrayLiteral) : ASTNode
+    super
+    if name = node.name
+      node.name = name.transform(self)
+    end
+    node
+  end
+
+  def transform(node : HashLiteral) : ASTNode
+    super
+    if name = node.name
+      node.name = name.transform(self)
+    end
+    node
+  end
+
+  private def out_of_reach(written : String) : String
+    "`#{written}` is read only where it is written: `as_written` gives types and constants their names, and a call needs one of them to be made on (`Day.new`, `LIMIT`)"
+  end
+end
+
+# Places a tree the compiler made, and says its paths are named.
+class NamedPaths < Visitor
+  def initialize(@place : Location)
+  end
+
+  def visit(node : Path) : Bool
+    node.at(@place)
+    node.iyi_synthetic = true
+    node.iyi_written = true
+    false
+  end
+
+  def visit(node : ASTNode) : Bool
+    node.at(@place)
+    true
+  end
+end

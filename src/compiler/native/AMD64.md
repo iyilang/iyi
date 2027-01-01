@@ -616,6 +616,13 @@ an even number of pushes and 8 more after an odd one, so rsp is on a
 boundary at every call and every xmm save. rsp does not move after the
 prologue.
 
+A function without funclets that reads no incoming stack argument keeps no
+frame record: no `push rbp`, no `lea rbp`, no `pop rbp`, and rbp is the last
+of its callee-saved registers. The parity is the other way about (8 more
+after an even number of pushes, where a call or an aligned slot needs it),
+the unwind codes stop at the prologue's last instruction, and CodeView finds
+the variables from rsp.
+
 An allocation of a page or more is `mov eax, size; call __chkstk; sub rsp,
 rax`: the probe touches each page down to the new stack pointer and changes
 no register. rax may hold the address of an internal result, so the

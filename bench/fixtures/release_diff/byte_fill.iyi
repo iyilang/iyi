@@ -1,0 +1,141 @@
+# What a loop stores that is made of its counter: filled 16 bytes at a time at --release, the lanes counting (ir/opt/pack.iyi).
+# Lengths on both sides of a register, starts, widths, numbers counted by below zero, two places in one buffer, the same in a
+# task, whose loops give the worker up between turns, and a product that overflows at the turn the checks are settled at
+# (ir/opt/bounds.iyi), asked last.
+@[Unsafe("fills raw memory and reads it back")]
+module byte_fill
+
+def sum(b : Pointer(UInt8), n : Int32) : UInt64
+  h = 14695981039346656037_u64
+  i = 0
+  while i < n
+    h = (h ^ b[i].unsafe_to_u64) &* 1099511628211_u64
+    i += 1
+  end
+  h
+end
+
+def clear(b : Pointer(UInt8), n : Int32) : Nil
+  i = 0
+  while i < n
+    b[i] = i.unsafe_mod(251).unsafe_to_u8
+    i += 1
+  end
+end
+
+def pattern(b : Pointer(UInt8), n : Int32) : Nil
+  i = 0
+  while i < n
+    b[i] = ((i * 31 + 7) & 0xFF).to_u8
+    i = i + 1
+  end
+end
+
+def back(b : Pointer(UInt8), from : Int32, n : Int32, c : Int32) : Nil
+  i = from
+  while i < n
+    b[i] = (c &- i &* 7).unsafe_to_u8
+    i = i + 1
+  end
+end
+
+def words(w : Pointer(Int32), n : Int32, c : Int32) : Nil
+  i = 0
+  while i < n
+    w[i] = i &* 100003 &+ c
+    i = i + 1
+  end
+end
+
+def longs(l : Pointer(UInt64), n : Int32, c : Int32) : Nil
+  i = 0
+  while i != n
+    l[i] = (i &* -65521 &- c).unsafe_to_u64
+    i = i + 1
+  end
+end
+
+def two(b : Pointer(UInt8), ahead : Int32, n : Int32) : Nil
+  d = b + ahead
+  i = 0
+  while i < n
+    b[i] = i.unsafe_to_u8
+    d[i] = (i &* 5 &+ 1).unsafe_to_u8
+    i = i + 1
+  end
+end
+
+def late(b : Pointer(UInt64), n : Int32) : Nil
+  i = -1000
+  while i < n
+    b[i + 1000] = ((i + 1000) * 100000007).unsafe_to_u64
+    i = i + 1
+  end
+end
+
+# A sum of 32 bits beside a fill of bytes: four turns at once, the lanes of the bytes four of a register.
+def beside(b : Pointer(UInt8), n : Int32, c : Int32) : Int32
+  s = 0
+  i = 0
+  while i < n
+    s = s &+ c
+    b[i] = i.unsafe_to_u8
+    i += 1
+  end
+  s
+end
+
+def run : Nil
+  b = Pointer(UInt8).malloc(2048_u64)
+  w = Pointer(Int32).malloc(256_u64)
+  l = Pointer(UInt64).malloc(256_u64)
+  lengths = [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 1000, 1999]
+  k = 0
+  while k < lengths.size
+    n = lengths[k]
+    clear(b, 2048)
+    pattern(b, n)
+    puts "pattern #{n} #{sum(b, 2048)}"
+    clear(b, 2048)
+    back(b, 3, n, 11)
+    puts "back #{n} #{sum(b, 2048)}"
+    clear(b, 2048)
+    s = beside(b, n, 100003)
+    puts "beside #{n} #{s} #{sum(b, 2048)}"
+    m = n.unsafe_mod(256)
+    words(w, m, 9)
+    longs(l, m, 5)
+    h = 0_u64
+    q = 0
+    while q < m
+      h = h &* 31_u64 &+ w[q].unsafe_to_u64 &+ l[q]
+      q += 1
+    end
+    puts "words #{m} #{h}"
+    k += 1
+  end
+  ahead = [0, 1, 15, 16, 17, 100]
+  k = 0
+  while k < ahead.size
+    clear(b, 2048)
+    two(b, ahead[k], 200)
+    puts "two #{ahead[k]} #{sum(b, 2048)}"
+    k += 1
+  end
+end
+
+run
+group do |g|
+  task = g.spawn do
+    run
+    0
+  end
+  task.value
+  0
+end
+
+l = Pointer(UInt64).malloc(64_u64)
+late(l, -978)
+puts "late #{l[0]} #{l[21]} #{l[22]}"
+late(l, -977)
+puts "not raised #{l[22]}"

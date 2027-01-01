@@ -368,6 +368,7 @@ class Verifier
       report("types", "an extension must widen an integer", f) unless converts?(operand_type(i.args[0]), i.type) && i.type.bits > operand_type(i.args[0]).bits
     when Op::Splat
       report("types", "a splat of #{operand_type(i.args[0])} is no #{i.type}", f) unless i.type.vector? && i.type.element_type == operand_type(i.args[0])
+      report("types", "a splat counts in integers, not #{operand_type(i.args[0])}", f) unless i.aux_int == 0_i64 || operand_type(i.args[0]).int?
     when Op::Fold
       report("types", "a fold of #{operand_type(i.args[0])} is no #{i.type}", f) unless operand_type(i.args[0]).vector? && operand_type(i.args[0]).element_type == i.type && i.type.int?
     when Op::Widen

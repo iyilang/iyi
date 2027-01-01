@@ -1,0 +1,5 @@
+import gate::{argument_below}
+import people::{Animal}
+import burrow
+
+argument_below(Animal)

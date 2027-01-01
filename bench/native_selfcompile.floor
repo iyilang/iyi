@@ -89,6 +89,7 @@ src/compiler/ir/debug.iyi verify
 src/compiler/ir/function.iyi verify
 src/compiler/ir/inst.iyi verify
 src/compiler/ir/intrinsics.iyi verify
+src/compiler/ir/lib_intrinsics.iyi link
 src/compiler/ir/layout.iyi verify
 src/compiler/ir/module.iyi verify
 src/compiler/ir/numbering.iyi verify

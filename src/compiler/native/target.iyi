@@ -12,7 +12,7 @@ import compiler/native/obj/object::{ObjFormat}
 import compiler/native/mir::{MInst, MOp, Operand, OperandKind, Role, RegList, RegFile, MFunction, fpr_id?}
 import compiler/native/aarch64/opcodes::{aarch64_copied_bits, aarch64_op, aarch64_role, aarch64_new}
 import compiler/native/aarch64/regs::{cond_invert, reg_name, integer_arg_regs, fp_arg_regs, callee_saved_gprs, callee_saved_fprs, caller_saved_gprs, caller_saved_fprs, scratch_gprs, scratch_fprs, reserved_regs, fp_reg, lr_reg, sp_reg}
-import compiler/native/amd64/opcodes::{XOp, amd64_copied_bits, amd64_op, amd64_role, amd64_new, amd64_distinct_inputs_and_defs?, amd64_bitwise_gpr_value?, amd64_integer_literal?, amd64_typed_fpr_value?, amd64_invert_branch, amd64_reads_condition?, amd64_reads_frame?, amd64_leaves_slots?, amd64_reg_name}
+import compiler/native/amd64/opcodes::{XOp, amd64_copied_bits, amd64_op, amd64_role, amd64_new, amd64_distinct_inputs_and_defs?, amd64_bitwise_gpr_value?, amd64_integer_literal?, amd64_typed_fpr_value?, amd64_invert_branch, amd64_reads_condition?, amd64_reads_frame?, amd64_leaves_slots?, amd64_arrival_load?, amd64_names_frame_pointer?, amd64_reg_name}
 
 # How a thread-local variable is reached. Darwin goes through a TLV descriptor in __DATA,__thread_vars, bound to
 # _tlv_bootstrap, and calls the descriptor's thunk. Linux reads the thread pointer and adds a local-exec offset.
@@ -257,6 +257,15 @@ end
 # How many of the low bits of its first input an instruction copies, 0 for one that is no copy.
 pub def copied_bits(isa : Int32, inst : MInst) : Int32
   isa == isa_amd64 ? amd64_copied_bits(inst) : aarch64_copied_bits(inst)
+end
+
+# Whether the instruction loads from the caller's outgoing area, and whether it names the register that reaches it.
+pub def arrival_load?(isa : Int32, inst : MInst) : Bool
+  isa == isa_amd64 && amd64_arrival_load?(inst)
+end
+
+pub def names_frame_pointer?(isa : Int32, inst : MInst) : Bool
+  isa == isa_amd64 && amd64_names_frame_pointer?(inst)
 end
 
 pub def integer_literal?(isa : Int32, inst : MInst) : Bool

@@ -3352,10 +3352,19 @@ require "./file"
       # layout table for the mark. Atomic when the class has no pointer
       # field: not cleared here, codegen zeroes what it does not
       # initialise, and never opened by the mark. Answers the object.
+      #
+      # Inlined into `__iyi_new`, whose constant size and flags settle the
+      # ways below at each class's call: a pointerful, headless class of at
+      # most 128 bytes is one call of `take_object`, its class settled too.
+      @[AlwaysInline]
       def self.new_object(size : UInt64, type_id : UInt64, headed : Bool, atomic : Bool) : Void*
         # Past the top class the object is a mapping of its own, and
         # headed whatever the class said: no arena, no table.
         headed = true if size > TOP - HEADER
+        if !headed && !atomic && size <= 128_u64
+          chunk = size <= 16_u64 ? 16_u64 : (size &+ 7_u64) & 0xF8_u64
+          return Pointer(Void).new(take_object((chunk.unsafe_shr(3_u64).to_i64 &- 2_i64).to_i32, chunk, size, type_id))
+        end
         base = take(size, !atomic, (headed ? HEADED_FLAG : 0_u64) | (atomic ? ATOMIC_FLAG : 0_u64), type_id)
         # A headless object's id went into its entry with the stamp
         # (`take_inside`); a headed one's goes in the word's high half,
@@ -3408,12 +3417,18 @@ require "./file"
             stamp(table, index, head, bits, type_id)
             if clear
               # `chunk_of` for a class of eight-byte steps; the chunk is
-              # whole words, so a word at a time and no tail.
+              # whole words, so two at a time behind the odd one, and no
+              # tail.
               word = head
               stop = head &+ (index.to_u64 &+ 2_u64) &* 8_u64
-              while word < stop
+              if index & 1 != 0
                 write64(word, 0_u64)
                 word = word &+ 8_u64
+              end
+              while word < stop
+                write64(word, 0_u64)
+                write64(word &+ 8_u64, 0_u64)
+                word = word &+ 16_u64
               end
             end
             leave(table)
@@ -3421,6 +3436,49 @@ require "./file"
           end
         end
         take_slow(table, size, bytes, clear, bits, type_id)
+      end
+
+      # `take` for a typed, headless, pointerful object of at most 128
+      # bytes, which is what most classes are: the bits are all clear, the
+      # chunk is cleared whatever the class, and its index and bytes are
+      # the caller's constants. So nothing here asks a flag or a size, and
+      # the chunk is `chunk` bytes of list, popped, stamped and cleared.
+      # The depth counter, the slice, the marking flag, the stamp and the
+      # exit are `take`'s, and so is what leaves this way.
+      @[NoInline]
+      @[Effect(:collector)]; def self.take_object(index : Int32, chunk : UInt64, size : UInt64, type_id : UInt64) : UInt64
+        {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
+        table = cache
+        write64(table.address &+ CACHE_INSIDE, read64(table.address &+ CACHE_INSIDE) &+ 1_u64)
+        slice = read64(table.address &+ CACHE_SLICE) &+ size
+        if slice >= SLICE
+          write64(table.address &+ CACHE_SLICE, 0_u64)
+          slice_full(slice)
+        else
+          write64(table.address &+ CACHE_SLICE, slice)
+        end
+        # The flag cannot turn while this thread is inside, as in `take`.
+        if LibIyiGCTable.__iyi_marking == 0_u8
+          head = table[index]
+          if head != 0
+            stamp(table, index, head, 0_u64, type_id)
+            # Whole words, two at a time behind the odd one.
+            word = head
+            stop = head &+ chunk
+            if index & 1 != 0
+              write64(word, 0_u64)
+              word = word &+ 8_u64
+            end
+            while word < stop
+              write64(word, 0_u64)
+              write64(word &+ 8_u64, 0_u64)
+              word = word &+ 16_u64
+            end
+            leave(table)
+            return head
+          end
+        end
+        take_slow(table, size, size, true, 0_u64, type_id)
       end
 
       @[NoInline]

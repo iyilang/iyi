@@ -150,6 +150,21 @@ pub class MacroTypeFacts
   end
 end
 
+# What `T.as_written(node)` answers: *node* with each name in it written out as what it names where the type whose key is
+# given is written, or why it cannot be. *below* is what T is listed below (TypeNode#below), 0 when it is not.
+pub class MacroWrittenNames
+  @@reader : Proc(UInt64, UInt64, ASTNode, ASTNode | String)? = nil
+
+  def self.reader=(reader : Proc(UInt64, UInt64, ASTNode, ASTNode | String)) : Nil
+    @@reader = reader
+  end
+
+  def self.read(key : UInt64, below : UInt64, node : ASTNode) : ASTNode | String
+    reader = @@reader
+    reader ? reader.call(key, below, node) : "no program is being compiled here"
+  end
+end
+
 # What decides how a union holds a value: a pointer to an object, nil, a proc, or anything else.
 pub enum MacroLayoutKind
   Value

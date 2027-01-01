@@ -1,0 +1,7 @@
+module app/written_placed
+
+# The library writes a default only app/posted may call: the refusal is placed there.
+import app/reader::{read}
+import app/posted::{Guarded}
+
+read(Guarded.new)

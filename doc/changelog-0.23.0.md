@@ -10,6 +10,171 @@ Crystal, which 0.22.0 was and this release no longer has.
 
 ## Its faults found and repaired before this release
 
+- **More programs answer as in 0.22.0.** `NoReturn` and `Void` written as
+  values are their class objects (the program stopped with an illegal
+  instruction or did not build). A parameter left to its default whose
+  restriction writes a private name is taken where 0.22.0 takes it
+  (`x : Array(Shelf::Inn) = 1`). `forall T` picks the same overload where an
+  `include` writes a generic instance before a generic subclass. A macro reads
+  the class of a generic module's instance as having no superclass before the
+  instance is made.
+- **More programs 0.22.0 refuses are refused, with its words:** `A | B` written
+  as a value and `uninitialized T` where no variable holds the type
+  (`Float`, `Object`, a generic with no arguments), a local declared `U?` with
+  `U` bound to such a type, a restricted default that never returns
+  (`x : Int32 = raise("no")`), and a `typeof` in a restriction of a def typed
+  without a call.
+- **Programs 0.22.0 builds are no longer refused by a fault of the
+  compiler's own or by a wrong error.** A call in a proc or a constant whose
+  subclass has a def that would take a number only by converting it; a call on
+  a union holding a module nothing includes, typed again with a subclass; a
+  spawn writing a value whose generic module has a def with macro code naming
+  the module's parameter; `x.as(T)` where a proc writes `x`; and a local that a
+  block, or a `defer` cleanup, declares under a name also declared later
+  (`variable 'a' already declared`).
+- **A call on one of several classes runs the class's own method after a local
+  is given another type further down, as in 0.22.0.** With a method that asks
+  `{{ @type }}` in the class above and a local declared with a type or held by a
+  closure, the call could run the class above's copy instead of the class's own
+  method, and where a generic class stands below, `typeof`, `is_a?` and an
+  overload could see an instance such as `Kid(Nil)` that the program never
+  makes. Some forms with a closure or a loop still do, and past 20,000 methods
+  typed again in one build nothing is undone.
+- **A value nothing reads again is no longer kept by a register.** The collector
+  marked from a register that still held a tree built and dropped a moment
+  before, so a `--release` program that builds and drops trees in a loop kept one
+  more of them than it used. binary-trees to depth 18 peaked at 56 MB and now at
+  45 on one core, 0.22.0 at 43.
+- **A value typed as a recursive alias builds wherever it is used.** With
+  `alias Tree = Array(Tree)`, `a[0].size` was refused as a fault of the
+  compiler's own, and so were the tuple, named tuple and proc forms, and
+  `instance_sizeof`. `f(x : Fn?)` of `alias Fn = Proc(Fn?, Nil)` was refused as
+  "to be (Proc | Nil), not (Proc | Nil)", and a missing method did not name the
+  alias. `a[0].responds_to?(:size)` answered true where 0.22.0 answers false.
+- **A macro's `resolve` of a union is what each member resolves to, as in
+  0.22.0.** `parse_type("T?").resolve.union_types` answered without the
+  subclasses of `T` and in another order, and a member that is itself a union
+  (`T | String` with `T` a union) was flattened; `Int32 | Int32` was merged. In a
+  def's body `parse_type(...).resolve?` could be `nil` for a type that is there,
+  `X.class.class` written as a type is `Object.class`, and the class of a generic
+  module's instance has no superclass. All without a word.
+- **A macro reads a generic's instance as 0.22.0 does where the generic has a
+  class below it, or is abstract.** Written as a type (an alias of a union, a
+  type argument, a variable's declaration) it is a hierarchy, neither a class nor
+  a struct and with no `type_vars`; in a union a macro writes it is the instance.
+  0.23.0-rc1 answered `class?` true or the type arguments where 0.22.0 has none,
+  without a word. Before the program makes the instance such a question is
+  refused.
+- **`--release` takes no more memory for a large `StaticArray` than for a small
+  one.** It split the array into its elements, a kilobyte of the compiler's
+  memory for each: a `StaticArray(UInt8, 4_000_000)` declared and not read took
+  4 GB and 9 seconds to build, where 0.22.0 takes 200 MB.
+- **A module a generic class includes holds the classes below that generic too,
+  as in 0.22.0.** With `class Held(T)` including `Shown` and
+  `class Below < Held(Int32)`, a value typed as `Shown` left `Below` out of its
+  types until one was passed as `Shown`: `pick(x : Held(T)) forall T` took a
+  `Held(Char)` that 0.22.0 gives to `pick(x)`. The same for a generic module the
+  class includes with its arguments written, `include Shown(Int32)`.
+- **An abstract generic class that includes a module gives the module no
+  value of its own, as in 0.22.0.** `abstract class Held(T)` with
+  `include Shown` left `Held(Int32)` among the types of a value typed as
+  `Shown` after `is_a?`: `typeof` named it, and `pick(x : Held(T)) forall T`
+  could take a value 0.22.0 gives to `pick(x)`.
+- **`forall T` given a value of a class hierarchy picks as 0.22.0 does when an
+  overload writes an instance of the generic.** `def h(x : Box(Array(Int32)))`
+  beside `def h(x : Nil)` makes that instance where the two are declared, before
+  `class IntBox < Box(Int32)` below them: `pick(x : Box(T)) forall T` binds `T`
+  from the first of the two, and the other order ran another overload.
+- **A recursive alias named in a union inside its own value builds, as in
+  0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a
+  `Union(...)`, a proc type or `Tree.class`, was refused as an "infinite
+  recursive definition of alias Tree". Also built now: `puts Tree` of a recursive
+  alias, `x : Tree.class` given `Tree`, and two aliases that name each other
+  (`alias Val = Int32 | Lst` with `alias Lst = Array(Val)`), where the compiler
+  reported a fault of its own. As in 0.22.0, such a pair is refused where the
+  alias that names the other only in a type argument comes first.
+- **A name two imports export is refused where it is written.** `puts LIMIT`,
+  `Box.new` or `class Crate < Box` of such a name was refused by 0.23.0-rc1 with
+  no line, or with the column of the expression around the name; the refusal now
+  stands at the name, as in 0.22.0. A module that changed since its `.iyimod`
+  was written is named by its whole path, as in 0.22.0.
+- **An `import` a macro writes in a `module` file counts.** With
+  `import e::{h}` in `macro imp`, the call `imp` in a `module` file was refused
+  by 0.23.0-rc1, as naming a module the file does not reach. 0.22.0 did not
+  have this. Still refused, where 0.22.0 builds them: a macro that reads a
+  constant or `@type` to say what to import (pass the name as the call's
+  argument), and one called with a path, `M.imp`, from a module body or through
+  an import (import its name, `import m::{imp}`, and write `imp`).
+- **What a class or module body that is one `{% %}` or `{{ }}` site runs, runs
+  where it is written, as in 0.22.0.** `puts 0` above `module M` holding only
+  `{{ "puts 1".id }}` printed `1` before `0`: the statements of such a body ran
+  before the program's own.
+- **Programs 0.22.0 refuses that a build took are refused as it refuses them:**
+  an argument no built-in generic holds (`alias P = Pointer(Float)`,
+  `alias U = {Float}`, `Float ->`, `@p : Pointer(Float)?`); `U.new` of
+  `alias U = Array(Float)`; a macro's `Union(G, Int32)` of a bare generic or
+  `Pointer(Float)`; a declaration after a `defer` a macro wrote in the same body
+  (`can't declare def dynamically`); and, where two files of one package declare
+  one module (`module tally` beside `module shop/tally`), a name they import
+  from two modules, or a definition that reaches what its file did not import.
+- **A `defer` a macro writes as the whole of a class body builds**, as in 0.22.0.
+  A build refused it ("visit(Defer) is not ported yet").
+- **A block that yields a proc meets a written proc type as in 0.22.0.**
+  `def f(& : -> (-> Int32?))` takes `{ -> { nil } }`, which a build refused
+  ("expected block to return"), and `-> (-> Nil)` refuses `{ -> { 1 } }`, which
+  a build took.
+- **A splat call on a class with a subclass that overloads the name with another
+  number of parameters builds** (`x.n(*{1, 2})`), where a build refused it
+  ("targets miss its subclass").
+- **A macro writes a union of one generic's instances** (`Union(G(B), G(C))`,
+  `Union(Array(B), Array(C))`), which a build refused as not ported. Where the
+  generic class has a superclass of its own, or for tuples, it still refuses:
+  0.22.0 merges those. It also refuses, in places, a generic that is abstract or
+  has a class below it. In a method, such a union listed each instance twice, and
+  `G(B) <= G` in top-level macro code answered `false`.
+- **`--release` makes a method's calls of itself a loop again**, as 0.22.0 did.
+  A tail call, `n &+ f(n - 1)` (and `&*`, `&`, `|`, `^`), and a call whose
+  result is dropped ran to any depth there, and panicked with "stack overflow"
+  here past some hundred thousand, sixteen thousand in a task. So did two
+  methods that call each other last (`ev(n - 1)` and `od(n - 1)`), and
+  `f(n - 1) && n > 0` or `||` with a test that only compares and computes. As
+  there, a build without `--release` keeps every call. With `--debug`, a
+  debugger does not show an argument that such a loop changes, and a stack of
+  two methods that called each other last shows only the one running. A method
+  that asks how deep the stack is, through one that answers by the address of
+  its own local, stays a recursion.
+- **Microsoft's debugger is told of an optimized program's inlined calls in the
+  order of their code** (`--debug --release`, Windows). Where a function began
+  with an instruction moved there out of an inlined call, the call was said to
+  have code there and no line there, the calls of the function stood out of
+  order, and the debugger looked no further than the first that began behind
+  the place it asked for.
+- **`iyi doc --json` answers a package whose root module and a module under the
+  package's own name are one**: in the package `.../shop`, `module tally` beside
+  `module shop/tally` lost what the second imports by name.
+- **A method with an array literal beside a `defer` builds over its module's
+  artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
+  the name the `defer`'s flag carried in the artifact, and refused the program
+  ("variable '__temp_6' is captured").
+- **`using` is a name in a `.cr` file under the compiler written in iyi**, as
+  under the one written in Crystal. 0.23.0-rc1 had the word in every file and
+  refused `def f(using : Int32)` ("can't import inside def").
+- **A call that can never run no longer stops the build.** A `super` in a
+  method of a module nothing includes, or a call given a value that `is_a?`
+  narrowed to a generic class nothing made, was refused. 0.22.0 builds them.
+- **A parameter written for a generic over a module no longer stops the build.**
+  With `struct G(T)` including `M`, a call on `def f(x : G(M))` and `def f(x)`
+  ended in `recursive struct G(M) detected`. 0.22.0 builds it.
+- **A build against a module's artifact runs the initialisers of its variables
+  in the order the source writes them.** Where a module reopened a type, gave a
+  variable a value twice, or a class declared again a variable of a module it
+  includes, the values of instance and class variables ran in the order of the
+  artifact's types, and of two values of one variable only the last ran.
+- **A variable a hook declares is initialised once in a build against a
+  module's artifact.** The artifact gave the value beside the declaration and
+  the hook (`included`, `inherited`, `extended`) ran again, so it ran twice.
+  `--emit-iyimod` refuses a type that gives a value before such a hook's and
+  another after it.
 - **`typeof` names what 0.22.0 names in places where the new compiler named
   another type, without a word (self-hosted compiler).** A proc over a local that
   is assigned another type, written before a `while` with a `break`, kept the

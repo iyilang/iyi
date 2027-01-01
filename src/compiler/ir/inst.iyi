@@ -69,7 +69,7 @@ pub enum Op
   Select
   Phi
   Freeze
-  Splat # every lane of a vector is the operand
+  Splat # every lane of a vector is the operand; lane k is k times aux_int further on, of integers
   Fold  # one number of a vector's lanes: their sum, or what an And, Or or Xor of them all is. aux_int is that Op's value
   Widen # half of a vector's lanes, each in a lane twice as wide. aux_int: 1 to extend with the sign, 2 for the high half
   # calls

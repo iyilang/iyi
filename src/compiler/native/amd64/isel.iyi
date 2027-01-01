@@ -40,6 +40,7 @@ import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/held_addresses::{HeldAddresses}
 import compiler/ir/opt/fold::{value_bound, not_negative?, high_word_zero?}
+import compiler/ir/opt/pack::{counted_lanes}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
@@ -720,7 +721,41 @@ class X64Isel
     address = reduced.as(ConstAddress)
     base = address.base
     return [const_gpr(address.offset)] if base.nil?
+    near = near_address(base.as(Value), address.offset)
+    return [near.as(Int32)] unless near.nil?
     return [add_imm(first_leaf(base.as(Value)), address.offset)]
+  end
+
+  # The address `off` bytes past a symbol as one `lea sym+off(%rip)`, the distance in the relocation's addend, and nil
+  # where that cannot be: `v` is no symbol plus a constant, the symbol is read from the GOT or the import table or is a
+  # thread-local, its code is another image's, or the distance does not fit.
+  def near_address(v : Value, off : Int64) : Int32?
+    if v.is_a?(Inst)
+      return nil unless v.as(Inst).op == Op::ConstExpr
+      reduced = reduce_const(@layout, v)
+      return nil if reduced.is_a?(String)
+      address = reduced.as(ConstAddress)
+      base = address.base
+      return nil if base.nil?
+      return near_address(base.as(Value), address.offset &+ off)
+    end
+    return nil unless fits_simm32?(off)
+    sym = -1
+    if v.is_a?(Function)
+      sym = symbol_index(v.as(Function).name) unless v.as(Function).declaration? # near-defined-code
+    else
+      found = direct_global(v) # near-not-through-got
+      sym = found.as(Int32) unless found.nil?
+    end
+    return nil if sym < 0
+    d = gpr
+    @mf.mark_pointer(d)
+    m = xop(XOp::LeaSym)
+    m.defs << vop(d)
+    m.sym = sym
+    m.imm = off # near-addend
+    emit(m)
+    d
   end
 
   def zero_leaves(t : IrType) : Array(Int32)
@@ -886,12 +921,14 @@ class X64Isel
       end
       plan = planned.as(EhPlan)
       @plan = plan
+      keep_frame_record # funclets find the parent's frame through rbp
       k = 0
       while k < @fn.blocks.size
         @mf.blocks[k].funclet = plan.color[k]
         k = k + 1
       end
     end
+    keep_frame_record if win64? && @fn.attrs.any? { |a| a.name == "frame-pointer" && a.string_value == "all" } # frame-pointer-asked
     @fn.params.each do |p|
       bind(p, fresh_leaves(p.type))
     end
@@ -1526,6 +1563,9 @@ class X64Isel
   # The global an access through `pointer` names itself and how far into it the access goes: a field of a constant struct, or an element
   # at a constant index, is `sym + off(%rip)` as the global's first word is `sym(%rip)`.
   def direct_place(pointer : Value) : {Int32, Int64}?
+    if pointer.is_a?(Inst) && pointer.as(Inst).op == Op::ConstExpr
+      return constant_place(pointer)
+    end
     unless pointer.is_a?(Inst) && @deferred[pointer]? == DeferredKind::Address
       sym = direct_global(pointer)
       return sym.nil? ? nil : {sym.as(Int32), 0_i64}
@@ -1536,6 +1576,20 @@ class X64Isel
     offset = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan).const_off
     return nil unless offset >= 0_i64 && offset < @layout.alloc_size(gep.args[0].as(Global).value_type) # direct-inside
     {sym.as(Int32), offset}
+  end
+
+  # The same for a pointer written as a constant expression, a global and a distance inside it.
+  def constant_place(pointer : Value) : {Int32, Int64}?
+    return nil unless pointer.type.address_space == 0
+    reduced = reduce_const(@layout, pointer)
+    return nil if reduced.is_a?(String)
+    address = reduced.as(ConstAddress)
+    base = address.base
+    return nil if base.nil?
+    sym = direct_global(base.as(Value))
+    return nil if sym.nil?
+    return nil unless address.offset >= 0_i64 && address.offset < @layout.alloc_size(base.as(Global).value_type)
+    {sym.as(Int32), address.offset}
   end
 
   # Whether a global is C's in another image of a Windows program: its symbol is the import table's slot for it.
@@ -1802,13 +1856,20 @@ class X64Isel
   # getelementptr: the first index scales the source type; each later one walks into the type it indexes.
   def lower_gep(i : Inst) : Nil
     aux = i.aux.as(GepAux)
-    base = first_leaf(i.args[0])
     plan = plan_gep(@layout, aux.source_type, i.args)
     if plan.is_a?(String)
       fail(plan.as(String))
       return
     end
     gep = plan.as(GepPlan)
+    if gep.terms.empty?
+      near = near_address(i.args[0], gep.const_off)
+      unless near.nil?
+        bind_result(i, [near.as(Int32)])
+        return
+      end
+    end
+    base = first_leaf(i.args[0])
     dyn = base
     k = 0
     while k < gep.terms.size
@@ -2421,7 +2482,7 @@ class X64Isel
       return
     end
     b = first_leaf(i.args[1])
-    if op != Op::Sub && ends_here?(i.args[0], i.args[1]) || (op != Op::Sub && own_load?(i.args[0]) && !own_load?(i.args[1]))
+    if op != Op::Sub && (ends_here?(i.args[0], i.args[1]) || carried_next?(i.args[0], i.args[1], i)) || (op != Op::Sub && own_load?(i.args[0]) && !own_load?(i.args[1]))
       b = a
       a = first_leaf(i.args[1])
     end
@@ -2472,7 +2533,8 @@ class X64Isel
       hi = gpr
       move(vop(hi), vop(a[1]), false)
       m = xop(XOp::CarryImm)
-      m.cond = 2 # adc
+      m.cond = 2                       # adc
+      m.signed = wide_terms(i, 3) <= 6 # carry-cannot-wrap
       m.defs << vop(hi)
       m.uses << vop(hi)
       emit(m)
@@ -2497,6 +2559,18 @@ class X64Isel
     else
       bind_result(i, wide_divide(op, a, b))
     end
+  end
+
+  # How large the 128-bit value `v` can be, in words: a number of 64 bits is 1, a product of two of them 4, a sum the two
+  # together, and what is not known 8. Up to 6 it fits: (2^64 - 1)^2 + 2 (2^64 - 1) = 2^128 - 1. A sum then wraps no
+  # high word its carry is added to (amd64/peephole.iyi, chain_carries).
+  def wide_terms(v : Value, deep : Int32) : Int32
+    return 1 if high_word_zero?(v)
+    return 8 unless v.is_a?(Inst) && deep > 0
+    inst = v.as(Inst)
+    return 4 if inst.op == Op::Mul && high_word_zero?(inst.args[0]) && high_word_zero?(inst.args[1]) # wide-terms-product
+    return 8 unless inst.op == Op::Add
+    wide_terms(inst.args[0], deep - 1) + wide_terms(inst.args[1], deep - 1)
   end
 
   # A 128-bit add whose next instruction asks whether it wrapped, `(a + b) <u b`: that is the carry the adc has just left,
@@ -2892,7 +2966,7 @@ class X64Isel
       # A shift's count is the instruction's own.
       users = @users[i]?
       return if users && users.all? { |user| (user.op == Op::Shl || user.op == Op::LShr || user.op == Op::AShr) && user.args[1] == i }
-      bind_result(i, [splat(i.args[0])])
+      bind_result(i, [i.aux_int == 0_i64 ? splat(i.args[0]) : counting_splat(i.args[0], i.aux_int)])
       return
     end
     a = first_leaf(i.args[0])
@@ -2954,6 +3028,24 @@ class X64Isel
     held = packed(0x60_i64, held, held) if t.bits == 8
     held = packed(0x61_i64, held, held) if t.bits <= 16
     packed_shuffle(held, 0_i64)
+  end
+
+  # A value in every lane, and lane k further on by k steps (ir/opt/pack.iyi): the two halves of the steps, and the value added.
+  def counting_splat(v : Value, step : Int64) : Int32
+    bits = v.type.bits
+    halves = [0, 64 // bits].map do |from|
+      held = @mf.new_wide_vreg
+      m = xop(XOp::MovToF)
+      m.fp = true
+      m.size = 64
+      m.defs << vop(held)
+      m.uses << vop(const_gpr(counted_lanes(step, bits, from)))
+      emit(m)
+      held
+    end
+    made = packed(0x6C_i64, halves[0], halves[1]) # packed-counting-halves
+    return made if int_const(v) == 0_i64
+    packed(packed_code(Op::Add, v.type), made, splat(v)) # packed-counting-from
   end
 
   # Lanes of `from` bits, those at the low end, as lanes of `to` bits: each lies `to // from` times in its new one, and is shifted down.
@@ -4132,6 +4224,14 @@ class X64Isel
     # What a loop carries is written over: the sum is its next value.
     return false if first.is_a?(Inst) && first.as(Inst).op == Op::Phi              # ends-carried
     (@uses[second]? || 0) == 1 && (!first.is_a?(Inst) || (@uses[first]? || 0) > 1) # ends-here
+  end
+
+  # Whether `sum` is what the loop of the phi `second` carries next, itself or its high bits, and `first` is no phi. Made in
+  # the phi's register, which holds nothing wanted behind it, it stays there for the next turn.
+  def carried_next?(first : Value, second : Value, sum : Inst) : Bool
+    return false unless second.is_a?(Inst) && second.as(Inst).op == Op::Phi
+    return false if first.is_a?(Inst) && first.as(Inst).op == Op::Phi
+    second.as(Inst).args.any? { |next_value| next_value == sum || (next_value.is_a?(Inst) && next_value.as(Inst).op == Op::LShr && next_value.as(Inst).args[0] == sum) } # ends-in-carried
   end
 
   def single_local_use?(v : Value, block : Int32) : Bool

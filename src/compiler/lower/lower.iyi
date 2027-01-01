@@ -59,7 +59,7 @@ import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attr
 import compiler/ir/verifier::{verify_function}
 import compiler/lower/primitives::{iyi_gc_arena?}
 import compiler/lower/helpers::{primitive_name}
-import compiler/lower/primitives::{raise_cast_failed}
+import compiler/lower/primitives::{define_cast_class_names, raise_cast_failed}
 import compiler/lower/gc_table::{define_gc_layouts}
 import compiler/lower/proc::{lower_proc_literal}
 import compiler/lower/closure::{allocate_closure}
@@ -247,6 +247,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   codegen_return(low, ret_ir)
   low.finish_main_function
   emit_unused_fun_defs(low)
+  define_cast_class_names(low)
 
   # The C entry. The prelude's `fun main` is the entry when it is loaded: it starts the runtime and calls
   # `__iyi_main`, this function, through LibIyiMain. A program with no `main` of its own gets this one.
@@ -2452,7 +2453,7 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
     low.builder.cond_br(cmp, matches_block, doesnt_match_block)
     low.builder.position_at_end(doesnt_match_block)
     # Hosted names the type as written: a module, not the classes that include it.
-    raise_cast_failed(low, tid, TypeQueries.virtual_type(to_raw.as(Type)), node)
+    raise_cast_failed(low, tid, obj_type, TypeQueries.virtual_type(to_raw.as(Type)), node)
     low.builder.position_at_end(matches_block)
     low.last = downcast(low, down_value, resulting_type, obj_type, true)
     return

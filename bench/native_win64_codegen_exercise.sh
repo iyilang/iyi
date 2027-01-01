@@ -995,6 +995,10 @@ prove_mutation "byval: the callee is given the caller's object, not a copy" "$IS
 prove_mutation "frame: an odd number of pushes leaves the stack 8 bytes off at every call" "$FRAME" \
   '  f.frame_size = f.frame_size + 8_i64 if gprs.size % 2 == 1 # win64-frame-parity' \
   '  f.frame_size = f.frame_size + 8_i64 if false # win64-frame-parity' \
+  check_unwind any
+prove_mutation "frame: a function with no record and an even number of pushes leaves the stack 8 bytes off at its calls" "$FRAME" \
+  '    f.frame_size = f.frame_size + 8_i64 if aligned && gprs.size % 2 == 0 # win64-recordless-parity' \
+  '    f.frame_size = f.frame_size + 8_i64 if false # win64-recordless-parity' \
   check_abi
 prove_mutation "frame: a frame of a page or more is entered without __chkstk" "$FRAME" \
   '  if f.frame_size >= win64_probe_bytes # win64-chkstk' \
@@ -1053,12 +1057,12 @@ prove_mutation "thread environment block: a load through %gs reads at the pointe
   '      return vop(first_leaf(pointer)) # gs-relative-load-base' \
   check_teb
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 27 ] || fail "the mutation inventory is not 27"
+[ "$mutation_total" -eq 28 ] || fail "the mutation inventory is not 28"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 27 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 28 ] || fail "not every mutation was caught"
 else
   [ "$mutation_limited" -eq 17 ] || fail "the host-limited mutation inventory is incomplete"
-  [ "$mutation_caught" -eq 10 ] || fail "not every mutation whose detector reads the object was caught"
+  [ "$mutation_caught" -eq 11 ] || fail "not every mutation whose detector reads the object was caught"
 fi
 
 echo

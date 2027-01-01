@@ -5,9 +5,16 @@
 **`iyi` is written in iyi.** The compiler of this release is a program in its
 own language. It writes machine code for x86-64, arm64 and WebAssembly itself
 and links it, with no LLVM, no C compiler and, on Windows, no Visual Studio. The
-Linux download is 16 MB; 0.22.0's was 87. A `--release` build takes a fraction
-of the time it took. The compiler of the releases before, built on Crystal and
-LLVM, is gone, and what only it did with it.
+Linux x86-64 download is 17 MB; 0.22.0's was 87. A `--release` build takes a
+fraction of the time it took. The compiler of the releases before, built on
+Crystal and LLVM, is gone, and what only it did with it.
+
+**Jason Waldrip (@jwaldrip) wrote much of what is new here**: HTTP/3 and QUIC,
+post-quantum signatures and key exchange, Merkle Tree Certificates,
+`std/region`, `iyi test --list` and test receipts, `iyi perf`, and large parts
+of the optimizer, the back ends and the collector. Also in this release: work by
+@Tuntii, @MrSpy00, @xRookieFight, Mahir Gul, Onurcan Genç, Caner Mastan,
+@nejdetkadir and @stevegeek.
 
 **What a user must change.** Most programs nothing: of 27 public projects that
 build with 0.22.0, 20 build as they are. `iyi check` names the lines of the
@@ -22,10 +29,15 @@ what was measured: 1.05 to 1.15 times on a hello and on iyi-web's examples, 1.3
 times on a 618-line program and 1.25 to 1.4 on kilim's (`smoke_access`
 1.46 → 2.04 s). A build of the 618-line program after one edit takes 0.40 s
 where it took 0.33. Some programs built with `--release` run slower, since LLVM
-optimized them before: binary trees take 1.3 times as long, while 26 programs on
-average take as long as before, and the cases of kilim's `bench/core` take 17%
-longer than with 0.22.0 on average, the worst 1.47 times as long. The guide has
-the seconds.
+optimized them before. On the 57 cases of kilim 0.36.0's `bench/core` and on
+iyi-metric's 26 programs, the geometric means of 0.23.0's time over 0.22.0's were
+1.08 and 1.04 on Windows (AMD Ryzen AI 9 465) and 0.95 and 1.10 on a Linux
+virtual machine on a loaded host; on Windows the worst were a relayout of a
+10,000-paragraph Markdown view (1.63 times) and binary trees (1.54). Crypto and
+byte loops are further behind. Without a flag the same programs take 0.59 to
+0.86 of 0.22.0's time. A `--release` program for Windows is larger than 0.22.0's,
+1.1 to 1.4 times on a hello, iyi-metric and kilim's bench; on Linux it is about
+half. The guide has more.
 
 **Also repaired, faults 0.22.0 has:** on Linux, `Process.run` or
 `Process.spawn` in a task of the pool could hang the program or run its other
@@ -66,7 +78,7 @@ repaired (see Fixed).
   `iyi check`, which names `asm`: 0.22.0 handed any name to LLVM. Pause, the
   fences, `rdtsc`, `readcyclecounter`, the arm64 hints and barriers, `expect`,
   `lrint`, the stack pointer's save and the rest the guide lists are lowered
-  (#483).
+  (#483, reported by @Tuntii).
 - **Answers that changed:** collections of two element types compare element by
   element; `Float#infinite?` is true or false; a symbol prints as `:name`; a
   loop method answers nil where its `break` is not taken; NaN sorts after every
@@ -92,6 +104,10 @@ repaired (see Fixed).
 - **Property tests and allocation budgets**, `std/property` and `std/budget`.
 - **`std/region`**, raw bytes bump-allocated and freed all at once,
   `@[Unsafe]` (#431, @jwaldrip).
+- **`T.as_written(node)` in a macro** writes a type, default value or annotation
+  argument read from `T` with the meaning it has in the file that wrote it,
+  private and imported names included, so a library can write the types of a
+  signature it was given (SPEC.md II.11; #487, @jwaldrip).
 - **`iyi test --list`** prints the tests a run would run, and `--reaching NAME`
   only those whose program reaches a definition (#444, @jwaldrip). The MCP
   `test` tool takes `reaching`.
@@ -114,18 +130,36 @@ repaired (see Fixed).
   through a loop with calls on some of its ways waited at every turn for memory:
   kilim's Markdown relayout took 1.3 to 1.45 times what it takes built by 0.22.0,
   and takes 1.05 to 1.15 times now.
+- **`--release` reads a union `&&` or `||` gives without keeping it in memory.**
+  `if a && b` on two `Float64?` or other nilable values built the answer on the
+  stack, and both values with it; now the tag is read of whichever side was
+  taken. Sorting kilim's `Table` by a column of
+  numbers takes 8 to 13% less on x86-64 (#485, @jwaldrip).
 - **`iyi test` answers a test from its last pass** while nothing it was built
   from has changed (#471, @jwaldrip). A plain run does what `--cached` did,
   `--json` and the named cases included. A test that reads the clock, files or
   the network, or starts processes, always runs; `--no-cached` runs every test,
   and Windows runs every test unless `--cached` is given.
+- **x86-64 programs are about a tenth smaller, and a little faster.** A jump
+  whose target is near is written in its two-byte form. With that and a zero as
+  `xor` (below), on Windows a `--release` kilim benchmark was
+  1.39 times the size 0.22.0 made of it and is 1.27 times now, iyi-metric 1.28
+  and now 1.17, `hello` 1.11 and now the same size; kilim's Markdown relayout
+  runs 5 to 7 % faster there. The compiler itself is 7 % smaller.
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
-  than 0.22.0's did; `hello` is a quarter smaller than 0.22.0's, with `--release` half its size.
+  than 0.22.0's did; on Linux `hello` is a quarter smaller than 0.22.0's, with
+  `--release` half its size.
 - **A `--release` program is smaller.** A constant nothing reads leaves nothing
   behind (std's Unicode tables stayed in programs that never read them), the
   copies of one check fail in one place, and a long literal of numbers is copied
   from a constant. On Windows kilim's `bench/core` is 15% smaller and iyi-metric
   20% smaller than without these.
+  An array index out of range is refused by one def out of line, so a site
+  passes the index and the size instead of building the message: on x86-64
+  Windows the code those sites take is 73% smaller in kilim's `bench/core` and
+  63% smaller in iyi-metric.
+  A program carries the class names a failed `.as` can print, those its source
+  types allow, and no longer every type's (#486, @jwaldrip).
 - **A `--release` build runs the last part of the optimizer on the code
   generator's threads** (#476, @jwaldrip). The passes after escape analysis run
   on a copy of each function where its code is made, and a rebuild takes an
@@ -133,6 +167,21 @@ repaired (see Fixed).
 - **An arm64 function with a small frame makes it in one step** (#477,
   @jwaldrip): the pair that saves the frame record moves the stack pointer down
   for the slots too.
+- **Reversing and translating ASCII text is faster** (#485, @jwaldrip): `String#reverse` copies an
+  ASCII byte without looking back for the character it ends, and `tr` with two
+  ASCII sets reads each byte through a table of bytes.
+- **A Windows x86-64 function keeps no frame record** (#485, @jwaldrip), as a System V
+  one has not, unless it has exception funclets, reads an argument from the
+  stack or asks for `"frame-pointer"="all"`: no `push rbp`, `lea rbp` or
+  `pop rbp`, and rbp holds values. Its unwind data describes it without them and
+  CodeView finds its variables from rsp. iyi-metric's Threadring takes about 6%
+  less time on Windows.
+- **Smaller code on x86-64.** A register is zeroed with `xor` wherever nothing
+  reads the flags afterwards (#486, @jwaldrip), and only a register that may have held an address is
+  emptied when its value dies. On Windows iyi-metric's code is 31 KB smaller (5%)
+  and kilim's `bench/core` 61 KB smaller (5%). An address a fixed distance into a
+  global, as a string literal's bytes are, is one instruction, for another 12 KB
+  and 19 KB (2%).
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.
@@ -158,6 +207,14 @@ repaired (see Fixed).
   carry of a 128-bit sum is read off the addition that makes it, and a number
   shifted down by a word is known to have an empty upper half: `std/big`'s
   checks take 1.03 times 0.22.0's instructions, where they took 1.33 times.
+- **`--release` carries from limb to limb in the flag, and reads stack
+  arguments where they arrived.** A sum wider than 64 bits made a limb at a time
+  is one chain of add and adc, an argument left without a register is read from
+  the caller's frame rather than copied into the function's own, `mul` and
+  `imul` take a factor from memory, and a flag asked again is not made a number
+  to be asked. `std/p384`'s checks take 1.16 times 0.22.0's instructions, where
+  they took 1.27 times, `std/hpke`'s 1.17 where they took 1.30, and Pidigits
+  about 1.1 where it took 1.2.
 - **`--release` indexes `table[256 + i]` without working the sum out first.** A
   number written on the left of a sum, a product or a bit operation is used as
   one written on the right is: `std/password`'s checks take a fifth fewer
@@ -166,6 +223,11 @@ repaired (see Fixed).
   is read by the addition (or the bit operation) itself, and the low byte of a
   value that is used again is taken in one move: `std/password`'s checks take a
   further 8% fewer instructions.
+- **`--release` fills 16 bytes at a time what a loop computes from its counter**
+  (`b[i] = ((i * 31 + 7) & 0xFF).to_u8`), and takes the checks out of such loops,
+  and of counted loops with a product by a constant, in programs that run tasks
+  on threads too: `std/http2`'s checks take 1.04 times 0.22.0's instructions,
+  where they took 1.58 times.
 - **JSON numbers of 16 to 18 digits are read without a copy of their text.** A
   double written in full has seventeen: reading such a document with
   `PullParser` or `from_json` takes a fifth fewer instructions, and nothing is
@@ -174,6 +236,11 @@ repaired (see Fixed).
   `strip` and the rest decode only what is not ASCII: filtering and sorting
   text with `--release` runs as fast as with 0.22.0 or close to it, where a
   table filter took half again as long.
+- **A `--release` program allocates a small object with fewer instructions.** An
+  instance of at most 128 bytes with a pointer field and no header goes to an
+  allocation entry of its own, its size class worked out while the program is
+  compiled, and a chunk taken back off a list is cleared two words at a time
+  (#485, @jwaldrip).
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.
@@ -189,159 +256,37 @@ repaired (see Fixed).
 
 ### Fixed
 
-- **Programs 0.22.0 builds are no longer refused by a fault of the
-  compiler's own or by a wrong error.** A call in a proc or a constant whose
-  subclass has a def that would take a number only by converting it; a call on
-  a union holding a module nothing includes, typed again with a subclass; a
-  spawn writing a value whose generic module has a def with macro code naming
-  the module's parameter; `x.as(T)` where a proc writes `x`; and a local that a
-  block, or a `defer` cleanup, declares under a name also declared later
-  (`variable 'a' already declared`).
+- **std's parsers no longer panic, end the process or stall on input someone
+  else wrote** (all of these 0.22.0 has too). `YAML.parse?` on `"\U94775808"`
+  and `Mail.parse_date` on a year such as `2399999900` panicked;
+  `XPath.parse?` on a few hundred `(` ran a task's stack out; a regex from
+  outside could take gigabytes (`(a?)` 6,000 times is 570 MB, `(a|b){?`
+  31,000 times ended the process) or 15 s to compile; a host label of 16,000
+  bytes held `URI.ascii_host` for a second, and writing a version of 20,000
+  prerelease identifiers took seconds. A `Regex` now refuses a pattern past
+  1,048,576 states, 16,777,216 states times capture positions or 4,194,304
+  class ranges, and an `XPath` one nested more than 64 deep.
+- **`std/x509` and `std/ocsp` answer an error where they panicked or wrote what
+  they cannot read.** A certificate or an OCSP response whose version is
+  `2^63 - 1` is refused instead of panicking with an arithmetic overflow, and
+  `X509.self_signed` refuses an extension whose name is not an object
+  identifier and a time outside the years 0000 to 9999.
 
-- **A call on one of several classes runs the class's own method after a local
-  is given another type further down, as in 0.22.0.** With a method that asks
-  `{{ @type }}` in the class above and a local declared with a type or held by a
-  closure, the call could run the class above's copy instead of the class's own
-  method, and where a generic class stands below, `typeof`, `is_a?` and an
-  overload could see an instance such as `Kid(Nil)` that the program never
-  makes. Some forms with a closure or a loop still do, and past 20,000 methods
-  typed again in one build nothing is undone.
-- **A value nothing reads again is no longer kept by a register.** The collector
-  marked from a register that still held a tree built and dropped a moment
-  before, so a `--release` program that builds and drops trees in a loop kept one
-  more of them than it used. binary-trees to depth 18 peaked at 56 MB and now at
-  45 on one core, 0.22.0 at 43.
-- **A value typed as a recursive alias builds wherever it is used.** With
-  `alias Tree = Array(Tree)`, `a[0].size` was refused as a fault of the
-  compiler's own, and so were the tuple, named tuple and proc forms, and
-  `instance_sizeof`. `f(x : Fn?)` of `alias Fn = Proc(Fn?, Nil)` was refused as
-  "to be (Proc | Nil), not (Proc | Nil)", and a missing method did not name the
-  alias. `a[0].responds_to?(:size)` answered true where 0.22.0 answers false.
-- **A macro's `resolve` of a union is what each member resolves to, as in
-  0.22.0.** `parse_type("T?").resolve.union_types` answered without the
-  subclasses of `T` and in another order, and a member that is itself a union
-  (`T | String` with `T` a union) was flattened; `Int32 | Int32` was merged. In a
-  def's body `parse_type(...).resolve?` could be `nil` for a type that is there,
-  `X.class.class` written as a type is `Object.class`, and the class of a generic
-  module's instance has no superclass. All without a word.
-- **A macro reads a generic's instance as 0.22.0 does where the generic has a
-  class below it, or is abstract.** Written as a type (an alias of a union, a
-  type argument, a variable's declaration) it is a hierarchy, neither a class nor
-  a struct and with no `type_vars`; in a union a macro writes it is the instance.
-  0.23.0-rc1 answered `class?` true or the type arguments where 0.22.0 has none,
-  without a word. Before the program makes the instance such a question is
-  refused.
+- **`--release` no longer reads a local ahead of a call that writes it.** Where
+  one of two locals was read after a branch, and a branch ended in a call that
+  writes it and may raise into a `rescue`, the read was made before the call.
 - **A proc of one of two types held as `-> Nil` is called as what it is.**
   `f : Proc(Int32, Nil) = which` with `which` a
   `Proc(Int32, Big) | Proc(Int32, String)` ended the program with signal 11
   where `Big` is over 128 bytes, and any two results ended it on wasm32 with a
   trap, both as in 0.22.0; declared as a method's return type, the program was
   refused by a fault of the compiler's.
-
-- **`--release` takes no more memory for a large `StaticArray` than for a small
-  one.** It split the array into its elements, a kilobyte of the compiler's
-  memory for each: a `StaticArray(UInt8, 4_000_000)` declared and not read took
-  4 GB and 9 seconds to build, where 0.22.0 takes 200 MB.
-- **A module a generic class includes holds the classes below that generic too,
-  as in 0.22.0.** With `class Held(T)` including `Shown` and
-  `class Below < Held(Int32)`, a value typed as `Shown` left `Below` out of its
-  types until one was passed as `Shown`: `pick(x : Held(T)) forall T` took a
-  `Held(Char)` that 0.22.0 gives to `pick(x)`. The same for a generic module the
-  class includes with its arguments written, `include Shown(Int32)`.
-
-- **An abstract generic class that includes a module gives the module no
-  value of its own, as in 0.22.0.** `abstract class Held(T)` with
-  `include Shown` left `Held(Int32)` among the types of a value typed as
-  `Shown` after `is_a?`: `typeof` named it, and `pick(x : Held(T)) forall T`
-  could take a value 0.22.0 gives to `pick(x)`.
-
-- **`forall T` given a value of a class hierarchy picks as 0.22.0 does when an
-  overload writes an instance of the generic.** `def h(x : Box(Array(Int32)))`
-  beside `def h(x : Nil)` makes that instance where the two are declared, before
-  `class IntBox < Box(Int32)` below them: `pick(x : Box(T)) forall T` binds `T`
-  from the first of the two, and the other order ran another overload.
-
-- **A recursive alias named in a union inside its own value builds, as in
-  0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a
-  `Union(...)`, a proc type or `Tree.class`, was refused as an "infinite
-  recursive definition of alias Tree". Also built now: `puts Tree` of a recursive
-  alias, `x : Tree.class` given `Tree`, and two aliases that name each other
-  (`alias Val = Int32 | Lst` with `alias Lst = Array(Val)`), where the compiler
-  reported a fault of its own. As in 0.22.0, such a pair is refused where the
-  alias that names the other only in a type argument comes first.
-- **A name two imports export is refused where it is written.** `puts LIMIT`,
-  `Box.new` or `class Crate < Box` of such a name was refused by 0.23.0-rc1 with
-  no line, or with the column of the expression around the name; the refusal now
-  stands at the name, as in 0.22.0. A module that changed since its `.iyimod`
-  was written is named by its whole path, as in 0.22.0.
-- **An `import` a macro writes in a `module` file counts.** With
-  `import e::{h}` in `macro imp`, the call `imp` in a `module` file was refused
-  by 0.23.0-rc1, as naming a module the file does not reach. 0.22.0 did not
-  have this. Still refused, where 0.22.0 builds them: a macro that reads a
-  constant or `@type` to say what to import (pass the name as the call's
-  argument), and one called with a path, `M.imp`, from a module body or through
-  an import (import its name, `import m::{imp}`, and write `imp`).
-
-- **What a class or module body that is one `{% %}` or `{{ }}` site runs, runs
-  where it is written, as in 0.22.0.** `puts 0` above `module M` holding only
-  `{{ "puts 1".id }}` printed `1` before `0`: the statements of such a body ran
-  before the program's own.
-- **Programs 0.22.0 refuses that a build took are refused as it refuses them:**
-  an argument no built-in generic holds (`alias P = Pointer(Float)`,
-  `alias U = {Float}`, `Float ->`, `@p : Pointer(Float)?`); `U.new` of
-  `alias U = Array(Float)`; a macro's `Union(G, Int32)` of a bare generic or
-  `Pointer(Float)`; a declaration after a `defer` a macro wrote in the same body
-  (`can't declare def dynamically`); and, where two files of one package declare
-  one module (`module tally` beside `module shop/tally`), a name they import
-  from two modules, or a definition that reaches what its file did not import.
-- **A `defer` a macro writes as the whole of a class body builds**, as in 0.22.0.
-  A build refused it ("visit(Defer) is not ported yet").
-- **A block that yields a proc meets a written proc type as in 0.22.0.**
-  `def f(& : -> (-> Int32?))` takes `{ -> { nil } }`, which a build refused
-  ("expected block to return"), and `-> (-> Nil)` refuses `{ -> { 1 } }`, which
-  a build took.
-- **A splat call on a class with a subclass that overloads the name with another
-  number of parameters builds** (`x.n(*{1, 2})`), where a build refused it
-  ("targets miss its subclass").
-- **A macro writes a union of one generic's instances** (`Union(G(B), G(C))`,
-  `Union(Array(B), Array(C))`), which a build refused as not ported. Where the
-  generic class has a superclass of its own, or for tuples, it still refuses:
-  0.22.0 merges those. It also refuses, in places, a generic that is abstract or
-  has a class below it. In a method, such a union listed each instance twice, and
-  `G(B) <= G` in top-level macro code answered `false`.
-- **`--release` makes a method's calls of itself a loop again**, as 0.22.0 did.
-  A tail call, `n &+ f(n - 1)` (and `&*`, `&`, `|`, `^`), and a call whose
-  result is dropped ran to any depth there, and panicked with "stack overflow"
-  here past some hundred thousand, sixteen thousand in a task. So did two
-  methods that call each other last (`ev(n - 1)` and `od(n - 1)`), and
-  `f(n - 1) && n > 0` or `||` with a test that only compares and computes. As
-  there, a build without `--release` keeps every call. With `--debug`, a
-  debugger does not show an argument that such a loop changes, and a stack of
-  two methods that called each other last shows only the one running. A method
-  that asks how deep the stack is, through one that answers by the address of
-  its own local, stays a recursion.
-- **Microsoft's debugger is told of an optimized program's inlined calls in the
-  order of their code** (`--debug --release`, Windows). Where a function began
-  with an instruction moved there out of an inlined call, the call was said to
-  have code there and no line there, the calls of the function stood out of
-  order, and the debugger looked no further than the first that began behind
-  the place it asked for.
 - **`iyi doc` and `iyi mod context` list the functions of a `lib ::X` a module
-  declares.** 0.23.0-rc1 left them out. 0.22.0 wrote each twice, as a `def`;
-  each is now written once, as the `fun` line, with `...` and the C name.
-- **`iyi doc --json` answers a package whose root module and a module under the
-  package's own name are one**: in the package `.../shop`, `module tally` beside
-  `module shop/tally` lost what the second imports by name.
+  declares once each**, as the `fun` line, with `...` and the C name. 0.22.0
+  wrote each twice, as a `def`.
 - **`ZipReader#extract` answers a `ZipError` for an entry that names a device on
-  Windows**, such as `NUL`. 0.23.0-rc1 panicked (`cannot delete`); 0.22.0
-  answered success and the entry's bytes were lost.
-- **A method with an array literal beside a `defer` builds over its module's
-  artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
-  the name the `defer`'s flag carried in the artifact, and refused the program
-  ("variable '__temp_6' is captured").
-- **`using` is a name in a `.cr` file under the compiler written in iyi**, as
-  under the one written in Crystal. 0.23.0-rc1 had the word in every file and
-  refused `def f(using : Int32)` ("can't import inside def").
+  Windows**, such as `NUL`. 0.22.0 answered success and the entry's bytes were
+  lost.
 - **An object is no longer freed while a task on another core still uses it.** A
   program built with `--release` on Linux x86-64 whose tasks run on more than one
   core could read a wrong value, without any message, or crash: a collection did
@@ -356,23 +301,12 @@ repaired (see Fixed).
   make them panic** (#469 and #470, Mahir Gul).
 - **A Windows program no longer commits 16 MB for the collector's directory**
   (#466).
-- **A call that can never run no longer stops the build.** A `super` in a
-  method of a module nothing includes, or a call given a value that `is_a?`
-  narrowed to a generic class nothing made, was refused. 0.22.0 builds them.
-- **A parameter written for a generic over a module no longer stops the build.**
-  With `struct G(T)` including `M`, a call on `def f(x : G(M))` and `def f(x)`
-  ended in `recursive struct G(M) detected`. 0.22.0 builds it.
 - **An array and a table let go of what was taken out of them** (#439).
 - **A macro's pattern reads a POSIX class** (`[[:alpha:]]`) as one; 0.22.0
   did not.
 - **A constant or class variable whose first value is being made no longer
   leaves a later read waiting for good**, from a task on the maker's own thread
   or after the initializer panicked. 0.22.0 does both.
-- **A build against a module's artifact runs the initialisers of its variables
-  in the order the source writes them.** Where a module reopened a type, gave a
-  variable a value twice, or a class declared again a variable of a module it
-  includes, the values of instance and class variables ran in the order of the
-  artifact's types, and of two values of one variable only the last ran.
 - **A build against a module's artifact starts a class variable where the
   source writes it.** Class variables' first values ran before every constant
   and statement of their module (`p;KB` where the source gives `KB;p`), and the
@@ -382,21 +316,43 @@ repaired (see Fixed).
 - **A module's `lib ::X` can be used from its artifact.** The artifact did not
   hold it ("undefined constant"), nor a lib's `type`, and a lib with a constant
   was refused when read. 0.22.0 cannot read such a module back either.
-- **A variable a hook declares is initialised once in a build against a
-  module's artifact.** The artifact gave the value beside the declaration and
-  the hook (`included`, `inherited`, `extended`) ran again, so it ran twice.
-  `--emit-iyimod` refuses a type that gives a value before such a hook's and
-  another after it.
 
 ### Known
 
+The first five entries below, the one on a method that lists the fields and the
+one on `{{ @type }}` read back from an artifact build without a word and answer
+otherwise than with 0.22.0. Each needs an uncommon shape, and there may be more.
+
+- **A block inside a `defer` in a class body that assigns a name no line has
+  declared, and that the cleanup assigns again behind the block**
+  (`[1].each { x = 5 }`, then `x = 6`): behind the body, `x = nil if` a false
+  test reads what the cleanup wrote, where 0.22.0 prints `nil`.
+- **The sign of a NaN**: `0.0 / 0.0` of two locals in a build without
+  `--release` is positive, 0.22.0's negative. `puts` prints `NaN` either way;
+  `Math.copysign` and the bits show it.
+- **Names of types**: a macro's `union_types` of an alias with `Nil` can list
+  the members in another order, and `typeof` of a local that holds closures,
+  assigned again around a `while` with a `break`, can name another proc type.
+- **A generic instance made after a method asked `value.is_a?(Root)`** of a
+  value typed as a module can end in an illegal instruction in that branch,
+  where 0.22.0 runs.
+- **A call on one of several classes after a local is given another type**, with
+  a method that asks `{{ @type }}` in the class above, can still run the class
+  above's copy in some forms with a closure or a loop.
+- **Macros, refused where 0.22.0 builds**: `resolve` of aliases nested down to
+  two instances of one generic; a union of one generic's instances where the
+  generic has a superclass of its own, is a tuple, is abstract or has a class
+  below it; an `import` in a macro that reads a constant or `@type` to say what
+  to import, or that is called with a path (`M.imp`) from a module body or
+  through an import.
 - **Two methods of which one works on the other's answer** (`b(n - 1)` in one,
   `n &+ a(n - 1)` in the other) use a frame a call under `--release`, where
   0.22.0 ran some of them to any depth, and so does a method that calls itself
   through a `Proc` it keeps. Write a `while`.
 - **A method that lists the fields** (`{% for iv in @type.instance_vars %}`),
   written in a class between, can leave out the field of a class below when the
-  object comes out of a generic box. Write it in the class at the top.
+  object comes out of a generic box, without a word. Write it in the class at
+  the top.
 - **`subclasses` of a class object** (`Base.class.subclasses`) is refused in a
   macro where `Base` has a class below it; 0.22.0 lists nothing there. The
   refusal speaks of generic classes even where there is none.
@@ -409,8 +365,8 @@ repaired (see Fixed).
   is full. Call it on each class by its name, or make it a method of the object.
 - **Read back from an artifact**, a method that asks `{{ @type }}` in a class
   above, called with an argument of two types where a class below writes the
-  name for the other type, can answer for the class below. Give the call one
-  type, with a `case`.
+  name for the other type, can answer for the class below, without a word. Give
+  the call one type, with a `case`.
 - **`exit` in a task whose `defer` waits** lets other tasks run past the end of
   their groups; 0.22.0 has this too.
 - **With `Server.serve(listener, workers: 1)`, a handler or a socket that writes
@@ -33233,7 +33189,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,747-line library and nothing else. Every other
+  written against iyi's own 38,805-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

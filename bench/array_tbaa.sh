@@ -14,7 +14,7 @@
 #
 # 1. In a program's IR, the field tag is only on a load or store through a
 #    field of an `Array` instance, the element tag only in `array_at`,
-#    `array_put` and `array_forget` and only on a scalar slot (never a
+#    `array_put`, `array_store` and `array_forget` and only on a scalar slot (never a
 #    struct's, so never a `ReferenceStorage`'s object), and the object marks
 #    only on an element whose type is one class: not on a nilable one, nor a
 #    struct.
@@ -160,7 +160,7 @@ for line in text.split("\n"):
             problems.append("field tag off an Array field: %s | %s" % (fn[:110], line.strip()[:100]))
         if t.group(1) in element:
             if "^Pointer(T)#array_" not in fn:
-                problems.append("element tag outside array_at/array_put/array_forget: %s | %s" % (fn[:110], line.strip()[:100]))
+                problems.append("element tag outside array_at/array_put/array_store/array_forget: %s | %s" % (fn[:110], line.strip()[:100]))
             if type_.startswith('%') or type_.startswith('{') or type_.startswith('['):
                 problems.append("element tag on an aggregate: %s | %s" % (fn[:110], line.strip()[:100]))
     if "!nonnull" in line or "!dereferenceable" in line:

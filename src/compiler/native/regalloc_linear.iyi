@@ -58,7 +58,7 @@ module compiler/native/regalloc_linear
 
 import compiler/native/mir::{MFunction, MBlock, MInst, AsmBody, Operand, OperandKind, RegClass, Role, RegFile, RegList}
 import compiler/ir/rows::{add_to, bit_row, bool_row, copy_words, cut, int_row, list_row, long_row, low_bit, word_row}
-import compiler/native/target::{isa_aarch64, isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, literal_cost, typed_fpr_value?, reads_frame?, regs_of, register_name}
+import compiler/native/target::{isa_aarch64, isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, arrival_load?, names_frame_pointer?, literal_cost, typed_fpr_value?, reads_frame?, regs_of, register_name}
 
 def member?(list : Array(Int32), x : Int32) : Bool
   list.each do |y|
@@ -183,8 +183,57 @@ pub def spill_slot_size(fn : MFunction, v : Int32) : Int64
   fn.vreg_wide[v] ? 16_i64 : 8_i64 # wide-spill-slot
 end
 
+# A value without a register that arrived in the caller's outgoing area, read from there again. It is never written.
+def arrival_access(fn : MFunction, load : Bool, reg : Int32, v : Int32) : MInst
+  raise "regalloc: #{fn.name} writes a value that is only read where it arrived" unless load
+  first = fn.arrivals.as(Hash(Int32, MInst))[v]
+  m = MInst.new(first.opcode)
+  m.size = first.size
+  m.fp = first.fp # arrival-class
+  m.signed = first.signed
+  m.imm = first.imm
+  m.defs << Operand.new(OperandKind::Physical, reg)
+  m.uses << first.uses[0]
+  m
+end
+
+# The values that only a load from the caller's outgoing area makes, each with that load, or nil. A function does not write
+# its own arguments there, so such a value needs no store and no slot: left without a register, it is read from where it
+# arrived. Not where an instruction other than such a load names the frame pointer, through which the area could be written
+# (a tail call writes the callee's arguments there), nor beside inline asm or an unwinder's funclets.
+def find_arrivals(fn : MFunction) : Nil
+  fn.arrivals = nil
+  fn.arrivals_read_once = nil
+  return nil unless fn.isa == isa_amd64 && fn.eh.nil? && !fn.debug_in_place? && !fn.blocks.empty?
+  return nil unless fn.blocks[0].insts.any? { |inst| arrival_load?(fn.isa, inst) }
+  writes = int_row(fn.vreg_count, 0)
+  reads = int_row(fn.vreg_count, 0)
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      return nil unless inst.asm.nil?
+      return nil if !arrival_load?(fn.isa, inst) && names_frame_pointer?(fn.isa, inst) # arrival-area-written
+      inst.defs.each { |op| writes[op.reg] = writes[op.reg] + 1 if op.kind == OperandKind::Virtual }
+      inst.uses.each { |op| reads[op.reg] = reads[op.reg] + 1 if op.kind == OperandKind::Virtual }
+    end
+  end
+  found = Hash(Int32, MInst).new
+  once = Hash(Int32, Bool).new
+  fn.blocks[0].insts.each do |inst|
+    next unless arrival_load?(fn.isa, inst) && inst.defs[0].kind == OperandKind::Virtual
+    v = inst.defs[0].reg
+    next unless writes[v] == 1 && !fn.vreg_wide[v] # arrival-written-once
+    found[v] = inst
+    once[v] = true if reads[v] == 1
+  end
+  return nil if found.empty?
+  fn.arrivals = found
+  fn.arrivals_read_once = once
+  nil
+end
+
 # The MIR of one access to a value's spill slot: a load or store through the frame of the whole 8 bytes, or 16.
 def slot_access(fn : MFunction, load : Bool, reg : Int32, v : Int32) : MInst
+  return arrival_access(fn, load, reg, v) if fn.arrival?(v) && fn.vreg_home[v] < 0
   slot = fn.vreg_slot[v]
   m = new_inst(fn.isa, load ? Role::SlotLoad : Role::SlotStore)
   m.size = fn.vreg_wide[v] ? 128 : 64 # wide-spill-access
@@ -322,7 +371,7 @@ end
 # from one block before it alone.
 pub def rewrite_spills(fn : MFunction) : Nil
   fn.spill_count = spill_scratch_count(fn) if fn.spill_count < 0
-  from = fn.eh.nil? && fn.vreg_slot.any? { |slot| slot >= 0 } ? sole_predecessors(fn) : int_row(fn.blocks.size, -1)
+  from = fn.eh.nil? && (!fn.arrivals.nil? || fn.vreg_slot.any? { |slot| slot >= 0 }) ? sole_predecessors(fn) : int_row(fn.blocks.size, -1)
   held = [] of Array(Int32)
   regs = regs_of(fn)
   scratch = first_of(regs.scratch_gprs.to_a, fn.spill_count)
@@ -664,7 +713,7 @@ def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32), gprs : A
       s = inst.uses[0]
       if d.kind == OperandKind::Virtual && s.kind == OperandKind::Virtual && fn.vreg_classes[d.reg] == fn.vreg_classes[s.reg]
         same_home = fn.vreg_home[d.reg] >= 0 && fn.vreg_home[d.reg] == fn.vreg_home[s.reg]
-        same_slot = fn.vreg_home[d.reg] < 0 && fn.vreg_home[s.reg] < 0 && !fn.vreg_rematerializable[d.reg] && !fn.vreg_rematerializable[s.reg] && fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot
+        same_slot = fn.vreg_home[d.reg] < 0 && fn.vreg_home[s.reg] < 0 && !fn.vreg_rematerializable[d.reg] && !fn.vreg_rematerializable[s.reg] && fn.vreg_slot[d.reg] >= 0 && fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot
         if d.reg == s.reg || same_home || same_slot
           cache.each_with_index { |v, r| cache[r] = -1 if v == d.reg } if same_slot && d.reg != s.reg # shared-slot-forgets
           next
@@ -744,6 +793,10 @@ def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32), gprs : A
       next unless op.kind == OperandKind::Virtual
       v = op.reg
       if fn.vreg_home[v] < 0 && fn.vreg_rematerializable[v]
+        dropped = true
+        next
+      end
+      if fn.vreg_home[v] < 0 && fn.arrival?(v) # arrival-load-left-out
         dropped = true
         next
       end
@@ -1045,10 +1098,6 @@ pub def block_loop_nest(succs : Array(Array(Int32))) : LoopNest
   LoopNest.new(depth, owner, header, dom[0], dom[1])
 end
 
-pub def block_loop_depths(succs : Array(Array(Int32))) : Array(Int32)
-  block_loop_nest(succs).depth
-end
-
 def spill_weight_limit : Int64
   1152921504606846976_i64
 end
@@ -1337,17 +1386,26 @@ class LinearScan
   # The coalescing scan already solved these rows on the rewritten function.
   def adopt_liveness(other : LinearScan) : Nil
     @succs = other.succs
+    @nest = other.loops
     @live_in = other.live_in
     @live_out = other.live_out
     @liveness_ready = true
+  end
+
+  # The loops of @succs, found once for a graph: a scan that adopts another's rows has its successors, and so its loops.
+  def loops : LoopNest
+    known = @nest
+    return known if known
+    made = block_loop_nest(@succs)
+    @nest = made
+    made
   end
 
   # The cost of spilling is the sum of 8^loop-depth for every use. Saturation
   # makes both deeply nested loops and very large functions overflow-safe.
   def measure_weights : Nil
     @weights = long_row(@vcount)
-    nest = block_loop_nest(@succs)
-    @nest = nest
+    nest = loops
     depths = nest.depth
     cold = block_coldness(@fn, @succs, depths)
     @cold = cold
@@ -1382,6 +1440,14 @@ class LinearScan
     while v < @vcount
       @weights[v] = @weights[v] // 4_i64 if @fn.vreg_rematerializable[v]
       v = v + 1
+    end
+    # Without a register, a value read where it arrived costs its reads less the load it no longer makes; counted in the
+    # accesses the others are, that is its weight without the store and the load at the entry.
+    if arrivals = @fn.arrivals
+      entry = 2_i64 * @block_factor[0]
+      arrivals.each_key do |a|
+        @weights[a] = @weights[a] > entry ? @weights[a] - entry : 1_i64 # arrival-weight
+      end
     end
   end
 
@@ -2170,7 +2236,7 @@ class LinearScan
   # The values left without a register, the costliest to spill first, each against those in its way. What a value puts out may put out
   # others in its turn: every step lowers the cost of all spills together, and there are at most `take_over_tries` of them.
   def take_over(order : Array(Int32), keys : Array(Int64), fresh : Int64) : Nil
-    waiting = order.select { |v| @homes[v] < 0 && @weights[v] > fresh && !@fn.vreg_wide[v] }
+    waiting = order.select { |v| @homes[v] < 0 && @weights[v] > fresh && !@fn.vreg_wide[v] && !@fn.arrival_read_once?(v) }
     return if waiting.empty?
     waiting = sort_by_key(waiting, @weights)
     residents = Array(Array(Int32)).new(64) { [] of Int32 }
@@ -2326,6 +2392,8 @@ class LinearScan
   end
 
   def place(iv : Int32, fresh : Int64) : Nil
+    # With the scratch registers kept back, a value read once where it arrived is read there.
+    return if !@optimistic && @fn.arrival_read_once?(iv) # arrival-once
     fp = @fn.vreg_classes[iv] == RegClass::Fpr
     caller = fp ? fp_allocatable_pool(regs_of(@fn)) : @caller_pool
     callee = fp ? @callee_fpr_pool : @callee_pool
@@ -2475,7 +2543,7 @@ class LinearScan
     kept = [] of Int32
     v = 0
     while v < @vcount
-      if (@homes[v] == -1 && live?(v) && !@fn.vreg_rematerializable[v]) || (@saver[v] && @homes[v] >= 0)
+      if (@homes[v] == -1 && live?(v) && !@fn.vreg_rematerializable[v] && !@fn.arrival?(v)) || (@saver[v] && @homes[v] >= 0)
         kept << v
         k = @seg_head[v]
         starts[v] = 0_i64 - @seg_lo[k].to_i64
@@ -2548,6 +2616,7 @@ class LinearScan
       end
       block.insts = rebuilt
     end
+    @loop_loads.each { |load| @fn.loop_copies << {load.value, load.reg} }
     nil
   end
 end
@@ -3205,6 +3274,7 @@ class LoopReloads
   end
 
   def write_to(inst : MInst, v : Int32, r : Int32) : Nil
+    @scan.fn.loop_copies << {v, r} if inst.defs.any? { |d| d.kind == OperandKind::Virtual && d.reg == v }
     k = 0
     while k < inst.defs.size
       op = inst.defs[k]
@@ -3269,7 +3339,7 @@ class SetAside
     ways = rare_ways
     return false if ways.empty?
     n = @scan.vcount
-    spilled = (0...n).to_a.select { |v| @scan.live?(v) && @scan.homes[v] < 0 && !@fn.vreg_rematerializable[v] && !@fn.vreg_wide[v] && @scan.weights[v] > entry_frequency }
+    spilled = (0...n).to_a.select { |v| @scan.live?(v) && @scan.homes[v] < 0 && !@fn.vreg_rematerializable[v] && !@fn.arrival?(v) && !@fn.vreg_wide[v] && @scan.weights[v] > entry_frequency }
     return false if spilled.empty?
     note_blocks(spilled)
     ahead = Array(Array(MInst)).new(@fn.blocks.size) { [] of MInst }
@@ -3543,20 +3613,23 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
   taken = bool_row(n)
   rename = int_row(n, -1)
   merged = 0
-  cold = block_coldness(fn, scan.succs, block_loop_depths(scan.succs))
+  # Asked for only where a candidate lives across a call on one side alone: it walks the whole graph.
+  cold : Array(Int32)? = nil
   k = 0
   while k < kn
     d = cand_dst[k]
     s = cand_src[k]
     # A value that lives across a call only on a way seldom taken would ask for a register calls keep wherever it lives, when merged with
     # one that lives across none: the copy stands there, where it costs little.
-    apart = cold[cand_at[k]] > 0 && bit?(across, d) != bit?(across, s) # coalesce-rare-copy
-    unless conflict[k] || apart || taken[d] || taken[s]
-      taken[d] = true
-      taken[s] = true
-      rename[s] = d
-      fn.vreg_pointer[d] = fn.vreg_pointer[d] || fn.vreg_pointer[s]
-      merged = merged + 1
+    unless conflict[k] || taken[d] || taken[s]
+      apart = bit?(across, d) != bit?(across, s) && (cold ||= block_coldness(fn, scan.succs, scan.loops.depth))[cand_at[k]] > 0 # coalesce-rare-copy
+      unless apart
+        taken[d] = true
+        taken[s] = true
+        rename[s] = d
+        fn.vreg_pointer[d] = fn.vreg_pointer[d] || fn.vreg_pointer[s]
+        merged = merged + 1
+      end
     end
     k = k + 1
   end
@@ -3671,6 +3744,7 @@ pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
     solved = round[1]
     rounds = rounds + 1
   end
+  find_arrivals(fn)
   # x86_64's two scratch registers serve spill reloads and nothing else, so a function that spills nothing has them to
   # allocate: it is allocated first as if it had, and again with them kept back if it spilled after all.
   if fn.isa == isa_amd64 && !names_scratch?(fn)

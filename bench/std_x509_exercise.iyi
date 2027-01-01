@@ -24,7 +24,7 @@
 #                 `index version ca pathlen keyusage eku dns self`.
 
 @[Unsafe("its hex and byte helpers read strings' bytes through to_unsafe and copy bytes into String.new's buffer, the way std/x509 reads its input, and its deep recursion keeps a kilobyte uninitialized array per frame, written through pointerof, to check verification within a small stack")]
-import std/x509::{Certificate, X509, X509Error, X509Purpose, SigningKey, MlDsaCertKey}
+import std/x509::{Certificate, X509, X509Error, X509Purpose, SigningKey, MlDsaCertKey, X509Extension}
 import std/static_array
 import std/time::{Time}
 import std/file::{File}
@@ -403,6 +403,9 @@ refused constrained[0, mask_at] + "8708c0000200ff00ff00" + constrained[mask_at +
   "an iPAddress constraint whose mask is not a CIDR prefix", "a name constraint's mask with a hole refused"
 refused "020101", "expected a SEQUENCE", "an INTEGER where a certificate goes refused"
 refused "3003020101", "a Certificate of 1 values", "a SEQUENCE of one value refused"
+# A version of 2^63 - 1: the refusal prints one past it, which a checked
+# addition would panic on.
+refused "3012300ca00a02087fffffffffffffff05000500", "past 3", "a version past Int64 refused, not a panic"
 read = Certificate.from_pem("comment\n" + ROOT_PEM + "more\n" + ROOT_PEM).or_panic
 check read.size == 2 && read[0].raw == b(CERTS[ROOT_INDEX]), "two PEM blocks among other text"
 check Certificate.from_pem(ROOT_PEM.lines.reject { |l| l.starts_with?("-----END") }.join("\n")).is_a?(X509Error), "a PEM block with no END refused"
@@ -869,6 +872,20 @@ check zero.is_a?(X509Error) && zero.message.includes?("positive"), "a zero seria
 drawn = (1..32).map { Certificate.parse(X509.self_signed(writer, ["a.example.com"], from, to).or_panic).or_panic.serial }
 check drawn.all? { |s| s.size <= 17 && s[0] < 0x80_u8 && s.any? { |b| b != 0_u8 } }, "32 drawn serials are positive and 17 octets at most"
 check drawn.uniq.size == 32, "32 drawn serials are 32 different numbers"
+# What DER cannot write, or `parse` would not read back, is refused.
+["1.40", "3.0", "not.an.oid", "", "1", "1.2.2147483648", "1.2.99999999999999999999"].each do |oid|
+  bad = X509.self_signed(writer, ["a.example.com"], from, to, extensions: [X509Extension.new(oid, false, [5_u8, 0_u8])])
+  check bad.is_a?(X509Error) && bad.message.includes?("is not an object identifier"), "an extension named #{oid.inspect} refused"
+end
+["2.40", "1.2.1000000000", "1.2.2147483647"].each do |oid|
+  written = X509.self_signed(writer, ["a.example.com"], from, to, extensions: [X509Extension.new(oid, false, [5_u8, 0_u8])])
+  check written.is_a?(Array(UInt8)) && !Certificate.parse(written).is_a?(X509Error), "an extension named #{oid} written and read back"
+end
+# 10000-01-01 00:00:00 and the second before 0000-01-01 00:00:00, in UTC.
+late = X509.self_signed(writer, ["a.example.com"], from, Time.unix(253402300800_i64))
+check late.is_a?(X509Error) && late.message.includes?("outside the years"), "a notAfter in year 10000 refused"
+early = X509.self_signed(writer, ["a.example.com"], Time.unix(-62167219201_i64), to)
+check early.is_a?(X509Error) && early.message.includes?("outside the years"), "a notBefore before year 0 refused"
 puts "  a 64-character common name written and a 65-character one refused; serials positive and 20 octets at most, drawn ones distinct"
 
 puts "\nALL CHECKS PASSED"

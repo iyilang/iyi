@@ -1,8 +1,8 @@
 # Installing iyi
 
-The released version is 0.22.0. Current source is 0.23.0-rc1, a candidate:
-once it is tagged, `IYI_VERSION=0.23.0-rc1` in front of `sh` installs it, and
-the installers stay on 0.22.0 until 0.23.0 is out. [README.md](README.md#install) has the two-line install; this file is
+The released version is 0.22.0. 0.23.0 is tried as a candidate, by name:
+`IYI_VERSION=0.23.0-rc2` in front of `sh` installs the second one once it is
+tagged, and the installers stay on 0.22.0 until 0.23.0 is out. [README.md](README.md#install) has the two-line install; this file is
 what those lines check, how to do the same by hand, and what a compiler and a
 program built by it depend on.
 
@@ -48,7 +48,7 @@ job recorded attestations has none, and `gh` says so. The installers check
 the checksum and not the attestation, which needs `gh`.
 
 The tarball is relocatable and carries every library a program can ask for:
-iyi's own 1,639 KB prelude and the 6,819 KB of `src/std` that `import std/...`
+iyi's own 1,641 KB prelude and the 6,826 KB of `src/std` that `import std/...`
 resolves to. `bin/iyi` finds both beside itself, so there is nothing to
 configure. `bin/iyi` is written in iyi and built by iyi. It writes a program's
 machine code and links it itself, so building one asks for no C compiler and no

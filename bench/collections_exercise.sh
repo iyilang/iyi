@@ -133,8 +133,9 @@ panics_with "pop of an empty array" pop_empty "pop of an empty array" "([] of In
 panics_with "shift of an empty array" shift_empty "shift of an empty array" "([] of Int32).shift"
 panics_with "first of an empty array" first_empty "first of an empty array" "([] of Int32).first"
 panics_with "last of an empty array" last_empty "last of an empty array" "([] of Int32).last"
-panics_with "an index past the end" index_past "out of range for 2 elements" "[1, 2][5]"
-panics_with "an index before the start" index_before "out of range for 2 elements" "[1, 2][-5]"
+panics_with "an index past the end" index_past "index 5 out of range for 2 elements" "[1, 2][5]"
+panics_with "an index before the start" index_before "index -5 out of range for 2 elements" "[1, 2][-5]"
+panics_with "an index set past the end" index_set_past "index 5 out of range for 2 elements" "[1, 2][5] = 9"
 panics_with "a key nobody put in" missing_key "no such key" "({} of Int32 => Int32)[5]"
 panics_with "a negative count" negative_count "negative count" "[1, 2].first(-1).size"
 # A zip with a shorter array is refused, as the other library refuses it:
@@ -293,6 +294,31 @@ prove_fails() { # prove_fails <label> <dir> <file> <phrase> <sed script>
     "$(grep -m1 -o "$phrase.*" "$WORK/$dir/out" | sed 's/^assert failed: //')"
 }
 
+# An index check fails in one def out of line (`__iyi_index_fail`), which has to
+# go on naming the index asked and the size: one that swaps them is caught by
+# the message read above.
+mkdir -p "$WORK/swapped/iyi"
+cp -R "$REPO/src/iyi/." "$WORK/swapped/iyi/"
+sed -e 's/^  raise("index #{index} out of range for #{size} elements", __FILE__, line)$/  raise("index #{size} out of range for #{index} elements", __FILE__, line)/' \
+  "$REPO/src/iyi/array.iyi" > "$WORK/swapped/iyi/array.iyi"
+printf 'module main\n\nputs ([1, 2][5]).to_s\n' > "$WORK/swapped.iyi"
+if cmp -s "$REPO/src/iyi/array.iyi" "$WORK/swapped/iyi/array.iyi"; then
+  echo "  an index failure that swaps its numbers: the patch changed nothing, so this proves nothing"
+  status=1
+elif ! IYI_PATH="$WORK/swapped${PSEP}$REPO/src" "$IYI" build -o "$WORK/swapped/program" "$WORK/swapped.iyi" > "$WORK/swapped/build" 2>&1; then
+  echo "  an index failure that swaps its numbers: the patched prelude did not build"
+  sed -n '1,10p' "$WORK/swapped/build"
+  status=1
+else
+  "$WORK/swapped/program" > "$WORK/swapped/out" 2>&1
+  if grep -q "index 5 out of range for 2 elements" "$WORK/swapped/out"; then
+    echo "  an index failure that swaps its numbers: the message check still passed"
+    status=1
+  else
+    echo "  an index failure that swaps its numbers: caught, \"$(grep -m1 -o 'index .*' "$WORK/swapped/out")\""
+  fi
+fi
+
 # 1. `concat` reading the other array's size as it grows, which is the defect.
 prove_fails "a default is ignored" no_default hash.iyi \
   'no such key "z"' \
@@ -442,7 +468,7 @@ prove_fails "a span set from itself is read as it moves" self_splice array.iyi \
 
 prove_fails "a shorter span leaves the gap" open_gap array.iyi \
   "array: a span set to one value" \
-  's/^        @buffer\.array_put(at - count + length, @buffer\.array_at(at))$/        @buffer.array_put(at - count + length, @buffer.array_at(at - count + length))/'
+  's/^        @buffer\.array_store(at - count + length, @buffer\.array_at(at))$/        @buffer.array_store(at - count + length, @buffer.array_at(at - count + length))/'
 
 prove_fails "truncate keeps the front" truncate_front array.iyi \
   "array: truncate keeps the span" \

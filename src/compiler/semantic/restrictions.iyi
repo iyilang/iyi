@@ -874,6 +874,10 @@ pub class ArgRestriction
   # implements the type it names: `Class`, `Value` and `Object` (its parents' chain Union.class, Class, Value,
   # Object). Any other written form is refused by name.
   def self.restrict_union_metaclass(ts : TypeSystem, scope : ModuleType, node : ASTNode, arg_type : UnionMetaclassType, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
+    # `Union(A, B)` written is `A | B`.
+    if node.is_a?(Generic) && (union = ArgRestriction.written_union?(node.as(Generic)))
+      return ArgRestriction.restrict_union_metaclass(ts, scope, union, arg_type, owner, free, bound, self_type)
+    end
     if node.is_a?(Metaclass)
       return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)
     end

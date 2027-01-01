@@ -221,8 +221,8 @@ body_prove prove_mutation "a call body is not typed in the scope of its owner" "
   "    enter_owner_scope(lookup_owner)" \
   "    nil" -- bodies_at_floor || status=1
 body_prove prove_mutation "a block whose declared output is _ is checked against a type" "$MAIN_VISITOR" \
-  "unless out_node.is_a?(Underscore)" \
-  $'if out_node.is_a?(Underscore)\n                    set_type(node, @program.nil_type)\n                  else' -- typed_fixture_at_floor \
+  "unless out_node.is_a?(Underscore) || bt.is_a?(NoReturnType) || arrow_output_takes?(out_node, bt, cd, scope_self)" \
+  $'if out_node.is_a?(Underscore)\n                    set_type(node, @program.nil_type)\n                  elsif !(bt.is_a?(NoReturnType) || arrow_output_takes?(out_node, bt, cd, scope_self))' -- typed_fixture_at_floor \
   "$REPO/bench/fixtures/sem_bodies_block_output.iyi" || status=1
 # `T` of Mapper(T) in a def that Other(V) runs through `include Mapper(V)`: the scope finds the includer's V, and
 # only the module instance's own T (Int32) answers it; the mutant leaves the block parameter `Int32 | V`.
@@ -266,7 +266,8 @@ union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
 body_prove prove_mutation "a branch writes a local's type in the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
   "    own_types # locals-copied-on-write" \
   "    nil" -- typed_fixture_at_floor "$union_fixture" || status=1
-# Here a write to a local that is there copies both lists, so tables that share one share both: their sizes agree and the mutant types on.
+# Here a write to a local that is there copies both lists (set_type_at), so tables that share one share both: their sizes
+# agree and the mutant types on.
 body_prove prove_mutation "a branch adds a local to the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
   "      own_names
       own_types
@@ -280,7 +281,26 @@ body_prove prove_mutation "a branch adds a local to the table from before the if
       note_name(name) if @near || @names.size > READ
       find_places if @names.size == SCANNED + 1
     else
-      set_type_at(place, type)" \
+      set_type_at(place, type)
+    end
+    type
+  end
+
+  # Tells the tables' LocalNames of the name added last, and of every one when it is made here.
+  private def note_name(name : String) : Nil
+    if near = @near
+      near.add(name)
+    else
+      @near = near = LocalNames.new
+      @names.each { |held| near.add(held) }
+    end
+    nil
+  end
+
+  # Gives the local at *place* another type.
+  def set_type_at(place : Int32, type : Type) : Nil
+    return nil if @types[place].object_id == type.object_id
+    own_types # locals-copied-on-write" \
   "      if places = @places
         places[name] = @names.size
       end
@@ -290,10 +310,28 @@ body_prove prove_mutation "a branch adds a local to the table from before the if
       @marks = @marks | LocalTable.name_mark(name)
       note_name(name) if @near || @names.size > READ
       find_places if @names.size == SCANNED + 1
-    elsif @types[place].object_id != type.object_id
-      own_names
-      own_types
-      @types[place] = type" -- typed_fixture_at_floor "$union_fixture" || status=1
+    else
+      set_type_at(place, type)
+    end
+    type
+  end
+
+  # Tells the tables' LocalNames of the name added last, and of every one when it is made here.
+  private def note_name(name : String) : Nil
+    if near = @near
+      near.add(name)
+    else
+      @near = near = LocalNames.new
+      @names.each { |held| near.add(held) }
+    end
+    nil
+  end
+
+  # Gives the local at *place* another type.
+  def set_type_at(place : Int32, type : Type) : Nil
+    return nil if @types[place].object_id == type.object_id
+    own_names
+    own_types # locals-copied-on-write" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "a variable no branch rebinds keeps its type from before the if" "$MAIN_VISITOR" \
   "      elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
   "      elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1

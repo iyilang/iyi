@@ -10,5 +10,15 @@ def f(x) : String
   "other"
 end
 
+def g(x : Union((Int32 | String).class, Nil)) : String
+  "Union"
+end
+
+def g(x) : String
+  "other"
+end
+
 u = 1 > 0 ? 1 : "a"
 puts f(x: typeof(u))
+puts g(typeof(u))
+puts g(x: typeof(u))

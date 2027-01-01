@@ -4316,6 +4316,8 @@ prove_mutation "a union metaclass over a class that has a subclass is held as a 
   refuses_with_mutation_check pipeline_union_metaclass_virtual_store_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
 # A union's metaclass passed as a named argument to a parameter written as a metaclass is restricted by the written metaclass's own
 # rule, as a positional argument is (method_lookup.cr:372): `Object.class` takes it, and the fallback overload is never reached.
+# A written `Union(A, B)` takes it as `A | B` does. (No proof for the named path's own union-metaclass arm: without it the
+# argument is restricted by the parameter's resolved type, which answers every restriction here alike.)
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_typeof_union_named_restriction; then
     echo "  pipeline_typeof_union_named_restriction runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_typeof_union_named_restriction.runcheck.typed.out")"
@@ -4323,10 +4325,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_typeof_union_named_restriction does not run as hosted's"
     status=1
   fi
-  prove_mutation "a union's metaclass against a metaclass written in a named argument is restricted as a plain metaclass" \
-    "$REPO/src/compiler/semantic/match.iyi" \
-    '        if union_written && (walked || FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))' '        if union_written && (walked || FreeBindings.mentions?(union_written.as(ASTNode), match_free))' -- \
-    closure_run_refusal_check pipeline_typeof_union_named_restriction || status=1
+  prove_mutation "a written Union(A, B) is not taken as A | B against a union's metaclass" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    if node.is_a?(Generic) && (union = ArgRestriction.written_union?(node.as(Generic)))
+      return ArgRestriction.restrict_union_metaclass(ts, scope, union, arg_type, owner, free, bound, self_type)' '    if false
+      return ArgRestriction.restrict_union_metaclass(ts, scope, node, arg_type, owner, free, bound, self_type)' -- \
+    closure_run_mutation_check pipeline_typeof_union_named_restriction || status=1
 else
   host_limited "selfhost_pipeline: the run check of pipeline_typeof_union_named_restriction needs a host that runs the programs it builds"
 fi
@@ -6766,10 +6770,8 @@ if [ "$decl_baseline" -eq 1 ]; then
         return true
       end' \
     -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
-  prove_mutation "a superclass's parents are read as a lookup of a restriction without free names" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      restricted = ArgRestriction.restrict_generic_or_parents(ts, scope, node, parent, owner, free, bound, self_type)' \
-    '      restricted = ArgRestriction.restrict_argument(ts, scope, node.as(ASTNode), parent, owner, free, bound, self_type)' \
-    -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
+  # No proof for which walk reads a superclass's parents: restrict_argument sends a written generic to the same walk
+  # (never_made?, writes_generic?), so the two calls answer alike.
   # A metaclass id under a virtual metaclass member of a mixed union keeps its own id (hosted store_value).
   prove_mutation "a metaclass under a virtual metaclass member is not stored into a mixed union" "$REPO/src/compiler/lower/cast.iyi" \
     '  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)' \

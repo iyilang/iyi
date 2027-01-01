@@ -150,6 +150,15 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **Programs 0.22.0 builds are no longer refused by a fault of the
+  compiler's own or by a wrong error.** A call in a proc or a constant whose
+  subclass has a def that would take a number only by converting it; a call on
+  a union holding a module nothing includes, typed again with a subclass; a
+  spawn writing a value whose generic module has a def with macro code naming
+  the module's parameter; `x.as(T)` where a proc writes `x`; and a local that a
+  block, or a `defer` cleanup, declares under a name also declared later
+  (`variable 'a' already declared`).
+
 - **A value nothing reads again is no longer kept by a register.** The collector
   marked from a register that still held a tree built and dropped a moment
   before, so a `--release` program that builds and drops trees in a loop kept one

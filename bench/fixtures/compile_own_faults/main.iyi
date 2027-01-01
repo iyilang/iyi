@@ -1,0 +1,144 @@
+# Programs the released compiler builds and the port refused.
+
+# A call a closure's body types, whose subclass has a def that would take the number only by converting it: the lowering
+# asked the program's own typer which arms were found without converting, and the closure's had noted it.
+class Base
+  def m(a)
+    "base #{a} #{a.class}"
+  end
+end
+
+class Narrow < Base
+  def m(a : Int64)
+    "narrow #{a}"
+  end
+end
+
+def in_closure(k : Int32) : Nil
+  made = -> { (k > 0 ? Base.new : Narrow.new).m(7) }
+  puts made.call
+end
+
+in_closure(0)
+in_closure(1)
+
+# A cast of a variable a closure writes, read before the cast: the union it has from the closure is given to the read in a
+# second pass over the list, which a refusal of the cast in the first one ended.
+def cast_written : Nil
+  held = 1
+  write = -> { held = "a"; nil }
+  write.call
+  copy = held
+  puts copy.as(String)
+  puts held.as(String)
+end
+
+cast_written
+
+# A local declared after a block that declares one of the name, in a list typed in passes: the second pass found the later
+# declaration when it typed the block again ("variable 'a' already declared").
+def once(&)
+  yield 1
+end
+
+def declared_twice : Nil
+  held = nil
+  once do |b|
+    held = "w" unless held
+    a : Int32 | Float64 | Nil = nil
+    puts -> { held.to_s }.call
+  end
+  a : Int32 | Float64 | Nil = nil
+  a = a ? 2.5 : 1
+  puts a
+end
+
+declared_twice
+
+# What a spawn writes has a def of a generic module whose macro code names the module's parameter: the port could not tell
+# whether the def writes a field, and had no place for the spawn.
+module Named(T)
+  def name : String
+    {{ T.stringify }}
+  end
+end
+
+class Carried
+  include Named(Int32)
+end
+
+class Other
+end
+
+def spawned : Nil
+  carried = Carried.new
+  group do |g|
+    g.spawn do
+      puts "spawned"
+      carried = Other.new
+    end
+  end
+end
+
+spawned
+
+# A call on a union with a module nothing includes, whose subclass comes to the union only once the closure's read has
+# every value: the call was looked up again over what the first pass had.
+class Shape
+  def u : String
+    "shape"
+  end
+end
+
+class Square < Shape
+end
+
+module Nothing
+end
+
+struct Nil
+  def u : String
+    "nil"
+  end
+end
+
+class Holder
+  @held : Nothing | Nil
+
+  def run(k : Int32) : Nil
+    x = @held
+    made = -> do
+      x = Square.new
+      puts -> { x.u }.call
+      x = Shape.new if k == 2
+    end
+    made.call
+  end
+end
+
+Holder.new.run(2)
+
+# A `defer` cleanup that writes a variable from outside and declares one of its own, in a block its callee runs in a loop:
+# the cleanup's proc is typed again beside what its copy in place declared the time before.
+def thrice(&)
+  i = 0
+  while i < 3
+    i += 1
+    yield i
+  end
+end
+
+def cleanup_declares : Nil
+  kept = 1
+  thrice do |t|
+    defer begin
+      kept = nil
+      own : Int32 | Nil = t
+      puts own
+    end
+    t
+  end
+  puts kept.inspect
+end
+
+cleanup_declares

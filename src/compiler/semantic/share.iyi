@@ -136,6 +136,13 @@ pub class ShareFacts < ShareTable
     again : String? = nil
     owners.each do |owner|
       if module_owner = definition_owner(owner)
+        # Macro code of a generic module's or superclass's def names its parameters, as hosted's lookup from it finds them.
+        bound = Hash(String, Type).new
+        if owner.is_a?(GenericInstanceType) && owner.object_id != id
+          owner.as(GenericInstanceType).type_vars.each do |name, value|
+            bound[name] = value.as(Type) if value
+          end
+        end
         late_writes(type, module_owner, found) unless type.struct?
         again = @visitor.program.initialized_again[module_owner.object_id]? if again.nil?
         module_owner.defs.each do |name, list|
@@ -145,7 +152,7 @@ pub class ShareFacts < ShareTable
               found[field] = "given a setter `#{name}`" unless found.has_key?(field)
             end
             next if name == "initialize"
-            scanner = MutationScanner.new(type, module_owner, definition, @visitor.expansions)
+            scanner = MutationScanner.new(type, module_owner, definition, @visitor.expansions, bound)
             definition.body.accept(scanner)
             # A macro that needs more than the type to expand (one reading a `forall` variable) is read in the
             # instances the typer kept on the type, where it has expanded (hosted share.cr). A block-taking
@@ -297,8 +304,8 @@ class MutationScanner < Visitor
   NESTING = 32
 
   # *scope* is the type asked about, *owner* the type its def is written in (hosted's path lookup of a site), *definition*
-  # the def read.
-  def initialize(@scope : Type, @owner : ModuleType, @definition : Def, @expansions : NodeMap(ASTNode))
+  # the def read, *bound* the parameters *owner* was included or inherited with.
+  def initialize(@scope : Type, @owner : ModuleType, @definition : Def, @expansions : NodeMap(ASTNode), @bound : Hash(String, Type))
     @fields = Set(String).new
     @addressed = Set(String).new
     @locals = @definition.args.map(&.name)
@@ -422,7 +429,7 @@ class MutationScanner < Visitor
       return
     end
     program = @scope.program
-    result = probe_inline_macro(node, @scope.macro_scope_name, file, program.normalizer, @locals, MacroBindings.of(@scope, Hash(String, Type).new), MacroBindings.facts(@scope), program.macro_path_lookup(@owner), @definition)
+    result = probe_inline_macro(node, @scope.macro_scope_name, file, program.normalizer, @locals, MacroBindings.of(@scope, @bound), MacroBindings.facts(@scope), program.macro_path_lookup(@owner), @definition)
     read_expansion(result)
   end
 

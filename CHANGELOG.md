@@ -163,6 +163,10 @@ repaired (see Fixed).
   1.39 times the size 0.22.0 made of it and is 1.27 times now, iyi-metric 1.28
   and now 1.17, `hello` 1.11 and now the same size; kilim's Markdown relayout
   runs 5 to 7 % faster there. The compiler itself is 7 % smaller.
+- **`--release` turns a long chain of class tests into a switch and makes an
+  object that carries its type's number with one call of the heap.** The
+  compiler, built so, checks iyi-web's examples and kilim's programs with about
+  3 % fewer instructions.
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
   than 0.22.0's did; on Linux `hello` is a quarter smaller than 0.22.0's, with
   `--release` half its size.

@@ -250,3 +250,14 @@ puts alike({a: 1, b: 2})
 puts crate(Crate(Int32).new)
 puts own('a')
 puts late_argument(1)
+
+# Two generics written alike, a union inside: one is a restriction of the other without being looked up.
+def alike_union(x : Box(Box(Int32) | Nil), y)
+  "any"
+end
+
+def alike_union(x : Box(Box(Int32) | Nil), y : Int32)
+  "int"
+end
+
+puts alike_union(Box(Box(Int32) | Nil).new, 1)

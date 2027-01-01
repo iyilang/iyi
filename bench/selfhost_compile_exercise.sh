@@ -12365,6 +12365,11 @@ mutate_compiler_source "a constructor's variable is bound to the recursive alias
   $'      arg_types = plain.arg_types\n' \
   '' \
   -- check_port_fn typing_port alias_order
+mutate_compiler_source "a union's alternative that does not fit binds its names" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' \
+  $'      FreeBindings.bind(alternative, arg_type, free, bound, ts, scope, owner, self_type)\n      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' \
+  -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "\`Union(A, B)\` written out goes before a def of a member" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return true if name.is_a?(Path) && name.names.last == "Union" &&' \
@@ -12626,6 +12631,11 @@ mutate_compiler_source "a generic with a _ in it is an instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '            unread = writes_free?(generic, first_vars) || writes_underscore?(generic)' \
   '            unread = writes_free?(generic, first_vars)' \
+  -- check_port_fn defs_alike_port
+mutate_compiler_source "a named tuple with a _ in it names a type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    (named = node.named_args) ? named.any? { |entry| writes_underscore?(entry.value) } : false' \
+  '    false' \
   -- check_port_fn defs_alike_port
 mutate_compiler_source "self in a field of a generic class is the bare generic" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -12902,8 +12912,11 @@ mutate_compiler_source "a generic owner's type variable written in a NamedTuple 
   $'            return nil unless roots && RestrictionResolver.generic_type?(scope)\n' \
   $'            return nil\n' \
   -- check_port_fn typing_port alias_argument_again
-# No proof for restriction_of?'s shortcut for generics written alike: without it they compare true part by part, and no
-# lookup on the way refuses anything.
+mutate_compiler_source "restrictions written alike are looked up" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return true if first.is_a?(Generic) && second.is_a?(Generic) && first == second && first_vars == second_vars\n' \
+  '' \
+  -- check_port_fn typing_port alias_argument_again
 mutate_compiler_source "an instance of a hierarchy is no restriction of an alias of its generic" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false if a.plain? && b.plain? && !b.virtual && a.base == b.base' \

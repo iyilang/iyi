@@ -55,3 +55,4 @@ any crate of Int32
 strings
 pack
 numbers
+ListedKid(T)

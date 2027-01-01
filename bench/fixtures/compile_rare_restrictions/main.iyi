@@ -443,3 +443,10 @@ end
 2.times do |k|
   puts first(k == 1 ? Paw.new : nil), first(k == 1 ? Mule.new : nil), first(k == 1 ? Paw.new : (nil || Mule.new)), first(k == 1 ? 5 : nil)
 end
+
+# An alternative that does not fit binds none of its names: the other one gives T.
+def unfit(x : NamedTuple(a: String, b: T) | NamedTuple(a: T, b: Char)) : String forall T
+  T.to_s
+end
+
+puts unfit({a: 1, b: 'a'})

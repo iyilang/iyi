@@ -2168,7 +2168,7 @@ struct X509Der
     arcs = text.split('.')
     return false if arcs.size < 2
     numbers = arcs.map do |arc|
-      return false if arc.empty? || arc.bytesize > 9
+      return false if arc.empty? || arc.bytesize > 10 || (arc.bytesize == 10 && arc > "2147483647")
       i = 0
       while i < arc.bytesize
         b = arc.byte_at(i)

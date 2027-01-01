@@ -693,6 +693,8 @@ prove_broken "a version past Int64 added to" "arithmetic overflow" \
   'version #{number &+ 1}, past 3' 'version #{number + 1}, past 3'
 prove_broken "an extension's name written unread" "an extension named" \
   '      return X509Error.new("#{e.oid.inspect} is not an object identifier") unless X509Der.oid?(e.oid)' ''
+prove_broken "an arc of ten digits refused" "an extension named 1.2.1000000000 written" \
+  'arc.bytesize > 10 || (arc.bytesize == 10 && arc > "2147483647")' 'arc.bytesize > 9'
 prove_broken "a year DER cannot write taken" "a notAfter in year 10000 refused" \
   '    if not_before.to_utc.year < 0 || not_after.to_utc.year > 9999' '    if false'
 

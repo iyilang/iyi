@@ -873,12 +873,14 @@ drawn = (1..32).map { Certificate.parse(X509.self_signed(writer, ["a.example.com
 check drawn.all? { |s| s.size <= 17 && s[0] < 0x80_u8 && s.any? { |b| b != 0_u8 } }, "32 drawn serials are positive and 17 octets at most"
 check drawn.uniq.size == 32, "32 drawn serials are 32 different numbers"
 # What DER cannot write, or `parse` would not read back, is refused.
-["1.40", "3.0", "not.an.oid", "", "1", "1.2.99999999999999999999"].each do |oid|
+["1.40", "3.0", "not.an.oid", "", "1", "1.2.2147483648", "1.2.99999999999999999999"].each do |oid|
   bad = X509.self_signed(writer, ["a.example.com"], from, to, extensions: [X509Extension.new(oid, false, [5_u8, 0_u8])])
   check bad.is_a?(X509Error) && bad.message.includes?("is not an object identifier"), "an extension named #{oid.inspect} refused"
 end
-arc = X509.self_signed(writer, ["a.example.com"], from, to, extensions: [X509Extension.new("2.40", false, [5_u8, 0_u8])])
-check arc.is_a?(Array(UInt8)) && !Certificate.parse(arc).is_a?(X509Error), "an extension named 2.40 written and read back"
+["2.40", "1.2.1000000000", "1.2.2147483647"].each do |oid|
+  written = X509.self_signed(writer, ["a.example.com"], from, to, extensions: [X509Extension.new(oid, false, [5_u8, 0_u8])])
+  check written.is_a?(Array(UInt8)) && !Certificate.parse(written).is_a?(X509Error), "an extension named #{oid} written and read back"
+end
 # 10000-01-01 00:00:00 and the second before 0000-01-01 00:00:00, in UTC.
 late = X509.self_signed(writer, ["a.example.com"], from, Time.unix(253402300800_i64))
 check late.is_a?(X509Error) && late.message.includes?("outside the years"), "a notAfter in year 10000 refused"

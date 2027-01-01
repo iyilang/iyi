@@ -4045,6 +4045,11 @@ prove_mutation 'TR22: a test for null tells a depth' src/compiler/ir/opt/tailrec
   'same = false # tailrec-depth-ordered' \
   -- mutation_check TR22 tailrec frames || fail 'TR22 was not caught'
 mutation_result TR22
+prove_mutation 'TR23: a sum that no return ends is a loop' src/compiler/ir/opt/tailrec.iyi \
+  'return false if @sites.any? { |site| site.op != Op::Call } && !ends? # tailrec-needs-an-end' \
+  '# tailrec-needs-an-end' \
+  -- mutation_check TR23 tailrec kept || fail 'TR23 was not caught'
+mutation_result TR23
 prove_mutation 'TR1: a slot is read behind a write of it' src/compiler/ir/opt/tailrec.iyi \
   '      break if writes_memory?(inst) # tailrec-read-written' \
   '      # tailrec-read-written' \

@@ -726,6 +726,8 @@ prove_broken "base64 taking what is outside its alphabet" "characters outside th
   '      if v >= 0
         acc = ((acc << 6) | v) & 0xFFFFFF' '      if v >= 0 || b == 33_u8
         acc = ((acc << 6) | v) & 0xFFFFFF'
+prove_broken "a year past an Int32 read as a number" "not a number" \
+  ' || year_text.bytesize > 9' ''
 prove_broken "base64 in lines of 64" "base64 lines are filled to 76" \
   'take = n - i < 76 ? n - i : 76' 'take = n - i < 64 ? n - i : 64'
 prove_broken "the space between two encoded-words kept" "the space between two words is dropped" \

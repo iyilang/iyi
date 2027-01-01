@@ -416,6 +416,8 @@ end
   assert_true Mail.parse_date(bad).is_a?(MailError), "#{bad.inspect} is refused"
 end
 assert_true Mail.parse_date("Sat, 29 Feb 2000 00:00:00 +0000").is_a?(Tuple(Int64, Int32)), "2000 is a leap year"
+# A year past an Int32 panicked in `to_i`: a message's Date is the sender's.
+assert_true Mail.parse_date("1 Jul 2399999900 00:00 +0000").is_a?(MailError), "a year past an Int32 is refused"
 puts "  appendix A's dates, obsolete years and zones, folded with comments, days of months"
 
 puts "== building"

@@ -6084,18 +6084,6 @@ prelude_mutation() {
   build_tool "$TOOL_SRC" "$WORK/prelude_tool" || return 2
   prelude_run "$WORK/prelude_tool$EXE" "$1"
 }
-# prelude_mutation with the typing's second rule against retyping a block off, for the proof of the first. A yield of a
-# value with no type in unreachable code is kept from retyping a block a live yield typed by two rules: type_yielded_block
-# binds none of such a yield's values (`binds`), and visit(Yield) does not retype a block typed before. The fixtures'
-# live yield comes first, so either rule alone gives hosted's result and a proof that removes one is not decisive; this
-# check turns `binds` off in the mutated copy (prove_mutation restores the file from its own copy).
-prelude_mutation_no_binds() {
-  local file="$REPO/src/compiler/semantic/main_visitor.iyi"
-  local rule="    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })"
-  grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the binds rule is not where the check switches it off" >&2; return 2; }
-  # A clean baseline may call this too: the file is put back as it was found.
-  mutation_with_line "$file" "$rule" "    binds = true" prelude_mutation "$@"
-}
 # Fixtures whose hosted output is undefined behaviour (hosted frees what a ReferenceStorage field's object points at): the
 # port is memory-safe, so each prints bench/fixtures/NAME.expected, never hosted's output.
 # pipeline_large_static_array and pipeline_proc_large_result end hosted with signal 11.
@@ -7652,10 +7640,12 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a yield with an untyped value refuses a block with too many parameters" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if values.size == yielded.size' '      if values.size <= yielded.size' \
     -- prelude_mutation pipeline_yield_untyped_value || status=1
-  # A yield of an untyped value after a live one leaves the block's typing to the live one.
-  prove_mutation "a yield with an untyped value types the block again after a live yield" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if block_typed_before && yielded.any? { |given| given.nil? }' '      if false && yielded.any? { |given| given.nil? }' \
-    -- prelude_mutation_no_binds pipeline_yield_untyped_value || status=1
+  # A yield of an untyped value in dead code binds none of the block's parameters. No proof of visit(Yield)'s skip of
+  # such a yield after a live one: this rule alone keeps every yield it covers from retyping the parameters.
+  prove_mutation "a dead yield with an untyped value unbinds the block's parameters" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    binds = !(yielded.any? { |value| value.nil? } && (@dead_depth > 0 ||' \
+    '    binds = !(yielded.any? { |value| value.nil? } && (false ||' \
+    -- prelude_mutation pipeline_yield_untyped_value || status=1
   # A class method that names only some of the generic's type variables binds those from its arguments.
   prove_mutation "a bare-called class method that infers no instance binds none of the type variables its arguments name" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      elsif call_node.block_arg.nil? && call_arg_types.size == args.size' '      elsif false && call_node.block_arg.nil? && call_arg_types.size == args.size' \

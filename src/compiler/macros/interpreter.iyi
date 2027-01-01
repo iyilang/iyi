@@ -3,6 +3,7 @@ module compiler/macros/interpreter
 
 import compiler/syntax/ast::{ASTNode, AlignOf, Annotation, Metaclass, ProcNotation, SizeOf, Union, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, string_literal_text, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/parser::{Parser}
+import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/syntax/transformer::{SourceTransformer}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
@@ -2084,7 +2085,7 @@ pub class MacroInterpreter
     args = [] of String
     if na = g.named_args
       na.each do |a|
-        args << "#{a.name}: #{type_arg_text(a.value, base)}"
+        args << "#{quote_for_named_argument(a.name)}: #{type_arg_text(a.value, base)}"
       end
     end
     first, last = splat_places(g, base)

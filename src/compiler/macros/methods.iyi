@@ -404,17 +404,34 @@ pub class MacroMethods
     meta
   end
 
-  # The name in *entry*, a member of a named tuple's type as its node keeps it (`name:Type`); nil for one printed quoted.
+  # Where the key of *entry*, a member of a named tuple's type as its node keeps it (`name: Type`, `"b c": Type`), ends:
+  # the byte of its `:`.
+  def self.named_member_colon(entry : String) : Int32?
+    return entry.index(':') unless entry.starts_with?("\"")
+    i = 1
+    while i < entry.bytesize
+      c = entry.byte_at(i)
+      return i + 1 if c == 34_u8
+      i += c == 92_u8 ? 2 : 1
+    end
+    nil
+  end
+
+  # The name in *entry*: a quoted one is read as the string literal it is printed as.
   def self.named_member_key(entry : String) : String?
-    separator = entry.index(":")
-    separator.nil? || entry.starts_with?("\"") ? nil : entry[0, separator]
+    colon = named_member_colon(entry)
+    return nil if colon.nil?
+    written = entry[0, colon]
+    return written unless written.starts_with?("\"")
+    literal = Parser.new(written).parse
+    literal.is_a?(StringLiteral) ? literal.as(StringLiteral).value : nil
   end
 
   # The type a tuple's or a named tuple's *type* holds at *index*.
   def self.tuple_member(type : TypeNode, index : Int32) : TypeNode
     printed = type.type_args[index]
-    if type.name.starts_with?("NamedTuple(") && (key = named_member_key(printed))
-      printed = printed[key.bytesize + 1, printed.bytesize - key.bytesize - 1].lstrip
+    if type.name.starts_with?("NamedTuple(") && (colon = named_member_colon(printed))
+      printed = printed[colon + 1, printed.bytesize - colon - 1].lstrip
     end
     member = TypeNode.new(printed)
     member.facts = type.member_facts[index]?
@@ -1008,7 +1025,7 @@ pub class MacroMethods
         return MacroId.new(name)
       end
       # Hosted `TypeNode#keys` (methods.cr:2474-2482): the names of a named tuple's entries, as MacroIds.
-      # Any other type is refused. A key printed quoted (a name that is not an identifier) is left to hosted.
+      # Any other type is refused.
       if method == "keys"
         if tn.sized && tn.name.starts_with?("NamedTuple(")
           keys = [] of ASTNode

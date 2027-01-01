@@ -4631,7 +4631,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_named_tuple_index" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt")" = "$(printf 'a:Int32 b:(String | Nil) nil false\nx:Array(Int64) nil true\nplain')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt")" = "$(printf 'a:Int32 b:(String | Nil) nil false\nx:Array(Int64) nil true\nplain\nb c:Int32 e?:Char b:Bool nil false\nNamedTuple("b c": Int32, "e?": Char, d: Bool)\n[b c, e?]\nb c=Int32\nq"t=Char')" ] \
    && macro_named_tuple_index_port; then
   echo "  compile_macro_named_tuple_index: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt" | tr '\n' ' '))"
 else
@@ -10250,6 +10250,20 @@ mutate_compiler_source "TypeNode#[] of a named tuple finds the entry by its name
   '            return tuple_member(tn, i) if held == key
 ' \
   '            return tuple_member(tn, i) if held != key
+' \
+  -- check_port_fn macro_named_tuple_index_port
+mutate_compiler_source "a named tuple type a macro writes quotes a key that is no plain name" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        args << "#{quote_for_named_argument(a.name)}: #{type_arg_text(a.value, base)}"
+' \
+  '        args << "#{a.name}: #{type_arg_text(a.value, base)}"
+' \
+  -- check_port_fn macro_named_tuple_index_port
+mutate_compiler_source "a quoted key of a named tuple type is read without its quotes" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    literal.is_a?(StringLiteral) ? literal.as(StringLiteral).value : nil
+' \
+  '    literal.is_a?(StringLiteral) ? written : nil
 ' \
   -- check_port_fn macro_named_tuple_index_port
 mutate_compiler_source "a macro reads the metaclass of a union" \

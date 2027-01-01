@@ -328,6 +328,11 @@ class Search(T)
   def initialize(@name : String, @gen : Gen(T), @block : Proc(T, Nil), @seed : UInt64, @file : String)
   end
 
+  private def replay_command : String
+    flags = IyiTestCases.build_flags
+    "iyi test --seed #{@seed}#{flags ? " " + flags : ""} #{@file}"
+  end
+
   {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
     def run(cases : Int32, shrinks : Int32) : Nil
       failure = first_failure(cases)
@@ -488,7 +493,7 @@ class Search(T)
 
     # `counterexample` names no file and prints nothing.
     private def tell_command : Nil
-      tell "  reproduce:      iyi test --seed #{@seed} #{@file}" unless @file.empty?
+      tell "  reproduce:      #{replay_command}" unless @file.empty?
     end
   {% else %}
     # A panic ends the program here, so there is no case to run again: the
@@ -504,7 +509,7 @@ class Search(T)
 
     private def check(value : T, number : Int32, cases : Int32) : Nil
       passed = false
-      defer STDERR.puts("property #{@name.inspect} failed on case #{number} of #{cases}: #{value.inspect}\n  reproduce: iyi test --seed #{@seed} #{@file}") unless passed
+      defer STDERR.puts("property #{@name.inspect} failed on case #{number} of #{cases}: #{value.inspect}\n  reproduce: #{replay_command}") unless passed
       @block.call(value)
       passed = true
     end

@@ -194,6 +194,7 @@ class IyiTestCases
   @@skipped = 0
   @@report : String?
   @@only : String?
+  @@build_flags : String?
   @@taken = false
 
   # Read at the first named case and taken out of the environment, so that
@@ -204,8 +205,15 @@ class IyiTestCases
     @@taken = true
     @@report = Program.env("IYI_TEST_REPORT")
     @@only = Program.env("IYI_TEST_RUN")
+    @@build_flags = Program.env("IYI_TEST_BUILD_FLAGS")
     __iyi_env_forget("IYI_TEST_REPORT") if @@report.is_a?(String) # only what was set: taking a variable out
     __iyi_env_forget("IYI_TEST_RUN") if @@only.is_a?(String)      # writes the environment (`env_all`, III.14)
+    __iyi_env_forget("IYI_TEST_BUILD_FLAGS") if @@build_flags.is_a?(String)
+  end
+
+  # The build flags to put back in a property's reproduction command.
+  def self.build_flags : String?
+    @@build_flags
   end
 
   # Whether the case runs: not when `--run TEXT` names text its name does

@@ -1,0 +1,6 @@
+module main
+
+import shop/tally::{Sum}
+import tally::{Tally}
+
+puts Tally.new.n

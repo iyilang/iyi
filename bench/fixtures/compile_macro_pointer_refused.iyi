@@ -1,0 +1,3 @@
+# A macro resolving a built-in generic asks whether its argument can be stored.
+{% puts Pointer(Float) %}
+puts 1

@@ -1,0 +1,7 @@
+# The unit imports two `Coin`s, one in each of its files: the name is ambiguous in both.
+module main
+
+import shop/tally::{Sum}
+import tally::{Tally}
+
+puts Sum.new.get + Tally.new.n

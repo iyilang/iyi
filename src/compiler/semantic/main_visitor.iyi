@@ -16862,8 +16862,30 @@ pub class MainVisitor < TypeNodeHost
     result
   end
 
+  # Hosted types the generic a generated `new` allocates, `Box(T).allocate` (new.cr:153-163), as any written generic, and
+  # an argument no variable holds is refused there (bindings.cr Generic#update): `alias U = Array(Float)` then `U.new`,
+  # though the instance was named without a check. A splat's members are not asked.
+  private def unstored_allocation : String?
+    scope = @scope
+    return nil unless scope.is_a?(MetaclassType)
+    instance = scope.as(MetaclassType).instance_type
+    return nil unless instance.is_a?(GenericClassInstanceType)
+    generic = instance.as(GenericClassInstanceType)
+    base = generic.generic_type.as(GenericClassType)
+    base.type_vars.each_with_index do |name, index|
+      next if index == base.splat_index
+      held = generic.type_vars[name].devirtualize
+      lookup = TypeLookup.new(type_node_system(@program).instances)
+      return "can't use #{lookup.shown(held)} as generic type argument yet, use a more specific type" unless lookup.can_be_stored?(held)
+    end
+    nil
+  end
+
   def visit_call(node : Call) : Bool
     @call_arguments.delete(node)
+    if node.generic_receiver && (refusal = unstored_allocation)
+      return refuse(node, refusal)
+    end
     if block = node.block
       @jump_block_calls[block] = node
     end

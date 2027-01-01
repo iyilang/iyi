@@ -1,0 +1,4 @@
+# A built-in generic takes only a type that can be stored, also in an alias nothing uses.
+alias Held = Pointer(Float)
+
+puts 1

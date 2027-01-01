@@ -169,6 +169,14 @@ repaired (see Fixed).
   where it is written, as in 0.22.0.** `puts 0` above `module M` holding only
   `{{ "puts 1".id }}` printed `1` before `0`: the statements of such a body ran
   before the program's own.
+- **Programs 0.22.0 refuses that a build took are refused as it refuses them:**
+  an argument no built-in generic holds (`alias P = Pointer(Float)`,
+  `alias U = {Float}`, `Float ->`, `@p : Pointer(Float)?`); `U.new` of
+  `alias U = Array(Float)`; a macro's `Union(G, Int32)` of a bare generic or
+  `Pointer(Float)`; a declaration after a `defer` a macro wrote in the same body
+  (`can't declare def dynamically`); and, where two files of one package declare
+  one module (`module tally` beside `module shop/tally`), a name they import
+  from two modules, or a definition that reaches what its file did not import.
 - **A `defer` a macro writes as the whole of a class body builds**, as in 0.22.0.
   A build refused it ("visit(Defer) is not ported yet").
 - **A block that yields a proc meets a written proc type as in 0.22.0.**

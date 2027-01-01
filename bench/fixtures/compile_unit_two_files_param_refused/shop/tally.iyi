@@ -1,0 +1,8 @@
+# `Coin` is imported by the unit's other file alone, and this file writes it.
+module shop/tally
+
+pub class Sum
+  def get(c : Coin) : Int32
+    5
+  end
+end

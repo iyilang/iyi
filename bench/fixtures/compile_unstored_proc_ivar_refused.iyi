@@ -1,0 +1,7 @@
+# Nor does a proc type, also in an instance variable nothing assigns.
+class Server
+  @handler : (Float ->)? = nil
+end
+
+Server.new
+puts 1

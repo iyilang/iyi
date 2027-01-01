@@ -1,0 +1,5 @@
+# An alias names `Array(Float)` without asking whether Float can be stored; the generated `new` allocates `Array(T)`,
+# and hosted refuses the argument there.
+alias Floats = Array(Float)
+
+puts Floats.new.size

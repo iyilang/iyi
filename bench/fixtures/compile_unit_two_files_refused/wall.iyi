@@ -1,0 +1,7 @@
+# Read in the other order, the unit is `tally.iyi`'s, which `shop/tally.iyi` does not import.
+module wall
+
+import tally::{Tally}
+import shop/tally::{Sum}
+
+puts Sum.new.get + Tally.new.n

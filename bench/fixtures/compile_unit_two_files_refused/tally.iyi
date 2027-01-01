@@ -1,0 +1,7 @@
+module tally
+
+import shop/coin2::{Coin}
+
+pub class Tally
+  property n : Int32 = 1
+end

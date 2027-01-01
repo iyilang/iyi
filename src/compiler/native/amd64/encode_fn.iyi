@@ -628,7 +628,9 @@ end
 # exception funclets also records each call: where it starts and ends, its state (MInst#eh_state) and its funclet.
 # And there a call is never the last instruction before an epilogue: the unwinder takes a return address at `add
 # rsp`, a `pop` or `ret` for one inside the epilogue, and then calls no handler for the frame, so a `nop` stands
-# between them, as LLVM writes one for the target.
+# between them, as LLVM writes one for the target. The `ud2` behind a call that never returns is left out of a
+# function with no exception tables where code of the function follows, as the return address then names that; a
+# trace looks a caller up by the byte before it.
 pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   long = [] of Bool
   while true
@@ -657,6 +659,10 @@ def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeEr
   cfa = 8_i64
   body_cfa = 8_i64
   epilogue = false
+  # The `ud2` after the last call left out, and where: put back if nothing follows it.
+  trap = nil.as(MInst?)
+  trap_at = -1_i64
+  ud2_code = XOp::Ud2.value.to_i32
   push_code = XOp::PushFp.value.to_i32
   set_code = XOp::MovFp.value.to_i32
   pop_code = XOp::PopFp.value.to_i32
@@ -669,7 +675,14 @@ def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeEr
     put_nops(enc.bytes, ((16_i64 - (enc.here & 15_i64)) & 15_i64).to_i32) if heads[at] # loop-head-aligned
     enc.offsets << enc.here
     enc.in_funclet = b.funclet >= 0
+    called = false # whether this block's last instruction with code was a call
     b.insts.each do |inst|
+      if called && eh.nil? && inst.opcode == ud2_code # trap-after-call
+        trap = inst
+        trap_at = enc.here
+        starts << trap_at.to_i32 unless fn.debug_homes.nil?
+        next
+      end
       if eh && after_call
         op = amd64_op(inst.opcode)
         if (op == XOp::SpAdjust && inst.imm > 0_i64) || op == XOp::Pop || op == XOp::PopFp || op == XOp::Ret # call-epilogue-nop
@@ -678,7 +691,10 @@ def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeEr
       end
       start = enc.here
       enc.emit(inst)
-      after_call = inst.call if enc.here > start
+      if enc.here > start
+        after_call = inst.call
+        called = inst.call # trap-block-call
+      end
       calls << {start, enc.here, inst.eh_state, b.funclet} if eh && inst.call
       starts << start.to_i32 unless fn.debug_homes.nil?
       rows << {start.to_i32, inst.loc} if inst.loc != -1
@@ -714,6 +730,7 @@ def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeEr
       end
     end
   end
+  enc.emit(trap) if trap && trap_at == enc.here # trap-ends-function
   reached = enc.finish
   if msg = enc.failure
     return EncodeError.new(msg)

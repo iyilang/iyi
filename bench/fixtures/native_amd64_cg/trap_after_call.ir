@@ -1,0 +1,48 @@
+; iyi-ir 1
+source_filename = "trap_after_call"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; A failure call that never returns has its ud2 only where nothing of its function follows it: `guarded`'s failure lies
+; between its check and what it returns, `last`'s is the last thing in it, and `chosen` has an unreachable block that
+; no call ends, behind a failure that does. check_trap_after_call reads the object.
+declare external void @exit(i32)
+
+define external i32 @guarded(i32 %x) {
+entry:
+  %ok = icmp sgt i32 %x, 0
+  br i1 %ok, label %good, label %bad
+bad:
+  call void (i32) @exit(i32 3)
+  unreachable
+good:
+  ret i32 %x
+}
+
+define external i32 @last(i32 %x) {
+entry:
+  %ok = icmp sgt i32 %x, 0
+  br i1 %ok, label %good, label %bad
+good:
+  ret i32 %x
+bad:
+  call void (i32) @exit(i32 4)
+  unreachable
+}
+
+define external i32 @chosen(i32 %x) {
+entry:
+  %neg = icmp slt i32 %x, 0
+  br i1 %neg, label %bad, label %pick
+bad:
+  call void (i32) @exit(i32 5)
+  unreachable
+none:
+  unreachable
+pick:
+  switch i32 %x, label %none [ i32 0, label %zero, i32 1, label %one ]
+zero:
+  ret i32 7
+one:
+  ret i32 9
+}

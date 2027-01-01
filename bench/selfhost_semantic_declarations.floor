@@ -93,7 +93,7 @@ src/compiler/command/test_list.iyi 15
 # file shrank: the file holds 73 declarations and every one agrees; this row was 80 while the file held more
 src/compiler/command/test_runner.iyi 73
 src/compiler/command/tool_commands.iyi 7
-src/compiler/command/unreachable.iyi 40
+src/compiler/command/unreachable.iyi 41
 src/compiler/command/using_rewrite.iyi 37
 # file shrank: the file holds 80 declarations and every one agrees; this row was 84 while the file held more
 src/compiler/compiler.iyi 140

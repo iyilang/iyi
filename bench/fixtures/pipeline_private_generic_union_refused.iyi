@@ -1,0 +1,16 @@
+# A union argument meets a written generic member by member, and the member that is an instance of it reaches the private
+# path: hosted refuses the call, though the other overload takes the union.
+class Shelf
+  private class Inn
+  end
+end
+
+def pick(x : Array(Shelf::Inn)) : String
+  "P"
+end
+
+def pick(x) : String
+  "U"
+end
+
+puts pick(1 > 0 ? [1] : 2)

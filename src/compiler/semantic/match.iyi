@@ -5,7 +5,7 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter}
-import compiler/semantic/top_level::{AliasType, DeclarationOrder, EnumType, GenericClassType, MetaclassType, ModuleType, NonGenericModuleType, NoReturnType, SemanticProgram, Type, TypeParameterType, UnionMetaclassType, UnionType}
+import compiler/semantic/top_level::{AliasType, DeclarationOrder, EnumType, GenericClassType, MetaclassType, ModuleType, NonGenericModuleType, NoReturnType, SemanticProgram, Type, UnionMetaclassType, UnionType}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings, RestrictResult}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/type_system::{TypeSystem}
@@ -1184,86 +1184,12 @@ pub class CallMatch
   def self.evaluates_restriction?(ts : TypeSystem, defining : ModuleType, owner : Type, written : ASTNode?, arg_type : Type) : Bool
     node = written
     return true if node.nil?
-    if node.is_a?(Generic)
-      base = ArgRestriction.lookup_bound(ts, defining, node.as(Generic).name, owner, nil)
-      return false if base.is_a?(LookupError)
-      # Hosted evaluates the written type arguments left to right at each instance of the generic it walks to, and
-      # stops at the first mismatch, so a path in a later argument is evaluated only when every argument before it
-      # restricts (restrictions.cr 1195-1285); its parent walk also skips non-generic module parents, so an instance
-      # reached only through one is never restricted against (restrictions.cr 1000-1007).
-      return CallMatch.restrict_sim(ts, defining, owner, arg_type.devirtualize, node.as(ASTNode)) != 0
-    end
+    # A generic's arguments fail only where the walk of the argument read them (ArgRestriction.restrict_argument stops at
+    # the first mismatch, and enters no plain module, as hosted does), so what it failed with was evaluated: a union's
+    # member, a subclass of a virtual argument. One whose own name does not resolve is the def's failure.
+    return !ArgRestriction.lookup_bound(ts, defining, node.name, owner, nil).is_a?(LookupError) if node.is_a?(Generic)
     return arg_type.is_a?(ProcInstanceType) if node.is_a?(ProcNotation)
     true
-  end
-
-  # Hosted's restrict of an argument of type *instance_type* by the written type *written*, answered only as far as
-  # evaluating its paths goes: 2 when a path to a private item is evaluated, 0 when a mismatch stops the evaluation
-  # before any such path, 1 when it restricts (or goes in a shape not simulated here, which is read as restricting, so
-  # a later path is still evaluated, as before this simulation). A generic's arguments are tried left to right at
-  # every instance the walk reaches, and the first mismatch ends that instance (restrictions.cr 1195-1285).
-  def self.restrict_sim(ts : TypeSystem, defining : ModuleType, owner : Type, instance_type : Type, written : ASTNode) : Int32
-    if written.is_a?(Generic)
-      generic = written.as(Generic)
-      if generic.suffix == Generic::Suffix::Question
-        return 1 if generic.type_vars.empty?
-        return CallMatch.restrict_sim(ts, defining, owner, instance_type, generic.type_vars[0])
-      end
-      return 1 if generic.suffix == Generic::Suffix::Bang
-      return 1 if generic.named_args
-      return 1 if generic.type_vars.any? { |arg| arg.is_a?(Splat) }
-      base = ArgRestriction.lookup_bound(ts, defining, generic.name, owner, nil)
-      return 1 if base.is_a?(LookupError)
-      candidates = [] of GenericInstanceType
-      ArgRestriction.generic_candidates(instance_type, base.as(Type), Set(UInt64).new, candidates)
-      result = 0
-      candidates.each do |candidate|
-        sim = CallMatch.generic_args_sim(ts, defining, owner, candidate, generic.type_vars)
-        return 2 if sim == 2
-        result = 1 if sim == 1
-      end
-      return result
-    end
-    if written.is_a?(Union)
-      result = 0
-      written.as(Union).types.each do |member|
-        sim = CallMatch.restrict_sim(ts, defining, owner, instance_type, member)
-        return 2 if sim == 2
-        result = 1 if sim == 1
-      end
-      return result
-    end
-    if written.is_a?(ProcNotation) || written.is_a?(Metaclass) || written.is_a?(Splat)
-      found = ArgRestriction.lookup_bound(ts, defining, written, owner, nil)
-      return 2 if found.is_a?(LookupError) && CallMatch.private_path_message?(found.as(LookupError).message)
-      return 1
-    end
-    return 1 if written.is_a?(NumberLiteral)
-    found = ArgRestriction.lookup_bound(ts, defining, written, owner, nil)
-    if found.is_a?(LookupError)
-      return 2 if CallMatch.private_path_message?(found.as(LookupError).message)
-      return 1
-    end
-    resolved = found.as(Type)
-    return 1 if resolved.is_a?(TypeParameterType)
-    return ts.restrict(instance_type, resolved).nil? ? 0 : 1
-  end
-
-  # One instance's type arguments against the written ones, left to right: the first argument that stops the
-  # evaluation ends this instance (restrictions.cr 1277-1285). A tuple instance of another arity restricts to
-  # nothing before any argument is evaluated (restrictions.cr 1356-1362); another generic's arity is read as
-  # restricting, as before.
-  def self.generic_args_sim(ts : TypeSystem, defining : ModuleType, owner : Type, candidate : GenericInstanceType, written_vars : Array(ASTNode)) : Int32
-    if written_vars.size != candidate.type_args.size
-      return candidate.is_a?(TupleInstanceType) ? 0 : 1
-    end
-    i = 0
-    while i < written_vars.size
-      sim = CallMatch.restrict_sim(ts, defining, owner, candidate.type_args[i], written_vars[i])
-      return sim if sim != 1
-      i += 1
-    end
-    1
   end
 
   # The restriction of a splat parameter, nil when it has none.

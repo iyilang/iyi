@@ -1,0 +1,31 @@
+# `Base` has `Gm(Int32)` through a plain module only, which restrict does not enter, but `Sub`'s own `Gm(Char)` leads it to
+# the private path, which hosted refuses.
+class Shelf
+  private class Inn
+  end
+end
+
+module Gm(T)
+end
+
+module Plain
+  include Gm(Int32)
+end
+
+class Base
+  include Plain
+end
+
+class Sub < Base
+  include Gm(Char)
+end
+
+def pick(x : Gm(Shelf::Inn)) : String
+  "P"
+end
+
+def pick(x) : String
+  "U"
+end
+
+puts pick(1 > 0 ? Base.new : Sub.new)

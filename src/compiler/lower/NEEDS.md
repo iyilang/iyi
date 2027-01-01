@@ -388,15 +388,14 @@ end
 - g21, a restricted splat's elements: the element restriction's lookup error (`CallMatch.attempt`, the loop over the
   splat's arguments) is a soft `MatchAttempt.failed`. Fix: return `CallMatch.restriction_failure(...)` with the splat
   parameter's restriction and the element's type, as the positional and named arguments do.
-- g12, a generic restriction against a subclass of one of its instances: `CallMatch.evaluates_restriction?` answers
-  true for a `Generic` only when the argument is itself an instance of that generic, where hosted's restrict walks the
-  argument's parents to the instance (`MyArr < Array(Int32)`) and evaluates the type arguments there. Fix: answer true
-  when hosted's restrict reaches the path: it evaluates the written type arguments left to right at each instance it
-  walks to and stops at the first mismatch, and its walk skips non-generic module parents, so an instance reached only
-  through one is never restricted against (`CallMatch.restrict_sim`, semantic/match.iyi; `ArgRestriction.generic_candidates`,
-  semantic/restrictions.iyi;
-  `bench/fixtures/pipeline_private_generic_prefix_mismatch.iyi`,
-  `bench/fixtures/pipeline_private_generic_nongeneric_module.iyi` build as hosted builds them).
+- g12, a generic restriction with a private or missing name among its arguments: the error is the call's wherever
+  `ArgRestriction.restrict_argument` met it, since that walk reads the written arguments left to right, stops at the
+  first mismatch and enters no non-generic module parent, as hosted's restrict does. `CallMatch.evaluates_restriction?`
+  walks nothing a second time: it passes the call on only where the generic's own name does not resolve
+  (`bench/fixtures/pipeline_private_generic_union_refused.iyi`, `bench/fixtures/pipeline_private_generic_virtual_refused.iyi`
+  and `bench/fixtures/pipeline_private_generic_module_refused.iyi` are refused as hosted refuses them;
+  `bench/fixtures/pipeline_private_generic_prefix_mismatch.iyi` and
+  `bench/fixtures/pipeline_private_generic_nongeneric_module.iyi` build).
 
 ### Mutably closured variables: what stays refused, and the cost of typing them again
 

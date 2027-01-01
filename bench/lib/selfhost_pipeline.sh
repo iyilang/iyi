@@ -4891,12 +4891,15 @@ fi
 # A call that evaluates a private type's path in an overload's restriction (pipeline_private_restriction_refused) or in
 # a defaulted parameter's (pipeline_private_default_refused), in a restricted splat's elements
 # (pipeline_private_splat_refused), or in a generic's arguments for a subclass of one of its instances
-# (pipeline_private_generic_parent_refused), or in a metaclass's instance for a union with a class object among its
-# members (pipeline_private_union_element_refused) is refused with hosted's sentence, although another
-# overload would match: hosted raises at the path (restrictions.cr 923-975), it does not try the next def.
+# (pipeline_private_generic_parent_refused), for a union's member (pipeline_private_generic_union_refused), for a
+# subclass of a virtual argument (pipeline_private_generic_virtual_refused, pipeline_private_generic_module_refused), or
+# in a metaclass's instance for a union with a class object among its members (pipeline_private_union_element_refused) is
+# refused with hosted's sentence, although another overload would match: hosted raises at the path
+# (restrictions.cr 923-975), it does not try the next def.
 PRIVATE_RESTRICTION_REFUSAL="private constant Shelf::Inn referenced"
 for stem in pipeline_private_restriction_refused pipeline_private_default_refused pipeline_private_splat_refused \
-  pipeline_private_generic_parent_refused pipeline_private_union_element_refused; do
+  pipeline_private_generic_parent_refused pipeline_private_union_element_refused pipeline_private_generic_union_refused \
+  pipeline_private_generic_virtual_refused pipeline_private_generic_module_refused; do
   if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$PRIVATE_RESTRICTION_REFUSAL" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $PRIVATE_RESTRICTION_REFUSAL"
@@ -4934,26 +4937,25 @@ prove_mutation "a private path in a restricted splat's element restriction passe
   '            return CallMatch.restriction_failure(ts, defining, owner, allowed_found.error.to_s, splat_restriction, element)' \
   '            return MatchAttempt.failed(allowed_found.error.to_s)' -- \
   refuses_with_mutation_check pipeline_private_splat_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
-prove_mutation "a generic restriction's arguments are evaluated only for an instance of it, not for its subclass" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    ArgRestriction.generic_candidates(parent, base, seen, found)' '    nil' -- \
-  refuses_with_mutation_check pipeline_private_generic_parent_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
-prove_mutation "a generic restriction's later private argument is evaluated after an earlier written argument mismatches" \
+prove_mutation "a private path in a generic restriction's argument passes a subclass's call on" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '    return ts.restrict(instance_type, resolved).nil? ? 0 : 1' '    1' -- \
-  builds_mutation_check pipeline_private_generic_prefix_mismatch "$PRIVATE_RESTRICTION_REFUSAL" || status=1
-prove_mutation "a generic instance reached through a plain module is restricted against" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  $'      next if parent.is_a?(NonGenericModuleType)\n      ArgRestriction' $'      nil\n      ArgRestriction' -- \
-  builds_mutation_check pipeline_private_generic_nongeneric_module "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+  '    return !ArgRestriction.lookup_bound(ts, defining, node.name, owner, nil).is_a?(LookupError) if node.is_a?(Generic)' \
+  '    return false if node.is_a?(Generic)' -- \
+  refuses_with_mutation_check pipeline_private_generic_parent_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a private path in a generic restriction's argument passes a union's call on" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    return !ArgRestriction.lookup_bound(ts, defining, node.name, owner, nil).is_a?(LookupError) if node.is_a?(Generic)' \
+  '    return false if node.is_a?(Generic)' -- \
+  refuses_with_mutation_check pipeline_private_generic_union_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a private path in a generic restriction's argument passes a virtual argument's call on" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    return !ArgRestriction.lookup_bound(ts, defining, node.name, owner, nil).is_a?(LookupError) if node.is_a?(Generic)' \
+  '    return false if node.is_a?(Generic)' -- \
+  refuses_with_mutation_check pipeline_private_generic_virtual_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a defaulted parameter's restriction is not evaluated" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '        if (message = defaulted.error) && CallMatch.private_path_message?(message.to_s)' '        if (message = defaulted.error) && false' -- \
   refuses_with_mutation_check pipeline_private_default_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
-prove_mutation "a generic restriction's private argument is evaluated for an argument that is no instance of it" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '      return CallMatch.restrict_sim(ts, defining, owner, arg_type.devirtualize, node.as(ASTNode)) != 0' '      return true' -- \
-  builds_mutation_check pipeline_private_restriction_unprobed "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a metaclass restriction's private instance is not evaluated for a union with a class object in it" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '    return arg_type.is_a?(ProcInstanceType) if node.is_a?(ProcNotation)' \

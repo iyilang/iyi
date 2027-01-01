@@ -9,7 +9,8 @@ import compiler/native/regalloc_linear::{allocate_linear}
 # Random functions (straight blocks, branches with one and two arms, loops with calls and early ends) allocated and then
 # walked: the walk follows random ways through the blocks and keeps, for every value, register and slot, which write it
 # holds. An instruction that reads a register holding another write than its value's last one is an allocation that loses
-# the value. Prints the reads checked, and the first few that were wrong.
+# the value, and so is an x86_64 sum whose result is not in the register of the operand it adds to. Prints the reads checked,
+# and the first few that were wrong.
 
 class Random
   def initialize(@state : UInt64)
@@ -37,8 +38,9 @@ class Maker
   property fn : MFunction
   property scripts : Array(Script)
 
-  # `copies`: values are copied to one another as well, as the ends of blocks do for phis.
-  def initialize(@random : Random, @amd64 : Bool, width : Int32, @copies : Bool)
+  # `copies`: values are copied to one another as well, as the ends of blocks do for phis. `sums`: values are added to one
+  # another in place as well, as x86_64 does.
+  def initialize(@random : Random, @amd64 : Bool, width : Int32, @copies : Bool, @sums : Bool)
     @fn = MFunction.new("walk")
     if @amd64
       @fn.isa = isa_amd64
@@ -105,6 +107,12 @@ class Maker
     block.insts << note
   end
 
+  # The sum of two values left where the first was, which x86_64 asks to be one register.
+  def add_to(block : MBlock, to : Int32, from : Int32) : Nil
+    m = MInst.new(XOp::Add.value.to_i32)
+    numbered(block, m, [to, from], to)
+  end
+
   # A float made of a general value, and the sum of two floats.
   def convert(block : MBlock, a : Int32, result : Int32) : Nil
     m = MInst.new(@amd64 ? XOp::MovToF.value.to_i32 : MOp::FMovToFp.value.to_i32)
@@ -165,6 +173,12 @@ class Maker
       if @copies && @random.below(3) == 0
         to = any
         copy(block, a, to) unless a == to
+        n = n - 1
+        next
+      end
+      if @sums && @random.below(3) == 0
+        # A value the block has just made is often read for the last time here.
+        add_to(block, any, short.size > 0 ? short[@random.below(short.size)] : a)
         n = n - 1
         next
       end
@@ -324,6 +338,9 @@ class Walk
       end
     end
     return if script.def_of == -1
+    if @amd64 && inst.opcode == XOp::Add.value.to_i32 && inst.defs[0].reg != inst.uses[0].reg
+      @wrong << "instruction #{inst.imm} adds in register #{inst.uses[0].reg} and leaves the sum in #{inst.defs[0].reg}" if @wrong.size < 3
+    end
     written = tick
     if script.def_of < -1
       @fixed[-2 - script.def_of] = written
@@ -335,17 +352,19 @@ class Walk
   end
 end
 
-# The functions from this one on copy values.
+# The functions from this one on copy values, and from the other add them in place.
 COPIES = 100000
+SUMS   = 200000
 
 checked = 0
 wrong = [] of String
 # The first thousand functions, three found among the next sixty thousand, and a thousand that copy values.
-seeds = (1..1000).to_a + [2236, 12746, 28387] + (COPIES + 1..COPIES + 1000).to_a
+seeds = (1..1000).to_a + [2236, 12746, 28387] + (COPIES + 1..COPIES + 1000).to_a + (SUMS + 1..SUMS + 1000).to_a
 seeds.each do |seed|
-  amd64 = seed % 4 != 0
+  # aarch64 names the register of a sum apart from those of what is added.
+  amd64 = seed > SUMS || seed % 4 != 0
   random = Random.new(seed.to_u64 &* 7919_u64)
-  made = Maker.new(random, amd64, 4 + random.below(22), seed > COPIES)
+  made = Maker.new(random, amd64, 4 + random.below(22), seed > COPIES && seed <= SUMS, seed > SUMS)
   allocate_linear(made.fn)
   walk = Walk.new(made.fn, made.scripts, random, amd64)
   k = 0

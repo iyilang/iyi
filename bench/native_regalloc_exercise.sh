@@ -1031,7 +1031,7 @@ check_allocation_walk() {
   fi
   printf '%s\n' "$line" | head -n 4
   case "$line" in
-    "reads 6303338 wrong 0"*) echo "allocation walk: 2003 random functions keep every value, on aarch64 and amd64" ;;
+    "reads 10253873 wrong 0"*) echo "allocation walk: 3003 random functions keep every value, on aarch64 and amd64" ;;
     *" wrong 0"*) echo "the walk is not the one this gate knows"; return 2 ;;
     *) return 1 ;;
   esac
@@ -2190,42 +2190,54 @@ prove_mutation "eviction: a holder of the register that lives at the same time s
   '      @homes[u] = -1
       @saver[u] = false' \
   '      @saver[u] = false'
-prove_mutation "loop reload: a value the loop writes is read from the register loaded ahead of it" \
+prove_mutation "loop register: a read behind a lost register is not loaded again" \
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '    return false if @writers[v].any? { |b| inside?(b, h) } # loop-value-unwritten' \
-  '    nil # loop-value-unwritten'
-prove_mutation "loop reload: a register another value has in part of the loop is taken all through it" \
+  '            @scan.loop_loads << LoopLoad.new(v, r, b, i) if write # loop-reload-before-read' \
+  '            nil # loop-reload-before-read'
+prove_mutation "loop register: a branch to a block that expects the value loads nothing" \
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '      return p + 1 if (word >> 63) != 0_u64 # loop-register-free' \
-  '      return s if (word >> 63) != 0_u64 # loop-register-free'
-prove_mutation "loop reload: a register another value has at the end of a block is taken" \
+  '      if !valid && what & split_exits != 0 && wanted_beyond?(b, insts[i]) # loop-load-at-exit' \
+  '      if false # loop-load-at-exit'
+prove_mutation "loop register: a block that falls into one that expects the value loads nothing" \
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '        return limit if spans[k + 1] == @scan.block_last[b] && (from > spans[k + 1] || from > first_branch(b)) # loop-register-at-end' \
-  '        nil # loop-register-at-end'
-prove_mutation "loop reload: the value is loaded again after the first branch of a block" \
+  '      @scan.loop_loads << LoopLoad.new(v, r, b, insts.size) if write # loop-load-at-end' \
+  '      nil # loop-load-at-end'
+prove_mutation "loop register: a call does not take the register" \
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '(from > spans[k + 1] || from > first_branch(b)) # loop-register-at-end' \
-  'from > spans[k + 1] # loop-register-at-end'
-prove_mutation "loop reload: a register another value has at the end of a block without a branch is taken" \
+  '      valid = false if held_at_read || clobbers?(b, e, r) # loop-register-lost' \
+  '      valid = false if held_at_read # loop-register-lost'
+prove_mutation "loop register: another value that had the register in between left the value there" \
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '(from > spans[k + 1] || from > first_branch(b)) # loop-register-at-end' \
-  'from > first_branch(b) # loop-register-at-end'
-prove_mutation "loop reload: the value is not loaded again after a call" \
+  '      valid = false if valid && taken?(row, position, p - 1) # loop-register-between' \
+  '      nil # loop-register-between'
+prove_mutation "loop register: nothing is loaded ahead of the loop" \
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  '        next unless @block_at[c] == b && c >= i && member?(instruction(c).clobbers, r) # loop-reload-after-call' \
-  '        next unless false # loop-reload-after-call'
-prove_mutation "loop reload: the value is not loaded again after another had its register" \
-  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
-  'if from > spans[k] && from <= spans[k + 1] # loop-reload-after-use' \
-  'if false # loop-reload-after-use'
-prove_mutation "loop reload: the block ahead of the loop may go elsewhere" \
+  '        @scan.loop_loads << LoopLoad.new(v, r, entry, entry_index(entry)) if write # loop-entry-load' \
+  '        nil # loop-entry-load'
+prove_mutation "loop register: the block ahead of the loop may go elsewhere" \
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
   '      if found >= 0 || @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone' \
   '      if found >= 0 # loop-entry-alone'
-prove_mutation "loop reload: the load is in one of the blocks that enter the loop" \
+prove_mutation "loop register: the load is in one of the blocks that enter the loop" \
   src/compiler/native/regalloc_linear.iyi check_allocation_walk \
   '      if found >= 0 || @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone' \
   '      if @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone'
+prove_mutation "loop register: a write to the register does not reach the slot" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '        through << slot_access(fn, false, kept, op.reg)                     # loop-write-slot' \
+  '        nil                                                                 # loop-write-slot'
+prove_mutation "loop register: a scratch register keeps the value from before a write to the register of a loop" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '        cache.each_with_index { |held, c| cache[c] = -1 if held == op.reg } # loop-write-forgets' \
+  '        nil # loop-write-forgets'
+prove_mutation "loop register: a result goes to a register another value is given there" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '    return false if held_at_write || what & (split_calls | split_asm) != 0' \
+  '    return false if what & (split_calls | split_asm) != 0'
+prove_mutation "loop register: a sum goes to the register its operand did not come from" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '    what & split_reads == 0 || read # loop-write-through' \
+  '    true # loop-write-through'
 prove_mutation "linear: liveness drops the fall-through successor" \
   src/compiler/native/regalloc_linear.iyi check_fallthrough_liveness \
   '  if falls && b + 1 < fn.blocks.size' \

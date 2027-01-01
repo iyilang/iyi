@@ -43,9 +43,12 @@ pub class LowerPhi
 
   # The hosted `add(value, type, last)`: a branch that ends in a terminator is skipped. A branch
   # with a value adds a pair when a value is wanted. A branch that is not the last one, or that is
-  # not the only one to reach the merge, branches to the exit block.
+  # not the only one to reach the merge, branches to the exit block. A branch that ended in a jump
+  # and went on in a block nothing enters (`resume_after_jump`) is one the hosted builder has ended.
   def add(low : Lowerer, value : Value?, last : Bool) : Nil
     return if at_terminator?(low)
+    ending = low.builder.insert_block
+    return if ending && ending.as(Block).name.starts_with?("dead") # dead-branch
     @count += 1
     if @needs_value && !@node_type.is_a?(NilType) && !@node_type.is_a?(VoidType)
       if v = value

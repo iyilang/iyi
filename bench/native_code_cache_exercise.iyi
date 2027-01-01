@@ -83,13 +83,15 @@ def keep(stream : NativeStream) : Nil
   keeper.run
 end
 
-# What the release tier's tail reads of a module, as *variant* has it.
+# What the release tier's tail reads of a module, as *variant* has it. An entry's body is a copy, as TailFacts.of has it: a
+# stream of a whole module gives up the module's own once its code is made.
 def facts_of(mod : Module, variant : String) : TailFacts
   entries = [] of Function
   barrier = [] of Function
   entries << mod.get_function("helper") if variant == "entries"
   barrier << mod.get_function("near") if variant == "barrier"
-  TailFacts.new(variant != "contained", variant == "partitioned", entries, entries, barrier)
+  bodies = entries.map { |entry| entry.copied(mod.numbers) }
+  TailFacts.new(variant != "contained", variant == "partitioned", entries, bodies, barrier)
 end
 
 # The object of *text* compiled over the pack at *path*, which it replaces, and how many functions came from there. *variant*:
@@ -439,7 +441,11 @@ def tiers(base : String, dir : String) : Nil
   mod = load(text, base)
   cache = CodeCache.new("none", "a compiler")
   lowered = digest_of(cache, mod)
-  NativeStream.whole(mod, nil, default)
+  # The stream beside the lowering, which reads what it handed over again: one of a whole module gives the bodies up.
+  feed = ParallelFeed.new
+  stream = NativeStream.of(feed, mod, 2, nil, default)
+  fail("no stream") if stream.nil?
+  feed_parallel(feed, 2) { stream.finish }
   fail("the passes ran on the function that was handed over") unless digest_of(cache, mod) == lowered
   print "tiers ok\n"
 end

@@ -95,7 +95,12 @@ class Stacks
 end
 
 # Goes down until *bytes* of stack are used below *from*, writing a word of
-# each frame and reading it back on the way up.
+# each frame and reading it back on the way up. Never inlined: *from* is an
+# address in the caller's frame and `from - here.address` asks for one above
+# every frame below it. Inlined into the task's block, `pad` and that local are
+# one frame's, in no order: --release on Windows laid `pad` above it, and each
+# task died of "arithmetic overflow".
+@[NoInline]
 def descend(from : UInt64, bytes : UInt64) : UInt64
   pad = uninitialized StaticArray(UInt64, 64)
   here = pointerof(pad).as(Pointer(UInt64))

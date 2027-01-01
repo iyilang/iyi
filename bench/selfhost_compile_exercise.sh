@@ -5277,6 +5277,7 @@ done
 refusal_parity "a bare generic in a macro's union" bench/fixtures/compile_macro_union_generic_refused.iyi
 refusal_parity "a macro's Pointer of an abstract root" bench/fixtures/compile_macro_pointer_refused.iyi
 refusal_parity "a def after a macro's defer" bench/fixtures/compile_macro_defer_def_refused.iyi
+refusal_parity "a def after a macro site's defer" bench/fixtures/compile_macro_defer_site_refused.iyi
 macro_defer_after_port() {
   prelude_port macro_defer_after "$REPO/bench/fixtures" compile_macro_defer_after_ok.iyi
 }
@@ -5850,7 +5851,7 @@ check_refusal() {
     compile_macro_union_generic_refused.iyi)
       expected="can't use Crate(T) as a generic type argument yet, use a more specific type"
       ;;
-    compile_macro_defer_def_refused.iyi)
+    compile_macro_defer_def_refused.iyi | compile_macro_defer_site_refused.iyi)
       expected="can't declare def dynamically"
       ;;
     compile_union_generic_alias_refused.iyi)
@@ -10400,10 +10401,21 @@ mutate_compiler_source "a macro resolves a built-in generic of any argument" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_pointer_refused.iyi" --prelude
 mutate_compiler_source "a macro's defer covers no declaration" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    refuse_declarations_under_defer(node.expressions)
+  '    refuse_declarations_under_defer(has_inline ? written : node.expressions)
 ' \
   '' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_defer_def_refused.iyi" --prelude
+mutate_compiler_source "a macro site's defer covers nothing" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '    normalizer.site_pieces[n.object_id] = inner unless declarations.nil?
+' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_defer_site_refused.iyi" --prelude
+mutate_compiler_source "a defer covers the list a site's pieces joined" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'has_inline ? written : node.expressions' \
+  'node.expressions' \
+  -- check_port_fn macro_defer_after_port
 mutate_compiler_source "a hook's expansion covers what follows it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' && !@program.hook_statements.includes?(exp.object_id)' \

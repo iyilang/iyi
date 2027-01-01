@@ -1,0 +1,32 @@
+module app/reader
+
+# A library that reads types with T.as_written (SPEC.md II.11), importing none of theirs. It picks methods by name: an
+# artifact may list them in another order.
+pub class Tag(A)
+  def initialize
+  end
+
+  def told : String
+    {{ A.name.stringify }}
+  end
+end
+
+pub def read(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    {% for a in m.args %}
+      %value{a.name} : {{ T.as_written(a.restriction) }} = {{ T.as_written(a.default_value) }}
+      puts Tag({{ T.as_written(a.restriction) }}).new.told
+      puts %value{a.name}.to_s
+    {% end %}
+    puts Tag({{ T.as_written(m.return_type) }}).new.told
+  {% end %}
+end
+
+pub def below(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.subclasses %}
+      puts Tag({{ T.as_written(one) }}).new.told
+    {% end %}
+  {% end %}
+end

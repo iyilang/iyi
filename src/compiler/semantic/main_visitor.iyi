@@ -18,7 +18,8 @@ import std/digest
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/strings::{MacroStrings}
 import compiler/macros/trace::{MacroTrace}
-import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
+import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts, MacroWrittenNames}
+import compiler/semantic/written_names::{WrittenNames}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/loader::{Loader}
@@ -2400,6 +2401,9 @@ pub class MainVisitor < TypeNodeHost
 
   # The visitor of a fun's, a constant's or a closure's body is made in *outer*, whose tables it writes: it makes none of its own.
   def initialize(@program : SemanticProgram, @speculation : SpeculationLedger = SpeculationLedger.new, outer : MainVisitor? = nil)
+    unless outer
+      MacroWrittenNames.reader = ->(key : UInt64, below : UInt64, node : ASTNode) : ASTNode | String { WrittenNames.read(key, below, node) }
+    end
     @node_types = outer ? outer.node_types : NodeTypes.new
     @untyped_reasons = outer ? outer.untyped_reasons : NodeMap(String).new
     @call_target_defs = outer ? outer.call_target_defs : CallTargets.new
@@ -5953,7 +5957,7 @@ pub class MainVisitor < TypeNodeHost
   # this check. Nil after a refusal.
   def restrict_default_value(node : Assign, restriction : ASTNode, val_type : Type) : Type?
     definition = @current_def
-    return val_type if definition.nil? || val_type.is_a?(NoReturnType)
+    return val_type if definition.nil?
     defining = @program.written_owner(definition)
     return val_type if defining.nil?
     bound = Hash(String, Type).new
@@ -5961,11 +5965,18 @@ pub class MainVisitor < TypeNodeHost
       free.each { |name, type| bound[name] = type }
     end
     names = definition.free_vars || [] of String
+    return refuse_raising_default(node, restriction, defining.as(ModuleType), names, val_type) if val_type.is_a?(NoReturnType)
     answer = ArgRestriction.restrict_argument(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound)
     if answer.error && (by_parts = CallMatch.restrict_by_parts(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound, nil))
       answer = by_parts
     end
     if failure = answer.error
+      # Hosted evaluates a default's restriction only as far as the value's type takes the walk, and raises at a path
+      # to a private or unexported item there (or a `typeof`): `x : Array(Shelf::Inn) = 1` reaches none.
+      if CallMatch.private_path_message?(failure)
+        refuse(node, failure)
+        return nil
+      end
       # A name nothing has fails the call its default is typed for, as an argument's restriction does.
       return val_type if !failure.starts_with?("undefined constant ") || lookup_default_restriction?(restriction)
       if CallMatch.evaluates_restriction?(type_node_system(@program), defining.as(ModuleType), @scope || defining, restriction, val_type)
@@ -6003,7 +6014,32 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # The type a default's restriction names in the def being typed: its free variables are the call's.
+  # Hosted restricts a default that never returns as it does any value, and only `_`, a free variable and `NoReturn`
+  # take one: `x : Int32 = raise("no")` is refused. Judged for a `raise`, `exit` or `abort` written as the default:
+  # another value with no type may only have none yet. Nil after a refusal.
+  private def refuse_raising_default(node : Assign, restriction : ASTNode, defining : ModuleType, free : Array(String), val_type : Type) : Type?
+    value = node.value
+    return val_type unless value.is_a?(Call) && value.obj.nil? && (value.name == "raise" || value.name == "exit" || value.name == "abort")
+    return val_type if restriction.is_a?(Underscore)
+    return val_type if restriction.is_a?(Path) && restriction.names.size == 1 && free.includes?(restriction.names[0])
+    # A name or a union is looked up on the way, and fails there; a generic's arguments are not reached.
+    if !restriction.is_a?(Generic)
+      found = ArgRestriction.lookup_bound(type_node_system(@program), defining, restriction, @scope || defining)
+      if found.is_a?(LookupError)
+        if CallMatch.private_path_message?(found.message) || found.message.starts_with?("undefined constant ")
+          refuse(node, found.message)
+          return nil
+        end
+      elsif found.is_a?(NoReturnType)
+        return val_type
+      end
+    end
+    refuse(node, "can't restrict NoReturn to #{restriction}")
+    nil
+  end
+
+  # The type a default's restriction names in the def being typed: its free variables are the call's. Hosted's quiet
+  # lookup (`lookup_type?`) names no type where a private one is written, it does not raise there.
   def lookup_default_restriction?(restriction : ASTNode) : Type?
     if cd = @current_def
       if free = @def_free_types[cd]?
@@ -6011,7 +6047,11 @@ pub class MainVisitor < TypeNodeHost
         return found.as(Type) unless found.is_a?(LookupError)
       end
     end
-    lookup_declared?(restriction, scope_self)
+    saved_private = @program.private_paths_unresolved
+    @program.private_paths_unresolved = true
+    found = lookup_declared?(restriction, scope_self)
+    @program.private_paths_unresolved = saved_private
+    found
   end
 
   # Hosted type_assign of an instance variable in an `initialize` (main_visitor.cr 1076-1103): the first assignment the
@@ -6607,6 +6647,11 @@ pub class MainVisitor < TypeNodeHost
       node.declared_type.as(Union).types.each do |member_node|
         next unless member_node.is_a?(Path)
         member_type = lookup_declared?(member_node, scope_self)
+        # A name a def's free variable binds is looked up with no check of what a union holds (`x : U? = nil` with
+        # U `Float`); every other name's lookup has refused it.
+        if member_type && !member_type.is_a?(GenericClassType) && !member_type.is_a?(GenericModuleType) && !TypeLookup.new(type_node_system(@program).instances).can_be_stored?(member_type.as(Type))
+          return refuse(node, ErrorSites.at(member_node, "can't use #{member_type.to_s} in unions yet, use a more specific type"))
+        end
         next if member_type.nil?
         mt = member_type.as(Type)
         bare_member : Type? = nil
@@ -7095,6 +7140,11 @@ pub class MainVisitor < TypeNodeHost
       # check_type_in_type_args 4131-4137): `Bytes.new(4)` calls `Slice(UInt8).new`.
       # An alias of a union (`alias AU = A | B`) names the union's metaclass the same way.
       set_type(node, meta)
+    elsif @in_type_args == 0 && t.is_a?(NoReturnType)
+      # `NoReturn` and `Void` written as values are their class objects too, not values that never return.
+      set_type(node, t.as(NoReturnType).metaclass)
+    elsif @in_type_args == 0 && t.is_a?(VoidType)
+      set_type(node, t.as(VoidType).metaclass)
     elsif @in_type_args == 0 && t.is_a?(TypeDefType)
       set_type(node, t.as(TypeDefType).metaclass)
     elsif @in_type_args == 0 && t.is_a?(AliasType)
@@ -17227,11 +17277,6 @@ pub class MainVisitor < TypeNodeHost
       @type_filters = nil
       return untyped_call_raise(node, operand)
     end
-    # `NoReturn.zero`: the type named as a receiver is NoReturn.class (hosted looks the method up there, and finds none),
-    # not a value that never returns.
-    if (written = node.obj) && written.is_a?(Path) && rec_type.is_a?(NoReturnType)
-      return refuse(node, "undefined method '#{node.name}' for NoReturn.class")
-    end
     if receives_no_return?(node, rec_type)
       @needs_type_filters = saved_call_ntf
       @call_receivers.delete(node)
@@ -20181,7 +20226,7 @@ pub class MainVisitor < TypeNodeHost
       generic = declared_instance.as(GenericClassType)
       return refuse(node, "can't declare variable of generic non-instantiated type #{generic.to_s}")
     end
-    if declared_instance.is_a?(GenericModuleType)
+    if declared_instance.is_a?(GenericModuleType) || !(node.declared_type.is_a?(Metaclass) || TypeLookup.new(type_node_system(@program).instances).can_be_stored?(declared_instance))
       return refuse(node, "can't use #{declared_instance.to_s} as the type of an instance variable yet, use a more specific type")
     end
     mark_initialize_assigned(var)

@@ -1,0 +1,55 @@
+module lib
+
+# The library of T.as_written (SPEC.md II.11): it imports nothing of the program it reads.
+pub annotation Members
+end
+
+# What a reader of types does with one: here it says the name it was given.
+pub class Tag(A)
+  def initialize
+  end
+
+  def told : String
+    {{ A.name.stringify }}
+  end
+end
+
+pub def read(obj : T) : Nil forall T
+  {% for m in T.methods %}
+    {% if m.visibility == :public && m.name != "initialize" %}
+      puts {{ m.name.stringify }}
+      {% for a in m.args %}
+        {% if a.restriction %}
+          puts "  " + {{ a.name.stringify }} + " : " + Tag({{ T.as_written(a.restriction) }}).new.told
+          {% kind = T.as_written(a.restriction).resolve %}
+          puts "    enum " + {{ (kind < Enum).stringify }}
+        {% end %}
+        {% unless a.default_value.nil? %}
+          puts "    = " + ({{ T.as_written(a.default_value) }}).to_s
+        {% end %}
+      {% end %}
+      {% if m.return_type %}
+        puts "  -> " + Tag({{ T.as_written(m.return_type) }}).new.told
+      {% end %}
+    {% end %}
+  {% end %}
+end
+
+# The member of a union's annotation *value* is, each read by its own type.
+pub def dispatch(value : V, whose : T.class) : String forall V, T
+  {% begin %}
+  {% ann = T.annotation(Members) %}
+  case value
+  {% for member in ann.args %}
+  when {{ T.as_written(member) }}
+    "positional " + Tag({{ T.as_written(member) }}).new.told
+  {% end %}
+  {% for member in ann[:adds] %}
+  when {{ T.as_written(member) }}
+    "added " + Tag({{ T.as_written(member) }}).new.told
+  {% end %}
+  else
+    "none"
+  end
+  {% end %}
+end

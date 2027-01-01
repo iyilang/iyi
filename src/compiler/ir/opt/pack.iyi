@@ -9,7 +9,7 @@ import compiler/ir/builder::{Builder}
 import compiler/ir/numbering::{ValueInts}
 import compiler/ir/opt/analysis::{KeptTables}
 import compiler/ir/opt/effects::{opaque?}
-import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/fold::{canonical, int_value}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/prove::{inverse}
 
@@ -26,6 +26,13 @@ import compiler/ir/opt/prove::{inverse}
 #
 # A sum of numbers extended to twice their width is as many numbers a turn as the narrow ones: the lanes of each half are widened
 # (Op::Widen) and taken off the sum in turn.
+#
+# What a store writes may be made of the counter: sums, differences, multiples and cuts of it go up by the same number each turn,
+# so the lanes begin with its values of the first turns (a splat that counts) and a turn adds one number to them. The sums and
+# products of the body that make it are not made in the packed loop: the low bits of a sum or a product are those of the low bits.
+#
+# A body that ends with the preemption check of a loop (lower/preempt.iyi) is taken without it, and a packed turn ends with one of
+# its own: the worker is given up between turns of the packed loop as between turns of the loop.
 #
 # Every instruction of the body is done for a few turns before the next one is done for the first of them. That shows when an access
 # touches what another, later in the body, touches on an earlier one of these turns, and one of them writes: when the later one's
@@ -70,6 +77,18 @@ class Access
   end
 end
 
+# The 64 bits of a splat that counts by `step` from lane `from` on: lane k holds k times the step, as `bits` bits of it.
+pub def counted_lanes(step : Int64, bits : Int32, from : Int32) : Int64
+  mask = bits >= 64 ? 0xFFFFFFFFFFFFFFFF_u64 : (1_u64 << bits) - 1_u64
+  word = 0_u64
+  k = 0
+  while k < 64 // bits
+    word = word | (((step &* (from + k).to_i64).unsafe_to_u64 & mask) << (k * bits))
+    k = k + 1
+  end
+  word.unsafe_to_i64
+end
+
 # The counter, a value the loop does not change, and a number: what an index is the sum of.
 class Place
   getter more : Value?
@@ -85,13 +104,20 @@ class Pack
     @homes = ValueInts.new(@fn)
     @uses = ValueInts.new(@fn)
     @changed = false
-    # Of the loop looked at.
+    # Of the loop looked at: its head, its body, the block that goes back to the head (the body, or what follows its preemption
+    # check), the body's instructions but its last, and those of the check's question.
     @header = @fn.blocks[0]
     @body = @fn.blocks[0]
+    @latch = @fn.blocks[0]
+    @work = [] of Inst
+    @check = [] of Inst
     @counter = @fn.blocks[0].insts[0]
     @accesses = [] of Access
     @places = Hash(Value, Place).new
     @packed = Hash(Value, Bool).new
+    # The values that go up by the same number each turn, besides indexes, each with the number; and those a store writes.
+    @climbs = Hash(Value, Int64).new
+    @counting = [] of Value
     # The phis, sums and extensions of the sums of numbers half as wide as they are.
     @wide = Hash(Value, Bool).new
     @outside = [] of Value
@@ -127,22 +153,37 @@ class Pack
   def try_loop(header : Block, h : Int32) : Nil
     return unless pack_head?(header)
     term = header.terminator
-    return unless term.op == Op::CondBr && term.loop_mark == 0 && term.targets[0] != term.targets[1] && !header.no_vectorize && header.loop_id == 0
-    k = header.preds[0].terminated? && header.preds[0].terminator.op == Op::Br && term.targets.includes?(header.preds[0]) ? 0 : 1
-    body = header.preds[k]
+    return unless term.op == Op::CondBr && term.loop_mark == 0 && term.targets[0] != term.targets[1] && !header.no_vectorize
+    k = back_of(header, header.preds[0]) ? 0 : 1
+    latch = header.preds[k]
+    body = back_of(header, latch)
+    return unless body
     entry = header.preds[1 - k]
-    return unless body != header && body.preds.size == 1 && body.preds[0] == header && body.terminated? && body.terminator.op == Op::Br && body.terminator.loop_mark == 0
-    return unless entry.terminated? && entry.terminator.op == Op::Br && entry != body && body.insts.size <= BODY_MOST
+    checked = body != latch
+    return unless checked || (header.loop_id == 0 && latch.terminator.loop_mark == 0)
+    return unless entry.terminated? && entry.terminator.op == Op::Br && entry != body && entry != latch
     @header = header
     @body = body
+    @latch = latch
+    @check.clear
+    if checked
+      asked = check_of(body)
+      return unless asked
+      @check.concat(asked)
+    end
+    @work.clear
+    body.insts.each { |inst| @work << inst unless inst == body.terminator || @check.includes?(inst) }
+    return unless @work.size < BODY_MOST
     @accesses.clear
     @places.clear
     @packed.clear
+    @climbs.clear
+    @counting.clear
     @wide.clear
     @outside.clear
     return unless counted?(term, body)
     return unless header.insts.all? { |inst| inst.op != Op::Phi || inst == @counter || gathered(inst) >= 0_i64 }
-    return unless body.insts.all? { |inst| inst == body.terminator || fits?(inst) }
+    return unless @work.all? { |inst| fits?(inst) }
     return unless reads_fit?
     header.insts.each { |phi| widening(phi) if phi.op == Op::Phi && phi != @counter }
     lanes = lanes_of
@@ -157,6 +198,58 @@ class Pack
     return unless @accesses.any? { |access| access.store? } || header.insts[1].op == Op::Phi
     @lanes = lanes
     write(entry, tests)
+  end
+
+  # The body of the loop of a head, when `latch` goes back to the head: `latch` itself, or the block before it whose preemption
+  # check it follows. nil when `latch` is not where a loop of one body goes back from.
+  def back_of(header : Block, latch : Block) : Block?
+    return nil unless latch != header && latch.terminated? && latch.terminator.op == Op::Br && latch.terminator.targets[0] == header
+    if latch.preds.size == 1
+      return latch.preds[0] == header ? latch : nil
+    end
+    # body: ...; br c, slow, latch    slow: call __iyi_preempt(); br latch    latch: br header
+    return nil unless latch.preds.size == 2 && latch.insts.size == 1
+    k = gives_up?(latch.preds[0]) ? 0 : 1
+    slow = latch.preds[k]
+    body = latch.preds[1 - k]
+    return nil unless gives_up?(slow) && slow.terminator.targets[0] == latch && slow.preds.size == 1 && slow.preds[0] == body # pack-check-slow
+    return nil unless body != header && body.preds.size == 1 && body.preds[0] == header && body.terminated? && body.terminator.loop_mark == 0
+    term = body.terminator
+    term.op == Op::CondBr && term.targets[0] == slow && term.targets[1] == latch ? body : nil # pack-check-way
+  end
+
+  # Whether a block does nothing but give the worker up.
+  def gives_up?(block : Block) : Bool
+    return false unless block.insts.size == 2 && block.insts[0].op == Op::Call && block.terminator.op == Op::Br
+    call = block.insts[0]
+    return false unless call.args.size == 1
+    callee = call.args[0]
+    callee.is_a?(Function) && callee.as(Function).name == "__iyi_preempt" # pack-gives-up
+  end
+
+  # The instructions of the question a body ends with, which is whether the word it reads is zero: the reading of the word and
+  # what says where it lies. nil when one of them reads something of a turn. What else of the body reads one of them is refused
+  # with the body: it is no packed value.
+  def check_of(body : Block) : Array(Inst)?
+    asked = body.terminator.args[0]
+    return nil unless asked.is_a?(Inst) && asked.as(Inst).op == Op::ICmp && asked.as(Inst).aux_int == IntPredicate::NE.value.to_i64
+    word = asked.as(Inst).args[0]
+    return nil unless word.is_a?(Inst) && word.as(Inst).op == Op::Load && word.as(Inst).aux.as(MemAux).volatile && int_value(asked.as(Inst).args[1]) == 0_i64
+    slice = Hash(Value, Bool).new
+    slice[asked] = true
+    at = body.insts.size - 2
+    while at >= 0
+      inst = body.insts[at]
+      at = at - 1
+      next unless slice.has_key?(inst)
+      inst.args.each do |arg|
+        next unless arg.is_a?(Inst) && @homes[arg] >= 0
+        home = @fn.blocks[@homes[arg]]
+        return nil if home == @header # pack-check-apart
+        slice[arg] = true if home == body
+      end
+    end
+    body.insts.select { |inst| slice.has_key?(inst) }
   end
 
   # Whether the head goes on while a counter that goes up by one is below a number the loop does not change, and does nothing besides.
@@ -188,7 +281,7 @@ class Pack
   end
 
   def way_back(phi : Inst) : Int32
-    phi.targets[0] == @body ? 0 : 1
+    phi.targets[0] == @latch ? 0 : 1
   end
 
   def following(phi : Inst) : Value
@@ -243,7 +336,7 @@ class Pack
 
   def body_uses(v : Value) : Int32
     count = 0
-    @body.insts.each { |inst| inst.args.each { |arg| count = count + 1 if arg == v } }
+    @work.each { |inst| inst.args.each { |arg| count = count + 1 if arg == v } }
     @header.insts.each { |inst| inst.args.each { |arg| count = count + 1 if arg == v } }
     count
   end
@@ -264,10 +357,47 @@ class Pack
     t.float? || (t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32 || t.bits == 64))
   end
 
-  # Whether an instruction of the body is one that has a packed form, or reckons an address. Notes which.
+  # By how much a value goes up each turn, whatever is wrapped off it: one for the counter and for an index. nil for one that does not.
+  def climb(v : Value) : Int64?
+    @places.has_key?(v) ? 1_i64 : @climbs[v]?
+  end
+
+  # The same of a sum, difference, multiple or cut of what climbs. A value the loop does not change climbs by nothing in a sum.
+  def climbing(inst : Inst) : Int64?
+    return nil unless inst.type.int? && number?(inst.type)
+    case inst.op
+    when Op::Add, Op::Sub
+      a = climb(inst.args[0])
+      b = climb(inst.args[1])
+      return nil if a.nil? && b.nil?
+      return nil if (a.nil? && !outside?(inst.args[0])) || (b.nil? && !outside?(inst.args[1])) # pack-climbs-apart
+      left = a || 0_i64
+      right = b || 0_i64
+      inst.op == Op::Add ? left &+ right : left &- right # pack-climbs-less
+    when Op::Mul
+      side = int_value(inst.args[1]) ? 0 : 1
+      from = climb(inst.args[side])
+      by = int_value(inst.args[1 - side])
+      from && by ? from &* by : nil
+    when Op::Shl
+      from = climb(inst.args[0])
+      by = int_value(inst.args[1])
+      from && by && by >= 0_i64 && by < inst.type.bits.to_i64 ? from << by.to_i32 : nil # pack-climbs-shifted
+    when Op::Trunc
+      climb(inst.args[0])
+    else
+      nil
+    end
+  end
+
+  # Whether an instruction of the body is one that has a packed form, climbs, or reckons an address. Notes which.
   def fits?(inst : Inst) : Bool
     if place = placed(inst)
       @places[inst] = place
+      return true
+    end
+    if by = climbing(inst)
+      @climbs[inst] = by
       return true
     end
     case inst.op
@@ -277,7 +407,14 @@ class Pack
       return false unless number?(inst.type) && !opaque?(inst)
       noted(inst, inst.args[0], inst.type)
     when Op::Store
-      number?(inst.args[0].type) && !opaque?(inst) && takes?(inst.args[0]) && noted(inst, inst.args[1], inst.args[0].type)
+      value = inst.args[0]
+      return false unless number?(value.type) && !opaque?(inst)
+      if climb(value)
+        @counting << value unless @counting.includes?(value)
+      else
+        return false unless takes?(value)
+      end
+      noted(inst, inst.args[1], value.type)
     when Op::Add, Op::Sub, Op::Mul, Op::And, Op::Or, Op::Xor, Op::FAdd, Op::FSub, Op::FMul, Op::FDiv
       return false unless number?(inst.type) && packed_op?(@x86, inst.op, inst.type.bits) && takes?(inst.args[0]) && takes?(inst.args[1])
       @packed[inst] = true
@@ -345,13 +482,15 @@ class Pack
     true
   end
 
-  # Whether what the body makes is read by what is packed too, and nowhere else: an address by an access, an index by an address.
+  # Whether what the body makes is read by what is packed too, and nowhere else: an address by an access, an index by an address,
+  # what climbs by what climbs and by the store that writes it.
   def reads_fit? : Bool
-    @body.insts.all? do |inst|
+    @work.all? do |inst|
       inst.args.all? do |arg|
-        next true if outside?(arg) || @packed.has_key?(arg) || inst == @body.terminator
-        if arg == @counter || @places.has_key?(arg)
-          next @places.has_key?(inst) || inst.op == Op::Gep || inst == following(@counter)
+        next true if outside?(arg) || @packed.has_key?(arg)
+        if climb(arg)
+          next true if @climbs.has_key?(inst) || (inst.op == Op::Store && inst.args[0] == arg)
+          next @places.has_key?(arg) && (@places.has_key?(inst) || inst.op == Op::Gep || inst == following(@counter)) # pack-climbs-read
         end
         next inst.op == Op::Load || (inst.op == Op::Store && inst.args[1] == arg) if arg.is_a?(Inst) && arg.as(Inst).op == Op::Gep
         arg.is_a?(Inst) && arg.as(Inst).op == Op::Phi && @packed.has_key?(inst)
@@ -477,7 +616,7 @@ class Pack
     i1 = types.int1
     void = entry.terminator.type
     # Twice the body in one turn, when it is short: the counter and the test are half of a short loop.
-    rounds = @lanes <= 4 && @body.insts.size <= 24 ? 2 : 1
+    rounds = @lanes <= 4 && @work.size < 24 ? 2 : 1
     least = (@lanes * rounds).to_i64
     test = @header.terminator.args[0].as(Inst)
     bound = test.args[1]
@@ -492,7 +631,11 @@ class Pack
     @changed = true
     room = @fn.append_basic_block("pack.room")
     turn = @fn.append_basic_block("pack.turn")
+    # A checked loop gives the worker up where its body does: from here a turn goes on to the block that goes back.
+    slow = @check.empty? ? nil : @fn.append_basic_block("pack.preempt")
+    back = @check.empty? ? turn : @fn.append_basic_block("pack.resume")
     head = @fn.append_basic_block("pack.head")
+    head.loop_id = @header.loop_id
     done = @fn.append_basic_block("pack.done")
     # Enough turns: `begun + least` has room in 64 bits, and `bound - least` once it is known to be no less than that.
     old = entry.insts.pop
@@ -537,6 +680,15 @@ class Pack
       enter = room
     end
     @outside.each { |v| spread[v] = put(enter, Op::Splat, lanes_type(v.type), [v] of Value) }
+    # The lanes of what climbs, on the first turn, and what each turn adds to them.
+    firsts = Hash(Value, Value).new
+    climbing = @counting.map do |v|
+      by = climb(v).as(Int64)
+      type = lanes_type(v.type)
+      first = put(enter, Op::Splat, type, [first_of(v, begun, enter, firsts)] of Value, by) # pack-counts
+      turns = canonical(v.type.bits, by &* @lanes.to_i64)                                   # pack-turn-adds
+      {v, first, put(enter, Op::Splat, type, [@builder.const_int(v.type, turns)] of Value)}
+    end
     # The counter at which a turn that goes on has its last number.
     last_turn = put(enter, Op::Sub, i64, [wide_bound, number(least)] of Value, 2_i64)
     # The packed loop.
@@ -552,14 +704,21 @@ class Pack
       made.add_incoming(put(enter, Op::Splat, sum_type(phi), [nothing] of Value), enter)
       spread[phi] = made
     end
+    counted = climbing.map do |run|
+      made = put(head, Op::Phi, run[1].type, [] of Value)
+      made.add_incoming(run[1], enter)
+      {run[0], made, run[2]}
+    end
+    current = counted.map { |run| run[1].as(Value) }
     enter.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [head])
     more_turns = put(head, Op::ICmp, i1, [at, last_turn] of Value, IntPredicate::SLE.value.to_i64) # pack-goes-on
     head.insts << new_inst(Op::CondBr, void, [more_turns] of Value, 0_i64, nil, [turn, done])
     shared = [] of {Access, Value}
     round = 0
     while round < rounds
+      counted.each_with_index { |run, k| spread[run[0]] = current[k] }
       place = 0
-      @body.insts.each do |inst|
+      @work.each do |inst|
         if inst.op == Op::Load || inst.op == Op::Store
           access = @accesses[place]
           place = place + 1
@@ -583,12 +742,19 @@ class Pack
         end
       end
       sums.each { |sum| spread[sum[0]] = spread[following(sum[0])] }
+      counted.each_with_index { |run, k| current[k] = put(turn, Op::Add, run[1].type, [current[k], run[2]] of Value) }
       round = round + 1
     end
-    sums.each { |sum| sum[1].add_incoming(spread[following(sum[0])], turn) }
+    sums.each { |sum| sum[1].add_incoming(spread[following(sum[0])], back) }
+    counted.each_with_index { |run, k| run[1].add_incoming(current[k], back) }
     grown = put(turn, Op::Add, i64, [at, number(least)] of Value, 2_i64)
-    at.add_incoming(grown, turn)
-    turn.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [head])
+    at.add_incoming(grown, back)
+    if slow
+      write_check(turn, slow, back)
+    end
+    jump = new_inst(Op::Br, void, [] of Value, 0_i64, nil, [head])
+    jump.loop_mark = @latch.terminator.loop_mark
+    back.insts << jump
     # Back to the loop as it was, for what is left.
     @header.insts.each do |phi|
       break unless phi.op == Op::Phi
@@ -603,6 +769,39 @@ class Pack
       end
     end
     done.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [@header])
+  end
+
+  # The loop's preemption check at the end of a packed turn.
+  def write_check(turn : Block, slow : Block, back : Block) : Nil
+    again = Hash(Value, Value).new
+    @check.each do |inst|
+      made = new_inst(inst.op, inst.type, inst.args.map { |arg| again[arg]? || arg }, inst.aux_int, inst.aux)
+      made.loc = inst.loc
+      turn.insts << made
+      again[inst] = made
+    end
+    void = @body.terminator.type
+    turn.insts << new_inst(Op::CondBr, void, [again[@body.terminator.args[0]]] of Value, 0_i64, nil, [slow, back])
+    at = @body.terminator.targets[0].insts[0]
+    call = new_inst(Op::Call, at.type, at.args.dup, at.aux_int, at.aux)
+    call.loc = at.loc
+    slow.insts << call
+    slow.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [back])
+  end
+
+  # What climbs, as it is on the first turn, when the counter is `begun`: the sums that make it, ahead of the loop. Without their
+  # flags: nothing is said of what they wrap.
+  def first_of(v : Value, begun : Value, into : Block, made : Hash(Value, Value)) : Value
+    return begun if v == @counter
+    return v if outside?(v)
+    if found = made[v]?
+      return found
+    end
+    inst = v.as(Inst)
+    args = inst.args.map { |arg| first_of(arg, begun, into, made) }
+    found = put(into, inst.op, inst.type, args, 0_i64, inst.aux)
+    made[v] = found
+    found
   end
 
   # A step of a widened sum: the lanes of its narrow number taken off it, the low half then the high.
@@ -638,10 +837,13 @@ class Pack
   end
 end
 
-# Whether a block may be the head of a loop with one other block.
+# Whether a block may be the head of a loop with one body.
 def pack_head?(block : Block) : Bool
   return false unless block.preds.size == 2 && block.insts[0].op == Op::Phi && block.terminator.op == Op::CondBr
-  block.preds.any? { |pred| pred.terminated? && pred.terminator.op == Op::Br && pred.preds.size == 1 && pred.preds[0] == block && pred.insts.size <= BODY_MOST }
+  block.preds.any? do |pred|
+    next false unless pred.terminated? && pred.terminator.op == Op::Br
+    pred.preds.size == 1 ? pred.preds[0] == block && pred.insts.size <= BODY_MOST : pred.preds.size == 2 && pred.insts.size == 1
+  end
 end
 
 pub def run_pack(mod : Module, fn : Function) : Bool

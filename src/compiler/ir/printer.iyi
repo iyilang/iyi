@@ -492,7 +492,8 @@ class IrPrinter
     when Op::Freeze
       return "freeze #{typed(i.args[0], numbers)}"
     when Op::Splat
-      return "splat #{typed(i.args[0], numbers)} to #{i.type.to_s}"
+      step = i.aux_int == 0_i64 ? "" : " step #{i.aux_int}"
+      return "splat #{typed(i.args[0], numbers)}#{step} to #{i.type.to_s}"
     when Op::Widen
       kind = (i.aux_int & 1_i64) != 0_i64 ? "sext" : "zext"
       half = (i.aux_int & 2_i64) != 0_i64 ? "high" : "low"

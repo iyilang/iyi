@@ -2982,9 +2982,10 @@ prove_mutation 'R1L: an only caller takes in no more than a callee of a loop may
   '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
   -- mutation_check R1L inline only_caller_large || fail 'R1L was not caught'
 mutation_result R1L
-prove_mutation 'MC1: a callee a quarter over the old size stays a call' src/compiler/ir/opt/inline.iyi \
-  '  unless match_helper || cost <= 52 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit' \
-  '  unless match_helper || cost <= 40 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit' \
+# Both places that know the usual size: a call that hands no struct is let through by the second where the first refuses it.
+prove_mutation_all 'MC1: a callee a quarter over the old size stays a call' src/compiler/ir/opt/inline.iyi \
+  'cost <= 52' \
+  'cost <= 40' \
   -- mutation_check MC1 inline mid_callee || fail 'MC1 was not caught'
 mutation_result MC1
 prove_mutation 'R1C: a raise-path call adds no call-graph edge' src/compiler/ir/opt/callgraph.iyi \
@@ -3811,6 +3812,30 @@ prove_mutation 'PK6: a sum of numbers of a quarter of its width is widened by ha
   'leaf.as(Inst).args[0].type.bits * 2 == phi.type.bits && ' '' \
   -- mutation_check PK6 pack widened || fail 'PK6 was not caught'
 mutation_result PK6
+prove_mutation 'PK7: a turn adds to the lanes what one of them climbs' src/compiler/ir/opt/pack.iyi \
+  'turns = canonical(v.type.bits, by &* @lanes.to_i64)' 'turns = canonical(v.type.bits, by)' \
+  -- mutation_check PK7 pack counted || fail 'PK7 was not caught'
+mutation_result PK7
+prove_mutation 'PK8: a difference of what climbs is taken for a sum' src/compiler/ir/opt/pack.iyi \
+  'inst.op == Op::Add ? left &+ right : left &- right # pack-climbs-less' 'left &+ right # pack-climbs-less' \
+  -- mutation_check PK8 pack counted || fail 'PK8 was not caught'
+mutation_result PK8
+prove_mutation 'PK9: a sum with what a turn reads is taken to climb' src/compiler/ir/opt/pack.iyi \
+  '      return nil if (a.nil? && !outside?(inst.args[0])) || (b.nil? && !outside?(inst.args[1])) # pack-climbs-apart' '' \
+  -- mutation_check PK9 pack counted_keep || fail 'PK9 was not caught'
+mutation_result PK9
+prove_mutation 'PK10: any call is taken for the one that gives the worker up' src/compiler/ir/opt/pack.iyi \
+  'callee.is_a?(Function) && callee.as(Function).name == "__iyi_preempt" # pack-gives-up' 'callee.is_a?(Function) # pack-gives-up' \
+  -- mutation_check PK10 pack counted_keep || fail 'PK10 was not caught'
+mutation_result PK10
+prove_mutation 'PK11: a check that asks for a word of the turn is taken with the body' src/compiler/ir/opt/pack.iyi \
+  'return nil if home == @header # pack-check-apart' 'next if home == @header # pack-check-apart' \
+  -- mutation_check PK11 pack counted_keep || fail 'PK11 was not caught'
+mutation_result PK11
+prove_mutation 'TM1: a limit is divided towards zero' src/compiler/ir/opt/bounds.iyi \
+  'ahead(Op::Add, i64, [cut, below] of Value)' 'cut' \
+  -- mutation_check TM1 bounds times || fail 'TM1 was not caught'
+mutation_result TM1
 prove_mutation 'SK1: a raise tells what was written, not what was compared' src/compiler/ir/opt/sink.iyi \
   '        next if written || opaque?(inst) # sink-written' \
   '        next if opaque?(inst) # sink-written' \

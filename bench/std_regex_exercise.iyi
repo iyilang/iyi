@@ -15,6 +15,7 @@ def assert_str(expected : String, actual : String, msg : String) : Nil
 end
 
 import std/regex::{Regex}
+import std/time::{Time}
 
 # The pieces of `line` between bytes equal to `sep`; an empty line is one
 # empty piece, which is what a one-element list reads as.
@@ -296,6 +297,26 @@ assert_str "a", deepest, "100 nested groups compile in a task"
 too_deep = refusal("(" * 101 + "a" + ")" * 101)
 assert_true too_deep.includes?("regex: groups nested past 100"), "101 are refused, not #{too_deep.inspect}"
 puts "  100 nested groups compile in a task, and 101 are refused"
+
+puts "\n== a pattern's size is limited"
+# A match keeps two capture positions a group for every state: 217 KB of
+# `(a|b){?` ended the process out of memory, 180 KB of counted repeats
+# took 4 GB.
+assert_true must(Regex.compile("(a?)" * 1000).match("aaa"))[0] == "aaa", "1,000 groups compile and match"
+[{"(x)" * 2049, "regex: pattern too large: more than 2048 groups"},
+ {"a{1000}" * 1049, "regex: pattern too large: more than 1048576 states"},
+ {"(a)" * 100 + "b{1000}" * 100, "capture positions"},
+ {"\\pL" * 3300, "regex: pattern too large: more than 4194304 class ranges"}].each do |pair|
+  said = refusal(pair[0])
+  assert_true said.includes?(pair[1]), "a #{pair[0].bytesize}-byte pattern is refused with #{pair[1]}, not #{said[0, said.bytesize < 80 ? said.bytesize : 80].inspect}"
+end
+# The copies a count makes share one class: building it once a copy took
+# 15 s for this pattern.
+started = Std::Time::Time.monotonic
+wide = Regex.compile("[" + "\\pL" * 400 + "]{1000}")
+assert_true (Std::Time::Time.monotonic - started).total_milliseconds < 5000.0, "a counted class of 400 escapes compiles in under 5 s"
+assert_true wide.match?("é" * 1000), "and matches 1,000 letters"
+puts "  groups, states, capture positions and class ranges past the limits are refused"
 
 puts "\n== the text side"
 bd = Regex.compile("B|D")

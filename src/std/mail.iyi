@@ -1721,7 +1721,8 @@ pub struct Mail
     return bad unless month
     return bad if scan.skip_cfws
     year_text = scan.digits
-    return bad if year_text.bytesize < 2 || scan.skip_cfws
+    # A year of more digits than an Int32 holds is past 9999 too.
+    return bad if year_text.bytesize < 2 || year_text.bytesize > 9 || scan.skip_cfws
     year = year_text.to_i
     year = year + (year < 50 ? 2000 : 1900) if year_text.bytesize == 2
     year = year + 1900 if year_text.bytesize == 3

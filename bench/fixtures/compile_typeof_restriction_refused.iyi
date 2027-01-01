@@ -1,0 +1,12 @@
+# A def the program never calls is typed from its signature, and its `typeof` refuses the call that types it.
+module main
+
+def counted(x : Array(typeof(1))) : Int32
+  1
+end
+
+def counted(x) : Int32
+  2
+end
+
+puts counted("one")

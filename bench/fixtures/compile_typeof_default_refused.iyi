@@ -1,0 +1,8 @@
+# A `typeof` in a default`s restriction names a type, which a number that is none is not.
+module main
+
+def number(y : Int32, x : Array(typeof(1)) = 1)
+  y
+end
+
+puts number(0)

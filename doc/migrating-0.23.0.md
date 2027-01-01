@@ -34,7 +34,8 @@ wrong number, without a message. Without `--release` all runs were right, and
 - **No toolchain needed.** `iyi` links a program itself: no LLVM, no C compiler,
   and on Windows no Visual Studio. Only a program that binds a C library still
   needs `cc`, or Microsoft's linker on Windows.
-- **`--release` builds take a fraction of the time**, and programs are smaller:
+- **`--release` builds take a fraction of the time**, and on Linux programs are
+  smaller:
 
   | Seconds you wait, Linux (Intel Core i5-14400F) | 0.22.0 | 0.23.0 |
   |---|---|---|
@@ -49,9 +50,14 @@ wrong number, without a message. Without `--release` all runs were right, and
   | 618 lines, `iyi check` | 0.20 | 0.26 |
   | `json_api`, `iyi check` | 1.22 | 1.32 |
   | iyi-web's `hello` example, `iyi check` | 1.21 | 1.29 |
-  | size of `hello`, plain / `--release` | 449 / 524 KB | 328 / 265 KB |
+  | size of `samples/iyi/hello.iyi`, plain / `--release` | 454 / 529 KB | 344 / 242 KB |
 
-  <!-- 31 December, 16 threads, nothing else running, least of seven (`--release`: of five), t23-rc2 91213405c8 -->
+  <!-- 31 December, 16 threads, nothing else running, least of seven (`--release`: of five), t23-rc2 91213405c8; the size row: 1 January, f472c19b1d -->
+
+  On Windows `--release` programs are larger than 0.22.0's: `hello` 181 KB for
+  164, iyi-metric 899 for 704, kilim's `bench/core` 1,654 for 1,187. Without a
+  flag they are 3 to 22% smaller. On Linux they are smaller both ways, with
+  `--release` about half.
 
 - **`iyi check` takes longer**, up to 1.4 times as long as with 0.22.0 on what
   was measured: 1.05 to 1.15 on a hello and on iyi-web's examples
@@ -59,30 +65,27 @@ wrong number, without a message. Without `--release` all runs were right, and
   1.4 on kilim's (`smoke_access` 1.46 → 2.04 s). 0.22.0 was compiled by
   LLVM and kept the machine code LLVM had made; this compiler is compiled by
   itself. A build with nothing changed is skipped by both, in about 0.01 s.
-- **Some programs run slower.** Built with `--release`, 26 programs that stress
-  one thing each take on average as long as with 0.22.0, whose code LLVM
-  optimized, and single ones up to 1.3 times as long. The cases of kilim's
-  `bench/core` take 17% longer than with 0.22.0 on average; the worst, at 10,000
-  rows a colour transition on every row and fifty keystrokes, and a resize of a
-  Markdown view of 1,000 paragraphs, take 1.47 times as long. Measure yours
-  before you move a program that has to be fast:
+- **Some programs run slower.** 0.22.0's code was optimized by LLVM. Measured
+  with `--release` on the 26 programs of iyi-metric and the 57 cases of kilim
+  0.36.0's `bench/core`, 0.23.0's time over 0.22.0's, geometric means:
 
-  | Seconds, `--release` | 0.22.0 | 0.23.0 |
+  | `--release` | iyi-metric | kilim `bench/core` |
   |---|---|---|
-  | binary trees | 0.65 | 0.85 |
-  | reverse complement of DNA | 0.79 | 0.91 |
-  | pancake flips in small arrays | 2.07 | 2.36 |
-  | Base64, decoding | 0.87 | 0.98 |
-  | JSON, writing | 1.38 | 1.52 |
-  | matrix product | 0.43 | 0.43 |
-  | JSON, reading | 0.35 | 0.32 |
-  | a Brainfuck interpreter | 1.22 | 1.14 |
-  | Mandelbrot | 1.19 | 0.86 |
+  | Windows 11, AMD Ryzen AI 9 465 | 1.04 | 1.08 |
+  | Windows virtual machine | 0.94 | 1.11 |
+  | Linux virtual machine on a loaded host | 1.10 | 0.95 |
 
-  <!-- 31 December, least of nine, t23-rc2 91213405c8 -->
+  The worst on the first machine: a relayout of a 10,000-paragraph Markdown view
+  1.63 times as long, binary trees 1.54, a sort by number of a 10,000-row table
+  1.36 and a relayout after a resize about 1.3; reverse complement of DNA 1.21
+  there and 1.52 on Linux. Big-number, password and cryptography code has more
+  ground to make up, and `std/big` is close to 0.22.0's instruction counts.
+  Measure yours before you move a program that has to be fast.
 
-  Built without flags, the same 26 take two thirds of 0.22.0's time on average;
-  binary trees are the one that takes longer, by 10%.
+  Built without flags, the same programs take 0.59 to 0.86 of 0.22.0's time
+  (geometric means, a Windows and a Linux virtual machine).
+
+  <!-- 1 January, medians of three to five rounds (one for iyi-metric without a flag on the Windows virtual machine), t23-rc2 0b26cda294; optimizer changes made after it are not in these numbers -->
 
 - **`iyi build --target`** writes programs for Linux, macOS and Windows from any
   of the three.
@@ -463,6 +466,28 @@ These build with both releases and print something else. Most were faults.
 
 ## Known faults
 
+**These build without a word and answer otherwise than with 0.22.0.** Each needs
+an uncommon shape, and there may be more:
+
+- A block inside a `defer` in a class body that assigns a name no line has
+  declared, where the cleanup assigns it again behind the block
+  (`[1].each { x = 5 }`, then `x = 6`): behind the body, `x = nil if` a false
+  test reads what the cleanup wrote, where 0.22.0 prints `nil`. Give the
+  cleanup's local a name of its own.
+- `0.0 / 0.0` of two locals, built without `--release`, is a positive NaN;
+  0.22.0's is negative. `puts` prints `NaN` either way.
+- A macro's `union_types` of an alias with `Nil` can list the members in another
+  order, and `typeof` of a local that holds closures, assigned again around a
+  `while` with a `break`, can name another proc type.
+- A generic instance made after a method asked `value.is_a?(Root)` of a value
+  typed as a module can end in an illegal instruction in that branch.
+- A call on one of several classes after a local is given another type, with a
+  method that asks `{{ @type }}` in the class above: in some forms with a
+  closure or a loop the class above's copy runs. Call it in each branch of a
+  `case` on the value.
+- The field list of a class between and the artifact's `@type` method, both
+  below.
+
 **`iyi fix` leaves two things to a hand** and says the file is clean. A
 `@[SafeReach]` claim that belongs in a dependency's file is not written there,
 where 0.22.0 wrote it: add
@@ -756,8 +781,21 @@ puts Box.new.x.inspect
 
 **A method that lists the fields** (`{% for iv in @type.instance_vars %}`),
 written in a class between, can leave out the field of a class below when the
-object comes out of a generic box. 0.22.0 does not here. Write the method in the
-class at the top.
+object comes out of a generic box, without a word. 0.22.0 does not here. Write
+the method in the class at the top.
+
+**Macros refused where 0.22.0 builds:** `resolve` of aliases nested down to two
+instances of one generic (name the types without the aliases); a union of one
+generic's instances where the generic has a superclass of its own, is a tuple,
+is abstract or has a class below it; an `import` in a macro that reads a constant
+or `@type` to say what to import (pass the name as the call's argument), or that
+is called with a path, `M.imp`, from a module body or through an import (import
+its name, `import m::{imp}`, and write `imp`).
+
+**Very deep recursion that is no loop,** with `--release`: `b(n - 1)` in one
+method and `n &+ a(n - 1)` in the other, or a method that calls itself through a
+`Proc` it keeps, uses a frame a call, where 0.22.0 ran some of them to any
+depth. Write a `while`.
 
 **A class method that calls `super` in a generic class and leads to
 `{{ @type }}`**, called on one of several class objects (`b.class.add(1)`), runs

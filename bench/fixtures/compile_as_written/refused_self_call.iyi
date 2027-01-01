@@ -1,0 +1,4 @@
+import gate::{call_of}
+import users::{Selfish}
+
+call_of(Selfish.new)

@@ -1,0 +1,10 @@
+module pets
+
+# A `pub` subclass in another module than its base: `as_written` names it.
+import people::{Animal}
+
+pub class Cat < Animal
+  def sound : String
+    "meow"
+  end
+end

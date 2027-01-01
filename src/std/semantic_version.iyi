@@ -118,14 +118,16 @@ pub struct SemanticVersion
 
     # The identifiers joined with `.`.
     def to_s : String
-      res = ""
-      i = 0
-      while i < @identifiers.size
-        res = res + "." if i > 0
-        res = res + @identifiers[i].to_s
-        i += 1
+      # One builder: adding each identifier to the text so far copied it
+      # once per identifier, and 20,000 of them took 2.4 s.
+      String.build do |io|
+        i = 0
+        while i < @identifiers.size
+          io << "." if i > 0
+          io << @identifiers[i].to_s
+          i += 1
+        end
       end
-      res
     end
 
     # `Prerelease`, not `self`: spelled `self` it was the very method the

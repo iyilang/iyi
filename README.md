@@ -11,11 +11,11 @@ seen from four sides: a module is compiled against its dependencies'
 
 | | measured |
 |---|---|
-| **Developer experience** | edit one module in a 7,207-line project and rebuild: **0.13 s**, against Crystal's 1.17 s and `go build`'s 0.16 s |
+| **Developer experience** | edit one module in a 7,207-line project and rebuild: **0.13 s**, against Crystal's 1.17 s and `go build`'s 0.16 s (measured with iyi 0.22.0) |
 | **Agentic experience** | `iyi mod context` hands an edit the exact surface of every import at **54–66%** of the sources' size, and a model writing against it spent **31–43% fewer prompt tokens** (`bench/context_pack.py`, AI_FIRST.md §5) |
 | **Portability** | one compiler writes programs for Linux on x86-64 and arm64, with glibc or musl, for macOS on arm64, for Windows on x86-64, and for WebAssembly, under WASI or in a browser |
-| **Performance** | native code the compiler writes itself for x86-64 and arm64, with no LLVM and no C compiler installed, and a front end that answers `hello` in **0.034 s**. What run time costs or gains against 0.22.0 is measured in [the 0.23.0 guide](doc/migrating-0.23.0.md#what-gets-better) |
-| **Efficiency** | that `hello`, built with `--release`, is a **200 KB** binary that starts in **0.8 ms**; in Crystal 1.22, built the same way, it is 443 KB and 1.7 ms |
+| **Performance** | native code the compiler writes itself for x86-64 and arm64, with no LLVM and no C compiler installed, and a front end that answers `hello` in **0.034 s** (measured with iyi 0.22.0). What run time costs or gains against 0.22.0 is measured in [the 0.23.0 guide](doc/migrating-0.23.0.md#what-gets-better) |
+| **Efficiency** | that `hello`, built with `--release`, is a **202 KB** binary that starts in **0.8 ms**; in Crystal 1.22, built the same way, it is 443 KB and 1.7 ms |
 
 <sup>Build times: AMD Ryzen AI 9 465 under WSL2; size and start-up: macOS arm64. Every number names the
 command that prints it ([BENCHMARKS.md](BENCHMARKS.md)), and `python3 bench/doc_numbers.py` fails when one drifts.</sup>
@@ -85,8 +85,11 @@ What they buy: one script writes the same program in iyi, Crystal and Go,
 
 <img src="doc/assets/edit-loop.anim.svg" alt="rebuild after one edit: iyi 0.13 s, Crystal 1.17 s, go build 0.16 s" width="742">
 
-The Crystal column is iyi 0.22.0 building the same program with Crystal's
-library, under the one rule iyi drops: a class
+These seconds were measured with iyi 0.22.0; 0.23.0's compiler is built by
+itself and takes longer for an edit on the programs measured since
+([the 0.23.0 guide](doc/migrating-0.23.0.md#what-gets-better)). The Crystal
+column is iyi 0.22.0 building the same program with Crystal's library, under the
+one rule iyi drops: a class
 is open until the last file, so every rebuild reads all 7,207 lines
 again. Without that rule the line you just changed costs **9x less**: the
 twenty-nine modules you did not touch arrive as declarations. **Where it

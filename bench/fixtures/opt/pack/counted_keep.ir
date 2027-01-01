@@ -1,0 +1,165 @@
+; iyi-ir 1
+source_filename = "pack-counted-keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare void @__iyi_preempt()
+declare void @other()
+; What climbs is read by an exclusive or of its lanes: not made.
+define external void @mixed(ptr %b, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %m = mul i32 %i, 31
+  %x = xor i32 %m, 5
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %b, i64 %w
+  store i32 %x, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; A sum with what is read in the turn climbs by no number.
+define external void @loaded(ptr %b, ptr %a, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %q = getelementptr inbounds i32, ptr %a, i64 %w
+  %v = load i32, ptr %q, align 4
+  %s = add i32 %i, %v
+  %p = getelementptr inbounds i32, ptr %b, i64 %w
+  store i32 %s, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; A cut widened again wraps where its lanes would not.
+define external void @widened(ptr %b, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %t = trunc i32 %i to i8
+  %s = sext i8 %t to i32
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %b, i64 %w
+  store i32 %s, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; The product of the counter with a number of no turn climbs by no number known here.
+define external void @by_value(ptr %b, i32 %k, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %m = mul i32 %i, %k
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %b, i64 %w
+  store i32 %m, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; What looks like the preemption check, but the word is written on as well as asked.
+define external void @word_kept(ptr %b, ptr %seen, i32 %n, ptr %word) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %resume ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %t = trunc i32 %i to i8
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i8, ptr %b, i64 %w
+  store i8 %t, ptr %p, align 1
+  %j = add nsw i32 %i, 1
+  %u = volatile load i64, ptr %word, align 8
+  store i64 %u, ptr %seen, align 8
+  %asked = icmp ne i64 %u, 0
+  br i1 %asked, label %slow, label %resume
+slow:
+  call void () @__iyi_preempt()
+  br label %resume
+resume:
+  br label %head
+done:
+  ret void
+}
+
+; The block of the slow way calls something else: the loop is no loop of a preemption check.
+define external void @slow_calls(ptr %b, i32 %n, ptr %word) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %resume ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %t = trunc i32 %i to i8
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i8, ptr %b, i64 %w
+  store i8 %t, ptr %p, align 1
+  %j = add nsw i32 %i, 1
+  %u = volatile load i64, ptr %word, align 8
+  %asked = icmp ne i64 %u, 0
+  br i1 %asked, label %slow, label %resume
+slow:
+  call void () @other()
+  br label %resume
+resume:
+  br label %head
+done:
+  ret void
+}
+
+; The word asked for lies at a place of the turn: no question of the loop's.
+define external void @word_of_turn(ptr %b, i32 %n, ptr %words) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %resume ]
+  %w = sext i32 %i to i64
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %t = trunc i32 %i to i8
+  %p = getelementptr inbounds i8, ptr %b, i64 %w
+  store i8 %t, ptr %p, align 1
+  %j = add nsw i32 %i, 1
+  %q = getelementptr inbounds i64, ptr %words, i64 %w
+  %u = volatile load i64, ptr %q, align 8
+  %asked = icmp ne i64 %u, 0
+  br i1 %asked, label %slow, label %resume
+slow:
+  call void () @__iyi_preempt()
+  br label %resume
+resume:
+  br label %head
+done:
+  ret void
+}

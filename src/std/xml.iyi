@@ -3389,7 +3389,11 @@ pub alias XPathValue = Array(XPathNode) | Float64 | String | Bool
 #     itself; libxml2 2.9, which darwin carries, leaves it out.
 #
 # `parse` panics on a malformed expression with what was expected and the
-# column; `parse?` answers nil. Evaluation panics on what only a value can
+# column; `parse?` answers nil. So is an expression with parentheses,
+# predicates, calls or unary minuses more than 64 deep, or more than 128
+# levels of operators inside one another, refused: compiling and
+# evaluating one descends once a level. A chain such as `a or b or c` is
+# one level however long. Evaluation panics on what only a value can
 # show: a function given a number where it takes a node-set, a variable
 # not given, a prefix bound nowhere.
 #
@@ -3752,6 +3756,11 @@ class XPathExpression
     e
   end
 
+  # Whether this is a binary operator, whose left side a chain hangs on.
+  def operator? : Bool
+    !@right.nil?
+  end
+
   def lhs : XPathExpression
     l = @left
     raise "XPath: an operator without its operand" if l.nil?
@@ -3812,6 +3821,16 @@ end
 # recursive descent of the grammar. The first error is kept with its
 # column and stops the descent: every loop sees the end token.
 class XPathParser
+  # Parentheses, predicates, function calls and unary minuses inside one
+  # another, and the levels of the parsed tree, the left side of a chain
+  # of operators not counted (it is evaluated in a loop). The parser
+  # descends into the first and evaluation into the second, each level a
+  # stack frame or more: 349 bytes of `(` overflowed a task's 256 KiB
+  # stack and ended the process, and a plain build spends up to 2.6 KiB a
+  # level.
+  MAX_NESTING =  64
+  MAX_DEPTH   = 128
+
   getter error : String
   # Every prefix a name test uses, once each.
   getter prefixes : Array(String)
@@ -3824,6 +3843,7 @@ class XPathParser
     @at = 0
     @error = ""
     @prefixes = [] of String
+    @nesting = 0
   end
 
   def parse : XPathExpression?
@@ -3833,7 +3853,39 @@ class XPathParser
     if @error.empty? && peek.kind != XPathTokenKind::End
       fail("unexpected #{describe(peek)}", peek.column)
     end
+    if @error.empty? && deeper_than?(expression, MAX_DEPTH)
+      fail("expression more than #{MAX_DEPTH} levels deep", 1)
+    end
     @error.empty? ? expression : nil
+  end
+
+  private def deeper_than?(root : XPathExpression, limit : Int32) : Bool
+    pending = [{root, 1}]
+    until pending.empty?
+      e, depth = pending.pop
+      return true if depth > limit
+      below = depth + 1
+      left = e.left
+      pending << {left, e.operator? && left.operator? ? depth : below} if left
+      right = e.right
+      pending << {right, below} if right
+      e.args.each { |a| pending << {a, below} }
+      e.predicates.each { |p| pending << {p, below} }
+      e.steps.each { |step| step.predicates.each { |p| pending << {p, below} } }
+    end
+    false
+  end
+
+  # One more level of the descent; past `MAX_NESTING` the expression is
+  # refused.
+  private def enter(column : Int32) : Bool
+    return false if failed?
+    if @nesting == MAX_NESTING
+      fail("expression nested more than #{MAX_NESTING} deep", column)
+      return false
+    end
+    @nesting += 1
+    true
   end
 
   private def failed? : Bool
@@ -4077,11 +4129,13 @@ class XPathParser
   # -- the grammar
 
   private def parse_or : XPathExpression
+    return XPathExpression.new(XPathOp::Literal) unless enter(peek.column)
     left = parse_and
     while operator_name?("or")
       advance
       left = XPathExpression.binary(XPathOp::Or, left, parse_and)
     end
+    @nesting -= 1
     left
   end
 
@@ -4141,9 +4195,11 @@ class XPathParser
 
   private def parse_unary : XPathExpression
     if at?(XPathTokenKind::Minus)
-      advance
+      column = advance.column
+      return XPathExpression.new(XPathOp::Literal) unless enter(column)
       e = XPathExpression.new(XPathOp::Negate)
       e.left = parse_unary
+      @nesting -= 1
       return e
     end
     parse_union
@@ -4386,23 +4442,10 @@ class XPathRun
   end
 
   def evaluate(e : XPathExpression, node : XPathNode, position : Int32, size : Int32) : XPathValue
+    return operators(e, node, position, size) if e.operator?
     case e.op
-    when XPathOp::Or
-      XPath.to_bool(evaluate(e.lhs, node, position, size)) || XPath.to_bool(evaluate(e.rhs, node, position, size))
-    when XPathOp::And
-      XPath.to_bool(evaluate(e.lhs, node, position, size)) && XPath.to_bool(evaluate(e.rhs, node, position, size))
-    when XPathOp::Equal, XPathOp::NotEqual, XPathOp::Less, XPathOp::LessEqual, XPathOp::Greater, XPathOp::GreaterEqual
-      compare(e.op, evaluate(e.lhs, node, position, size), evaluate(e.rhs, node, position, size))
-    when XPathOp::Add, XPathOp::Subtract, XPathOp::Multiply, XPathOp::Divide, XPathOp::Modulo
-      a = XPath.to_number(evaluate(e.lhs, node, position, size))
-      b = XPath.to_number(evaluate(e.rhs, node, position, size))
-      arithmetic(e.op, a, b)
     when XPathOp::Negate
       XPath.to_number(evaluate(e.lhs, node, position, size)) * -1.0
-    when XPathOp::Union
-      a = node_set(evaluate(e.lhs, node, position, size), "'|'")
-      b = node_set(evaluate(e.rhs, node, position, size), "'|'")
-      in_order(a + b)
     when XPathOp::Literal
       e.text
     when XPathOp::Number
@@ -4416,6 +4459,45 @@ class XPathRun
       call(e, node, position, size)
     else
       path(e, node, position, size)
+    end
+  end
+
+  # A chain of operators, `a or b or c`, is a tree down its left side: it
+  # is evaluated from its first operand in a loop, so a long one takes no
+  # stack.
+  private def operators(e : XPathExpression, node : XPathNode, position : Int32, size : Int32) : XPathValue
+    first = e.lhs
+    return operator(e, evaluate(first, node, position, size), node, position, size) unless first.operator?
+    chain = [e]
+    while first.operator?
+      chain << first
+      first = first.lhs
+    end
+    value = evaluate(first, node, position, size)
+    i = chain.size - 1
+    while i >= 0
+      value = operator(chain[i], value, node, position, size)
+      i = i - 1
+    end
+    value
+  end
+
+  # *e* applied to its left side's value *left*.
+  private def operator(e : XPathExpression, left : XPathValue, node : XPathNode, position : Int32, size : Int32) : XPathValue
+    case e.op
+    when XPathOp::Or
+      XPath.to_bool(left) || XPath.to_bool(evaluate(e.rhs, node, position, size))
+    when XPathOp::And
+      XPath.to_bool(left) && XPath.to_bool(evaluate(e.rhs, node, position, size))
+    when XPathOp::Equal, XPathOp::NotEqual, XPathOp::Less, XPathOp::LessEqual, XPathOp::Greater, XPathOp::GreaterEqual
+      compare(e.op, left, evaluate(e.rhs, node, position, size))
+    when XPathOp::Union
+      a = node_set(left, "'|'")
+      b = node_set(evaluate(e.rhs, node, position, size), "'|'")
+      in_order(a + b)
+    else
+      a = XPath.to_number(left)
+      arithmetic(e.op, a, XPath.to_number(evaluate(e.rhs, node, position, size)))
     end
   end
 

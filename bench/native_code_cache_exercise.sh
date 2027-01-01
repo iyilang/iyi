@@ -10,6 +10,8 @@
 # 3. A module of 60 functions for x86_64 Linux, aarch64 darwin and x86_64 Windows, at one thread and at eight: the second and
 #    third build over one cache take every function from it, and write the bytes of the build without one. The same with the
 #    default tier's passes run on each function (CACHE_PASSES=default), whose code is no other tier's.
+#    A function the release tier's passes made a number's constant for, whether its code still reads it or not, is made
+#    again each time, so the constants stand in the same order with and without the cache.
 #    A program without a pack reads the newest one of another program built the same way, and leaves one of its own.
 # 4. A pack with a byte changed or its end cut off is as good as none. The least lately used packs go first.
 # 5. The proofs: each part of the digest and each check of the pack left out in turn.
@@ -82,6 +84,13 @@ tails() {
   rm -rf "$WORK/packs"
   mkdir -p "$WORK/packs"
   driver "$1" tail "$(native_path "$FIX/base.ir")" "$(native_path "$WORK/packs")"
+}
+
+# A function the passes made a constant for, whose code no longer reads it, over what was kept of it.
+floats() {
+  rm -rf "$WORK/packs"
+  mkdir -p "$WORK/packs"
+  driver "$1" floats "$(native_path "$FIX/floats.ir")" "$(native_path "$WORK/packs")"
 }
 
 # The digest under another allocator is another one; without the variable it is the one it was.
@@ -202,6 +211,7 @@ echo "== 3. the same object over what was kept"
 objects "$DRV" || fail "the object depends on the cache"
 with_passes objects "$DRV" || fail "the object depends on the cache when the default tier runs"
 streamed "$DRV" || fail "the object depends on what the module had when the cache was asked"
+floats "$DRV" || fail "the object of a module with constants of the passes depends on the cache"
 with_passes streamed "$DRV" || fail "the object depends on what the module had when the default tier runs"
 
 borrowed "$DRV" || fail "a first build does not take what other programs left, or takes what is not its own"
@@ -367,6 +377,7 @@ proof "the tail's digests leave out the barrier's functions" "$DRIVER" '  facts.
 ' '' -- caught_by tails
 proof "the tail's digests leave out the followed entries" "$DRIVER" '    seed = seed + (probe.read(body) ? " #{body.name}:#{probe.high}.#{probe.low}" : " #{body.name}") # seed-entries
 ' '' -- caught_by tails
+proof "a function the passes made a constant for is kept" "$DRIVER" ' && !@pooled[at] # kept-pooled' ' # kept-pooled' -- caught_by floats
 proof "the passes run on the function the lowering made" "$DRIVER" '    made = fn.copied(view.numbers)' '    made = fn' -- caught_by tiers
 proof "a pass reads a global whose value may still change" src/compiler/ir/opt/simplify.iyi '@mod.globals_open || ' '' -- caught_by optimized
 proof "a kept source place is the build's before" "$CACHE" '    places.times { mf.locs << digest.locs[from.int] }' '    places.times { mf.locs << DebugLoc.new(0, from.int, 1) }' -- caught_by objects

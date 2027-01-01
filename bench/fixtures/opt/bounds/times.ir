@@ -1,0 +1,76 @@
+; iyi-ir 1
+source_filename = "bounds-times"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%"Array(Int32)" = type { i32, i32, ptr }
+declare void @raise()
+; Checked products by a number that is no power of two, going up and going down: the turn each stops at is a division rounded
+; down, by 31 here and by 7 there.
+define external void @up(ptr %b, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %product = intrinsic llvm.smul.with.overflow.i32(i32 %i, i32 31)
+  %o1 = extractvalue { i32, i1 } %product, 1
+  %m = extractvalue { i32, i1 } %product, 0
+  br i1 %o1, label %wraps, label %more31
+more31:
+  %sum = intrinsic llvm.sadd.with.overflow.i32(i32 %m, i32 7)
+  %o2 = extractvalue { i32, i1 } %sum, 1
+  %a = extractvalue { i32, i1 } %sum, 0
+  br i1 %o2, label %wraps, label %fine
+fine:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %b, i64 %w
+  store i32 %a, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %next
+next:
+  br label %head
+wraps:
+  call void () @raise()
+  unreachable
+done:
+  ret void
+}
+
+define external void @falling(ptr %b, i32 %from, i32 %n, i32 %k) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 100000, label %entry ], [ %j, label %next ]
+  %more = icmp sgt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %apart = intrinsic llvm.ssub.with.overflow.i32(i32 %i, i32 %k)
+  %o1 = extractvalue { i32, i1 } %apart, 1
+  %d = extractvalue { i32, i1 } %apart, 0
+  br i1 %o1, label %wraps, label %times
+times:
+  %product = intrinsic llvm.smul.with.overflow.i32(i32 %i, i32 7)
+  %o2 = extractvalue { i32, i1 } %product, 1
+  %a = extractvalue { i32, i1 } %product, 0
+  br i1 %o2, label %wraps, label %fine
+fine:
+  %at = intrinsic llvm.ssub.with.overflow.i32(i32 %from, i32 %i)
+  %o3 = extractvalue { i32, i1 } %at, 1
+  %x = extractvalue { i32, i1 } %at, 0
+  br i1 %o3, label %wraps, label %store
+store:
+  %w = sext i32 %x to i64
+  %p = getelementptr inbounds i32, ptr %b, i64 %w
+  store i32 %a, ptr %p, align 4
+  %j = add nsw i32 %i, -1
+  br label %next
+next:
+  br label %head
+wraps:
+  call void () @raise()
+  unreachable
+done:
+  ret void
+}

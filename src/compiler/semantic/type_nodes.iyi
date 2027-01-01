@@ -876,9 +876,17 @@ pub def visit_uninitialized_var(visitor : TypeNodeHost, node : UninitializedVar)
   end
   t = visitor.child_type(node.declared_type)
   return false if t.nil?
-  # Hosted check_declare_var_type.
-  if node.declared_type.is_a?(Path) && t.is_a?(GenericClassType)
-    return visitor.refuse(node, "can't declare variable of generic non-instantiated type #{t.to_s}")
+  # Hosted check_declare_var_type: a generic with no arguments (`uninitialized self` in a class method called on the
+  # bare generic too), and a root type or `Float`, which no variable holds.
+  named = TypeQueries.instance_type(t.as(Type))
+  named = visitor.program.types["Object"] if named.full_name == "Class"
+  # `self` in a class method called on the bare generic is its instance with nothing bound.
+  named = named.generic_type if named.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(named)
+  if named.is_a?(GenericClassType)
+    return visitor.refuse(node, "can't declare variable of generic non-instantiated type #{named.to_s}")
+  end
+  unless node.declared_type.is_a?(Metaclass) || type_node_lookup(visitor).can_be_stored?(named)
+    return visitor.refuse(node, "can't use #{named.to_s} as the type of a variable yet, use a more specific type")
   end
   declared = TypeQueries.virtual_type(t.as(Type))
   visitor.vars[name] = declared

@@ -152,6 +152,10 @@ if [ -n "$PY" ]; then
   caught_at "a signed identifier read as a number" \
     'if n && part.to_unsafe[0] >= 48_u8 && part.to_unsafe[0] <= 57_u8' 'if n' \
     'a signed identifier is alphanumeric'
+  caught_at "a prerelease written by concatenation" \
+    $'      String.build do |io|\n        i = 0\n        while i < @identifiers.size\n          io << "." if i > 0\n          io << @identifiers[i].to_s\n          i += 1\n        end\n      end' \
+    $'      res = ""\n      i = 0\n      while i < @identifiers.size\n        res = res + "." if i > 0\n        res = res + @identifiers[i].to_s\n        i += 1\n      end\n      res' \
+    'written in under 5 s'
   caught_at "numbers past Int32 compared as bytes" \
     'elsif digits?(x) || digits?(y)' 'elsif false' \
     'numbers past Int32 order by value'

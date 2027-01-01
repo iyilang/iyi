@@ -276,6 +276,92 @@ def widened_steps(work, gdb, lldb):
     step("an argument is not read where a result is half made", bool(told) and not misread(seen, {"whole": {"5"}, "part": {"4"}}), f"{seen}")
 
 
+# A Win64 function with no frame record tells of its places from rsp. Its fifth argument, which nothing reads, is left
+# on the stack: above the frame, the pushes, the return address and the 32 bytes of shadow space. `held` pushes and
+# allocates; `popped` only pushes, so its epilogue moves rsp by its pops alone.
+UNREAD = """@[NoInline]
+def held(a : Int64, b : Int64, c : Int64, d : Int64, e : Int64) : Int64
+  x = popped(a, b, c, d, 1_i64)
+  y = popped(x, a, b, c, 2_i64)
+  x &+ y &+ a &+ b &+ c &+ d
+end
+
+@[NoInline]
+def popped(a : Int64, b : Int64, c : Int64, d : Int64, e : Int64) : Int64
+  p = a &* b
+  q = b &* c
+  r = c &* d
+  s = d &* a
+  t = a &+ c
+  u = b &+ d
+  v = a ^ d
+  w = b ^ c
+  (p &+ q &* r) ^ (s &+ t &* u) ^ (v &+ w &* p) ^ (q &+ s &* v) ^ (r &+ t &* w) ^ (u &+ a &* b &* c &* d)
+end
+
+puts held(1_i64, 2_i64, 3_i64, 4_i64, 5_i64)
+"""
+
+
+def frame_of(image, section, offset):
+    """Of the function at *offset* of *section* of the PE *image*: what its unwind codes allocate and push, how many
+    registers they push, and the offset in it of its first `pop`."""
+    u16 = lambda at: struct.unpack_from("<H", image, at)[0]
+    u32 = lambda at: struct.unpack_from("<I", image, at)[0]
+    coff = u32(0x3C) + 4
+    optional = coff + 20
+    headers = [optional + u16(coff + 16) + 40 * k for k in range(u16(coff + 2))]
+    at = lambda rva: next(u32(h + 20) + rva - u32(h + 12) for h in headers if u32(h + 12) <= rva < u32(h + 12) + u32(h + 16))
+    rva = u32(headers[section - 1] + 12) + offset
+    table, size = u32(optional + 136), u32(optional + 140)
+    row = next(r for r in range(at(table), at(table) + size, 12) if u32(r) == rva)
+    info = at(u32(row + 8))
+    allocated = pushes = k = 0
+    while k < image[info + 2]:
+        op, operand = image[info + 5 + 2 * k] & 15, image[info + 5 + 2 * k] >> 4
+        slots = 1
+        if op == 0:
+            pushes += 1
+        elif op == 2:
+            allocated += 8 * operand + 8
+        elif op == 1:
+            slots = 2 if operand == 0 else 3
+            allocated += 8 * u16(info + 6 + 2 * k) if operand == 0 else u32(info + 6 + 2 * k)
+        elif op in (8, 9):
+            slots = 2 if op == 8 else 3
+        k += slots
+    # Back over the `ret` and the pops in front of it.
+    first = at(u32(row + 4)) - 1
+    code = at(rva)
+    if image[first] != 0xC3:
+        return allocated + 8 * pushes, pushes, None
+    for _ in range(pushes):
+        first -= 2 if image[first - 2] == 0x41 else 1
+    return allocated + 8 * pushes, pushes, first - code
+
+
+def unread_argument_steps(work):
+    source, binary = work / "unread.iyi", work / ("unread" + EXE)
+    source.write_text(UNREAD)
+    built = build(source, binary, "--debug", "--release")
+    if built.returncode != 0:
+        step("a program that leaves an argument unread builds", False, (built.stderr or built.stdout).strip()[:200])
+        return
+    unit = read(binary).units[0]
+    for name in ("held", "popped"):
+        function = next(entry for entry in unit.direct("function") if entry.name == name)
+        fifth = next(entry for entry in function.children if entry.name == "e")
+        frame, pushes, popping = frame_of(binary.read_bytes(), function.section, function.low)
+        places = [(register, offset) for register, offset, _, _ in fifth.places]
+        # 335 is CodeView's rsp.
+        step(f"an argument {name} never reads is told of where the caller left it", places != [] and set(places) == {(335, frame + 40)},
+             f"{places}, and rsp + {frame + 40} holds it")
+        if name == "popped":
+            ends = max((end - function.low for _, _, _, end in fifth.places), default=0)
+            step("and not behind a pop that has moved rsp", pushes > 0 and popping is not None and ends <= popping + 2,
+                 f"told of up to {ends}, the first of {pushes} pops is at {popping}")
+
+
 def release_steps(work):
     """An optimized program's code is what it is without --debug, and what is told of it is right or is said to be gone."""
     told, plain = work / "told" / ("fast" + EXE), work / "plain" / ("fast" + EXE)
@@ -295,6 +381,7 @@ def release_steps(work):
         step("in the lines of its own file", Path(look.file).name == FEATURES.name and {marked_lines(FEATURES)[mark] for mark in ("in-inner", "in-look")} <= look.lines, f"{look.file} {sorted(look.lines)}")
         takes = [info.spelled(info.entries.get(kind)) for kind in info.entries[unit.named("function", "tour").type].takes]
         step("and takes what it did", len(takes) == 3, f"{takes}")
+        unread_argument_steps(work)
     astray = []
 
     def within(entry, runs):

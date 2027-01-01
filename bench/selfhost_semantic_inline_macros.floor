@@ -48,7 +48,9 @@ src/compiler/backend/llvm/translate.iyi 0
 # file shrank: the file holds 4 declarations and every one agrees; this row was 6 while the file held more
 src/compiler/backend/native.iyi 4
 src/compiler/codegen/codegen.iyi 309
-src/compiler/collector_growth.iyi 41
+src/compiler/collector_growth.iyi 51
+src/compiler/collector_growth.iyi@linux 49
+src/compiler/collector_growth.iyi@windows 49
 src/compiler/command/affected_check.iyi 18
 src/compiler/command/analysis.iyi 14
 src/compiler/command/build_inputs.iyi 87

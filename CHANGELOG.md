@@ -109,6 +109,11 @@ repaired (see Fixed).
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.
+- **The compiler's heap ceiling follows the machine** (#475, @jwaldrip). It was
+  4 GiB everywhere; it is now a quarter of physical memory, from 4 to 8 GiB,
+  and on Linux of the control group's limit where that is lower. A machine of
+  16 GB or less and Windows keep 4 GiB. A larger machine spends more memory on
+  a large compile and less processor time.
 - **Windows** says which request for memory failed, finds its name servers after
   an adapter has gone, and asks them over TCP when UDP is silent.
 

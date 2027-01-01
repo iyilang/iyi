@@ -1,4 +1,15 @@
+@[Unsafe("reads the machine's physical memory through sysctlbyname into a local of the size it names")]
 module compiler/collector_growth
+
+import std/file::{File}
+
+{% if flag?(:darwin) %}
+  # `sysctlbyname` with the signature src/iyi/thread.iyi already binds it
+  # with: one C symbol bound with two signatures is refused.
+  lib LibC
+    fun sysctlbyname(name : UInt8*, old : Void*, old_size : UInt64*, new : Void*, new_size : UInt64) : Int32
+  end
+{% end %}
 
 # The collector's growth for the compiler's own run, named by the environment variable IYI_GC_GROWTH.
 #
@@ -43,11 +54,11 @@ pub class CollectorGrowth
   LIGHT_BUDGET = 2147483648_u64
 
   # The heap (what the last mark kept and what was allocated since) at the end of the lowering from which a compile is
-  # paced under CEILING. The compiler's own source comes to 2.1 GB at the least, when a collection has just ended there; a web
+  # paced under the ceiling (`CollectorGrowth.ceiling`). The compiler's own source comes to 2.1 GB at the least, when a collection has just ended there; a web
   # application to 0.6 GB, and it is not to pay for the memory of a compile many times its size.
   LARGE_HEAP = 1610612736_u64
 
-  # The live set from which a compile is paced under CEILING while its program is typed and lowered, when its heap is not known
+  # The live set from which a compile is paced under the ceiling while its program is typed and lowered, when its heap is not known
   # yet. Whether the collection that finds the compiler's own typed program and half its IR alive, 2.1 GB, ends in the lowering
   # or just after it depends on how busy the machine is, and at a growth of 200 it lets 4.2 GB more be allocated.
   LARGE_LIVE = 1073741824_u64
@@ -57,12 +68,15 @@ pub class CollectorGrowth
   # compiler's own source, 1.1 to 1.3 GB there, came to 6.7 GB resident for 4.4 on 8 threads.
   STREAM_HEAP = 805306368_u64
 
-  # What the heap of a compile over LARGE_HEAP may come to, in bytes: a collection's budget is a third of the room the live
+  # What the heap of a compile over LARGE_HEAP may come to, in bytes, is a quarter of the memory the process may have,
+  # from CEILING_LEAST to CEILING_MOST (`CollectorGrowth.ceiling`): a collection's budget is a third of the room the live
   # set leaves under it, since the resident heap passes the live set and the budget by the warm arenas and the chunks not
-  # yet swept. The compiler's own source, built with --release, keeps 0.8 to 1.3 GB live from its lowering on; the peak
-  # was 7.2 GB at a flat growth of 200, 4.4 at 100 and 3.2 at 50, each step paid in the marker's work. Without --release it
-  # peaked between 5.4 and 6.2 GB in 24 runs and at 8.8 in the worst seen, and between 4.3 and 4.5 in 30 with this ceiling.
-  CEILING = 4294967296_u64
+  # yet swept. A higher ceiling trades memory for processor time. The compiler's own source, built with --release, keeps
+  # 0.8 to 1.3 GB live from its lowering on; the peak was 7.2 GB at a flat growth of 200, 4.4 at 100 and 3.2 at 50, each
+  # step paid in the marker's work. Without --release it peaked between 5.4 and 6.2 GB in 24 runs and at 8.8 in the worst
+  # seen, and between 4.3 and 4.5 in 30 with a ceiling of 4 GiB, which a machine of 16 GB or less and Windows keep.
+  CEILING_LEAST = 4294967296_u64
+  CEILING_MOST  = 8589934592_u64
 
   # What a compile may allocate between two collections once its program is lowered: a percentage of what the last one kept,
   # and this much at the least. hello and samples/iyi/collections.iyi built with --release peak at 175 and 193 MB with it,
@@ -70,6 +84,8 @@ pub class CollectorGrowth
   PACED_GROWTH =       130_u64
   PACED_LEAST  = 100663296_u64
 
+  # The ceiling `ceiling` found, 0 before it is first asked for.
+  @@ceiling : UInt64 = 0_u64
   # The heap `note_lowered_heap` found, 0 before.
   @@heap : UInt64 = 0_u64
   # Whether an optimizer runs in this compile. Its passes allocate several times the module, so a --release build is
@@ -117,13 +133,107 @@ pub class CollectorGrowth
     wanted > PACED_LEAST ? wanted : PACED_LEAST
   end
 
+  # The ceiling of a process on a machine of *physical* bytes that may have no more than *limit* of them: a quarter of
+  # the smaller, from CEILING_LEAST to CEILING_MOST. 0 for either says it is not known.
+  def self.ceiling_for(physical : UInt64, limit : UInt64) : UInt64
+    memory = limit > 0_u64 && limit < physical ? limit : physical
+    quarter = memory // 4_u64
+    return CEILING_LEAST if quarter < CEILING_LEAST
+    quarter < CEILING_MOST ? quarter : CEILING_MOST
+  end
+
+  # The ceiling of this process, asked once: physical memory, and on Linux the control group's limit.
+  def self.ceiling : UInt64
+    @@ceiling = ceiling_for(physical_memory, own_cgroup_limit) if @@ceiling == 0_u64
+    @@ceiling
+  end
+
+  # Bytes of physical memory, 0 where it is not asked: Windows, which so keeps CEILING_LEAST.
+  private def self.physical_memory : UInt64
+    {% if flag?(:darwin) %}
+      value = 0_u64
+      size = 8_u64
+      result = LibC.sysctlbyname("hw.memsize".to_unsafe, pointerof(value).as(Void*), pointerof(size), Pointer(Void).new(0_u64), 0_u64)
+      result == 0 ? value : 0_u64
+    {% elsif flag?(:linux) %}
+      text = File.read?("/proc/meminfo")
+      text.is_a?(String) ? meminfo_total(text) : 0_u64
+    {% else %}
+      0_u64
+    {% end %}
+  end
+
+  private def self.own_cgroup_limit : UInt64
+    {% if flag?(:linux) %}
+      text = File.read?("/proc/self/cgroup")
+      text.is_a?(String) ? cgroup_limit("/sys/fs/cgroup", text) : 0_u64
+    {% else %}
+      0_u64
+    {% end %}
+  end
+
+  # The bytes of the `MemTotal:` line of /proc/meminfo, 0 without one.
+  def self.meminfo_total(text : String) : UInt64
+    text.lines.each do |line|
+      next unless line.starts_with?("MemTotal:")
+      kilobytes = leading_number(line, 9)
+      return kilobytes > 18014398509481983_u64 ? 18446744073709551615_u64 : kilobytes * 1024_u64
+    end
+    0_u64
+  end
+
+  # The lowest memory limit of the control group *membership* (the text of /proc/self/cgroup) names and of those above
+  # it, in the mount at *root* (/sys/fs/cgroup); 0 without one. Version 2 has one line, `0::<path>`, and version 1 one
+  # that names the memory controller, mounted under <root>/memory. A container has its own group at the root of the mount
+  # whatever path the line names, so the walk goes up to the root and passes the groups that are not there.
+  def self.cgroup_limit(root : String, membership : String) : UInt64
+    lowest = 0_u64
+    membership.lines.each do |line|
+      fields = line.split(':')
+      next if fields.size < 3
+      first = fields[1].split(',').includes?("memory")
+      next unless first || (fields[0] == "0" && fields[1].empty?)
+      mount = first ? "#{root}/memory" : root
+      file = first ? "memory.limit_in_bytes" : "memory.max"
+      groups = fields[2, fields.size - 2].join(":").split('/').reject { |group| group.empty? }
+      depth = groups.size
+      while depth >= 0
+        directory = depth == 0 ? mount : "#{mount}/#{groups[0, depth].join("/")}"
+        text = File.read?("#{directory}/#{file}")
+        if text.is_a?(String)
+          limit = leading_number(text, 0)
+          lowest = limit if limit > 0_u64 && (lowest == 0_u64 || limit < lowest)
+        end
+        depth = depth - 1
+      end
+    end
+    lowest
+  end
+
+  # The digits of *text* from byte *from* on, spaces before them passed; 0 where there is none, as in `max`, and the
+  # largest UInt64 for a number past it.
+  private def self.leading_number(text : String, from : Int32) : UInt64
+    index = from
+    while index < text.bytesize && text.byte_at(index) == 32_u8
+      index = index + 1
+    end
+    number = 0_u64
+    while index < text.bytesize && text.byte_at(index) >= 48_u8 && text.byte_at(index) <= 57_u8
+      digit = (text.byte_at(index) - 48_u8).to_u64
+      return 18446744073709551615_u64 if number > (18446744073709551615_u64 - digit) // 10_u64
+      number = number * 10_u64 + digit
+      index = index + 1
+    end
+    number
+  end
+
   # The growth of a live set: 400 for a small one, 200 for a larger, and for one over LARGE_LIVE or in a compile over
-  # LARGE_HEAP what the ceiling leaves it, at least 50 (a collection per half a live set allocated, below which the marking is most of the work).
+  # LARGE_HEAP what *ceiling* leaves it, at least 50 (a collection per half a live set allocated, below which the marking is most of the work).
   # A small one had 800: a 618-line program's build then peaked at 460 MB for 320, and was no faster.
-  def self.growth_for(live : UInt64, large : Bool) : UInt64
+  def self.growth_for(live : UInt64, large : Bool, ceiling : UInt64) : UInt64
     return 400_u64 if live < SMALL_LIVE
     return 200_u64 unless large || live >= LARGE_LIVE
-    room = live < CEILING ? CEILING - live : 0_u64
+    room = live < ceiling ? ceiling - live : 0_u64
     percent = room * 100_u64 // (live * 3_u64)
     return 50_u64 if percent < 50_u64
     percent > 200_u64 ? 200_u64 : percent
@@ -165,7 +275,7 @@ end
 pub def adapt_collector_growth : Nil
   return if CollectorGrowth.asked
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
-    IyiMark.growth = CollectorGrowth.growth_for(IyiStat.get(IyiStat::LAST_MARKED), CollectorGrowth.large?)
+    IyiMark.growth = CollectorGrowth.growth_for(IyiStat.get(IyiStat::LAST_MARKED), CollectorGrowth.large?, CollectorGrowth.ceiling)
   {% end %}
 end
 
@@ -232,7 +342,7 @@ pub def settle_growth : Nil
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     live = IyiStat.get(IyiStat::LAST_MARKED)
     return if live < (CollectorGrowth.optimizing? ? CollectorGrowth::SMALL_LIVE : CollectorGrowth::LARGE_LIVE)
-    growth = CollectorGrowth.growth_for(live, CollectorGrowth.large?)
+    growth = CollectorGrowth.growth_for(live, CollectorGrowth.large?, CollectorGrowth.ceiling)
     IyiMark.growth = growth if growth < IyiMark.growth
     # A phase that began since the collection has set the growth, and the budget is the old one's still.
     budget = live // 100_u64 * growth

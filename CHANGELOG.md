@@ -79,6 +79,11 @@
   `test` tool still reuses a pass only with `cached: true`, and a run that
   cannot write a receipt passes or fails as before.
 
+- **The experimental heaps per unit are gone from the library.** The runtime
+  behind `-Dheap_partitions`, which 0.23.0 already refused, is deleted with its
+  verifier, and `-Dheap_verify` is refused by name as the other removed
+  switches are. A program built without them is the same program.
+
 - **A mark starts no more helper threads than it asks for.** A program of one
   thread asked for some of the pool and had all of it started: every mark woke
   the others too, and each spun before it parked again.
@@ -32978,7 +32983,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,552-line library and nothing else. Every other
+  written against iyi's own 32,464-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

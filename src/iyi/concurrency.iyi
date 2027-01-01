@@ -1188,9 +1188,8 @@ class IyiUnit
   @waiting : Atomic(UInt64)
   property deferred_head : IyiFiber?
   property deferred_tail : IyiFiber?
-  # The partition record its fibers allocate in (heap22), 0 for the shared
-  # heap: a pool unit's own under `-Dheap_partitions` unless it is made
-  # pinned, and 0 again once it is pinned or dead.
+  # The partition record its fibers allocate in (heap22): 0, the shared
+  # heap, while the runtime has no partitions.
   property heap : UInt64
   # Its live fibers, linked when they join the registry and unlinked when
   # they leave it (`IyiScheduler.register`), under the runtime lock: what a
@@ -1203,7 +1202,7 @@ class IyiUnit
 
   # *pinned*: the unit allocates in the shared heap for its whole life
   # (a crossing the compiler could not prove, heap22's `pinned:`).
-  def initialize(pinned : Bool = false)
+  def initialize(pinned : Bool = false) : Nil
     @active = Atomic(UInt64).new(0_u64)
     @waiting = Atomic(UInt64).new(0_u64)
     @deferred_head = nil
@@ -1211,13 +1210,6 @@ class IyiUnit
     @heap = 0_u64
     @fibers = nil
     @value_slot = 0_u64
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-      unless pinned
-        record = IyiHeap.partition_new
-        IyiHeap.write64(record + IyiHeap::REC_UNIT, self.object_id)
-        @heap = record
-      end
-    {% end %}
   end
 
   # Its live fibers, counted under the runtime lock.
@@ -2190,9 +2182,6 @@ class IyiScheduler
   end
 
   def self.unregister(fiber : IyiFiber) : Nil
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %} dead = 0_u64 {% end %}
-    # A test's switch holds a unit's last fiber here (`IyiHeap.hold_death`).
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %} IyiHeap.hold_death(fiber) if IyiStat.get(IyiHeap::STAT_TAKE_HOLD) == 1_u64 {% end %}
     IyiRuntimeLock.lock
     following = fiber.next_fiber
     previous = fiber.prev_fiber
@@ -2208,9 +2197,7 @@ class IyiScheduler
     # of the thread that ran it, for as long as nothing else runs there:
     # the dead fiber stops naming its group and its block, whose context
     # would live as long, with a unit of its own or none. `iyi lsp` held
-    # 212 MB of a typed program so. With partitions (heap22) both may be
-    # the unit's own, which the next local sweep or the unit's death frees,
-    # and the global mark is not to follow the fiber into a freed run.
+    # 212 MB of a typed program so.
     # Nothing reads a reaped fiber's group or proc: the trampoline reads
     # the proc once, and a panic only the running fiber's.
     fiber.group = nil
@@ -2228,22 +2215,8 @@ class IyiScheduler
       after.prev_in_unit = before if after.is_a?(IyiFiber)
       fiber.next_in_unit = nil
       fiber.prev_in_unit = nil
-      # The unit's death (heap22 S1, design section 4.4): its last fiber
-      # gone and no `Unit`'s handle holding it, nothing will allocate in
-      # its partition again. Taken off the unit under the lock and freed
-      # after, or left to a takeover holding it (`IyiHeap.taken_release`).
-      {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-        if !unit.fibers.is_a?(IyiFiber) && unit.heap != 0_u64 && unit.value_slot == 0_u64 && IyiHeap.read64(unit.heap + IyiHeap::REC_STATE) & IyiHeap::REC_BUSY == 0_u64
-          dead = unit.heap
-          unit.heap = 0_u64
-          IyiHeap.write64(dead + IyiHeap::REC_UNIT, 0_u64)
-        end
-      {% end %}
     end
     IyiRuntimeLock.unlock
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-      IyiHeap.unit_died(dead) if dead != 0_u64
-    {% end %}
   end
 
   # A stack for a new fiber out of this thread's pool (0 when it is
@@ -3027,12 +3000,6 @@ class IyiScheduler
   def self.reschedule : Nil
     raise "a fiber parked holding the scheduler's lock" if IyiSchedLock.held_here?
     st = state
-    # A partitioned fiber's park is its partition's quiet point (heap22
-    # S1, design section 4.1, trigger 2): collected here, the token still
-    # held, when half its budget is owed.
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-      IyiHeap.at_park(st.alloc) if st.alloc != 0_u64
-    {% end %}
     # The scheduler allocates in the shared heap (heap22): what a park
     # makes for itself is the runtime's, whichever unit parked.
     {% if !flag?(:gc_none) && !flag?(:gc_boehm) %}
@@ -4605,16 +4572,6 @@ class IyiScheduler
         gap_ns = gap
       {% end %}
     end
-    # A pool worker with nothing to run wakes at the idle clock's tick
-    # while a parked unit's partition may be waiting for it, and at the
-    # pool's turn while pooled runs still hold their pages (heap22 S6,
-    # `IyiHeap.take_over_quiet`, `IyiHeap.turn_pools`): the wake finds no
-    # news, and the worker's `take_over_idle` gives the pages back and
-    # looks for a partition to collect before it waits again.
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-      timeout = IyiHeap.idle_wait_ms(timeout) if blocking && st.worker
-    {% end %}
-
     count = 0_i64
     {% if flag?(:win32) %}
       timeout_ms = timeout < 0 ? -1_i32 : timeout.to_i32
@@ -5697,22 +5654,12 @@ class IyiScheduler
   end
 
   # The fiber's cleanups run innermost first, each taken off the list
-  # before it runs: a panic's path, a cancelled task's stop, `exit`. Under
-  # `-Dheap_partitions` each node's link is taken down as it leaves, as
-  # `__iyi_defer_pop_run` does: a node may be the shared heap's - a
-  # `Mutex`'s release node, one a lock block's `defer` made - over a
-  # cleanup made in the unit's partition, and its link named that cleanup
-  # after the drain had made it garbage and the unit's collection or death
-  # freed it, with the Mutex still live (bench/heap_crossings `defer_drain`,
-  # `defer_stop`: `-Dheap_verify`'s death check, exit 86).
+  # before it runs: a panic's path, a cancelled task's stop, `exit`.
   def self.drain_defers(fiber : IyiFiber) : Nil
     while true
       node = fiber.defers
       break unless node.is_a?(IyiDeferNode)
       fiber.defers = node.next_node
-      {% if flag?(:heap_partitions) %}
-        node.next_node = nil
-      {% end %}
       node.run
     end
   end
@@ -6069,12 +6016,6 @@ class IyiWorkers
           IyiScheduler.switch_to(fiber)
         else
           IyiScheduler.release_unit(st)
-          # An idle worker collects a parked unit's partition that owes a
-          # quarter of its budget, after a global collection (heap22 S1,
-          # design section 4.1, trigger 3), and looks for work again.
-          {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-            next if IyiHeap.take_over_idle(st)
-          {% end %}
           IyiScheduler.idle_worker(st)
         end
       end
@@ -7391,9 +7332,7 @@ end
 # at a lock, with nothing registered below it, read the node and never
 # write it: written each time, it was one more line passed between their
 # cores with the lock's own. A panic's drain leaves the link, which the
-# next push puts right - without `-Dheap_partitions`: with them the drain
-# takes it down (`IyiScheduler.drain_defers`), since the node may be the
-# shared heap's and the one below it the unit's.
+# next push puts right.
 def __iyi_defer_push_node(node : IyiDeferNode) : Nil
   fiber = IyiScheduler.current
   below = fiber.defers
@@ -7512,12 +7451,10 @@ end
 
 # ── heap22: the partition API the trusted modules call ─────────────────
 #
-# One heap per pool unit is a prototype (branch h22/heap-partition): a
-# unit allocates in a partition of its own and an object becomes shared
-# only at a crossing the compiler names. This is the API that crossing
-# code calls. In this tree every unit allocates in the shared heap, so a
-# bracket around the shared heap is already in place, and nothing is ever
-# local to a partition to publish, lend or merge.
+# heap22 was a prototype of one heap per pool unit, in which an object
+# became shared only at a crossing the compiler names. This is the API that
+# crossing code calls. Every unit allocates in the shared heap, so nothing
+# is ever local to a partition to publish, lend or merge.
 #
 # The brackets restore what they saved when the block returns. A block
 # that leaves them another way - a `return`, `break` or `next` out of it,
@@ -7561,65 +7498,43 @@ class IyiHeap
   end
 
   # A task's answer into the slot its spawner reads (`IyiTask#finish`),
-  # on the task's own stack: where a partitioned build merges or frees the
-  # dying unit's partition. Without partitions, the store. With them
-  # (S1), the store, and a look at the stored words: one that names a
-  # chunk of the dying fiber's own partition detaches it, and the shared
-  # heap adopts it at the unit's death instead of its runs going back
-  # whole (`IyiHeap.answered`; contract section 4, amendment 4).
+  # on the task's own stack.
   def self.answer(box : Array(T), value : T) : Nil forall T
     box << value
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-      answered(box.object_id, box.to_unsafe.address + (box.size - 1).to_u64 * sizeof(T).to_u64, sizeof(T).to_u64)
-    {% end %}
   end
 
   # The lend protocol of an owning type (`lends: true`): *graph* taken by
-  # the running unit (once, however often lent), and handed back - walked
-  # and published if lent, nothing to do if not (checked: -Dheap_verify).
+  # the running unit (once, however often lent), and handed back.
   def self.lend_in(graph) : Nil
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-      lend_in_address(graph.object_id)
-    {% end %}
   end
 
   def self.lend_out(graph) : Nil
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-      lend_out_address(graph.object_id)
-    {% end %}
   end
 
   # The running unit made to allocate in the shared heap for the rest of
   # its life: a pointer handed where no collector looks (`Box`,
-  # `GC.malloc`, a C callback's context). Its partition becomes the
-  # shared heap's, every run at once.
+  # `GC.malloc`, a C callback's context).
   def self.pin : Nil
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-      pin_running
-    {% end %}
   end
 
-  # Without partitions in the runtime, the rest of the API has nothing to
-  # do: nothing is local to a partition, published, merged or collected
-  # apart (heap_partition.iyi has the bodies).
-  {% unless flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-    def self.publish(address : UInt64) : Nil
-    end
+  # The rest of the API has nothing to do: nothing is local to a partition,
+  # published, merged or collected apart.
+  def self.publish(address : UInt64) : Nil
+  end
 
-    def self.owner_of(address : UInt64) : UInt64
-      0_u64
-    end
+  def self.owner_of(address : UInt64) : UInt64
+    0_u64
+  end
 
-    def self.local?(address : UInt64) : Bool
-      false
-    end
+  def self.local?(address : UInt64) : Bool
+    false
+  end
 
-    def self.collect_local(record : UInt64) : Nil
-    end
+  def self.collect_local(record : UInt64) : Nil
+  end
 
-    def self.merge(from : UInt64, into : UInt64) : Nil
-    end
-  {% end %}
+  def self.merge(from : UInt64, into : UInt64) : Nil
+  end
 end
 
 # ── Tasks and groups — III.4.1 ─────────────────────────────────────────
@@ -7663,11 +7578,6 @@ class IyiTask(T)
       return Panicked.new(@fiber.panic_message)
     end
     return Panicked.new("a task stopped by its cancellation has no value") if @box.empty?
-    # A reader in a partitioned unit that takes a graph not its own is
-    # pinned first (heap22, `IyiHeap.adopt_answer`).
-    {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-      IyiHeap.adopt_answer(@box.to_unsafe.address, sizeof(T).to_u64)
-    {% end %}
     @box.first
   end
 end
@@ -7791,10 +7701,6 @@ class IyiGroup
       # eligible call at it after typing (`CleanupTransformer#
       # classify_spawn`); a branch on `false` is dropped before codegen.
       return spawn_pooled(&block) if false
-      {% if flag?(:heap_partitions) %}
-        # Never taken: types the pinned instance the cleanup points a call at when its crossing must run in the shared heap (heap22 `pinned:`).
-        return spawn_pooled(pinned: true, &block) if false
-      {% end %}
     {% end %}
     in_unit(&block)
   end
@@ -7822,10 +7728,6 @@ class IyiGroup
   def spawn(*, unit : Symbol, &block : -> T) : IyiTask(T) forall T
     {% if !flag?(:gc_none) && !flag?(:gc_boehm) && !flag?(:wasm32) %}
       return spawn_new(&block) if false
-      {% if flag?(:heap_partitions) %}
-        # Never taken: types the pinned instance the cleanup points a call at when its crossing must run in the shared heap (heap22 `pinned:`).
-        return spawn_new(pinned: true, &block) if false
-      {% end %}
     {% end %}
     in_unit(&block)
   end
@@ -7838,10 +7740,6 @@ class IyiGroup
   # `Share`) and its answer to what `Mutex#get`'s is (`Share`, since it
   # leaves the unit while the unit lives on).
   def spawn(*, in owner : Unit(S), &block : S -> T) : IyiTask(T) forall S, T
-    {% if flag?(:heap_partitions) %}
-      # Never taken: types the pinned instance the cleanup points a call at when its block must run in the shared heap (heap22 `pinned:`, S6).
-      return spawn_in(owner, pinned: true, &block) if false
-    {% end %}
     spawn_in(owner, pinned: false, &block)
   end
 
@@ -8144,16 +8042,6 @@ class IyiGroup
     end
     @ended = true
     me.open_group = @outer
-    {% if flag?(:heap_partitions) %}
-      # Taken down now that the owner's list is past it: a group opened in
-      # a bracket - a lock block, a constant's initializer - is the shared
-      # heap's, its `outer` the unit's own group, and kept it named that
-      # group after its scope had ended and the unit's collection freed it
-      # (bench/heap_crossings `group_outer`: exit 86). A cancel walks the
-      # owner's list under this lock, from `open_group`, which no longer
-      # leads here.
-      @outer = nil
-    {% end %}
     # The boundary owes a re-raise for any panic *nobody read*: a bug
     # observed through its handle already became a `Panicked` value
     # there, and re-raising it too would report one bug twice. The
@@ -8232,50 +8120,21 @@ end
 # What the crossing code of the runtime and std calls (design B, SPEC.md
 # III.4.19 PROPOSED): a value made reachable from another unit is
 # published first, and glue another unit reads is made in the shared
-# heap. Without `-Dheap_partitions` both compile to nothing but the
-# block, so a default build is the build it was.
+# heap. With every unit in the shared heap both compile to nothing but
+# the block.
 module IyiCross
-  # *value* published (`__iyi_publish`) before it crosses: each word of
-  # it, so a reference, a struct, a union and a proc's closure are all
-  # one walk; a word that is no heap address is nobody's and stops at
-  # once. A pointer-free `T` compiles to nothing.
+  # *value* published before it crosses.
   def self.publish(value : T) : Nil forall T
-    {% if flag?(:heap_partitions) && T.has_inner_pointers? %}
-      words = Pointer(UInt64).new(pointerof(value).address)
-      index = 0_u64
-      count = sizeof(T).to_u64 // 8_u64
-      while index < count
-        word = (words + index.to_i64).value
-        __iyi_publish(Pointer(Void).new(word)) if word != 0_u64
-        index = index + 1_u64
-      end
-    {% end %}
   end
 
-  # The block, allocating in the shared heap (`IyiHeap.shared`).
-  #
-  # `IyiOnce.run` runs a constant's initializer first run by a read here
-  # (heap22, contract amendment 6b): the first read may be a pool unit's,
-  # and the graph the initializer builds is held by a global its
-  # partition's local collection never scans, so built in the unit's
-  # partition it was nobody's to keep. An initializer run at its
-  # declaration runs on the main fiber, which allocates in the shared heap
-  # already. An initializer that panics ends its fiber still allocating in
-  # the shared heap, which is sound.
+  # The block, allocating in the shared heap.
   def self.shared(&)
-    {% if flag?(:heap_partitions) %}
-      IyiHeap.shared { yield }
-    {% else %}
-      yield
-    {% end %}
+    yield
   end
 
   # The running unit pinned (`IyiHeap.pin`): a pointer handed where no
   # collector looks.
   def self.pin : Nil
-    {% if flag?(:heap_partitions) %}
-      IyiHeap.pin
-    {% end %}
   end
 end
 

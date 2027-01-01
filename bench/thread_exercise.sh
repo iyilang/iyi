@@ -2245,7 +2245,7 @@ IYI
         in_lock && /^    \{% if !flag\?\(:gc_none\).*IyiThread\.lock_taken/ { print; print "    IyiThread.burst_probe_lock"; locked++; next }
         /^  def self\.unlock : Nil$/ { in_runtime_unlock = 1; runtime_unlocks++ }
         in_runtime_unlock && /^  end$/ { in_runtime_unlock = 0 }
-        in_runtime_unlock && /^    \{% if flag\?\(:heap_verify\) %\}@@holding = false; word\.value\.add/ { print; print "    IyiThread.burst_probe_unlock"; released++; next }
+        in_runtime_unlock && /^    word\.value\.add\(0xFFFF_u64\)$/ { print; print "    IyiThread.burst_probe_unlock"; released++; next }
         mode == "forced" && in_release && /^          IyiThread\.lower_stopper$/ { lower++; next }
         /^      def self\.unlock_released : Nil$/ { releases++; in_release = 1 }
         in_release && /^      end$/ { in_release = 0 }

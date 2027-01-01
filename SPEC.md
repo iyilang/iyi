@@ -75,7 +75,7 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 38,552 lines, of which 4,906 are the library held to the 4,906 ceiling (7,961 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| iyi's own prelude | 32,464 lines, of which 4,900 are the library held to the 4,906 ceiling (7,942 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
 | hosted compiler | 159,274 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
@@ -100,7 +100,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 38,552 lines
+> "No standard library worth the name" is still true of iyi's own 32,464 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -282,8 +282,8 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 38,552 lines,
-primitives included, of which the library is 4,906.** Not a standard library:
+**3. A deliberately tiny prelude, written in iyi. Done: 32,464 lines,
+primitives included, of which the library is 4,900.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
 bits of a `@[Flags]` one. **Its scope is set by what the
@@ -307,18 +307,17 @@ a program in this repository needs it.
 fibers over pthreads. Its allocator was Boehm's libgc, its float printing
 was libc's `printf`, its scheduler leaned on libevent, and none of those
 was in the count. iyi's prelude now carries all three itself - the
-collector (GC_DESIGN.md, the block between two marks in `prelude.iyi`, and
-under `-Dheap_partitions` `heap_partition.iyi` and `heap_verify.iyi`),
+collector (GC_DESIGN.md, the block between two marks in `prelude.iyi`),
 the scheduler and the kernel thread (III.4, `concurrency.iyi` and
 `thread.iyi`, with the chaos scheduler that drives the scheduler from a
 seed under `-Diyi_chaos`, `chaos.iyi` and `chaos_points.iyi`, III.4.17),
 the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
-**4,906 lines** of the 21,556, measured by `bench/doc_numbers.py` as
+**4,900 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
-floor of 3,055 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
+floor of 3,042 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
-below settles and explains. Opening `src/iyi/` counts 7,961 with the floor
+below settles and explains. Opening `src/iyi/` counts 7,942 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
 reader sees the whole file, and a "tiny prelude" claim that hid 9,000 lines
 of runtime would be a claim about the wrong number.
@@ -552,7 +551,7 @@ where most of the 1,040 lines are.
 by hand.** Counting the lines inside a macro conditional whose condition
 names an OS, architecture or ABI flag — every arm of it, `else` included,
 since an `else` under `flag?(:linux)` is what the other platforms take and
-exists for the same reason, the platform floor measures **3,055 lines**
+exists for the same reason, the platform floor measures **3,042 lines**
 today (1,871 of the 4,803 that day), and Windows is the largest arm of it
 by a wide margin, which is what a platform whose every path, console byte
 and integer division needs its own answer costs.
@@ -1245,7 +1244,7 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 159,274 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 38,552-line own prelude + 162,888 in std |
+| Library | 8,161 lines (3,551 of it core) | 32,464-line own prelude + 162,791 in std |
 | Tests in the language | 21,146 lines of specs | 2,710 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -2920,7 +2919,7 @@ hook, and the prelude's own definition of it is untouched. Compile-time
 `responds_to?` works unchanged, which the error message is entitled to claim
 because it is tested.
 
-### III.4 Concurrency: **BUILT on Linux, darwin arm64 and Windows x86-64 in III.4.8's order — scheduler, cancellable primitives, `group`, `Channel` (rendezvous), `select`, the typed group (III.4.9), `Atomic(T)` (III.4.10), a kernel thread the collector stops (III.4.11), `Share` gating its block (III.4.4), tasks across cores (III.4.13); data parallelism as a library, `std/parallel`, BUILT (III.4.14); a plain `spawn` in parallel where it is proven safe BUILT (III.4.15); one spawn verb, and a spawn kept in its unit said where the author looks BUILT (III.4.16); ordering races found by seed, `iyi test --chaos`, BUILT (III.4.17); units named, `unit: :same`, `unit: :new` and `Unit(T)`, BUILT (III.4.18); a parallel unit reaching no module state that is not `Share`, BUILT (III.4.5); heaps per unit EXPERIMENTAL (III.4.19)**
+### III.4 Concurrency: **BUILT on Linux, darwin arm64 and Windows x86-64 in III.4.8's order — scheduler, cancellable primitives, `group`, `Channel` (rendezvous), `select`, the typed group (III.4.9), `Atomic(T)` (III.4.10), a kernel thread the collector stops (III.4.11), `Share` gating its block (III.4.4), tasks across cores (III.4.13); data parallelism as a library, `std/parallel`, BUILT (III.4.14); a plain `spawn` in parallel where it is proven safe BUILT (III.4.15); one spawn verb, and a spawn kept in its unit said where the author looks BUILT (III.4.16); ordering races found by seed, `iyi test --chaos`, BUILT (III.4.17); units named, `unit: :same`, `unit: :new` and `Unit(T)`, BUILT (III.4.18); a parallel unit reaching no module state that is not `Share`, BUILT (III.4.5); heaps per unit measured as a prototype and deleted (III.4.19)**
 
 This is the section where the design either beats Go or does not, so it is worth
 being blunt about where Go actually loses. Not goroutines: they are cheap, the
@@ -3547,11 +3546,9 @@ rule is the rest of what the block can reach, and it is a refusal, where
 - **What is allowed.** State whose type is `Share`; state under a
   `@[SafeReach]` the compiler proves (III.4.4); and state under an
   `@[UnsafeReach]` in a module marked `@[Unsafe]`, whose author answers
-  for it and, with `-Dheap_partitions`, for making what it stores in the
-  shared heap. A `@[ThreadLocal]` class variable is outside the rule: a
-  pointer a unit stores in one is read by the next unit that thread runs,
-  which with `-Dheap_partitions` may be a chunk of the first unit's own
-  partition. One such variable holds a pointer in the repository,
+  for it. A `@[ThreadLocal]` class variable is outside the rule: a
+  pointer a unit stores in one is read by the next unit that thread runs.
+  One such variable holds a pointer in the repository,
   `IyiScheduler.@@state`, the thread's scheduler state, made at the
   thread's first touch of the scheduler, before it runs any unit's fiber,
   and kept on the runtime's list of states as well; the other eleven in
@@ -5152,8 +5149,7 @@ cancel reaching a sleeper, a channel waiter and a task on the spawning
 thread (its time is reported, not judged, and forced copies hold each
 delivery), tasks still in the pool, steals (the spawner holds its worker
 until a child runs elsewhere), lists on the stacks of eight tasks on four
-workers through an explicit global collection and, with partitions, each
-task's own local collection, a deadlock across threads named, and broken
+workers through an explicit global collection, a deadlock across threads named, and broken
 copies of the runtime caught by name (a wake that does not ring, a steal
 that leaves the task queued, a cancel never delivered, a cancel that skips
 the pool, and a pool held to one worker). `bench/parallel_migrate.iyi` runs
@@ -6762,19 +6758,13 @@ parks on a channel lets its unit-mate run and reads the value's size as 1
 before the park and 2 after, in an order the channels fix; a task that
 panics answers `Panicked` and the four tasks after it run and see its
 append; on a pool of one, a `Unit`'s tasks spawned from an `IyiThread`
-run on the main thread and no pool starts. With `-Dheap_partitions`,
-sixteen `Unit`s whose handles are let go while their tasks' handles are
-kept die at a global collection: a task's body names the `Unit`'s handle
-and reads the value when it runs, so a body kept past its task keeps the
-unit and never names a freed value. The compiler refuses a
+run on the main thread and no pool starts. The compiler refuses a
 `spawn(in:)` block capturing what is not `Share`, a task answering what
 is not `Share`, `Unit.new`'s block capturing what is not `Share`, two
 placements at once, and the value reached from outside its tasks. Broken
 copies, each caught at the check that names it: a `Unit` whose tasks
 each take a unit of their own, one whose tasks run on the spawner's
-thread on a pool of one, finished tasks' bodies kept (no `Unit` dies),
-the same naming the value (`-Dheap_verify`'s report at the unit's
-death), and through `IYI_SPAWN_BROKEN` the capture check
+thread on a pool of one, and through `IYI_SPAWN_BROKEN` the capture check
 removed (`unit-capture`) and the answer check removed (`unit-answer`).
 `bench/spawn_eligible.sh` holds the old spellings refused with `iyi fix`
 making the program run, with a broken copy that keeps `serial:` as an
@@ -6782,93 +6772,25 @@ alias; `bench/chaos_exercise.sh` holds a `Unit` under seeds (III.4.17);
 `bench/lsp_session.py` steps 23s and 23u hold the hints, the definition
 in their tooltips, and the hovers on `Unit` and `spawn(in:)`.
 
-#### III.4.19 Heaps per unit: **EXPERIMENTAL — a prototype behind `-Dheap_partitions`, which 0.23.0's compiler refuses**
+#### III.4.19 Heaps per unit: **MEASURED AS A PROTOTYPE, AND DELETED in 0.24.0**
 
-Every unit allocates in one shared heap today, and a collection marks it
-whole while the program stops. The prototype gives each pool unit
-(III.4.18) a partition of its own, which it collects alone, on its own
-thread, while the rest of the program runs; a chunk of it is the unit's
-own (*local*) until it may be reached from outside the unit, and then
-*published*. What crosses to another unit is published first, or made in
-the shared heap: a spawn's captures, a thread's proc, a channel send, a
-task's answer, a `Mutex` or `Unit` block, a `List`'s elements, a panic's
-message; `Box`, `GC.malloc` and `ReferenceStorage` move the unit to the
-shared heap. A unit's local collection marks from its fibers' stacks, its
-published chunks and what it has been lent, and not from module state.
+Every unit allocates in one shared heap, and a collection marks it whole
+while the program stops. The prototype (heap22, behind
+`-Dheap_partitions`) gave each pool unit (III.4.18) a partition of its
+own, which it collected alone, on its own thread, while the rest of the
+program ran: a chunk was the unit's own until it might be reached from
+outside, and what crossed to another unit was published first or made in
+the shared heap. 0.23.0's compiler refuses the flag and 0.24.0 deletes the
+runtime behind it, so 0.22.0 is the last release that has it. What is left
+in the runtime and std are the crossing calls (`IyiCross`, the `pinned:`
+arguments), which do nothing with one heap.
 
-That is why the reach rule (III.4.5) is this section's precondition:
-module state a unit reaches is `Share`, or proven only read once a
-parallel task may start, or marked by a trusted module that builds what
-it stores in the shared heap, so a global never holds a chunk of a
-unit's partition that the unit's collection could free. Two more pieces
-keep it so. An initializer run at its declaration runs on the main fiber,
-which allocates in the shared heap; one run by a first read before its
-declaration may run on a unit's fiber, and runs in the shared heap
-(`IyiOnce.run`, nothing but the call without the flag). And a class
-variable's store of a value that holds pointers publishes it, outside the
-prelude, since a unit may reassign a `Share` class variable another unit
-reads, or a `@[ThreadLocal]` one the next unit on its thread reads. A
-constant is stored only by its initializer, and needs nothing more.
-
-What the compiler emits under `-Dheap_partitions`, and nothing of it
-without the flag:
-
-- A crossing block - a parallel unit's, a thread's, a `@[Share]` def's -
-  gets a closure context of its own, holding only what the block captures,
-  copied in where the block is made, and typed, so the collector and the
-  publication walk read it precisely. Without that, publishing the block
-  published every slot of the scope's closure beside it, mutable ones
-  included. A copy is right for a reference or a plain value, since the
-  rule refuses a capture assigned again after the crossing. A struct (an
-  `Atomic`, a record, a static array) is changed in place by the scope
-  after the crossing, and the block must see that, so a captured struct
-  is boxed instead: the scope's variable lives in a cell of its own, and
-  the scope's closure and the block's context both hold the cell's
-  address, so publishing the block publishes the cell and nothing else of
-  the scope. A block in a struct's method that reaches `self` keeps the
-  scope's context, which holds the copy of `self` taken where that context
-  was made: the whole context is published with it, which is sound and
-  costs the retention of its other slots. A block behind a lock is no
-  crossing and keeps the scope's.
-- `Mutex`, `Channel`, `Unit`'s handle and the runtime's fibers, units,
-  waiters, send nodes and threads are made in the shared heap directly,
-  whatever unit makes them. A library's `@[Share]` type is not: its
-  constructor stores what its caller hands it.
-- A crossing whose captures, named module state or module state reached
-  through its calls hold an owning type declared outside std that does not
-  say `@[Share(owns: true, lends: true)]` runs *pinned*, in the shared
-  heap: such a type hands its units a graph no publication sees. So does
-  every block it may run: a proc it calls, and the block of a `@[Share]`
-  def it wraps (`SharedProc.of { |ctx| route(ctx, block) }`, a router's),
-  which is bound for the pin to every block given to the def, what each
-  captures included; a block forwarded to it, `SharedProc.of(&block)`, is
-  asked for every block it may be. `lends: true` promises the lend
-  protocol (`IyiHeap.lend_in` when a unit takes the
-  graph, `IyiHeap.lend_out` when it hands it back), is refused without
-  `owns: true`, and is a claim, kept for an `@[Unsafe]` module as `owns:`
-  is. The compiler passes `pinned: true` to the spawn (`g.spawn` placed in
-  a unit of its own, `unit: :new`), `Unit.new` or `SharedProc.of`, and says
-  so in a note ("this spawn runs in the shared heap because ..."), at the
-  call giving a `@[Share]` def its block too; a module that passes
-  `pinned:` itself is unsafe code. A `g.spawn(in: u)` block that would be
-  pinned pins *u*'s unit for good: its task pins the unit before it runs
-  the block ("this spawn pins the unit it runs in ... for good").
-- The artifact (`.iyimod` v64) carries that object code, each spawn's pin
-  bit and each pinned `Unit.new` and `SharedProc.of`, an owning type's
-  `lends: true`, and for each function what it reaches that holds an
-  owning type without `lends:` (a pin record), so a consumer's crossing
-  calling it is pinned. Its flags, `-Dheap_partitions` among them, must be
-  the consumer's (IV.5): code built without the flag lacks the publication.
-
-Without `-Dheap_partitions` a build is today's. `-Dheap_verify` adds the
-verifier at every local collection and poisons what a partition frees.
-
-**S6 result (heap22, at d83fd16b0).** Kept, experimental and off by
-default. On #145's app against 0.21.0 (median of the clean rounds) the
-flag cuts the steady resident set 45.2 % on Linux and 44.4 % on tssh,
-and 39.4 % on tmac, short of the 40 % bound (other tmac sessions
-40.2-40.8 %); every other criterion passes on all three: gm p99 at most
-+5.6 % worst endpoint, CPU a request -0.3 % (Linux), -0.4 % (tmac),
+**What it measured (heap22 S6, at d83fd16b0).** On #145's app against
+0.21.0 (median of the clean rounds) the flag cuts the steady resident set
+45.2 % on Linux and 44.4 % on tssh, and 39.4 % on tmac, short of the 40 %
+bound (other tmac sessions 40.2-40.8 %); every other criterion passes on all
+three: gm p99 at most +5.6 % worst endpoint, CPU a request -0.3 % (Linux),
+-0.4 % (tmac),
 -9.3 % (tssh), 0 % of request units pinned, 0.91 % of allocated bytes
 published, and a C10k idle connection's partition 24.4 KiB. The tssh
 tail, followed up (heap22 fu, TailFix3): uncapped, closed-loop, under
@@ -6881,21 +6803,7 @@ PostgreSQL statement, and the machine's CPU was 99.3-99.8 %. At an
 equal fixed rate (tssh, n8: /web 1,400 and /api 900 requests a second;
 clean rounds, burn n=4, idle n=6) the flag-on p99 is 0.64 / 0.91 times
 0.21.0's under burn and 0.87 / 0.89 idle, within the pre-registered
-1.15. The K1b S6 verdict above is unchanged. Follow-ups: a new
-pre-registered tmac round, a compiler write barrier for the
-published-roots walk, and the merge onto the release line.
-
-**S6 fixes: where each lives (so no port applies one twice).**
-Flag-gated, from `h22/heap-partition`: PauseHunt 94eb6ff9f, std/http
-idle connection 39bd16bb2, CpuFix2 1dda3a798 (heap-partition files only),
-CpuTmac bdaed8806/c2bcebef4 and busy4 5f97af6c5, TailHunt giveway
-c339a26db and token 74450de02. On `mt/next-two`, ungated: ThreadReg
-062a7bc15/afacabfc7 (928f85565), and union holes 5f7d94cac, which the
-merge kept in every build in place of heap22's gated de7518e87/df8e744c6
-(the `iyi_holes?` gate is gone; heap_codegen's `holes` rows, a41126348,
-still catch the `IYI_SPAWN_BROKEN=holes` copy under the flag). Release-line
-candidates not carried: std/http stack clearing, deferred (owner);
-winreach af6132266 n/a (`reach_module_proof.cr` is not on `mt/next-two`).
+1.15.
 
 ### III.5 Module initialisation: **PROPOSED; rules 1, 2 and 4 BUILT**
 
@@ -6916,7 +6824,7 @@ arbitrary side effects run.
 **A constant is computed only where code that runs reads it. Built (0.22).**
 A constant's initialiser runs at its declaration when the program's running
 code reads the constant, and at its first read when that comes first, once
-(`__iyi_once`, in the shared heap under `-Dheap_partitions`). Definition-site
+(`__iyi_once`). Definition-site
 typing (R-2c) types every fully declared def of every imported module under an
 `if false`, and a constant such a def named counted as read: `import
 std/unicode` and `puts 1` decoded its thirty tables before printing. Now the
@@ -10380,7 +10288,7 @@ off under `--crystal` and in `.cr` files, whose language has no such
 rule.
 
 **One rule for every module.** The prelude's files carry the mark like
-any other: `src/iyi`'s 15 marked files, each with its reason, and
+any other: `src/iyi`'s 13 marked files, each with its reason, and
 7 that need none. `@[UnsafeReach]` is kept for a marked module
 (III.4.4), which replaces the syntactic `PointerFiles` rule - a file was
 allowed the mark if it spelled `Pointer` - with a typed one.
@@ -10448,7 +10356,7 @@ it in pieces, allocating nothing.
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-102 marked programs of 246, and none of `samples/iyi`'s 28 programs
+101 marked programs of 245, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -10475,8 +10383,8 @@ warning, which keeps the set honest, and splitting raw code into a small
 module of its own, the way Rust crates isolate theirs. Counted at
 2f070a01e by reading the sources, blocks (`unsafe { }`) would have
 wrapped 2,338 runs of lines in src/std, 900 in src/iyi and 607 in bench,
-and a mark per declaration 1,535, 469 and 258 defs, against 88, 15 and
-102 module marks.
+and a mark per declaration 1,535, 469 and 258 defs, against 88, 13 and
+101 module marks.
 
 ### III.14 When a call reads its receiver and its arguments: **the behaviour DECIDED by the owner on 2026-12-26 and BUILT in the self-hosted compiler; this wording PROPOSED**
 
@@ -14858,7 +14766,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 38,552-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 32,464-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler

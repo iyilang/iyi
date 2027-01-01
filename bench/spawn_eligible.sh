@@ -78,14 +78,13 @@
 #      (`callbacks`), and an artifact whose own spawns stand on a claim
 #      proven for its producer alone (`claimed`).
 #   6. What the runtime calls where it may not allocate (bench/lib/allocates.py
-#      reads it from the IR, for three systems, with and without
-#      -Dheap_partitions): the monitor and a mark's helper, which no stop
-#      knows of, and `grow` with the scheduler's lock held or the runtime's
+#      reads it from the IR, for three systems): the monitor and a
+#      mark's helper, which no stop knows of, and `grow` with the scheduler's lock held or the runtime's
 #      taken. Broken copies, each caught at its own line: captures in the
 #      block `grow` starts a worker with, which hosted allocates as the def is
 #      entered; each of `grow`'s three checks gone; a string made by the
 #      monitor and by a helper. A run dies of the first about once in ten to
-#      forty (bench/heap_partition.iyi, `-Dheap_partitions`).
+#      forty.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1236,13 +1235,10 @@ allocations() {
 
 step "the monitor, a mark's helper and a refused start of a worker allocate nothing"
 for target in x86_64-linux-gnu aarch64-darwin x86_64-windows-msvc; do
-  for flag in "" -Dheap_partitions; do
-    # shellcheck disable=SC2086 # one flag or none
-    if ! allocations quiet "$target" "$REPO/src" $flag; then
-      echo "$target $flag:"; cat quiet.said; exit 1
-    fi
-    echo "  $target $flag: $(sed -n 's/: \([0-9]*\) defs followed, no allocation$/ \1/p' quiet.said | tr '\n' ';' | sed 's/;$//; s/;/, /g') defs"
-  done
+  if ! allocations quiet "$target" "$REPO/src"; then
+    echo "$target:"; cat quiet.said; exit 1
+  fi
+  echo "  $target: $(sed -n 's/: \([0-9]*\) defs followed, no allocation$/ \1/p' quiet.said | tr '\n' ';' | sed 's/;$//; s/;/, /g') defs"
 done
 
 # allocating NAME FILE LINE AWK: a copy of the runtime with FILE changed, caught where LINE, a regular expression, says.

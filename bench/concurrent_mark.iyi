@@ -503,21 +503,14 @@
     seed = 1000_u64 + round.to_u64
     chain = build_chain(seed)
     Roots.holders[round % 64].payload = nil
-    # Under `-Dheap_partitions` the runtime's frames are other frames: a
-    # dead one under this loop's, left by the chain's allocation, still
-    # named the payload when the mark's first stop scanned the stack, and
-    # the payload was no longer white when this thread reached it - 0 of
-    # 96 rounds made their move under a mark, 5 runs of 5 (Linux x86_64,
-    # 12 vCPUs, release); with the stack under this frame zeroed here,
-    # every round's payload was white and the copy whose barrier shades
-    # nothing lost round 0's. Zeroed again after the move, so no word
-    # `move` or `tail_white?` left keeps the payload for the second stop.
-    # The forced copies too (`-Dmove_force`), whose every round must find
-    # the payload white: which dead words a frame keeps is the build's, and
+    # The forced copies (`-Dmove_force`) zero the stack under this frame,
+    # and again after the move, so no word `move` or `tail_white?` left
+    # keeps the payload for the second stop: their every round must find
+    # the payload white, which dead words a frame keeps is the build's, and
     # with a compiler on LLVM 21.1 a word still named the chain's tail - the
     # premise copy of bench/concurrent_mark.sh failed 20 runs of 20 on
     # three machines, and none with the stack zeroed here.
-    {% if flag?(:heap_partitions) || flag?(:move_force) %}
+    {% if flag?(:move_force) %}
       scrub_stack
     {% end %}
     {% if flag?(:move_force) %}
@@ -543,7 +536,7 @@
     # self-hosted compiler's `tail_white?` had saved the payload over its
     # call: copies of the compiler that wrote no barrier at all kept every
     # payload. Asked of the decoy, it saves the decoy's there.
-    {% if flag?(:heap_partitions) || flag?(:move_force) %}
+    {% if flag?(:move_force) %}
       tail_white?(decoy)
       scrub_stack
     {% end %}

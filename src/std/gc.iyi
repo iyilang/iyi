@@ -111,9 +111,8 @@ pub struct GC
     end
   end
 
-  # A raw chunk is a pointer the caller may hand anywhere, so with
-  # `-Dheap_partitions` each of these pins the running unit first (heap22
-  # row 9): the chunk is the shared heap's, freed only by a global sweep.
+  # A raw chunk is a pointer the caller may hand anywhere, so each of these
+  # pins the running unit first (heap22 row 9).
 
   # *size* zeroed bytes the collector scans for pointers. A negative size
   # panics with `negative size: N`. The chunk is freed by a collection

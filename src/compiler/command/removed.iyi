@@ -56,7 +56,7 @@ pub class Removed
   # Why a program is not built with -D*flag* for *target*, or nil when it is.
   def self.define(flag : String, target : Target) : String?
     case flag
-    when "gc_none", "gc_boehm", "heap_partitions"
+    when "gc_none", "gc_boehm", "heap_partitions", "heap_verify"
       "-D#{flag} was removed in 0.23.0: a program's heap is iyi's own collector. #{LAST}"
     when "no_number_autocast", "preview_overload_order"
       "-D#{flag} was removed in 0.23.0: a program is typed by one set of rules. #{LAST}"

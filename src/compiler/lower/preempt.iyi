@@ -142,7 +142,7 @@ pub def runtime_def?(low : Lowerer, d : Def) : Bool
 end
 
 def runtime_file?(name : String) : Bool
-  name == "prelude.iyi" || name == "concurrency.iyi" || name == "thread.iyi" || name == "chaos.iyi" || name == "heap_partition.iyi" || name == "heap_verify.iyi"
+  name == "prelude.iyi" || name == "concurrency.iyi" || name == "thread.iyi" || name == "chaos.iyi"
 end
 
 # Hosted `iyi_preemptible?` (codegen.cr:3121-3126): a def's loops check unless it is a `fun` (*external*), a

@@ -326,15 +326,13 @@ else
     'a target still answered is intact'
   breaks "the end of the mark never asked, answering freed memory" never_asked \
     '        IyiWeak.clear
-        # Partitions (heap22)' \
-    '        # Partitions (heap22)' \
+        # Every free list dropped first - the centre'"'"'s and each stopped' \
+    '        # Every free list dropped first - the centre'"'"'s and each stopped' \
     'a target still answered is intact'
   breaks "a cell the collector scans" scanned \
-    '        cell = __iyi_malloc_atomic64(8_u64).as(Pointer(UInt64))
-      {% end %}
+    '      cell = __iyi_malloc_atomic64(8_u64).as(Pointer(UInt64))
       register(cell.address)' \
-    '        cell = __iyi_malloc64(8_u64).as(Pointer(UInt64))
-      {% end %}
+    '      cell = __iyi_malloc64(8_u64).as(Pointer(UInt64))
       register(cell.address)' \
     'a target nothing holds is cleared by the next collection'
   breaks "a dead reference kept in the table" kept_dead \

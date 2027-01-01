@@ -33,19 +33,6 @@
 # With no step named every step but `cost` runs, ordering is reported, and
 # timing is omitted. bench/parallel_exercise.sh runs it, and broken copies,
 # each caught by the step that names it.
-#
-# With partitions in the runtime (`-Dheap_partitions`) the call's task
-# allocates in its unit's own partition, which its worker collects on the
-# task's stack, stopping no other thread and giving the worker up at no
-# check (heap22 design, section 4.1): the join's 12,000,000-string input
-# made one such collection take the worker for about 150 ms, which the
-# short task waited out, where the global collection that stood for it
-# stopped the main thread's clock too. So there a short task waits only
-# for preemption and for local collections: the time the runtime spent in
-# local collections (`IyiHeap.local_ns`) between the spawn and the short
-# task's start is taken off its wait. On one worker only the call's
-# partition collects then; a collection under way at the spawn is taken
-# off whole, the part before the spawn too.
 
 @[Unsafe("copies bytes between slices through their to_unsafe pointers in a loop the preemption check must reach")]
 module bench/parallel_preempt_lib
@@ -487,9 +474,6 @@ import std/password::{Bcrypt}
     clock = Clock.new(force_key)
     waited = Atomic(Int64).new(-1_i64)
     witness = Atomic(Int64).new(0_i64)
-    {% if flag?(:heap_partitions) %}
-      collected = Atomic(Int64).new(0_i64)
-    {% end %}
     answer = Atomic(Int64).new(0_i64)
     preempts = IyiWorkers.preempts
     group do |g|
@@ -518,15 +502,9 @@ import std/password::{Bcrypt}
         end
       {% end %}
       asked = __iyi_monotonic_ns
-      {% if flag?(:heap_partitions) %}
-        local_before = IyiHeap.local_ns
-      {% end %}
       g.spawn(unit: :new) do
         witness.set(!clock.started? ? 3_i64 : (clock.took >= 0_i64 ? 2_i64 : (IyiScheduler.state.object_id != clock.worker ? 4_i64 : 1_i64)))
         waited.set(elapsed_ms(asked))
-        {% if flag?(:heap_partitions) %}
-          collected.set(((IyiHeap.local_ns - local_before) // 1000000_u64).to_i64)
-        {% end %}
         0
       end
       {% if flag?(:libruntime_force) || flag?(:recursion_force) || flag?(:stdcall_force) %}
@@ -551,12 +529,7 @@ import std/password::{Bcrypt}
         clock.queued
       {% end %}
     end
-    {% if flag?(:heap_partitions) %}
-      local_ms = collected.get
-      ms = waited.get - local_ms
-    {% else %}
-      ms = waited.get
-    {% end %}
+    ms = waited.get
     # A forced control must not pass because its library call was a no-op.
     if name == "regex"
       fail("regex: the search answered #{answer.get}, expected 0") if answer.get != 0_i64
@@ -616,11 +589,7 @@ import std/password::{Bcrypt}
     end
     given = IyiWorkers.preempts - preempts
     when_ran = witness.get == 1_i64 ? "inside it" : "after it"
-    {% if flag?(:heap_partitions) %}
-      puts "#{name}: a short task queued before a #{clock.took} ms call ran #{when_ran} #{ms} ms after its spawn beyond #{local_ms} ms of local collections (#{given} preemptions)" unless quiet
-    {% else %}
-      puts "#{name}: a short task queued before a #{clock.took} ms call ran #{when_ran} #{ms} ms after its spawn (#{given} preemptions)" unless quiet
-    {% end %}
+    puts "#{name}: a short task queued before a #{clock.took} ms call ran #{when_ran} #{ms} ms after its spawn (#{given} preemptions)" unless quiet
   end
 
   # ── cost ─────────────────────────────────────────────────────────────

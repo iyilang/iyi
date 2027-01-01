@@ -29,7 +29,7 @@ PARALLEL_MAX_THREADS = 8
 # do them alone, since they are too few to pay for a thread or the pool has one worker. IYI_COMPILER_THREADS names
 # another number, 1 to 64, for any phase of two steps or more; what the compiler writes does not depend on it.
 pub def parallel_threads(count : Int32, weight : Int64, share : Int64) : Int32
-  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && !flag?(:heap_partitions) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     asked = (Program.env("IYI_COMPILER_THREADS") || "").to_i?
     if asked && asked > 0 && asked <= 64
       return asked < count ? asked : count
@@ -121,7 +121,7 @@ end
 # The threads that run the pieces of a feed, 0 when the maker does all the work itself: every worker of the pool but the
 # maker's processor's, and no more than a phase takes. IYI_COMPILER_THREADS names another number, 1 for the maker alone.
 pub def feed_threads : Int32
-  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && !flag?(:heap_partitions) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     asked = (Program.env("IYI_COMPILER_THREADS") || "").to_i?
     return asked < 2 ? 0 : asked if asked && asked > 0 && asked <= 64
     threads = IyiWorkers.count - 1
@@ -134,7 +134,7 @@ end
 # Runs steps 0 to *count* - 1 of *work* on *threads* pool threads, taken in that order. When it returns, every step has
 # been run once, unless a worker panicked.
 pub def run_parallel(work : ParallelWork, count : Int32, threads : Int32) : Nil
-  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && !flag?(:heap_partitions) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     job = ParallelJob.new(work, count)
     tasks = [] of IyiTask(Nil)
     group do |g|

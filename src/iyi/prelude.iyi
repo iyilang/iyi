@@ -47,19 +47,6 @@ require "./atomic"
   require "./concurrency"
   # Kernel threads and the stop-the-world over them (GC_DESIGN.md Stage 4).
   require "./thread"
-  # heap22's partitions in the runtime (slice S1), in a build that asks
-  # for them; without `-Dheap_partitions` every unit allocates in the
-  # shared heap and nothing below is compiled.
-  {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-    require "./heap_partition"
-    # The verifier (slice S4, heap_verify.iyi), in a build that asks.
-    {% if flag?(:heap_verify) %}
-      require "./heap_verify"
-    {% end %}
-  {% end %}
-  {% if flag?(:heap_verify) && !flag?(:heap_partitions) %}
-    {% raise "-Dheap_verify checks the partitions -Dheap_partitions makes: build with both" %}
-  {% end %}
   # The chaos scheduler (SPEC.md III.4.17), and its points in `Atomic`'s
   # verbs, only in a build that asks for them: `iyi test --chaos` builds
   # with `-Diyi_chaos`.
@@ -245,17 +232,17 @@ class IyiRuntimeLock
         asm("yield" :::: "volatile")
       {% end %}
     end
-    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %} IyiThread.lock_taken if spins != 0{% if flag?(:heap_verify) %}; @@holding = true{% end %} {% end %}
+    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %} IyiThread.lock_taken if spins != 0 {% end %}
   end
 
   # One try, no wait and no park: for a walk that must not park here.
   def self.try_lock : Bool
     word = self.word
-    {% if flag?(:heap_verify) %}taken(((seen = word.value.get) & 1_u64) == 0_u64 && (IyiAtomic.rmw(:or, word.as(Pointer(UInt64)), 1_u64, :sequentially_consistent, false) & 1_u64) == 0_u64){% else %}((seen = word.value.get) & 1_u64) == 0_u64 && (IyiAtomic.rmw(:or, word.as(Pointer(UInt64)), 1_u64, :sequentially_consistent, false) & 1_u64) == 0_u64{% end %}
+    ((seen = word.value.get) & 1_u64) == 0_u64 && (IyiAtomic.rmw(:or, word.as(Pointer(UInt64)), 1_u64, :sequentially_consistent, false) & 1_u64) == 0_u64
   end
 
   def self.unlock : Nil
-    {% if flag?(:heap_verify) %}@@holding = false; word.value.add(0xFFFF_u64){% else %}word.value.add(0xFFFF_u64){% end %}
+    word.value.add(0xFFFF_u64)
   end
 
   # Whether some thread holds it: an answer that may be old by the time it
@@ -2946,15 +2933,8 @@ require "./file"
 
       # *record*'s lists to the centre and the record back on the free
       # list, zeroed but for its id. No fiber may name it in `alloc`, and
-      # no thread may have it installed. With partitions in the runtime a
-      # record's lists are its runs' and its fill slots its run lists: its
-      # runs are handed to the shared heap whole and the record let go
-      # (`IyiHeap.merge`, heap_partition.iyi).
+      # no thread may have it installed.
       def self.partition_free(record : UInt64) : Nil
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-          merge(record, 0_u64)
-          return
-        {% end %}
         IyiRoots.fatal("iyi: a partition freed while installed\n") if @@cache == record
         retire_lists(record)
         id = read64(record + REC_ID)
@@ -3047,9 +3027,9 @@ require "./file"
       # `__iyi_new_shared`, which codegen emits for trusted `Share` types.
       # The home cache is installed around the one allocation; `take`
       # never switches fibers, so nothing between the two swaps reads a
-      # fiber's `alloc`. Under the flag its type is noted (`born_shared`).
+      # fiber's `alloc`.
       def self.new_shared(size : UInt64, type_id : UInt64, headed : Bool, atomic : Bool) : Void*
-        page = @@cache; {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %} born_shared(type_id) {% end %}
+        page = @@cache
         return new_object(size, type_id, headed, atomic) if page == @@home
         install(0_u64)
         made = new_object(size, type_id, headed, atomic)
@@ -3207,33 +3187,16 @@ require "./file"
       # `REC_HEAP`: the tables, the `CACHE_*` words, and `REC_ID` up to
       # `REC_FREE`, which every cache page carries (a thread's reads 0 at
       # `REC_ID`). The takes come after it, and inside `PARTITION_BYTES`,
-      # since a record allocates through `take` like a thread's cache when
-      # the runtime has no partitions, and counts its takes in its own
-      # bytes. A record is 2,048 bytes and the takes are 536, so they
-      # cannot have bytes of their own past heap22's state: with
-      # partitions in the runtime the same bytes are the record's
-      # `REC_LEND` up (heap_partition.iyi). There a record takes runs, never
-      # through `carve`, a warm run or the centre (`take_inside`), and the
-      # shared heap's warm room is no partition's: partition arenas keep no
-      # warm pages (`sweep_partition_slice`). So nothing of a record is a
-      # take, `taken_of` passes records over, and `taken_word` refuses one.
-      # The pause's `taken_of` once zeroed a record's words there, and
-      # bench/heap_local.iyi panicked in `pool_emptied` on `REC_HELD`
-      # (bench/heap_local.sh `takenrecord`, `takenonrec`).
+      # since a record allocates through `take` like a thread's cache and
+      # counts its takes in its own bytes.
       TAKEN = 176
 
       \{% if TAKEN * 8 < REC_HEAP || (TAKEN + CLASSES) * 8 > PARTITION_BYTES %}
         \{% raise "iyi: IyiHeap::TAKEN's words (bytes #{TAKEN * 8} to #{(TAKEN + CLASSES) * 8}) must lie past REC_FREE's word (REC_HEAP, #{REC_HEAP}) and within PARTITION_BYTES (#{PARTITION_BYTES}): a cache page and a partition record share their first REC_HEAP bytes" %}
       \{% end %}
 
-      # The take word of class `index` in cache *page*. With partitions in
-      # the runtime a record's words there are its heap state, and asking
-      # for them is a runtime bug: it stops the program rather than corrupt
-      # the record.
+      # The take word of class `index` in cache *page*.
       def self.taken_word(page : UInt64, index : Int32) : Pointer(UInt64)
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-          IyiRoots.fatal("iyi: a partition record's heap words taken for a class's take (IyiHeap::TAKEN)\n") if read64(page + REC_ID) != 0
-        {% end %}
         Pointer(UInt64).new(page) + (TAKEN + index)
       end
 
@@ -3247,20 +3210,12 @@ require "./file"
       end
 
       # The epoch's take of class `index`, summed and zeroed: in the pause.
-      # With partitions in the runtime a record on the caches list is
-      # passed over: its words at `TAKEN` are its heap state (see `TAKEN`).
       def self.taken_of(index : Int32) : UInt64
         word = class_line(index) &+ CLASS_TAKEN
         sum = read64(word)
         write64(word, 0_u64)
         page = @@caches
         while page != 0
-          {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-            if read64(page + REC_ID) != 0
-              page = read64(page + CACHE_NEXT)
-              next
-            end
-          {% end %}
           slot = taken_word(page, index)
           sum = sum &+ slot.value
           slot.value = 0_u64
@@ -3437,15 +3392,6 @@ require "./file"
       @[NoInline]
       @[Effect(:collector)]
       def self.slice_full(slice : UInt64) : Nil
-        # A partition's slice is its own debt, and its trigger its own
-        # budget: the global trigger counts the shared heap's allocation
-        # (and what is published) only (heap22, design section 4.2).
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-          if read64(@@cache &+ REC_ID) != 0
-            partition_slice(@@cache, slice)
-            return
-          end
-        {% end %}
         IyiMark.count_allocating
         if LibIyiGCTable.__iyi_marking != 0_u8
           IyiMark.assist
@@ -3484,11 +3430,6 @@ require "./file"
       # when it has one. Answers the object: the chunk's head, or the word
       # after it. A large object is always headed, its bits in that word.
       def self.take_inside(table : Pointer(UInt64), bytes : UInt64, clear : Bool, bits : UInt64, type_id : UInt64) : UInt64
-        # A partition's record takes runs, never the centre's batches
-        # nor a fill arena (heap_partition.iyi).
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-          return partition_take_inside(table, bytes, clear, bits, type_id) if read64(table.address &+ REC_ID) != 0
-        {% end %}
         headed = bits & HEADED_FLAG != 0
         # Past the top class: a mapping of its own, headed either way -
         # no arena, no byte, no slot - and `size_of` reads the node.
@@ -4506,7 +4447,7 @@ require "./file"
       # caller's to refuse.
       def self.arena_of(address : UInt64) : UInt64
         slot = address.unsafe_shr(24_u64)
-        return 0_u64 if {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_outside?(slot){% else %}slot >= DIR_SLOTS{% end %}
+        return 0_u64 if slot >= DIR_SLOTS
         {% if flag?(:win32) %}
           dir = arena_dir
           return 0_u64 unless dir_held?(dir, slot)
@@ -4698,7 +4639,6 @@ require "./file"
         write64(class_line(index) + CLASS_ARENAS, base)
         class_unlock(index)
         # The byte last, after header, link and bounds: a reader finds it whole.
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_widen(base.unsafe_shr(24_u64), base.unsafe_shr(24_u64)){% end %}
         {% if flag?(:win32) %}
           dir_hold(base.unsafe_shr(24_u64))
         {% end %}
@@ -4746,15 +4686,6 @@ require "./file"
           # as an index. `bench/concurrent_mark.sh`'s bursts of frees faulted
           # or lost a chunk in 25 runs of 30.
           write64(table.address &+ CACHE_INSIDE, read64(table.address &+ CACHE_INSIDE) &+ 1_u64)
-          # The owner check (heap22): a partition lists only its own
-          # chunks, a thread's cache only the shared heap's; anything else
-          # is left to its owner's sweep or the global one.
-          {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-            unless partition_frees?(arena, head, table)
-              leave(table)
-              return
-            end
-          {% end %}
           slot = chunk_index(arena, head)
           # The last epoch's parity: the last mark kept this chunk and the
           # lazy sweep of its arena has not reached it, and a slice walking
@@ -4794,14 +4725,8 @@ require "./file"
           # one run in four of a program joining a 4 MB string. The flag
           # is read under the lock the mark raises and lowers it under,
           # so no mark begins or ends between the look and the unmap.
-          # Under partitions only the owner frees a large object, its
-          # table's entry with it (`partition_free_large`).
           lock
-          {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-            free_large(pointer.address - HEADER) if LibIyiGCTable.__iyi_marking == 0_u8 && partition_free_large(pointer.address - HEADER - LARGE_HEAD)
-          {% else %}
-            free_large(pointer.address - HEADER) if LibIyiGCTable.__iyi_marking == 0_u8
-          {% end %}
+          free_large(pointer.address - HEADER) if LibIyiGCTable.__iyi_marking == 0_u8
           unlock
         end
       end
@@ -4848,9 +4773,7 @@ require "./file"
       end
 
       # Every free list emptied, in a pause with every thread stopped: the
-      # sweep's `begin_sweep` says why. A partition's lists are not: they
-      # hold its own runs' chunks, which the global sweep leaves free
-      # whatever their parity (`IyiMark.sweep_partition_slice`).
+      # sweep's `begin_sweep` says why.
       def self.drop_free_lists : Nil
         index = 0
         while index < CLASSES
@@ -4861,9 +4784,6 @@ require "./file"
         while page != 0
           table = Pointer(UInt64).new(page)
           index = 0
-          {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-            index = CLASSES if read64(page + REC_ID) != 0
-          {% end %}
           while index < CLASSES
             table[index] = 0_u64
             index = index + 1
@@ -4937,7 +4857,6 @@ require "./file"
       # The directory's count (`DIR_ARENA`), up or down, of every slot a large
       # mapping touches, under the lock: up before it is listed, down after.
       def self.count_large(base : UInt64, mapped : UInt64, on : Bool) : Nil
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_widen(base.unsafe_shr(24_u64), (base &+ mapped &- 1_u64).unsafe_shr(24_u64)) if on{% end %}
         slot = base.unsafe_shr(24_u64)
         last = (base + mapped - 1_u64).unsafe_shr(24_u64)
         while slot <= last && slot < DIR_SLOTS
@@ -4957,20 +4876,11 @@ require "./file"
       # class's refill or carve, holding the arena in a local: either
       # would have stamped the class used this collection.
       def self.let_go_fill(arena : UInt64) : Nil
-        # A partition arena is no cache's fill arena, and a record's fill
-        # slots are its run lists (heap22).
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-          return if partition_arena?(arena)
-        {% end %}
         index = class_index(read64(arena + OFF_CHUNK))
         page = @@caches
         while page != 0
           table = Pointer(UInt64).new(page)
-          {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-            table[FILL + index] = 0_u64 if table[FILL + index] == arena && read64(page + REC_ID) == 0
-          {% else %}
-            table[FILL + index] = 0_u64 if table[FILL + index] == arena
-          {% end %}
+          table[FILL + index] = 0_u64 if table[FILL + index] == arena
           page = read64(page + CACHE_NEXT)
         end
         write64(arena + OFF_OWNER, 0_u64)
@@ -5128,9 +5038,9 @@ require "./file"
 
       # Inlined: the mark's `IyiRoots.base_of` asks it of every word no
       # arena holds, a float's bits among them. Left to the inliner it was
-      # inlined there while that was its one caller, and called once
-      # `-Dheap_partitions` gave it five more: JsonGenerate's collections
-      # then ran 17 % longer (tmac, no helpers, the same marked bytes).
+      # inlined there while that was its one caller, and called once it
+      # had more: JsonGenerate's collections then ran 17 % longer (tmac,
+      # no helpers, the same marked bytes).
       @[AlwaysInline]
       def self.containing_large(pointer : Void*) : UInt64
         address = pointer.address
@@ -5140,7 +5050,7 @@ require "./file"
         {% if flag?(:win32) %}
           return 0_u64 if slot < DIR_SLOTS && !dir_held?(arena_dir, slot)
         {% end %}
-        return 0_u64 if slot < DIR_SLOTS && ({% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_outside?(slot) || {% end %}Pointer(UInt8).new(arena_dir + slot).value == 0_u8)
+        return 0_u64 if slot < DIR_SLOTS && Pointer(UInt8).new(arena_dir + slot).value == 0_u8
         node = @@large
         while node != 0
           if address >= node + LARGE_USER && address < node + read64(node + OFF_MAP)
@@ -5205,12 +5115,10 @@ require "./file"
     # Codegen emits calls to these by name for every allocation under the
     # __iyi_* ABI.
     fun __iyi_malloc64(size : UInt64) : Void*
-      {% if flag?(:heap_verify) && flag?(:heap_partitions) %} return IyiHeapVerify.sited(IyiHeap.alloc(size), LibIyiVerify.return_address(0)) {% end %}
       IyiHeap.alloc(size)
     end
 
     fun __iyi_malloc_atomic64(size : UInt64) : Void*
-      {% if flag?(:heap_verify) && flag?(:heap_partitions) %} return IyiHeapVerify.sited(IyiHeap.alloc_atomic(size), LibIyiVerify.return_address(0)) {% end %}
       IyiHeap.alloc_atomic(size)
     end
 
@@ -5218,7 +5126,6 @@ require "./file"
     # class's size and type id, and its flags - bit 0 headed, bit 1 atomic
     # (`IyiHeap.new_object`).
     fun __iyi_new(size : UInt64, type_id : UInt64, flags : UInt64) : Void*
-      {% if flag?(:heap_verify) && flag?(:heap_partitions) %} return IyiHeapVerify.sited(IyiHeap.new_object(size, type_id, flags & 1_u64 != 0, flags & 2_u64 != 0), LibIyiVerify.return_address(0)) {% end %}
       IyiHeap.new_object(size, type_id, flags & 1_u64 != 0, flags & 2_u64 != 0)
     end
 
@@ -5230,7 +5137,6 @@ require "./file"
     end
 
     fun __iyi_realloc64(pointer : Void*, size : UInt64) : Void*
-      {% if flag?(:heap_verify) && flag?(:heap_partitions) %} return IyiHeapVerify.sited(IyiHeap.realloc(pointer, size), LibIyiVerify.return_address(0)) {% end %}
       IyiHeap.realloc(pointer, size)
     end
 
@@ -5693,9 +5599,9 @@ require "./file"
         # past the stub's `syscall`, rax 0x5b) read with r8 - the call's
         # wait type, 0 or 1 - at the 64 MB string a rendezvous had handed
         # out long before, and kept it: "64 MB received through a
-        # rendezvous left 61 MiB kept", bench/concurrency_exercise with
-        # -Dheap_partitions on Windows (tssh: 5 runs of 5 with these
-        # registers kept, 0 of 5 without; never on Linux or macOS). What
+        # rendezvous left 61 MiB kept", bench/concurrency_exercise on
+        # Windows (tssh: 5 runs of 5 with these registers kept, 0 of 5
+        # without; never on Linux or macOS). What
         # they held is lost to the context either way, and across the
         # stub's call the ABI keeps nothing in them: they are zero on the
         # line instead. bench/concurrency_exercise.sh's 5b keeps them.
@@ -8072,7 +7978,6 @@ require "./file"
         end
         epoch = IyiStat.get(IyiStat::EPOCH)
         batch = sweep_slice(arena, SWEEP_SPAN)
-        {% if flag?(:heap_verify) %} IyiHeapVerify.check_claimed(arena, epoch) {% end %}
         index = IyiHeap.class_index(IyiHeap.arena_chunk(arena))
         IyiHeap.class_lock(index)
         release_claim(arena, epoch)
@@ -8107,7 +8012,6 @@ require "./file"
         return arena if arena < 4_u64
         epoch = IyiStat.get(IyiStat::EPOCH)
         batch = sweep_slice(arena, SWEEP_SPAN)
-        {% if flag?(:heap_verify) %} IyiHeapVerify.check_claimed(arena, epoch) {% end %}
         IyiHeap.class_lock(index)
         release_claim(arena, epoch)
         arena_done(arena, epoch)
@@ -8340,28 +8244,6 @@ require "./file"
         # it out; a helper at the runtime lock after its slice may wait
         # through a whole collection, and its batch is then an old
         # epoch's, discarded.
-        #
-        # Under `-Dheap_partitions` the claim is let go, and the arena
-        # counted out, at the walk's end under the class's lock alone -
-        # `sweep_for`'s order - before the slice is counted out and the
-        # runtime lock taken for the hand over. A partition's local sweep
-        # waits for every claim on its class's partition arenas
-        # (`IyiHeap.quiet_class`), and a helper that held one across its
-        # wait for the runtime lock held every such sweep with it: on the
-        # user's Windows 11 machine with 12 logical processors, under
-        # #145's app at 99 % CPU, claims stayed held 32 to 243 ms after
-        # walks of microseconds, and 5 to 9 workers spun in `quiet` until
-        # each was let go - 20 of the 43 local collections past 20 ms on
-        # cities and api tags (PauseHunt, S6). Let go while counted in,
-        # no collection can close the round and stop the program between
-        # the walk and the release, so the arena is mapped and the epoch
-        # is the walk's, as inside `sweep_for`'s allocator bracket; the
-        # batch keeps its epoch test under the runtime lock. A partition
-        # arena's slice leaves no batch (`sweep_slice`): what it frees is
-        # on its owners' return stacks before the walk ends, so a local
-        # sweep that passes `quiet` once the claim is gone finds nothing
-        # of the slice left to come. Without the flag nothing waits on a
-        # claim this way and the order is as it was.
         def self.sweep_one_helper : Bool
           return false if pool_word(POOL_SWEEP).value.get == 0_u64
           IyiRuntimeLock.lock
@@ -8402,30 +8284,14 @@ require "./file"
           # lock, which a whole collection may come and go behind.
           index = IyiHeap.class_index(IyiHeap.arena_chunk(arena))
           batch = sweep_slice(arena, SWEEP_SPAN)
-          {% if flag?(:heap_partitions) %}
-            {% if flag?(:heap_verify) %} IyiHeapVerify.check_claimed(arena, epoch) {% end %}
-            IyiHeap.class_lock(index)
-            release_claim(arena, epoch)
-            arena_done(arena, epoch)
-            IyiHeap.class_unlock(index)
-            pool_word(POOL_SWEEPERS).value.sub(1_u64)
-            if batch != 0
-              IyiRuntimeLock.lock
-              IyiHeap.class_lock(index)
-              IyiHeap.push_batch(index, batch) if IyiStat.get(IyiStat::EPOCH) == epoch
-              IyiHeap.class_unlock(index)
-              IyiRuntimeLock.unlock
-            end
-          {% else %}
-            pool_word(POOL_SWEEPERS).value.sub(1_u64)
-            IyiRuntimeLock.lock
-            IyiHeap.class_lock(index)
-            release_claim(arena, epoch)
-            arena_done(arena, epoch)
-            IyiHeap.push_batch(index, batch) if batch != 0 && IyiStat.get(IyiStat::EPOCH) == epoch
-            IyiHeap.class_unlock(index)
-            IyiRuntimeLock.unlock
-          {% end %}
+          pool_word(POOL_SWEEPERS).value.sub(1_u64)
+          IyiRuntimeLock.lock
+          IyiHeap.class_lock(index)
+          release_claim(arena, epoch)
+          arena_done(arena, epoch)
+          IyiHeap.push_batch(index, batch) if batch != 0 && IyiStat.get(IyiStat::EPOCH) == epoch
+          IyiHeap.class_unlock(index)
+          IyiRuntimeLock.unlock
           true
         end
 
@@ -8524,11 +8390,6 @@ require "./file"
       # cut the warm pages into runs a slice long, each of which keeps
       # its first page whatever the room (`age_idle`).
       def self.sweep_slice(arena : UInt64, span : UInt64) : UInt64
-        # A partition arena's slice frees onto its owners' return stacks
-        # and leaves no batch (heap_partition.iyi).
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-          return sweep_partition_slice(arena, span) if IyiHeap.partition_arena?(arena)
-        {% end %}
         chunk = IyiHeap.arena_chunk(arena)
         first = IyiHeap.arena_first(arena)
         batch_head = 0_u64
@@ -9033,13 +8894,6 @@ require "./file"
         # is unreachable and still unswept, which is the one moment a weak
         # reference to it can be forgotten before its memory is reused.
         IyiWeak.clear
-        # Partitions (heap22): their weak lists lose the cells the mark
-        # left white, and a `Unit`'s partition whose handle it left white
-        # is queued to die.
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-          IyiHeap.prune_weak_lists
-          IyiHeap.find_dead_units
-        {% end %}
         # Every free list dropped first - the centre's and each stopped
         # thread's cache's - which is what lets a mapping go back without
         # a walk of the lists for its chunks, and what `begin_sweep` says
@@ -9050,15 +8904,6 @@ require "./file"
         arena = IyiHeap.first_arena
         while arena != 0
           following = IyiHeap.arena_next(arena)
-          # A partition arena holds runs its partitions and its pool name:
-          # it is never let go here (heap22).
-          {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-            if IyiHeap.partition_arena?(arena)
-              previous = arena
-              arena = following
-              next
-            end
-          {% end %}
           # What the sweep listed and no cache took: idle and warm from
           # here, the lists being gone.
           IyiHeap.idle_listed(arena)
@@ -9090,11 +8935,6 @@ require "./file"
           if word & COLOUR == WHITE && word & IyiHeap::EPOCH_FLAG != @@epoch_flag
             IyiStat.bump(IyiStat::BYTES_FREED, IyiHeap.read64(node + IyiHeap::OFF_MAP) - IyiHeap::LARGE_USER)
             IyiStat.bump(IyiStat::SWEPT, 1_u64)
-            # A partition's large object leaves its table first (heap22).
-            {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-              owner = IyiHeap.read64(node + 16_u64) & 0xFFFF_u64
-              IyiHeap.table_remove(IyiHeap.partition_at(owner) + IyiHeap::REC_LARGE, node) if owner != 0
-            {% end %}
             IyiHeap.free_large(node + IyiHeap::LARGE_HEAD)
           elsif word & COLOUR != WHITE
             IyiStat.bump(IyiStat::BYTES_KEPT, IyiHeap.read64(node + IyiHeap::OFF_MAP) - IyiHeap::LARGE_USER)
@@ -9287,26 +9127,6 @@ require "./file"
       # endpoints, 3 interleaved rounds, the epochs and debts from 2 of a
       # counting copy not committed).
       def self.next_budget(survived : UInt64) : UInt64
-        # Partitions (heap22, design section 4.2): the global trigger
-        # counts the shared heap's allocation and what is published, so
-        # its budget is set by what survived outside the partition arenas,
-        # floored at `SHARED_MIN` and no longer multiplied by allocating
-        # threads - lock blocks allocate in the shared heap on every
-        # worker, and the old floor would count every one of them again.
-        # Until the program makes its first partition the budget is the
-        # build's without the flag: a program with no pool unit (the main
-        # thread, `IyiThread`s) has no lock blocks on workers to count, and
-        # `SHARED_MIN` alone would collect more often than that build does
-        # as soon as three of its threads allocate.
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-          if IyiHeap.partitions_made?
-            partitioned = partition_survived
-            shared = survived > partitioned ? survived - partitioned : 0_u64
-            allocating_threads
-            grown_shared = shared.unsafe_div(100_u64) * IyiStat.get(IyiStat::GROWTH)
-            return grown_shared < IyiHeap::SHARED_MIN ? IyiHeap::SHARED_MIN : grown_shared
-          end
-        {% end %}
         grown = survived.unsafe_div(100_u64) * IyiStat.get(IyiStat::GROWTH)
         floor = MIN_BUDGET
         {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
@@ -11610,7 +11430,7 @@ require "./file"
     OWES        = 76_u64
     SLEEP_STEPS = 77_u64
     PORT_JOINS  = 78_u64
-    # The partitions (heap_partition.iyi).
+    # The partitioned heap's (heap22), which nothing writes.
     PINS              = 80_u64
     PUBLISHED_OBJECTS = 81_u64
     PUBLISHED_BYTES   = 82_u64
@@ -11641,7 +11461,7 @@ require "./file"
     COOL_PENDING      = 102_u64
     COOL_CURSOR       = 103_u64
     RUNS_COOLED       = 111_u64
-    # The verifier (heap_verify.iyi).
+    # The partitioned heap's verifier's (heap22).
     VERIFY_STRESS       = 104_u64
     VERIFY_STRESS_TICK  = 105_u64
     VERIFY_NOISE        = 106_u64
@@ -11667,7 +11487,7 @@ require "./file"
     # the holds that ran out of time.
     PARTITION_HOLDS           = 125_u64
     PARTITION_HOLDS_TIMED_OUT = 126_u64
-    # Idle collections (heap_partition.iyi, `take_over_quiet`): their
+    # Idle collections of partitions (heap22), nothing writes them: their
     # count, the idle clock's tick and when it last turned, whether a
     # parked dirty partition may be waiting, and the walk over records.
     IDLE_COLLECTIONS = 128_u64
@@ -11677,8 +11497,8 @@ require "./file"
     IDLE_CURSOR      = 132_u64
     IDLE_DONE_TICK   = 133_u64
     IDLE_SEEN        = 134_u64
-    # Local sweeps that kept every run (heap_partition.iyi, `local_sweep`'s
-    # *keep*), and the bytes of runs with nothing live those sweeps kept.
+    # Local sweeps of partitions (heap22), nothing writes them: those that
+    # kept every run, and the bytes of runs with nothing live they kept.
     LOCAL_KEPT        = 135_u64
     LOCAL_SPARE_BYTES = 136_u64
 
@@ -11792,17 +11612,12 @@ require "./file"
 # at a crossing: *value*'s graph made reachable from other units' heaps,
 # and *value* stored into *destination*, a `Share` object whose type's
 # mutation scan was incomplete. With every unit allocating in the shared
-# heap, no object is local to a partition, so neither has anything to do:
-# these bodies are the whole of it unless the build asks for partitions
-# on the arena allocator (`-Dheap_partitions`), whose own are in
-# heap_partition.iyi.
-{% unless flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-  fun __iyi_publish(value : Void*) : Nil
-  end
+# heap, no object is local to a partition, so neither has anything to do.
+fun __iyi_publish(value : Void*) : Nil
+end
 
-  fun __iyi_publish_into(destination : Void*, value : Void*) : Nil
-  end
-{% end %}
+fun __iyi_publish_into(destination : Void*, value : Void*) : Nil
+end
 
 # iyi: `memcpy` and `memmove`, where the prelude defines `memset` and for its
 # reason. Codegen copies a value larger than `LLVMTyper::INDIRECT_ABOVE`
@@ -12030,21 +11845,9 @@ end
     @@count : UInt64 = 0_u64
     @@capacity : UInt64 = 0_u64
 
-    # Under partitions (heap22) the cell and the table are the shared
-    # heap's, whatever the caller allocates in: a local sweep frees what
-    # its unit alone holds, and a cell is read by the pause's clear; and a
-    # cell whose target is a partition's `LOCAL` chunk is listed on that
-    # partition too, whose local sweep clears it when it frees the target.
     @[Effect(:collector)]; def self.cell(address : UInt64) : Pointer(UInt64)
-      {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-        cell = IyiHeap.alloc_shared(8_u64, true).as(Pointer(UInt64))
-      {% else %}
-        cell = __iyi_malloc_atomic64(8_u64).as(Pointer(UInt64))
-      {% end %}
+      cell = __iyi_malloc_atomic64(8_u64).as(Pointer(UInt64))
       register(cell.address)
-      {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-        IyiHeap.weak_registered(cell.address, address)
-      {% end %}
       # The target goes in after the cell is on the table, the cell
       # zeroed until then. Written first, a collection before it was
       # listed - `register` allocates when the table grows, and another
@@ -12072,11 +11875,7 @@ end
         end
         wanted = @@capacity == 0_u64 ? 64_u64 : @@capacity * 2_u64
         unlock
-        {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-          fresh = IyiHeap.alloc_shared(wanted * 8_u64, true).as(Pointer(UInt64))
-        {% else %}
-          fresh = __iyi_malloc_atomic64(wanted * 8_u64).as(Pointer(UInt64))
-        {% end %}
+        fresh = __iyi_malloc_atomic64(wanted * 8_u64).as(Pointer(UInt64))
         lock
         if @@capacity < wanted
           index = 0_u64
@@ -12718,9 +12517,6 @@ fun __iyi_program(argc : Int32, argv : UInt8**) : Nil
   {% if flag?(:iyi_chaos) %}
     IyiChaos.start
   {% end %}
-  {% if flag?(:heap_verify) && flag?(:heap_partitions) %}
-    IyiHeapVerify.start
-  {% end %}
   LibIyiMain.__iyi_main(argc, argv)
 end
 
@@ -12760,7 +12556,6 @@ end
 fun __iyi_once(flag : Bool*, initializer : Void*) : Nil
   byte = flag.as(Pointer(UInt8))
   return if IyiAtomic.load(byte, :acquire, false) == IyiOnce::MADE
-  {% if flag?(:heap_verify) %}IyiRuntimeLock.once_unheld; {% end %}
   IyiOnce.run(byte, initializer, "")
 end
 
@@ -12770,7 +12565,6 @@ end
 fun __iyi_once_named(flag : Bool*, initializer : Void*, name : Void*) : Nil
   byte = flag.as(Pointer(UInt8))
   return if IyiAtomic.load(byte, :acquire, false) == IyiOnce::MADE
-  {% if flag?(:heap_verify) %}IyiRuntimeLock.once_unheld; {% end %}
   IyiOnce.run(byte, initializer, name.as(String))
 end
 

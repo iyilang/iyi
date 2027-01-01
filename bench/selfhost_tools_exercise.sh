@@ -655,7 +655,7 @@ prove_mutation "two expansions of a macro count as one place" "$REPO/src/compile
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a -D switch that was removed is passed over" "$COMMAND/removed.iyi" \
-  'when "gc_none", "gc_boehm", "heap_partitions"' 'when "gc_none", "gc_boehm"' \
+  'when "gc_none", "gc_boehm", "heap_partitions", "heap_verify"' 'when "gc_none", "gc_boehm"' \
   -- asks_removed "check -Dheap_partitions a.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

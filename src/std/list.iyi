@@ -72,10 +72,6 @@ import std/iterator::{Iterator, Stop}
 pub struct List(T)
   @items : Array(T)
 
-  # With `-Dheap_partitions` (heap22 row 21) the copy is made in the
-  # shared heap and the elements are published, since any unit may hold
-  # the list.
-
   # A list of a copy of *items*, `O(n)`.
   #
   # ```iyi
@@ -83,11 +79,8 @@ pub struct List(T)
   #
   # List.new(["a", "b"]) # => List["a", "b"]
   # ```
-  def initialize(items : Array(T))
+  def initialize(items : Array(T)) : Nil
     @items = IyiCross.shared { items.dup }
-    {% if flag?(:heap_partitions) && T.has_inner_pointers? %}
-      @items.each { |item| IyiCross.publish(item) }
-    {% end %}
   end
 
   # A list over an array nothing else holds: the one `appended` or

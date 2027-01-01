@@ -12,15 +12,6 @@
 # that never crosses a MiB never collects at all. Every check below is that
 # sentence, measured.
 #
-# Built with `-Dheap_partitions` the shared heap's budget is twice what
-# survived outside the partitions, floored at `IyiHeap::SHARED_MIN` (8 MiB)
-# whatever the threads (heap22, design section 4.2), once the program has
-# made a partition; before that it is the build's without partitions. Step
-# 1c checks both sides of that line and makes the partition; from there the
-# budget step roots 16 MiB rather than 4 to lift it off that floor, and the
-# floor step checks the floor is the same for four allocating threads as
-# for none.
-#
 # Everything here needs the collector's allocator, the default on POSIX.
 # Built with `-Dgc_none` or `-Dgc_boehm` the program says so in
 # one line and exits 0.
@@ -220,32 +211,6 @@
   raise "least: a collection with one thread allocating left a #{count(IyiMark.budget)}-byte budget, not #{count(IyiMark::LEAST_BUDGET)}" if IyiMark.budget != IyiMark::LEAST_BUDGET
   puts "    least: #{count(IyiMark.budget)} bytes before the first collection and after one with a single thread allocating"
 
-  # 1c. Partitions (heap22): a program that never makes one keeps the
-  # budget of the build without them, so a collection after this thread and
-  # three more have allocated leaves four threads' floor, not the shared
-  # floor. (With one thread allocating the two floors are the same 8 MiB.)
-  # Then one pool unit, and a collection: the shared heap's rule stands
-  # from there, and every step below runs under it (the floor step checks
-  # it).
-  {% if flag?(:heap_partitions) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-    raise "partitions: a partition was made before the program made a pool unit" if IyiHeap.partitions_made?
-    3.times { IyiThread.start { churn(1048576_u64) }.join }
-    churn(1048576_u64)
-    IyiMark.collect
-    threads_floor = IyiMark.budget
-    if threads_floor != IyiMark::MIN_BUDGET * 4_u64
-      raise "partitions: no partition made yet, four threads allocated, and the collection left a #{count(threads_floor)}-byte budget, not four threads' #{count(IyiMark::MIN_BUDGET * 4_u64)}"
-    end
-    unit_answer = 0
-    group do |g|
-      unit_answer = g.spawn(unit: :new) { 7 }.value
-    end
-    raise "partitions: the pool unit answered #{unit_answer}" unless unit_answer == 7
-    raise "partitions: a pool unit ran and no partition was made" unless IyiHeap.partitions_made?
-    IyiMark.collect
-    puts "    partitions: four threads' #{count(threads_floor)}-byte budget before the first partition, #{count(IyiMark.budget)} after it"
-  {% end %}
-
   # 2. Churn, and nobody calls collect. A rooted object with a pattern in it,
   # then 64 MiB of garbage: the collections have to come from the trigger,
   # the heap has to stay bounded, and the survivor has to keep its bytes.
@@ -292,9 +257,8 @@
   # same garbage buys fewer collections. The factor-two margin keeps the
   # check about the mechanism rather than about rounding.
   #
-  # The first wave ran against the least budget there is, 8 MiB in either
-  # build (`IyiMark::LEAST_BUDGET`; under partitions, heap22, design section
-  # 4.2, `IyiHeap::SHARED_MIN` of what survived outside them). A 4 MiB live
+  # The first wave ran against the least budget there is, 8 MiB
+  # (`IyiMark::LEAST_BUDGET`). A 4 MiB live
   # set doubles to that floor itself, so the ballast is 16 MiB: twice it is
   # four times the floor, and the same churn has to buy at most half the
   # collections. It is the spike's chain, rooted in the global alone and
@@ -302,9 +266,6 @@
   # steps below run against the floor again: step 7's twenty MB of threads
   # must cross it.
   least = IyiMark::LEAST_BUDGET
-  {% if flag?(:heap_partitions) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-    least = IyiHeap::SHARED_MIN
-  {% end %}
   build_spike(1024_u64)
   IyiMark.collect
   after_reset = IyiMark.collections
@@ -481,8 +442,7 @@
   # 8. The floor counts threads that filled a slice in the same epoch.
   # After four threads churn together, three each fill a slice and the
   # fourth triggers a collection. The same four then stay registered
-  # without allocating. The ordinary floor falls from four threads' to
-  # one thread's; the partitioned heap keeps its shared floor throughout.
+  # without allocating. The floor falls from four threads' to one thread's.
   {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
     IyiMark.collect
     churned = Tally.new
@@ -554,34 +514,13 @@
     phase.add(1_u64)
     together.each { |thread| thread.join }
     raise "epoch: expected one pressure collection with four allocators, got #{count(ran)}" if ran != 1_u64
-    {% if flag?(:heap_partitions) %}
-      # Partitions (heap22, design section 4.2): the shared floor is
-      # `IyiHeap::SHARED_MIN` whatever the threads - lock blocks allocate
-      # in the shared heap on every worker, and a floor a thread would
-      # count every one of them again. The four threads here are
-      # `IyiThread`s, which allocate in the shared heap and feed the
-      # trigger as they did. Counting the four would quadruple the floor,
-      # and the build's without partitions doubles it.
-      # Idle, with a few KB live, the budget is the floor exactly.
-      if budget_busy < IyiHeap::SHARED_MIN
-        raise "floor: four allocators left a #{count(budget_busy)}-byte budget, under the shared floor's #{count(IyiHeap::SHARED_MIN)}"
-      end
-      if budget_busy >= busy_floor
-        raise "floor: four allocators, #{count(threads_now)} registered, left a #{count(budget_busy)}-byte budget, so the shared floor grows with the threads"
-      end
-      if budget_idle != IyiHeap::SHARED_MIN
-        raise "floor: a collection with #{count(registered)} threads registered, none of them allocating and a few KB live, left a #{count(budget_idle)}-byte budget, not the shared floor's #{count(IyiHeap::SHARED_MIN)}"
-      end
-      puts "    floor: four threads allocating, the budget #{count(budget_busy)} bytes; #{count(registered)} registered and idle, #{count(budget_idle)}: the shared floor whatever the threads"
-    {% else %}
-      if budget_busy < busy_floor
-        raise "floor: four allocators, #{count(threads_now)} registered, left a #{count(budget_busy)}-byte budget, under #{count(busy_floor)}, so the floor does not grow with the threads"
-      end
-      if budget_idle >= IyiMark::MIN_BUDGET * registered
-        raise "floor: a collection with #{count(registered)} threads registered and none of them allocating left a #{count(budget_idle)}-byte budget, so threads that allocate nothing raise the floor"
-      end
-      puts "    floor: four threads allocating, the budget #{count(budget_busy)} bytes; #{count(registered)} registered and idle, #{count(budget_idle)}"
-    {% end %}
+    if budget_busy < busy_floor
+      raise "floor: four allocators, #{count(threads_now)} registered, left a #{count(budget_busy)}-byte budget, under #{count(busy_floor)}, so the floor does not grow with the threads"
+    end
+    if budget_idle >= IyiMark::MIN_BUDGET * registered
+      raise "floor: a collection with #{count(registered)} threads registered and none of them allocating left a #{count(budget_idle)}-byte budget, so threads that allocate nothing raise the floor"
+    end
+    puts "    floor: four threads allocating, the budget #{count(budget_busy)} bytes; #{count(registered)} registered and idle, #{count(budget_idle)}"
   {% end %}
 
   puts "    all trigger checks passed"

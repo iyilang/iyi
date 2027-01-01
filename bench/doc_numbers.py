@@ -166,13 +166,9 @@ CEILING = 4_906
 
 
 # The runtime's files that `prelude_library_lines` leaves out whole: the
-# scheduler and kernel thread, the float text, the chaos scheduler, and the
-# collector's partitioned heap and its verifier (`-Dheap_partitions`,
-# `-Dheap_verify`), which are the collector as much as the memory layer in
-# `prelude.iyi` is.
+# scheduler and kernel thread, the float text and the chaos scheduler.
 RUNTIME_FILES = {
     "concurrency.iyi", "thread.iyi", "float.iyi", "chaos.iyi", "chaos_points.iyi",
-    "heap_partition.iyi", "heap_verify.iyi",
 }
 
 
@@ -182,8 +178,7 @@ def prelude_library_lines() -> int:
 
     Everything under `src/iyi/` except two things. First, what Crystal's
     0.1.0 core got from outside its own count - the allocator and collector
-    (Boehm's libgc; the block between two marks in prelude.iyi, and the
-    partitioned heap's `heap_partition.iyi` and `heap_verify.iyi`), the
+    (Boehm's libgc; the block between two marks in prelude.iyi), the
     scheduler and kernel thread (pthreads and libevent, beyond the 183 lines
     the ceiling already carries for fibers), and the float printer and parser
     (libc's printf and strtod). The chaos scheduler, which drives that

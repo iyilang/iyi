@@ -429,8 +429,6 @@ src/iyi/enum.iyi verify
 src/iyi/file.iyi verify
 src/iyi/float.iyi verify
 src/iyi/hash.iyi verify
-src/iyi/heap_partition.iyi verify
-src/iyi/heap_verify.iyi declarations
 src/iyi/io.iyi verify
 src/iyi/macros.iyi verify
 src/iyi/number.iyi verify

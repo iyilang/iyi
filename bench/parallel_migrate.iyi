@@ -446,11 +446,9 @@ import std/socket::{IyiSocket, SocketError}
   # times; the main thread sends, so each wake goes to the pool's shared
   # queue and whichever worker is free resumes it. Each round allocates.
   #
-  # With partitions in the runtime (`-Dheap_partitions`) main also asks for
-  # a global collection after every eighth send. Stop and local-collection
-  # counts are pool-wide observations, not proof that a particular moving
-  # task was collected. The forced movement and in-transit stack scan are
-  # separate checks; bench/heap_local.iyi exercises local collections.
+  # Stop counts are pool-wide observations, not proof that a particular
+  # moving task was collected. The forced movement and in-transit stack
+  # scan are separate checks.
   def channels(watch : Int32) : Nil
     watched("channels", watch) do
       channels_forced
@@ -462,9 +460,6 @@ import std/socket::{IyiSocket, SocketError}
       feed = Channel(Int32).new
       moves = Tally.new
       stops = IyiThread.stops
-      {% if flag?(:heap_partitions) %}
-        locals = IyiHeap.local_collections
-      {% end %}
       group do |g|
         tasks.times do |t|
           g.spawn(unit: :new) do
@@ -480,23 +475,10 @@ import std/socket::{IyiSocket, SocketError}
             0
           end
         end
-        {% if flag?(:heap_partitions) %}
-          (tasks * rounds).times do |i|
-            feed.send(1)
-            IyiMark.collect if i % 8 == 7
-          end
-        {% else %}
-          (tasks * rounds).times { feed.send(1) }
-        {% end %}
+        (tasks * rounds).times { feed.send(1) }
       end
-      {% if flag?(:heap_partitions) %}
-        held = IyiHeap.local_collections - locals
-        puts "channels: #{tasks} tasks parked #{rounds} times each, lists whole"
-        puts "measure: channels: #{moves.count} cross-worker resumes, #{held} local collections and #{IyiThread.stops - stops} stops (pool-wide observations)"
-      {% else %}
-        puts "channels: #{tasks} tasks parked #{rounds} times each, lists whole"
-        puts "measure: channels: #{moves.count} cross-worker resumes and #{IyiThread.stops - stops} stops (pool-wide observations)"
-      {% end %}
+      puts "channels: #{tasks} tasks parked #{rounds} times each, lists whole"
+      puts "measure: channels: #{moves.count} cross-worker resumes and #{IyiThread.stops - stops} stops (pool-wide observations)"
     end
   end
 

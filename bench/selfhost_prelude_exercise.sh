@@ -69,8 +69,6 @@ file_floor() {
     "file.iyi")           echo "declarations" ;;
     "float.iyi")          echo "declarations" ;;
     "hash.iyi")           echo "link" ;;
-    "heap_partition.iyi") echo "declarations" ;;
-    "heap_verify.iyi")    echo "declarations" ;;
     "io.iyi")             echo "declarations" ;;
     "macros.iyi")         echo "link" ;;
     "number.iyi")         echo "link" ;;
@@ -93,10 +91,9 @@ file_reason() {
     "thread.iyi")         echo "needs Atomic, which atomic.iyi provides; the shipped compiler refuses it alone too (section 2b)" ;;
     "chaos.iyi")          echo "declares @@candidates of IyiFiber, which concurrency.iyi defines; the shipped compiler refuses it alone too" ;;
     "file.iyi")           echo "needs IyiIO, which io.iyi provides; the shipped compiler refuses it alone too" ;;
-    "float.iyi"|"heap_verify.iyi"|"io.iyi") echo "String#to_unsafe is defined in string.iyi, which this alone probe does not load; the shipped compiler refuses it alone too" ;;
+    "float.iyi"|"io.iyi") echo "String#to_unsafe is defined in string.iyi, which this alone probe does not load; the shipped compiler refuses it alone too" ;;
     "string.iyi")         echo "Pointer(UInt8)#[] is defined in primitives.iyi, which this alone probe does not load; the shipped compiler refuses it alone too" ;;
     "testing.iyi")        echo "String#+ is defined in string.iyi, which this alone probe does not load; the shipped compiler refuses it alone too" ;;
-    "heap_partition.iyi") echo "the class variable @@collecting has no type the alone probe can infer; the shipped compiler refuses it alone too" ;;
     "range.iyi")          echo "main code in Range(B, E)'s body does not find B (getter is the prelude's macro, which this alone probe does not load); the shipped compiler refuses the same line with the same message (section 2b)" ;;
     *)                    echo "" ;;
   esac

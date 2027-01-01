@@ -62,12 +62,6 @@
 #      second table anyway, and the unit's program compiles on it;
 #      `modulepass` takes the first past the override, and so does that
 #      program.
-#   6. heap22 pins through artifacts (`-Dheap_partitions`, built with
-#      codegen where an artifact is written): a spawn calling a function
-#      that reaches a Share constant holding an owning type without
-#      `lends:` is pinned, built from source and against the module's
-#      artifact, whose pin record says it. Broken copy: `pinrecords`
-#      writes the artifact without them, and the spawn is not pinned.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -682,80 +676,6 @@ if in_std broken-pass fed && in_std broken-pass spilled IYI_SPAWN_BROKEN=modulep
   echo "  caught: with IYI_SPAWN_BROKEN=modulepass, spilled.iyi compiles on the answer fed.iyi's build stored"
 else
   echo "the broken copy modulepass was not caught:"; cat fed-broken-pass.log spilled-broken-pass.log; exit 1
-fi
-
-# ── 6. A pin through a function read from an artifact (heap22) ─────────────
-step "a crossing calling an artifact's function that reaches an owning type without lends: is pinned"
-# `fill` reaches `POOL`, a Share constant (no refusal) holding an owning
-# type without `lends:`. Built from source the spawn calling it is pinned;
-# against the artifact, only the artifact's pin record says so (format
-# v64). Its broken copy, `pinrecords`, writes the artifact without them,
-# and the spawn runs in a heap of its own beside the pool.
-mkdir -p pinmod/dep
-cat > pinmod/dep/pool.iyi <<'IYI'
-@[Unsafe("an owning type that keeps no lend protocol, for the gate")]
-module dep/pool
-
-@[Share(owns: true)]
-pub class Pool
-  @items = [] of Int32
-
-  def initialize
-  end
-
-  def add(n : Int32) : Int32
-    @items << n
-    @items.size
-  end
-end
-
-POOL = Pool.new
-
-pub def fill(n : Int32) : Int32
-  POOL.add(n)
-end
-IYI
-cat > pinmod/first.iyi <<'IYI'
-module main
-
-import dep/pool::{fill}
-
-puts fill(1)
-IYI
-cat > pinmod/app.iyi <<'IYI'
-module main
-
-import dep/pool::{fill}
-
-group do |g|
-  g.spawn(unit: :new) { fill(2) }
-end
-IYI
-pinned_note='this spawn runs in the shared heap because it reaches the constant `POOL : '
-pinned_path='(module `dep/pool`) through `fill` → `POOL.add`, which holds `'
-if ! (cd pinmod && "$IYI" build --no-codegen -Dheap_partitions -o app app.iyi) > pin-source.log 2>&1 ||
-  ! grep -qF 'this spawn runs in the shared heap because it reaches `POOL` through `fill`' pin-source.log; then
-  echo "built from source, the spawn reaching POOL through fill was not pinned:"; cat pin-source.log; exit 1
-fi
-if ! (cd pinmod && "$IYI" build -Dheap_partitions --emit-iyimod mods -o first first.iyi) > pin-first.log 2>&1; then
-  echo "the build writing dep/pool's artifact failed:"; cat pin-first.log; exit 1
-fi
-if ! "$IYI" mod dump pinmod/mods/dep/pool.iyimod 2>&1 | grep -qF 'fill reaches the constant `POOL : '; then
-  echo "dep/pool's artifact has no pin record for fill:"; "$IYI" mod dump pinmod/mods/dep/pool.iyimod; exit 1
-fi
-if ! (cd pinmod && "$IYI" build --no-codegen -Dheap_partitions --use-iyimod mods -o app app.iyi) > pin-app.log 2>&1 ||
-  ! grep -qF "$pinned_note" pin-app.log || ! grep -qF "$pinned_path" pin-app.log; then
-  echo "against the artifact, the spawn reaching POOL through fill was not pinned:"; cat pin-app.log; exit 1
-fi
-echo "  pinned against the artifact: $(grep -m1 -o 'because it reaches the constant `POOL[^,]*' pin-app.log | cut -c1-140)"
-if ! (cd pinmod && IYI_SPAWN_BROKEN=pinrecords "$IYI" build -Dheap_partitions --emit-iyimod nopins -o first first.iyi) > pin-nopins.log 2>&1; then
-  echo "the build writing the artifact without pin records failed:"; cat pin-nopins.log; exit 1
-fi
-if (cd pinmod && "$IYI" build --no-codegen -Dheap_partitions --use-iyimod nopins -o app app.iyi) > pin-broken.log 2>&1 &&
-  ! grep -qF "runs in the shared heap" pin-broken.log; then
-  echo "  caught: with IYI_SPAWN_BROKEN=pinrecords, the spawn calling fill is not pinned"
-else
-  echo "the broken copy pinrecords was not caught:"; cat pin-broken.log; exit 1
 fi
 
 echo "reach_rule: every refusal holds, and every broken copy is caught"

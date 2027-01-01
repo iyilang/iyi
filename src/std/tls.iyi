@@ -657,7 +657,7 @@ pub enum TlsEarlyData
 end
 
 # A configuration is set in place after it is shared - std/http's
-# `HTTP.tls_config` is - so with `-Dheap_partitions` each setter of a
+# `HTTP.tls_config` is - so each setter of a
 # field that holds pointers publishes what it is given (heap22 row 13):
 # a published configuration then never holds a unit's own chunk. What a
 # program pushes into one of its arrays in place is the compiler's to
@@ -3773,9 +3773,8 @@ end
 # worker reads through. `chain` and `schemes` answer copies, as `List`
 # never lends its array: an identity is read by every worker's unit at
 # once, and an array lent from it was one a program could write into -
-# a write every other thread read, and, under `-Dheap_partitions`, a
-# grown buffer in one unit's heap that the others then held (heap22 row
-# 16). The leaf's fields are std/x509's, and are lent as arrays still.
+# a write every other thread read (heap22 row 16). The leaf's fields are
+# std/x509's, and are lent as arrays still.
 
 # A certificate chain, leaf first, and the key that signs for it -
 # Ed25519, ECDSA on P-256 or P-384 (std/p256, std/p384), RSA (std/rsa) or
@@ -4520,8 +4519,8 @@ pub class TlsFrozenServerConfig
   # The server's half of a connection on *socket* under this config, for
   # `TlsServer.over` to run the handshake of. The copy is handed over, not
   # duplicated per connection: `TlsServer` only reads it and has no
-  # getter for it, so under `-Dheap_partitions` it stays the published
-  # graph every connection's unit reads, written by none (heap22 row 16).
+  # getter for it, so it stays the published graph every connection's unit
+  # reads, written by none (heap22 row 16).
   def server(socket : IyiSocket) : TlsServer
     TlsServer.new(socket, @settings, @source)
   end

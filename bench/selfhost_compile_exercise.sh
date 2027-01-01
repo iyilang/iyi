@@ -5288,6 +5288,16 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+macro_defer_scope_port() {
+  prelude_port macro_defer_scope "$REPO/bench/fixtures" compile_macro_defer_scope.iyi
+}
+if prelude_shipped macro_defer_scope "$REPO/bench/fixtures" compile_macro_defer_scope.iyi && macro_defer_scope_port; then
+  echo "  compile_macro_defer_scope: identical stdout"
+else
+  echo "  FAIL: where a macro call's defer runs differs: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 TF_DIR="$REPO/bench/fixtures/compile_unit_two_files_refused"
 TFP_DIR="$REPO/bench/fixtures/compile_unit_two_files_param_refused"
 unit_two_files_port() {
@@ -10416,6 +10426,27 @@ mutate_compiler_source "a defer covers the list a site's pieces joined" \
   'has_inline ? written : node.expressions' \
   'node.expressions' \
   -- check_port_fn macro_defer_after_port
+mutate_compiler_source "a defer a call in a macro site writes covers what follows the site" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '      out << Expressions.of_defer_scope(scoped)' \
+  '      out.concat(scoped)' \
+  -- check_port_fn macro_defer_scope_port
+mutate_compiler_source "a pre-expanded call's expansion is one a defer reaches past" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @macro_frames << MacroFrame.new(list, index, tree) if fresh' \
+  '    @macro_frames << MacroFrame.new(list, index, tree)' \
+  -- check_port_fn macro_defer_scope_port
+mutate_compiler_source "a class body's expansion takes a nested call's defer to the body's end" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      runtime = [Expressions.of_defer_scope(runtime)] of ASTNode
+' \
+  '' \
+  -- check_port_fn macro_defer_scope_port
+mutate_compiler_source "a site's own list is flattened into the program's" \
+  "$REPO/src/compiler/compiler.iyi" \
+  ' && !node.defer_scope' \
+  '' \
+  -- check_port_fn macro_defer_scope_port
 mutate_compiler_source "a hook's expansion covers what follows it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' && !@program.hook_statements.includes?(exp.object_id)' \

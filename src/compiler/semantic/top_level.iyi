@@ -15,7 +15,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/ast::{AlignOf, AnnotationDef, Defer, InstanceAlignOf, InstanceSizeOf, SizeOf, UsingDecl}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, Splat, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, TypeOf, Union, Var, Visibility, VisibilityModifier}
-import compiler/syntax/ast::{NamedArgument, Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
+import compiler/syntax/ast::{NamedArgument, Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar, call_leaves_defer?}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
@@ -9475,6 +9475,15 @@ pub class SemanticProgram < NonGenericModuleType
 
   private def refuse_macro_argument(argument : ASTNode, scope : ModuleType) : Nil
     return unless argument.is_a?(Path) || argument.is_a?(Generic)
+    if argument.is_a?(Path)
+      named = lookup_type_path_any?(argument.as(Path), scope)
+      if named.is_a?(AliasType)
+        # An alias of a written instance is held as its generic alone here; one of a name is what the name is.
+        value = named.as(AliasType).value
+        refuse_macro_argument(value, named.as(AliasType).namespace || self) if value.is_a?(Path)
+        return
+      end
+    end
     found = lookup_type_node?(argument, scope)
     return if found.nil?
     type = remove_alias?(found) || found
@@ -10678,9 +10687,7 @@ pub class TopLevelVisitor < Visitor
     if site = @program.normalizer.site_pieces[exp.object_id]?
       return site[1].any? { |piece| piece.is_a?(Defer) }
     end
-    return false unless exp.is_a?(Call) && !@program.hook_statements.includes?(exp.object_id)
-    expansion = exp.as(Call).expanded
-    expansion.is_a?(Expressions) && expansion.as(Expressions).expressions.any? { |piece| piece.is_a?(Defer) }
+    call_leaves_defer?(exp) && !@program.hook_statements.includes?(exp.object_id)
   end
 
   private def refuse_covered(node : ASTNode) : Nil

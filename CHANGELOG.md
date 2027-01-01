@@ -73,6 +73,8 @@ repaired (see Fixed).
   Linux on x86-64 and arm64 with glibc or musl, macOS on arm64, Windows on
   x86-64, and WebAssembly under WASI or in a browser, with no linker there.
 - **An archive for Linux on arm64.**
+- **HTTP/3**: `std/http3` serves and makes requests over QUIC, with
+  `std/quic_endpoint`, `std/qpack` and `std/alt_svc` under it (#304, @jwaldrip).
 - **`iyi guide`**, the language guide in the binary, and `iyi guide skill` for
   coding agents.
 - **`iyi test --cached`** runs what changed, and `--explain` says why.
@@ -350,7 +352,8 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   and the client against an `aioquic` server. UDP says nothing of an address
   where nothing listens, so of a name's addresses each but the last gets
   1.5 s before the others have their turn. A connection keeps about 1.5 KB
-  of the server's memory for each request it has served, until it closes.
+  of the server's memory for each request it has served, until it closes
+  (#304, @jwaldrip).
 
 - **A QUIC endpoint over UDP.** `std/quic_endpoint` adds `QuicServer` and
   `QuicClient`, which carry `std/quic_core` connections over UDP sockets and

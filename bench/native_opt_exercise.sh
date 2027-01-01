@@ -144,6 +144,24 @@ PY
   return 1
 }
 
+# A pass that changed a function without saying so is found by the verifier's own tables alone: 1 when the mutant, run
+# with --verify-each, ends saying the uses changed unsaid.
+unsaid_mutation_check() {
+  local label="$1" pass="$2" name="$3" status="$WORK/$1.status"
+  printf '2\n' >"$status"
+  if ! build_driver "$MUTANT"; then
+    echo "mutant $label did not build" >&2; cat "$WORK/build.log" >&2; return 2
+  fi
+  if "$MUTANT" run --verify-each "$pass" "$(native_path "$FIXTURES/$pass/$name.ir")" >/dev/null 2>"$WORK/mut-actual.err"; then
+    printf '0\n' >"$status"; return 0
+  fi
+  if ! grep -Fq 'changed unsaid' "$WORK/mut-actual.err"; then
+    cat "$WORK/mut-actual.err" >&2; return 2
+  fi
+  printf '1\n' >"$status"
+  return 1
+}
+
 # These fixtures are generated under WORK so the guard exercises large or
 # specially ordered control flow without adding generated files to the tree.
 generated_mutation_check() {
@@ -381,6 +399,8 @@ for name in copy_bytes copy_bytes_words copy_known copy_words copy_exit_phi copy
 # volatile one leave them as they are.
 fixture_check idiom constant_run changed
 fixture_check idiom constant_run_keep keep
+# The run copied where another rule of the pass has asked who uses what, and one behind asks again.
+fixture_check idiom constant_run_uses changed
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 fixture_check entry constant changed
 fixture_check entry keep keep
@@ -1644,6 +1664,11 @@ prove_mutation 'CR3: a volatile store is copied from a constant' src/compiler/ir
   '  return 0_i64 if aux.ordering != Ordering::NotAtomic # constant-run-plain' \
   -- mutation_check CR3 idiom constant_run_keep || fail 'CR3 was not caught'
 mutation_result CR3
+prove_mutation 'CR4: the uses held before a run was copied are read after it' src/compiler/ir/opt/idiom.iyi \
+  '  KeptTables.forget(fn) if changed # constant-run-forget: the passes behind ask who uses what' \
+  '  # constant-run-forget' \
+  -- unsaid_mutation_check CR4 idiom constant_run_uses || fail 'CR4 was not caught'
+mutation_result CR4
 prove_mutation 'SF1: traps that hand another line to the same call are one' src/compiler/ir/opt/layout.iyi \
   '  return false unless a.op == b.op && a.type == b.type && a.aux_int == b.aux_int && a.arg_count == b.arg_count' \
   '  return false unless a.op == b.op && a.type == b.type && a.arg_count == b.arg_count' \

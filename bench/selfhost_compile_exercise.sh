@@ -13114,7 +13114,7 @@ mutate_compiler_source "an abstract instance of a generic includer is one of the
   -- check_port_fn typing_port abstract_generic_includer
 mutate_compiler_source "the overloads' instances are made after the generic superclasses" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      compare_declared_generics(index)' \
+  '      make_declared_instances(index, @waiting_instances.size)' \
   '' \
   -- check_port_fn typing_port compared_instance_order
 mutate_compiler_source "a class declared below a comparison is made an instance there" \
@@ -13146,6 +13146,11 @@ mutate_compiler_source "the class of a generic module's instance is the generic'
 mutate_compiler_source "an include's argument is made after the generic superclasses" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        entry.node.type_vars.each { |argument| DeclarationOrder.make_argument(argument, entry.owner) }' \
+  '' \
+  -- check_port_fn typing_port silent_rows
+mutate_compiler_source "includes' arguments are made as the includes are resolved, the last first" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    make_declared_instances(2147483647, last)' \
   '' \
   -- check_port_fn typing_port silent_rows
 mutate_compiler_source "a default's private name is looked up aloud" \

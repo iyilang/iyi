@@ -11,3 +11,9 @@ root	`TypeNode#as_written` takes what the program wrote or a type's own relative
 unexported	`Strays::Fox` is not `pub` and is declared in another module than People::Animal: make it `pub` for `as_written` to name it
 private	`Burrow::Rat` is not `pub` and is declared in another module than People::Animal: make it `pub` for `as_written` to name it
 above	`Strays::Fox` is not `pub` and is declared in another module than People::Animal: make it `pub` for `as_written` to name it
+named	`TypeNode#as_written` is asked of a type the code was given (a type parameter, `@type`, or what one of those declares), and `Posts::Post` is one a macro names
+parsed_receiver	`TypeNode#as_written` is asked of a type the code was given (a type parameter, `@type`, or what one of those declares), and `Posts::Post` is one a macro names
+constant_receiver	`TypeNode#as_written` is asked of a type the code was given (a type parameter, `@type`, or what one of those declares), and `Posts::Post` is one a macro names
+named_relatives	`TypeNode#as_written` takes what the program wrote or a type's own relatives (`T.ancestors`, `T.superclass`, `T.includers`, `T.subclasses`), not a type a macro has named
+borrowed	`Status` was not written in Users::User: `as_written` takes what was read from it
+passed	`Faces` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)

@@ -1,6 +1,6 @@
 module near
 
-import lib::{Tag}
+import lib::{Tag, Members}
 
 pub annotation Obj
 end
@@ -23,6 +23,28 @@ pub def below(t : T.class) : Nil forall T
   {% end %}
   {% for one in T.all_subclasses %}
     puts "below " + Tag({{ T.as_written(one) }}).new.told
+  {% end %}
+end
+
+# The type an answer resolves to, and each member of a union the code was given, are asked what their own files wrote.
+pub def deep(t : T.class) : Nil forall T
+  {% for one in T.annotation(Members).args %}
+    {% k = T.as_written(one).resolve %}
+    {% for m in k.methods %}
+      {% if m.name == "me" %}
+        puts "deep " + Tag({{ k.as_written(m.return_type) }}).new.told
+      {% end %}
+    {% end %}
+  {% end %}
+end
+
+pub def spread(value : V) : Nil forall V
+  {% for one in V.union_types %}
+    {% for m in one.methods %}
+      {% if m.name == "me" || m.name == "to_s" %}
+        puts "spread " + Tag({{ one.as_written(m.return_type) }}).new.told
+      {% end %}
+    {% end %}
   {% end %}
 end
 

@@ -1,4 +1,0 @@
-import gate::{call_of}
-import users::{Guarded}
-
-call_of(Guarded.new)

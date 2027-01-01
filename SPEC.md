@@ -2246,10 +2246,19 @@ end
 
 It takes what was read from T (a restriction, a return type, a default value,
 an annotation's argument) and a type that `ancestors`, `superclass`,
-`includers`, `subclasses` or `all_subclasses` gave. **R-1 is unchanged.** A
-name the macro writes, parses or builds from text is its own file's, and a
-module that file does not import is refused. What passes the wall is the
-answer itself; its text, its `resolve` and its `id` do not.
+`includers`, `subclasses` or `all_subclasses` gave.
+
+**R-1 is unchanged.** T is a type the code was given and did not name: a type
+parameter, `@type`, and what one of those declares (its relatives, `type_vars`,
+`union_types`, `class`, `instance`, and what `T.as_written(...).resolve`
+names). A type argument is written at a call, where the wall reads it. A type
+the macro names, by a path, by `constant` or by `parse_type`, is asked nothing,
+and its relatives are not relatives `as_written` takes: a library that could
+ask a type it names would write whatever that type's signatures name, `self`
+among them, with no import. A name the macro writes, parses or builds from text
+is its own file's, and a module that file does not import is refused. What
+passes the wall is the answer itself; its text, its `resolve` and its `id` do
+not.
 
 A subclass is the one name a library has no other way to write, and listing
 subclasses reaches types no signature of the class names. So what `subclasses`

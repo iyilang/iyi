@@ -45,7 +45,7 @@ end
 
 pub def root(obj : T) : Nil forall T
   {% begin %}
-    {% for one in Value.subclasses %}
+    {% for one in T.ancestors.last.subclasses %}
       puts Tag({{ T.as_written(one) }}).new.told
     {% end %}
   {% end %}
@@ -65,6 +65,57 @@ pub def above(t : T.class) : Nil forall T
     {% for one in T.all_subclasses %}
       puts Tag({{ T.as_written(one.superclass) }}).new.told
     {% end %}
+  {% end %}
+end
+
+# Each of these names a type the program did not give it, and so no name of what that type's file wrote.
+pub def named(obj : T) : Nil forall T
+  {% begin %}
+    {% v = Posts::Post %}
+    {% m = v.methods.find { |one| one.name == "me" } %}
+    puts Tag({{ v.as_written(m.return_type) }}).new.told
+  {% end %}
+end
+
+pub def parsed_receiver(obj : T) : Nil forall T
+  {% begin %}
+    {% v = parse_type("Posts::Post").resolve %}
+    {% m = v.methods.find { |one| one.name == "me" } %}
+    puts Tag({{ v.as_written(m.return_type) }}).new.told
+  {% end %}
+end
+
+pub def constant_receiver(obj : T) : Nil forall T
+  {% begin %}
+    {% v = Posts.constant("Post") %}
+    {% m = v.methods.find { |one| one.name == "me" } %}
+    puts Tag({{ v.as_written(m.return_type) }}).new.told
+  {% end %}
+end
+
+pub def named_relatives(obj : T) : Nil forall T
+  {% begin %}
+    {% for one in Faces::Named.includers %}
+      puts Tag({{ T.as_written(one) }}).new.told
+    {% end %}
+  {% end %}
+end
+
+pub def borrowed(obj : T) : Nil forall T
+  {% begin %}
+    {% m = Posts::Post.methods.find { |one| one.name == "with_status" } %}
+    puts Tag({{ T.as_written(m.args[0].restriction) }}).new.told
+  {% end %}
+end
+
+# A type becomes one the program gave by being passed as a type argument, which the import wall reads.
+pub def passed(obj : T) : Nil forall T
+  asked(Faces::Named)
+end
+
+def asked(t : U.class) : Nil forall U
+  {% for one in U.includers %}
+    puts Tag({{ U.as_written(one) }}).new.told
   {% end %}
 end
 

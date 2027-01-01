@@ -112,6 +112,9 @@ sub People::Dog
 sub Pets::Cat
 below People::Dog
 below Pets::Cat
+deep Posts::Post
+spread String
+spread Posts::Post
 a = Open
 b = {s: Open}
 c = {"x" => Open}

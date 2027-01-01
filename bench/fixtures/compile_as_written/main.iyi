@@ -3,7 +3,7 @@
 import lib::{read, dispatch}
 import kinds
 import posts::{Post, Every, Search, secret, page}
-import near::{adds, under, below, values, Obj}
+import near::{adds, under, below, deep, spread, values, Obj}
 import faces::{Named}
 import people::{Animal}
 import pets
@@ -35,5 +35,7 @@ puts dispatch(1, Search)
 adds(Order)
 under(Named)
 below(Animal)
+deep(Search)
+spread(Kinds::LIMIT > 0 ? Post.new : Kinds::Day.new("x"))
 values(Order)
 values(Every)

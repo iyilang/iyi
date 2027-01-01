@@ -4013,6 +4013,7 @@ pub class Parser < Lexer
 
     path = Path.new(names, global)
     path.iyi_synthetic = named
+    path.iyi_written = named
     path.at(location).at_end(end_location)
   end
 

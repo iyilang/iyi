@@ -14,18 +14,6 @@ pub class User
   end
 end
 
-pub class Guarded
-  def initialize
-  end
-
-  protected def self.made : Int32
-    1
-  end
-
-  def go(count : Int32 = Guarded.made) : Nil
-  end
-end
-
 pub class Selfish
   def initialize
   end

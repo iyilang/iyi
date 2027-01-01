@@ -9547,10 +9547,10 @@ mutate_compiler_source "an addition to an atomic float answers what it wrote" \
   $'  b.position_at_end(done)\n  b.bit_cast(held, operand.type)' \
   $'  b.position_at_end(done)\n  made' \
   -- check_port_fn atomic_float_port
-mutate_compiler_source "the parser reads no mark of a name the compiler looked up" \
+mutate_compiler_source "the parser reads no mark of a name as_written wrote" \
   "$REPO/src/compiler/syntax/parser.iyi" \
-  '    path.iyi_synthetic = named' \
-  '    path.iyi_synthetic = false' \
+  $'    path.iyi_synthetic = named\n    path.iyi_written = named' \
+  '    path.iyi_written = false' \
   -- check_port_fn as_written_port
 mutate_compiler_source "a written name is looked up with the macro's imports" \
   "$REPO/src/compiler/semantic/written_names.iyi" \
@@ -9599,8 +9599,23 @@ mutate_compiler_source "a private subclass of the listed class's own module is r
   -- check_port_fn as_written_port
 mutate_compiler_source "the subclasses of a root are relatives" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '    !(name == "Object" || name == "Reference" || name == "Value" || name == "Struct" || name == "Enum")' \
-  '    true' \
+  '      return if name == "Object" || name == "Reference" || name == "Value" || name == "Struct" || name == "Enum"' \
+  '      nil' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a type the macro names is asked what its file writes" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    unless type.given' \
+  '    if false' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "the relatives of a type the macro names are given" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  'receiver.is_a?(TypeNode) && receiver.given' \
+  'receiver.is_a?(TypeNode)' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "the type an answer resolves to is none the program gave" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  'if AnswerPaths.answer?(receiver)' \
+  'if false' \
   -- check_port_fn as_written_port
 mutate_compiler_source "a proc pointer on an instance variable is not expanded" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

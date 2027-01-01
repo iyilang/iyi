@@ -102,11 +102,16 @@ pub class WrittenNames < SourceTransformer
   end
 
   def transform(node : Path) : ASTNode
-    return node if node.iyi_synthetic || @failure
+    return node if node.iyi_written || @failure
     place = node.location
     # What the parser writes for `{A, B}`, `A*` and `A?`: a name of the prelude's, which every file has.
     return node if place.nil? && node.global && node.names.size == 1
     return refuse(node, "`#{node.to_s}` was not written in #{@type.to_s}: `as_written` takes what was read from it") if place.nil? || !written_here?(place)
+    # The compiler wrote the program's own name out in full already.
+    if node.iyi_synthetic
+      node.iyi_written = true
+      return node
+    end
     scope = scope_of(place)
     if node.names.size == 1 && !node.global && scope.object_id == @holder.object_id && (bound = @type.type_var?(node.names[0])) && !bound.is_a?(TypeParameterType)
       return named(bound, place, node)
@@ -128,6 +133,7 @@ pub class WrittenNames < SourceTransformer
     node.names = found.full_name.split("::")
     node.global = true
     node.iyi_synthetic = true
+    node.iyi_written = true
     node
   end
 
@@ -202,6 +208,7 @@ class NamedPaths < Visitor
   def visit(node : Path) : Bool
     node.at(@place)
     node.iyi_synthetic = true
+    node.iyi_written = true
     false
   end
 

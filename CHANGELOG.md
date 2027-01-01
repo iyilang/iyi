@@ -1266,10 +1266,13 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   resize of 10,000 paragraphs 1.4 times as long where it took 2.2.
 
 - **A program of one thread collects sooner done on a machine of 8 to 15
-  cores.** Its mark asks for every helper on 8 cores and for fewer the more
-  there are up to 15, where it asked for two and one more for every 8 MiB
-  alive. A binary-trees run on 8 cores takes 12% less time for 9% more
-  processor time; under 8 cores and from 16 up nothing changes.
+  cores, and on Windows of 8 or more.** Its mark asks for every helper on 8
+  cores and for fewer the more there are up to 15, where it asked for two and
+  one more for every 8 MiB alive. A binary-trees run on 8 cores takes 12% less
+  time for 9% more processor time. Windows asks for eight from 8 cores on: on
+  a machine of 20 logical processors binary trees take 1.13 s where they took
+  1.50, in the same processor time. Under 8 cores nothing changes, nor from 16
+  up on the other systems.
 
 - **An arm64 program extends a 32-bit value to 64 bits only where something
   reads the upper half** (#472, Jason Waldrip). Extensions and signed 32-bit

@@ -1,0 +1,18 @@
+# How many helpers a mark beside one program thread starts with
+# (`IyiMark.first_helpers`, bench/concurrent_mark.sh), over core counts the
+# machine running this may not have.
+def wanted(cores : UInt64, windows : Bool, helpers : UInt64) : Nil
+  got = IyiMark.first_helpers(cores, windows)
+  return if got == helpers
+  puts "FAIL: first helpers: #{cores.to_i64} cores, windows #{windows}: #{got.to_i64} rather than #{helpers.to_i64}"
+  __iyi_exit(1)
+end
+
+wanted(4_u64, true, 2_u64)
+wanted(8_u64, true, 8_u64)
+wanted(20_u64, true, 8_u64)
+wanted(4_u64, false, 2_u64)
+wanted(8_u64, false, 7_u64)
+wanted(12_u64, false, 4_u64)
+wanted(20_u64, false, 2_u64)
+puts "first helpers: held"

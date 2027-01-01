@@ -7549,9 +7549,15 @@ require "./file"
       # every one at eight, and fewer the more there are between. Under
       # eight, every one was three helpers on four cores, and the 99th
       # percentile of a server's answers there went from 0.6 ms to 1.65.
-      def self.first_helpers : UInt64
-        cores = IyiThread.core_count
-        return 2_u64 if cores < 8_u64 || cores >= 16_u64
+      #
+      # Windows asks for eight from eight cores on. Binary trees on a
+      # machine of twenty logical processors took 1.50 s with two, 1.13
+      # with eight in the same 4.5 s of CPU, and 1.10 with all fifteen in
+      # 6.1 s (9 interleaved runs, median; 0.22.0 took 0.97 in 5.7).
+      def self.first_helpers(cores : UInt64 = IyiThread.core_count, windows : Bool = {{ flag?(:win32) }}) : UInt64
+        return 2_u64 if cores < 8_u64
+        return 8_u64 if windows
+        return 2_u64 if cores >= 16_u64
         2_u64 + ((16_u64 - cores) * 5_u64).unsafe_div(8_u64)
       end
 

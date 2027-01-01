@@ -765,9 +765,6 @@ mutation 'copies: a struct written since it was read is copied' src/compiler/ir/
 mutation 'rejoin: a field written since is taken to be what was read' src/compiler/ir/opt/rejoin.iyi \
   '        return nil if writes_memory?(inst) || opaque?(inst) # rejoin-written-since' \
   '        nil # rejoin-written-since' release word_forms
-mutation 'sink: a way through a block of its own is looked up in the graph' src/compiler/ir/opt/sink.iyi \
-  '      return !@put_between.has_key?(from) && @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' \
-  '      return @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' release raise_ways
 # spill-begin
 # The values of a function that has more of them than registers are copied between slots and registers; a copy of a value that
 # lives on beside its source, or one changed while the other lives, keeps its own register.

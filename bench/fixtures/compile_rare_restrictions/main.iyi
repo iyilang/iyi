@@ -450,3 +450,14 @@ def unfit(x : NamedTuple(a: String, b: T) | NamedTuple(a: T, b: Char)) : String 
 end
 
 puts unfit({a: 1, b: 'a'})
+
+# Met argument by argument, a computed constant takes nothing either: splatted, and of a union.
+def rings(*x : Ring(Int32, SUM)) : String
+  "sum"
+end
+
+def rings(*x) : String
+  "-"
+end
+
+puts rings(Ring(Int32, 3).new), rings(1 > 0 ? Ring(Int32, 3).new : 5)

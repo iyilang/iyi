@@ -126,6 +126,9 @@ PY
     if [ "$label" = TH13 ] && grep -Fq 'BUG: operand use already registered' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
+    if [ "$label" = SK21 ] && grep -Fq 'BUG: block sink is not in' "$WORK/mut-actual.err"; then
+      printf '1\n' >"$status"; return 1
+    fi
     if [ "$label" = UW7 ] && grep -Fq 'a value is used but not defined' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
@@ -4019,6 +4022,11 @@ prove_mutation 'SK20: a word updated where it stands is read ahead of the other 
   'false # late-back' \
   -- mutation_check SK20 sink second_load || fail 'SK20 was not caught'
 mutation_result SK20
+prove_mutation 'SK21: a way through a block of its own is looked up in the graph' src/compiler/ir/opt/sink.iyi \
+  '      return !@put_between.has_key?(from) && @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' \
+  '      return @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' \
+  -- mutation_check SK21 sink between || fail 'SK21 was not caught'
+mutation_result SK21
 prove_mutation 'SK14: a load read besides the phi is joined' src/compiler/ir/opt/sink.iyi \
   ' && @uses.use_count(load) == 1 # join-alone' \
   ' # join-alone' \

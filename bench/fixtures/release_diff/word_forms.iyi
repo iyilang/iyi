@@ -387,5 +387,29 @@ quads = Pointer(Quad).malloc(8)
 8.times { |i| quads[i] = Quad.new(i.to_i64 &* 1000003, i.to_i64 &- 5, i &* 77, i &* 91 &+ 1) }
 [[0, 3], [3, 3], [2, 4], [4, 2], [5, 6]].each { |pair| puts moved(quads, pair[0], pair[1]) }
 8.times { |i| puts quads[i].a, quads[i].b, quads[i].c, quads[i].d }
+
+# One way reads the variable and then calls what writes it: the read behind the join is made again.
+module Tally
+  @@seen = 1_i64
+
+  @[NoInline]
+  def self.bump : Nil
+    @@seen = @@seen &+ 100_i64
+  end
+
+  @[NoInline]
+  def self.read(flag : Bool) : Int64
+    x = 0_i64
+    if flag
+      x = @@seen
+      bump
+    else
+      x = @@seen &+ 1_i64
+    end
+    x &* 10000_i64 &+ @@seen
+  end
+end
+
+puts Tally.read(true), Tally.read(false)
 # The least address whose sum wraps ends the program.
 puts byte_behind(18446744073709551608_u64)

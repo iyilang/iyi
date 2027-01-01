@@ -1,0 +1,33 @@
+; iyi-ir 1
+source_filename = "between"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The way out of `inner` is given a block of its own before `outer`, laid out behind it, is asked. A value of `outer` that a phi
+; reads from that block is not carried into `inner`: what leads where is known of the blocks the graph was made of.
+declare external void @refused(i32)
+define external i32 @pick(i32 %x, i32 %n) {
+entry:
+  br label %outer
+inner:
+  %w = add i32 %x, 13
+  %fits = icmp ult i32 %n, 10
+  br i1 %fits, label %ok, label %fail
+outer:
+  %v = mul i32 %x, 7
+  %small = icmp ult i32 %x, 100
+  br i1 %small, label %done, label %inner
+ok:
+  %t = icmp eq i32 %n, 0
+  br i1 %t, label %done, label %other
+other:
+  %z = add i32 %x, 1
+  br label %fail
+done:
+  ret i32 %n
+fail:
+  %a = phi i32 [ %v, label %inner ], [ %z, label %other ]
+  %b = phi i32 [ %w, label %inner ], [ %n, label %other ]
+  %s = add i32 %a, %b
+  call void (i32) @refused(i32 %s)
+  unreachable
+}

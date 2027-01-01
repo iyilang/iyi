@@ -1931,6 +1931,34 @@ require "./file"
     def self.bytes : UInt64
       IyiAtomic.load(pointerof(@@bytes), :sequentially_consistent, false)
     end
+
+    @@finishing : Bool = false
+
+    # Snapshot before opening the report, so writing it does not count itself.
+    # A panic's way out comes through here, so nothing here panics: a report
+    # that cannot be opened or written is left as it is, and a panic for want
+    # of memory does not come back in.
+    def self.finish : Nil
+      return if @@finishing
+      @@finishing = true
+      count = IyiAllocations.count
+      bytes = IyiAllocations.bytes
+      path = Program.env("IYI_ALLOC_REPORT")
+      return unless path.is_a?(String) && path.bytesize > 0
+      name = Pointer(UInt8).malloc(path.bytesize.to_u64 + 1_u64)
+      name.copy_from(path.to_unsafe, path.bytesize)
+      name[path.bytesize] = 0_u8
+      fd = __iyi_open_file(name, false, true, true, true, false, 0o644)
+      return if fd < 0_i64
+      line = count.to_s + " " + bytes.to_s + "\n"
+      sent = 0
+      while sent < line.bytesize
+        wrote = __iyi_file_write(fd, (line.to_unsafe + sent).as(Void*), (line.bytesize - sent).to_u64)
+        break if wrote <= 0_i64
+        sent = sent + wrote.to_i32
+      end
+      __iyi_close(fd)
+    end
   end
 {% end %}
 {% if flag?(:gc_boehm) %}
@@ -12836,6 +12864,7 @@ end
   def __iyi_flush_std : Nil
     STDOUT.flush
     STDERR.flush
+    {% if flag?(:iyi_count_allocs) %} IyiAllocations.finish {% end %}
   end
 {% end %}
 

@@ -80,6 +80,9 @@ repaired (see Fixed).
   only those whose program reaches a definition (#444, @jwaldrip). The MCP
   `test` tool takes `reaching`.
 - **Property tests and allocation budgets**, `std/property` and `std/budget`.
+- **`iyi perf FILE`** builds a program that counts its allocations, runs it and
+  reports what it cost; `--save` keeps that as a baseline, and `--compare` fails
+  a change that allocates more (#445, @jwaldrip).
 - **`iyi lsp`** in one process: references, renames and calls through a whole
   workspace while hover and completion go on.
 - **`--debug` together with `--release`**, on three systems.
@@ -32957,7 +32960,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,666-line library and nothing else. Every other
+  written against iyi's own 38,696-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

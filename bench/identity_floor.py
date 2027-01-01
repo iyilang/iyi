@@ -384,6 +384,9 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     (r'"CRYSTAL_LIBRARY_PATH=\$lib"', "the bootstrap package's search path, put in the job's environment"),
     (r"search=\$\{CRYSTAL_LIBRARY_PATH:-\}",
      "the same search path, read by the LLVM bridge's flag helper when ours is unset: the Windows job sets no other"),
+    # The compiler reads `CRYSTAL_EXEC_PATH` where `IYI_EXEC_PATH` is unset, so a
+    # gate that must find a helper by the compiler's own directory unsets both.
+    (r"env -u IYI_EXEC_PATH -u CRYSTAL_EXEC_PATH", "unsetting the compatibility name the compiler also reads"),
     (r"Crystal on the machine|\ba Crystal\b", "a sentence about the other language"),
     # Comments citing Crystal's own source, DWARF producer strings, and the
     # version banner's "a fork of Crystal X" clause. All name the other

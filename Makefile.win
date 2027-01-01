@@ -50,12 +50,14 @@ COMPILER_SOURCES := $(shell dir src\compiler\*.iyi src\compiler\*.ir src\compile
 
 export THREADS := $(threads)
 
-.PHONY: all iyi iyi-fetch
-all: iyi iyi-fetch
+.PHONY: all iyi iyi-fetch iyi-perf
+all: iyi iyi-fetch iyi-perf
 
 iyi: $(O)\iyi.exe ## Build iyi, runnable as .build\iyi.exe [default, with iyi-fetch]
 
 iyi-fetch: $(O)\iyi-fetch.exe ## Build the HTTPS fetch helper
+
+iyi-perf: $(O)\iyi-perf.exe ## Build the allocation comparison helper
 
 $(O)\stage1\iyi.exe: $(COMPILER_SOURCES) seed.lock
 	$(GITSH) scripts/stage.sh "$(strip $(seed))" .build/stage1/iyi.exe src/compiler/stage1.iyi seed
@@ -83,6 +85,13 @@ $(O)\iyi-fetch.exe: $(O)\fetch\iyi-fetch.exe
 	$(call CP,"$<","$(O)\iyi-fetch-next.exe")
 	$(call REPLACE,$(O)\iyi-fetch-next.exe,$@)
 
+$(O)\perf\iyi-perf.exe: $(O)\stage2\iyi.exe tools\iyi-perf\perf.iyi $(LIBRARY_SOURCES)
+	$(GITSH) scripts/stage.sh .build/stage2/iyi.exe .build/perf/iyi-perf.exe tools/iyi-perf/perf.iyi
+
+$(O)\iyi-perf.exe: $(O)\perf\iyi-perf.exe
+	$(call CP,"$<","$(O)\iyi-perf-next.exe")
+	$(call REPLACE,$(O)\iyi-perf-next.exe,$@)
+
 .PHONY: fixed_point
 fixed_point: $(O)\stage3\iyi.exe ## Check that iyi, built by itself, is the same byte for byte
 	fc /B $(O)\stage2\iyi.exe $(O)\stage3\iyi.exe
@@ -98,13 +107,14 @@ iyi_test: $(O)\iyi.exe ## Run iyi's own tests (test/)
 # scripts\package-windows.ps1 unpacks the zip somewhere else and builds a
 # program with PATH cut down to Windows' own directories.
 .PHONY: iyi-zip
-iyi-zip: fixed_point $(O)\iyi.exe $(O)\iyi-fetch.exe ## Make the zip a release publishes, at .build
+iyi-zip: fixed_point $(O)\iyi.exe $(O)\iyi-fetch.exe $(O)\iyi-perf.exe ## Make the zip a release publishes, at .build
 	$(call RMDIR,"$(IYI_PACKAGE_DIR)")
 	$(call MKDIR,"$(IYI_PACKAGE_DIR)\bin")
 	$(call MKDIR,"$(IYI_PACKAGE_DIR)\share\iyi\src")
 	$(call MKDIR,"$(IYI_PACKAGE_DIR)\share\licenses\iyi")
 	$(call CP,"$(O)\iyi.exe","$(IYI_PACKAGE_DIR)\bin\iyi.exe")
 	$(call CP,"$(O)\iyi-fetch.exe","$(IYI_PACKAGE_DIR)\bin\iyi-fetch.exe")
+	$(call CP,"$(O)\iyi-perf.exe","$(IYI_PACKAGE_DIR)\bin\iyi-perf.exe")
 	$(call CPDIR,src\iyi,"$(IYI_PACKAGE_DIR)\share\iyi\src\iyi")
 	$(call CPDIR,src\std,"$(IYI_PACKAGE_DIR)\share\iyi\src\std")
 # A sample that was built here left its program beside it.

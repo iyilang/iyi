@@ -121,15 +121,18 @@ pub class CommandFront
     extend_with(command, args[1, args.size - 1])
   end
 
-  # `git`-style: `iyi foo` runs `iyi-foo` from PATH with the rest of the line, this compiler's own directory first on
-  # the PATH it gets. Returns when there is no such program.
+  # `git`-style: `iyi foo` runs the `iyi-foo` in this compiler's own directory, else PATH's, with the rest of the line
+  # and that directory first on the PATH it gets. Returns when there is no such program.
   private def extend_with(command : String, rest : Array(String)) : CommandResult
     name = "iyi-#{command}"
     unless command.empty? || command.includes?("/")
       own = CommandFront.exec_path
       path = Program.env("PATH")
       search = own ? (path ? "#{own}#{CommandFront.delimiter}#{path}" : own) : (path || "")
-      failed = Process.exec(name, rest, env: {"PATH" => search, "IYI_EXEC_PATH" => own || ""})
+      # `Process.exec` looks a bare name up on this process's PATH, not the one it hands over.
+      beside = own ? File.join(own, name + {{ flag?(:win32) ? ".exe" : "" }}) : ""
+      program = File.file?(beside) && File.executable?(beside) ? beside : name
+      failed = Process.exec(program, rest, env: {"PATH" => search, "IYI_EXEC_PATH" => own || ""})
       {% if flag?(:win32) %}
         # The lookup appends `.exe` and nothing else: a batch file that is there is said by name.
         [".cmd", ".bat"].each do |extension|
@@ -157,7 +160,7 @@ pub class CommandFront
       return named
     end
     executable = Process.executable
-    executable ? File.dirname(executable) : nil
+    executable ? File.dirname(File.real_path(executable)) : nil
   end
 
   def self.delimiter : String

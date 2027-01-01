@@ -73,7 +73,8 @@ echo
 echo "== what the archive holds"
 held="$(cd "$ROOT/bin" && ls)"
 [ "$held" = "iyi
-iyi-fetch" ] || fail "bin holds: $held"
+iyi-fetch
+iyi-perf" ] || fail "bin holds: $held"
 [ ! -e "$ROOT/lib" ] || fail "a lib/ is there"
 [ ! -e "$ROOT/share/iyi/crystal" ] || fail "Crystal's library is there"
 extra="$(find "$ROOT" -name '*.cr' | head -3)"

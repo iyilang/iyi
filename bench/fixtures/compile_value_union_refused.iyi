@@ -1,0 +1,8 @@
+# `A | B` written as a value asks `A` for a variable of it (`self.|` in the prelude), and none holds a `Float`.
+module main
+
+def made(t : T.class) forall T
+  puts t
+end
+
+made(Float | Nil)

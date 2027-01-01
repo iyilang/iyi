@@ -2602,6 +2602,11 @@ pub class DeclarationOrder
     node.is_a?(Generic)
   end
 
+  # The instance *argument* of a written include names, made where the include stands.
+  def self.make_argument(argument : ASTNode, owner : ModuleType) : Nil
+    make_written(argument, owner, owner.generic_type_vars) if argument.is_a?(Generic)
+  end
+
   private def self.make_written(written : ASTNode, owner : ModuleType, vars : Array(String)?) : Nil
     return if writes_free?(written, vars) || writes_underscore?(written) || writes_unbound_subclass?(written, owner)
     # A written union is no instance of a class, its generic members are (and one of a recursive alias is not to be
@@ -3833,6 +3838,17 @@ pub class VoidType < NamedType
     super(program, namespace, name)
     @struct = true
   end
+
+  def metaclass : MetaclassType
+    if meta = @metaclass
+      return meta
+    end
+    meta = MetaclassType.new(@program, @namespace, "#{@name}:Class", self)
+    @metaclass = meta
+    meta
+  end
+
+  @metaclass : MetaclassType? = nil
 
   # Hosted Type#type_desc: no kind of its own, so its name.
   def type_desc : String
@@ -8998,10 +9014,24 @@ pub class SemanticProgram < NonGenericModuleType
     owner.namespace || owner
   end
 
+  # How many generic superclasses are declared so far, which an include's instances are ordered among.
+  def generic_superclasses_declared : Int32
+    @pending_generic_superclasses.size
+  end
+
   def resolve_pending_generic_superclasses : Nil
     saved_imports = @current_imports
+    included = 0
     @pending_generic_superclasses.each_with_index do |pending, index|
       compare_declared_generics(index)
+      # Hosted makes an instance an include writes as an argument (`include M(G(Int32))`) where the include stands, before
+      # the superclasses declared after it: a virtual value meets the instances of `G` in that order.
+      while included < @pending_generic_includes.size && @pending_generic_includes[included].after <= index
+        entry = @pending_generic_includes[included]
+        @current_imports = entry.imports
+        entry.node.type_vars.each { |argument| DeclarationOrder.make_argument(argument, entry.owner) }
+        included += 1
+      end
       owner = pending.owner
       old = owner.superclass
       @current_imports = pending.imports
@@ -10177,6 +10207,8 @@ pub class PendingGenericInclude
   getter own_names : Array(String)
   # Include#noted
   property noted : Bool = false
+  # How many generic superclasses were declared before the include.
+  property after : Int32 = 0
   # What the names of the arguments were at the include (SemanticProgram#names_here).
   property names : Array({Path, Type, ASTNode}) = [] of {Path, Type, ASTNode}
 
@@ -15003,6 +15035,7 @@ pub class TopLevelVisitor < Visitor
     entry = PendingGenericInclude.new(owner, generic, type, @program.current_imports, ancestors, own_names)
     entry.noted = noted
     entry.names = names
+    entry.after = @program.generic_superclasses_declared
     @program.pending_generic_includes << entry
     type.include_log << GenericInclude.new(owner, node.location) if type.is_a?(GenericModuleType)
     nil

@@ -10,6 +10,20 @@ Crystal, which 0.22.0 was and this release no longer has.
 
 ## Its faults found and repaired before this release
 
+- **More programs answer as in 0.22.0.** `NoReturn` and `Void` written as
+  values are their class objects (the program stopped with an illegal
+  instruction or did not build). A parameter left to its default whose
+  restriction writes a private name is taken where 0.22.0 takes it
+  (`x : Array(Shelf::Inn) = 1`). `forall T` picks the same overload where an
+  `include` writes a generic instance before a generic subclass. A macro reads
+  the class of a generic module's instance as having no superclass before the
+  instance is made.
+- **More programs 0.22.0 refuses are refused, with its words:** `A | B` written
+  as a value and `uninitialized T` where no variable holds the type
+  (`Float`, `Object`, a generic with no arguments), a local declared `U?` with
+  `U` bound to such a type, a restricted default that never returns
+  (`x : Int32 = raise("no")`), and a `typeof` in a restriction of a def typed
+  without a call.
 - **Programs 0.22.0 builds are no longer refused by a fault of the
   compiler's own or by a wrong error.** A call in a proc or a constant whose
   subclass has a def that would take a number only by converting it; a call on

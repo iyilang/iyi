@@ -1,0 +1,13 @@
+# The walk of the value`s type stops before the private name: the value is what is refused.
+module main
+
+class Shelf
+  private class Inn
+  end
+end
+
+def number(x : Array(Shelf::Inn) = "one") : String
+  x
+end
+
+puts number

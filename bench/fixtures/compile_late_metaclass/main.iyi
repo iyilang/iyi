@@ -1,0 +1,32 @@
+# `side` is typed for `peek` before any Tile exists: it answers Int32 alone there. The Tile taken later holds a class, and is
+# right once `Tile(Int32.class)` is made first: the instance taken says that it holds a call typed too early.
+abstract class Shape
+end
+
+class Tile(T) < Shape
+  getter side : T
+
+  def initialize(@side : T)
+  end
+end
+
+class Round < Shape
+end
+
+def side(s : Shape)
+  return s.side if s.is_a?(Tile)
+  1
+end
+
+def peek(s : Shape) : Nil
+  side(s)
+  nil
+end
+
+def told(v : T) : String forall T
+  {% raise "one type: #{T}" unless T.union? %}
+  v.to_s
+end
+
+shapes = [Tile.new(Int32), Round.new] of Shape
+puts told(side(shapes[0])), told(side(shapes[1]))

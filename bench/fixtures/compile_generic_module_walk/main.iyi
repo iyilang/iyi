@@ -224,3 +224,31 @@ def kinds(&block : -> Kind(Int32))
 end
 
 kinds { Plain.new }
+
+# Beside a `Char`, splatted, and as a tuple's element: what a plain module alone brings `C(Int32)` is none, though
+# `Other` has a `C(Char)` of its own.
+def met_beside(x : C(Int32) | Char)
+  "C"
+end
+
+def met_beside(x)
+  "-"
+end
+
+def met_splat(*x : C(Int32))
+  "C"
+end
+
+def met_splat(*x)
+  "-"
+end
+
+def met_tuple(*x : {C(Int32)})
+  "C"
+end
+
+def met_tuple(*x)
+  "-"
+end
+
+puts met_beside(Other.new), met_beside(Other.new.as(Other | Char)), met_splat(Other.new), met_tuple({Via.new})

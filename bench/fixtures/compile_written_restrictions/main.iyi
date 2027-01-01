@@ -98,3 +98,24 @@ end
 
 puts held_block { Holding(Int32) }
 puts held_proc(-> { HeldLow(Int32) })
+
+# An array written with a union of subclasses takes no array of their parent, beside another alternative or splatted.
+class Stray < Animal; end
+
+def kennel(x : Array(Dog | Stray) | Char)
+  "pets"
+end
+
+def kennel(x)
+  "other"
+end
+
+def kennels(*x : Array(Union(Dog, Stray)))
+  "pets"
+end
+
+def kennels(*x)
+  "other"
+end
+
+puts kennel([] of Animal), kennels([] of Animal)

@@ -1,0 +1,27 @@
+# A virtual argument meets a written generic one subclass at a time: `Base`'s `Gm(String, Int32)` stops at String, and
+# `Sub`'s `Gm(Int32, Int32)` goes on to the private path, which hosted refuses.
+class Shelf
+  private class Inn
+  end
+end
+
+module Gm(A, B)
+end
+
+class Base
+  include Gm(String, Int32)
+end
+
+class Sub < Base
+  include Gm(Int32, Int32)
+end
+
+def pick(x : Gm(Int32, Shelf::Inn)) : String
+  "P"
+end
+
+def pick(x) : String
+  "U"
+end
+
+puts pick(1 > 0 ? Base.new : Sub.new)

@@ -107,3 +107,14 @@ end
 build = ->Pointed(Int32).new
 told = ->Pointed(Char).made
 puts build.call.class, told.call
+
+# Held as the module, a cell is still no `Cell` beside another alternative.
+def held_cell(x : Cell(Int32) | Char)
+  "cell"
+end
+
+def held_cell(x)
+  "none"
+end
+
+puts held_cell(Cell.new(1).as(Holds(Int32)))

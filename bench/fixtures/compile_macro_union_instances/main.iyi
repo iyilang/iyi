@@ -29,8 +29,13 @@ end
 alias Both = G(B) | G(C)
 read(Both)
 
+# The same where the program prints it: before it makes an instance, and in a def of it.
+puts {{ Union(G(B), G(C)).stringify }}
+puts {{ Union(G(B), G(C), Nil).union_types.stringify }}
+
 def made
   {% puts Union(G(B), G(C)), Union(G(B), G(C)).union_types %}
+  puts {{ Union(G(B), G(C), Nil).union_types.stringify }}
   {% puts Union(G(B), G(C), Nil).union_types, Union(G(B), G(C), String).union_types %}
 end
 

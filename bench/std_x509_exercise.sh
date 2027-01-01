@@ -689,6 +689,12 @@ prove_broken "a serial's length judged before its sign byte" "a 20-byte serial w
   '    if octets.size > MAX_SERIAL_OCTETS' '    if number.size > MAX_SERIAL_OCTETS'
 prove_broken "a zero serial taken" "a zero serial refused" \
   '    return X509Error.new("a serial of 0, where RFC 5280 asks a positive number") unless number.any? { |b| b != 0_u8 }' ''
+prove_broken "a version past Int64 added to" "arithmetic overflow" \
+  'version #{number &+ 1}, past 3' 'version #{number + 1}, past 3'
+prove_broken "an extension's name written unread" "an extension named" \
+  '      return X509Error.new("#{e.oid.inspect} is not an object identifier") unless X509Der.oid?(e.oid)' ''
+prove_broken "a year DER cannot write taken" "a notAfter in year 10000 refused" \
+  '    if not_before.to_utc.year < 0 || not_after.to_utc.year > 9999' '    if false'
 
 echo
 if [ "$status" -eq 0 ]; then

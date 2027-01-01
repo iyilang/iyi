@@ -670,6 +670,8 @@ PY
 prove_broken "the response's signature unchecked" "a response signed by another key under the issuer's name: expected" \
   '      problem = X509.signature_error(candidate.public_key, @signature_algorithm, @signature_parameters, @tbs, @signature, "the OCSP response", candidate.subject_name) unless problem' \
   '      problem = nil unless problem'
+prove_broken "a version past Int64 added to" "arithmetic overflow" \
+  'version #{number &+ 1}, where v1' 'version #{number + 1}, where v1'
 prove_broken "the CertID's serial number not compared" "a response for another certificate: expected" \
   '    return false unless @serial == leaf.serial' ''
 prove_broken "the CertID's issuer key hash not compared" "a response for another issuer's key under the same name: expected" \

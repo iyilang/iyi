@@ -189,6 +189,12 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **`std/x509` and `std/ocsp` answer an error where they panicked or wrote what
+  they cannot read.** A certificate or an OCSP response whose version is
+  `2^63 - 1` is refused instead of panicking with an arithmetic overflow, and
+  `X509.self_signed` refuses an extension whose name is not an object
+  identifier and a time outside the years 0000 to 9999.
+
 - **Programs 0.22.0 builds are no longer refused by a fault of the
   compiler's own or by a wrong error.** A call in a proc or a constant whose
   subclass has a def that would take a number only by converting it; a call on

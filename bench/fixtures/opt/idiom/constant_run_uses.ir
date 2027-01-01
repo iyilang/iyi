@@ -1,0 +1,44 @@
+; iyi-ir 1
+source_filename = "constant_run_uses"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The run is copied after who uses what was asked for the `and` under the `or`, and asked again by what reads words from
+; bytes: the tables are to be forgotten with the stores.
+define i32 @f(ptr %dst, i32 %a, i32 %b, i32 %c) {
+entry:
+  %m = and i32 %a, %b
+  %o = or i32 %m, %c
+  %e0 = getelementptr inbounds i64, ptr %dst, i64 0
+  store i64 1000, ptr %e0, align 8
+  %e1 = getelementptr inbounds i64, ptr %dst, i64 1
+  store i64 1001, ptr %e1, align 8
+  %e2 = getelementptr inbounds i64, ptr %dst, i64 2
+  store i64 1002, ptr %e2, align 8
+  %e3 = getelementptr inbounds i64, ptr %dst, i64 3
+  store i64 1003, ptr %e3, align 8
+  %e4 = getelementptr inbounds i64, ptr %dst, i64 4
+  store i64 1004, ptr %e4, align 8
+  %e5 = getelementptr inbounds i64, ptr %dst, i64 5
+  store i64 1005, ptr %e5, align 8
+  %e6 = getelementptr inbounds i64, ptr %dst, i64 6
+  store i64 1006, ptr %e6, align 8
+  %e7 = getelementptr inbounds i64, ptr %dst, i64 7
+  store i64 1007, ptr %e7, align 8
+  %e8 = getelementptr inbounds i64, ptr %dst, i64 8
+  store i64 1008, ptr %e8, align 8
+  %e9 = getelementptr inbounds i64, ptr %dst, i64 9
+  store i64 1009, ptr %e9, align 8
+  %e10 = getelementptr inbounds i64, ptr %dst, i64 10
+  store i64 1010, ptr %e10, align 8
+  %e11 = getelementptr inbounds i64, ptr %dst, i64 11
+  store i64 1011, ptr %e11, align 8
+  %e12 = getelementptr inbounds i64, ptr %dst, i64 12
+  store i64 1012, ptr %e12, align 8
+  %e13 = getelementptr inbounds i64, ptr %dst, i64 13
+  store i64 1013, ptr %e13, align 8
+  %e14 = getelementptr inbounds i64, ptr %dst, i64 14
+  store i64 1014, ptr %e14, align 8
+  %e15 = getelementptr inbounds i64, ptr %dst, i64 15
+  store i64 1015, ptr %e15, align 8
+  ret i32 %o
+}

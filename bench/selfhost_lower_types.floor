@@ -32,7 +32,7 @@ src/compiler/command/endings.iyi 4
 src/compiler/command/environment.iyi 2
 src/compiler/command/execute.iyi 3
 # file shrank: the file declares 2 types and every one is identical; this row was 4 while the file declared more
-src/compiler/command/fix.iyi 2
+src/compiler/command/fix.iyi 4
 src/compiler/command/format.iyi 2
 src/compiler/command/front.iyi 2
 src/compiler/command/get.iyi 2
@@ -65,7 +65,7 @@ src/compiler/foundation/call_marks.iyi 2
 src/compiler/foundation/compile_stop.iyi 2
 src/compiler/foundation/entry_source.iyi 4
 src/compiler/foundation/enums.iyi 4
-src/compiler/foundation/error_text.iyi 6
+src/compiler/foundation/error_text.iyi 7
 src/compiler/foundation/errors.iyi 3
 # file shrank: the file declares 8 types and every one is identical; this row was 10 while the file declared more
 src/compiler/foundation/location.iyi 8
@@ -124,13 +124,15 @@ src/compiler/ir/opt/pool.iyi 1
 src/compiler/ir/opt/prove.iyi 6
 src/compiler/ir/opt/reduce.iyi 3
 src/compiler/ir/opt/rejoin.iyi 2
+src/compiler/ir/opt/reload.iyi 3
 src/compiler/ir/opt/simplify.iyi 2
-src/compiler/ir/opt/sink.iyi 2
+src/compiler/ir/opt/sink.iyi 4
 src/compiler/ir/opt/sroa.iyi 5
 src/compiler/ir/opt/stack_share.iyi 5
 src/compiler/ir/opt/switch.iyi 3
 src/compiler/ir/opt/tailrec.iyi 4
 src/compiler/ir/opt/thread.iyi 2
+src/compiler/ir/opt/unroll.iyi 2
 src/compiler/ir/parser.iyi 8
 src/compiler/ir/printer.iyi 2
 src/compiler/ir/rows.iyi 3
@@ -402,7 +404,7 @@ src/compiler/semantic/spawn_placement.iyi 19
 # file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
 src/compiler/semantic/std_hints.iyi 3
 src/compiler/semantic/thread_locals.iyi 2
-src/compiler/semantic/top_level.iyi 85
+src/compiler/semantic/top_level.iyi 88
 src/compiler/semantic/type_node_host.iyi 2
 src/compiler/semantic/type_nodes.iyi 1
 src/compiler/semantic/typed.iyi 4

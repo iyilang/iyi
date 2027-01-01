@@ -15,6 +15,7 @@
 # Four rows for the refusal fixtures new in train21, and one whose phase moved, measured on linux-x86_64 at f44de3273.
 # Fifteen rows for the refusal fixtures new in train22, the same line on linux-x86_64 and windows-x86_64 at 66937e5bc5 (CI).
 # Three rows of t23's refusal fixtures: a module's class object, a generic's typed proc pointer, a G(M) that would hold itself.
+# 16 rows for the refusal fixtures new in t23-rc2, measured on darwin-arm64.
 cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
 cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
 cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
@@ -51,6 +52,7 @@ compile_extern_positional_refused iyi-compile-native: declarations: Extern annot
 compile_extern_union_refused iyi-compile-native: declarations: Extern 'union' annotation must be a boolean, not NumberLiteral
 compile_extern_unknown_refused iyi-compile-native: declarations: unknown Extern named argument, valid arguments are: 'union'
 compile_forall_unbound_refused iyi-compile-native: bodies: undefined constant T
+compile_free_union_local_refused iyi-compile-native: bodies: can't use Float in unions yet, use a more specific type
 compile_generic_guess_refused iyi-compile-native: bodies: can't infer the type of instance variable '@value' of GuessIncluder
 compile_generic_nested_new_refused iyi-compile-native: bodies: wrong number of arguments for 'Holder(Int32).new' (given 0, expected 1)
 compile_generic_new_refused iyi-compile-native: bodies: `Hold.new` can't infer `T` from its arguments: write it, `Hold(Int32).new`
@@ -79,11 +81,15 @@ compile_ivar_untyped_refused iyi-compile-native: bodies: can't infer the type of
 compile_macro_cvar_call_refused iyi-compile-native: bodies: can't infer the type of class variable '@@x' of Holder
 compile_macro_cvar_generic_refused iyi-compile-native: bodies: can't infer the type of class variable '@@x' of Holder(T)
 compile_macro_cvar_site_refused iyi-compile-native: bodies: can't infer the type of class variable '@@x' of Holder
+compile_macro_defer_def_refused iyi-compile-native: declarations: can't declare def dynamically
+compile_macro_defer_site_refused iyi-compile-native: declarations: can't declare def dynamically
 compile_macro_ivar_call_refused iyi-compile-native: bodies: can't infer the type of instance variable '@x' of Holder
 compile_macro_ivar_generic_refused iyi-compile-native: bodies: can't infer the type of instance variable '@x' of Holder(Int32)
 compile_macro_ivar_site_refused iyi-compile-native: bodies: can't infer the type of instance variable '@x' of Holder
 compile_macro_number_overflow_refused iyi-compile-native: bodies: macro control expansion: Arithmetic overflow
 compile_macro_number_zero_refused iyi-compile-native: bodies: macro control expansion: Division by 0
+compile_macro_pointer_refused iyi-compile-native: declarations: can't use Float as a generic type argument yet, use a more specific type
+compile_macro_union_generic_refused iyi-compile-native: declarations: can't use Crate(T) as a generic type argument yet, use a more specific type
 compile_missing_import Error: can't find module 'nonexistent/missing_mod'. A module's path is its file's path, so this one is `nonexistent/missing_mod.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
 compile_module_initialize_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Base.class).class
 compile_module_object_refused iyi-compile-native: bodies: type must be CompileModuleObjectRefused::Two(Int32).class, not CompileModuleObjectRefused::One(Int32).class
@@ -100,6 +106,8 @@ compile_own_fun_nil_refused iyi-compile-native: bodies: expected argument #1 to 
 compile_own_fun_out_refused iyi-compile-native: bodies: out can only be used with lib funs
 compile_param_reassigned_refused iyi-compile-native: bodies: can't infer the type of instance variable '@x' of Slot
 compile_previous_def_const_refused iyi-compile-native: bodies: there is no previous definition of 'const'
+compile_private_default_value_refused iyi-compile-native: bodies: can't restrict String to Array(Shelf::Inn)
+compile_private_raising_default_refused iyi-compile-native: bodies: undefined method 'raise' for Main:Module
 compile_probe_errors_called_refused iyi-compile-native: bodies: undefined method 'nope' for Int32
 compile_probe_errors_once_refused iyi-compile-native: bodies: method ::first_value must return Int32 but it is returning Nil
 compile_probe_errors_refused iyi-compile-native: bodies: method ::first_value must return Int32 but it is returning Nil
@@ -112,6 +120,7 @@ compile_proc_metaclass_ivar_refused iyi-compile-native: bodies: @instance_vars a
 compile_proc_pointer_c_refused iyi-compile-native: bodies: can't send closure to C function (closured vars: order)
 compile_proc_self_assign_refused iyi-compile-native: bodies: expression has no effect
 compile_raise_norescue iyi-compile-native: bodies: undefined method 'raise' for top-level
+compile_raising_default_refused iyi-compile-native: bodies: undefined method 'raise' for Main:Module
 compile_refusal_late_refused iyi-compile-native: bodies: undefined constant T
 compile_refusal_once_refused iyi-compile-native: bodies: undefined method 'nope' for Int32
 compile_refusal_spawn_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Int32).class
@@ -139,8 +148,11 @@ compile_trait_union_refused iyi-compile-native: bodies: can't use Coll in unions
 compile_typed_generic_pointer_refused iyi-compile-native: bodies: a proc pointer on this receiver is not ported yet: new
 compile_typedef_new_refused iyi-compile-native: bodies: undefined method 'new' for LibNet::BufT.class
 compile_typedef_value_refused iyi-compile-native: bodies: undefined method 'zork' for LibNet::Handle
+compile_typeof_default_refused iyi-compile-native: bodies: can't restrict Int32 to Array(typeof(1))
+compile_typeof_restriction_refused iyi-compile-native: bodies: can't use typeof in type restrictions
 compile_unbound_return_refused iyi-compile-native: bodies: undefined constant V
 compile_undefined_type Error: undefined constant UndefinedTypeInGeneric
+compile_uninitialized_ivar_refused iyi-compile-native: bodies: can't use Value as the type of an instance variable yet, use a more specific type
 compile_union_generic_alias_refused iyi-compile-native: declarations: can't use Pointer(T) in unions yet, use a more specific type
 compile_union_object_alias_refused iyi-compile-native: declarations: can't use Object in unions yet, use a more specific type
 compile_union_object_ivar_refused iyi-compile-native: declarations: can't use Object in unions yet, use a more specific type
@@ -149,7 +161,12 @@ compile_union_object_nilable_refused iyi-compile-native: bodies: can't use Value
 compile_union_object_return_refused iyi-compile-native: bodies: can't use Object in unions yet, use a more specific type
 compile_unit_reach_refused iyi-compile-native: declarations: impl Std::Enumerable::Enumerable for Array(T) is missing a method required by the trait: each
 compile_unsized_overload_refused iyi-compile-native: bodies: undefined method 'puts' for top-level
+compile_unstored_new_refused iyi-compile-native: bodies: can't use Float as generic type argument yet, use a more specific type
+compile_unstored_pointer_alias_refused iyi-compile-native: declarations: can't use Float as a generic type argument yet, use a more specific type
+compile_unstored_proc_ivar_refused iyi-compile-native: declarations: can't use Float as proc argument yet, use a more specific type
 compile_untyped_block_refused iyi-compile-native: bodies: can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says
+compile_value_union_generic_refused iyi-compile-native: bodies: undefined method '|' for Main::Box(T).class
+compile_value_union_refused iyi-compile-native: bodies: undefined method '|' for Float.class
 compile_virtual_abstract_refused iyi-compile-native: bodies: expected argument #1 to 'K#a' to be Int32, not String
 compile_virtual_concrete_refused iyi-compile-native: bodies: expected argument #1 to 'B#a' to be Int32, not String
 compile_virtual_meta_refused iyi-compile-native: bodies: undefined method 'zzz' for K.class (compile-time type is B+.class)

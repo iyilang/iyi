@@ -3,8 +3,11 @@
 # run finds that is not named here fails the gate, a gap the port fails without its name is F, and a name the run no
 # longer finds is printed as a ratchet.
 # Measured on linux-x86_64 (tev) at 56d106437.
+# compile_macro_defer_after_ok and compile_macro_defer_scope (t23-rc2's refusals of 0.22.0), measured on darwin-arm64.
 cg_call_on_call iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_macro_site iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_macro_target iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_splat_loop iyi-compile-native: bodies: undefined method 'size' for Tuple(Int32)
 cg_undefined_raise iyi-compile-native: bodies: undefined method 'raise' for top-level
+compile_macro_defer_after_ok iyi-compile-native: bodies: undefined method 'puts' for Store.class
+compile_macro_defer_scope iyi-compile-native: bodies: undefined method 'puts' for top-level

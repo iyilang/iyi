@@ -175,6 +175,8 @@ pub class CodeDigest
   @last_loc : UInt64 = 0_u64
   @last_place : UInt64 = 0_u64
   @own : Array(Value) = [] of Value
+  # The places of the calls read, by what they say, each with its number in the order met (`written_at`).
+  @written : Hash({Int32, Int32, Int32}, UInt64) = Hash({Int32, Int32, Int32}, UInt64).new
   # The functions called by the module's own convention that have no body yet: the selector asks that too (settled?).
   @awaited : Array(Function) = [] of Function
   # Whether the call being read names C's convention.
@@ -202,6 +204,7 @@ pub class CodeDigest
     @objects.restart
     @symbols.clear
     @locs.clear
+    @written.clear
     @awaited.clear
     @foreign = false
     @met = 0
@@ -296,6 +299,7 @@ pub class CodeDigest
     type(inst.type)
     word(inst.aux_int.unsafe_to_u64)
     word(place_met(loc)) if loc
+    word(written_at(loc)) if loc && @tail && inst.op == Op::Call # digest-written
     aux(beside) if beside
     called = inst.op == Op::Call || inst.op == Op::Invoke
     @by_c = called && !(beside.is_a?(CallAux) && beside.as(CallAux).cc == CallConv::Iyi)
@@ -323,6 +327,19 @@ pub class CodeDigest
     @last_loc = loc.object_id
     @last_place = known.to_u64
     @last_place
+  end
+
+  # The number of what *loc* says among the calls read. The tail makes one block of two that end in a trap where their calls
+  # are written at one place (ir/opt/layout.iyi, share_failure_blocks): by the file, line and column, whichever objects say
+  # them. Which calls those are is told; the lines themselves are not, so a function that only moved keeps its code.
+  private def written_at(loc : DebugLoc) : UInt64
+    place = {loc.file, loc.line, loc.column}
+    if known = @written[place]?
+      return known
+    end
+    made = @written.size.to_u64
+    @written[place] = made
+    made
   end
 
   private def longs(values : Array(Int64)?) : Nil
@@ -384,18 +401,17 @@ pub class CodeDigest
     word(jumps ? 1_u64 + extension(callee.ret_attrs).to_u64 : 0_u64) # digest-callee-jumps
   end
 
-  # What a load of an immutable global folds to (ir/opt/simplify.iyi, constant_global_load), which the tail does where the
-  # load shows only then. The global's symbol is in `symbols` already, and so is what its value names.
+  # What a load of an immutable global, or of a part of one, folds to (ir/opt/simplify.iyi, constant_global_load), which the
+  # tail does where the load shows only then: a string literal's size, an element of a constant. The global's symbol is in
+  # `symbols` already, and so is what its value names.
   private def folded_value(global : Global) : Nil
     value = global.initializer
-    type = global.value_type
     folds = global.constant && global.tls == TlsModel::None && !value.nil? &&
-            (global.linkage == Linkage::Internal || global.linkage == Linkage::Private || global.linkage == Linkage::External) &&
-            (type.int? || type.float? || type.pointer?)
+            (global.linkage == Linkage::Internal || global.linkage == Linkage::Private || global.linkage == Linkage::External)
     # Whether it is defined here too, which the selector asks of a thread's variable an entry's body brings.
     word(flag(folds) | flag(value.nil?).unsafe_shl(1_u64)) # digest-folded
     return nil unless folds && !met?(global)
-    type(type)
+    type(global.value_type)
     operand(value.as(Value), false)
   end
 

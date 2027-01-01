@@ -35,6 +35,14 @@ done:
   ret i64 0
 }
 
+define internal iyicc i64 @endless(i64 %n) {
+entry:
+  %n1 = add i64 %n, 1
+  %r = call iyicc i64 (i64) @endless(i64 %n1)
+  %v = xor i64 %r, %n
+  ret i64 %v
+}
+
 define internal iyicc i64 @difference(i64 %n) {
 entry:
   %stop = icmp eq i64 %n, 0

@@ -30,7 +30,9 @@ import compiler/ir/opt/edit::{new_inst, new_phi}
 #
 # A call stays one where the frame is still needed: a cleanup or a check behind it, an operation that is no such one, a memory
 # read behind it (the call may write), or an address of the frame that a later round would find overwritten. A struct receiver
-# made in the frame is copied into a slot of its own, where the function only reads through that parameter.
+# made in the frame is copied into a slot of its own, where the function only reads through that parameter. And a sum of a
+# function that returns by no way without a call of itself stays a recursion: it is never read, and a loop would run on where
+# the recursion stops with 'stack overflow'.
 pub def run_tailrec(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || !calls_itself?(fn) || needs_its_frame?(fn)
   unslotted = read_slots_straight(mod, fn)
@@ -493,9 +495,29 @@ class TailRec
   def run : Bool
     find_sites
     return false if @sites.empty?
+    return false if @sites.any? { |site| site.op != Op::Call } && !ends? # tailrec-needs-an-end
     return false unless frame_is_free?
     rewrite
     true
+  end
+
+  # Whether a return is reached from the start with no call of the function itself on the way.
+  private def ends? : Bool
+    seen = Hash(Block, Bool).new
+    work = [@fn.blocks[0]]
+    seen[@fn.blocks[0]] = true
+    while !work.empty?
+      block = work.pop
+      next if block.insts.any? { |inst| self_call?(@fn, inst) }
+      return true if block.terminator.op == Op::Ret
+      block.terminator.each_target do |to|
+        unless seen.has_key?(to)
+          seen[to] = true
+          work << to
+        end
+      end
+    end
+    false
   end
 
   # Marks the calls of the cycle whose result is returned as it came, and puts the return right behind each.

@@ -119,6 +119,10 @@ repaired (see Fixed).
   `--json` and the named cases included. A test that reads the clock, files or
   the network, or starts processes, always runs; `--no-cached` runs every test,
   and Windows runs every test unless `--cached` is given.
+- **`--release` turns a long chain of class tests into a switch and makes an
+  object that carries its type's number with one call of the heap.** The
+  compiler, built so, checks iyi-web's examples and kilim's programs with about
+  3 % fewer instructions.
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
   than 0.22.0's did; `hello` is a quarter smaller than 0.22.0's, with `--release` half its size.
 - **A `--release` program is smaller.** A constant nothing reads leaves nothing

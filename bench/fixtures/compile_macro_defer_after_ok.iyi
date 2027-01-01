@@ -54,3 +54,16 @@ class Cabinet
 end
 
 puts Store.new.size + Store.two + Shelf.rows + Cabinet.drawers
+
+# A site a site's text writes keeps its pieces to itself: its `defer` does not reach the def after the outer one.
+class Drawer
+  {% begin %}
+    {{ "{% begin %} defer puts(\"shut\") {% end %}".id }}
+  {% end %}
+
+  def self.count : Int32
+    2
+  end
+end
+
+puts Drawer.count

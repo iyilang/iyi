@@ -162,6 +162,7 @@ compile_union_object_return_refused iyi-compile-native: bodies: can't use Object
 compile_unit_reach_refused iyi-compile-native: declarations: impl Std::Enumerable::Enumerable for Array(T) is missing a method required by the trait: each
 compile_unsized_overload_refused iyi-compile-native: bodies: undefined method 'puts' for top-level
 compile_unstored_new_refused iyi-compile-native: bodies: can't use Float as generic type argument yet, use a more specific type
+compile_unstored_union_argument_refused iyi-compile-native: declarations: can't use Box(T) as a generic type argument yet, use a more specific type
 compile_unstored_pointer_alias_refused iyi-compile-native: declarations: can't use Float as a generic type argument yet, use a more specific type
 compile_unstored_proc_ivar_refused iyi-compile-native: declarations: can't use Float as proc argument yet, use a more specific type
 compile_untyped_block_refused iyi-compile-native: bodies: can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says

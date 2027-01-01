@@ -5432,7 +5432,7 @@ refusal_parity "a block ending with a call that has an argument that never retur
 # Programs the shipped compiler refuses that the port built: an argument no built-in generic holds, also in an alias; the
 # same from the `new` an alias of the program's generic calls; a macro that resolves one; a declaration a macro's `defer`
 # covers; a name two files of one unit import from two modules, and what the unit's second file does not reach.
-for unstored in new pointer_alias proc_ivar; do
+for unstored in new pointer_alias proc_ivar union_argument; do
   refusal_parity "an argument that cannot be stored ($unstored)" "bench/fixtures/compile_unstored_${unstored}_refused.iyi"
 done
 refusal_parity "a bare generic in a macro's union" bench/fixtures/compile_macro_union_generic_refused.iyi
@@ -6012,6 +6012,9 @@ check_refusal() {
       ;;
     compile_union_object_alias_refused.iyi | compile_union_object_ivar_refused.iyi | compile_union_object_return_refused.iyi)
       expected="can't use Object in unions yet, use a more specific type"
+      ;;
+    compile_unstored_union_argument_refused.iyi)
+      expected="can't use Box(T) as a generic type argument yet, use a more specific type"
       ;;
     compile_unstored_new_refused.iyi)
       expected="can't use Float as generic type argument yet, use a more specific type"
@@ -7847,11 +7850,8 @@ mutate_compiler_source "is_a? of a trait only a subclass implements is false" \
   '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleType)' \
   -- check_port_fn trait_below_port
 # No value of a trait nothing implements exists: a call on one is a trap.
-mutate_compiler_source "a call on a trait nothing implements is refused" \
-  "$REPO/src/compiler/lower/call.iyi" \
-  '  if (obj = node.obj) && TypeIndirection.nothing_includes?(low.analysed.type_of?(obj))' \
-  '  if false && (obj = node.obj)' \
-  -- check_port_fn trait_nobody_port
+# No proof that the lowering traps a call on a trait nothing implements (call.iyi): the typer leaves such calls untyped, and
+# no fixture brings the lowering a typed one.
 mutate_compiler_source "a trait nothing implements lacks the defs every type has" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    TypeQueries.abstract_leaf?(type) || TypeIndirection.nothing_includes?(type)' \
@@ -9333,7 +9333,7 @@ mutate_compiler_source "a macro does not know the union a parameter is written w
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '      return written_union_node(node.types) || evaluate(node)' \
   '      return (node.types.empty? ? written_union_node(node.types) : nil) || evaluate(node)' \
-  -- check_port_fn macro_written_types_port
+  -- check_port_fn typing_port macro_arguments
 # Hosted iyi_unit_file.
 mutate_compiler_source "a module stands where a nested one's file was read first" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -11833,11 +11833,9 @@ mutate_compiler_source "a written generic module is met through a plain module b
   '        return RestrictResult.matched(restricted) if restricted && ArgRestriction.walk_reaches?(arg, allowed)' \
   '        return RestrictResult.matched(restricted) if restricted' \
   -- check_port_fn typing_port generic_module_walk
-mutate_compiler_source "an argument's type is met against a written generic module through a plain module" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    if node.is_a?(Generic) && !ArgRestriction.walk_reaches?(concrete_arg, allowed)' \
-  '    if node.is_a?(Generic) && free.size < 0' \
-  -- check_port_fn typing_port generic_module_walk
+# No proof of the walk_reaches? and stands_for_subtypes? readings in ArgRestriction.restrict_argument below its
+# writes_generic? branch: a written generic of its own arity is met through the parents there first, and another arity is
+# refused where it is looked up.
 mutate_compiler_source "any instance of the generic module the walk comes to stands for the written one" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      return found.any? { |instance| instance.object_id == allowed.object_id }' \
@@ -12116,11 +12114,8 @@ mutate_compiler_source "a type argument's written generic is made to be compared
   '    if node.is_a?(Generic) && (unmade || ArgRestriction.writes_generic?(ts, scope, node))' \
   '    if node.is_a?(Generic) && free.size < 0' \
   -- check_port_fn typing_port unmade_generic
-mutate_compiler_source "a super in a def of a module nothing includes is looked up" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if (self_type = @scope) && TypeIndirection.nothing_includes?(self_type)' \
-  '    if (self_type = @scope) && false' \
-  -- check_port_fn typing_port valueless_calls
+# No proof that a `super` in a def of a module nothing includes is set aside (visit_super): calls on such a module are left
+# untyped, so its defs are not typed with the module as self.
 # No proof that MainVisitor#leaf_call? takes a call with no type that is given a value of a generic class nothing made
 # (given_never_made?): such a call is typed, and no program found leaves one without a type where it is asked.
 mutate_compiler_source "an instance is no generic that a class above its own is an instance of" \
@@ -12148,11 +12143,8 @@ mutate_compiler_source "a generic's proc pointer with parameter types is expande
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || (obj.is_a?(Generic) && node.args.empty?)' \
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Generic)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typed_generic_pointer_refused.iyi" --prelude
-mutate_compiler_source "overloads are compared without the G(M) that would hold itself being made" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        DeclarationOrder.compared_generics(a_def, l[at], self, @program.compared_generics)' \
-  '        DeclarationOrder.compared_generics(a_def, a_def, self, @program.compared_generics)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_unsized_overload_refused.iyi" --prelude
+# No proof that comparing two overloads makes their G(M) (place_by_strictness): with the making switched off the same
+# refusal still comes, from another lookup of the restriction.
 mutate_compiler_source "every alternative of a union is looked up as overloads are compared" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        break unless restriction_of?(member, second, owner, first_vars, second_vars)' \
@@ -12170,11 +12162,8 @@ mutate_compiler_source "a parameter's union looks a G(M) with no size up whole" 
   -- check_port_fn typing_port unmade_generic
 # No proof of the two readings of ArgRestriction.writes_unsized? for a named argument and for a metaclass: nothing makes a
 # G(M) with no size, so the walk takes a restriction that writes one first (never_made?).
-mutate_compiler_source "a union's alternative that writes a G(M) with no size is looked up" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      found = unmade || ArgRestriction.writes_unsized?(ts, scope, alternative, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)' \
-  '      found = unmade || ArgRestriction.writes_unsized?(ts, scope, nil, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)' \
-  -- check_port_fn typing_port unmade_generic
+# No proof of writes_unsized? for a union's alternative: nothing makes a G(M) with no size, so never_made? takes the
+# alternative first.
 mutate_compiler_source "a proc type over a G(M) with no size is looked up" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      return true if (node.inputs || [] of ASTNode).any? { |input| ArgRestriction.writes_unsized?(ts, scope, input, owner, self_type) }' \
@@ -12190,11 +12179,8 @@ mutate_compiler_source "a yield's output union asks the import wall" \
   '                  @program.walls_lifted = !out_node.is_a?(Path)' \
   '                  @program.walls_lifted = false' \
   -- check_port_fn typing_port required_imports
-mutate_compiler_source "an instance made as a superclass is no includer of what its generic includes" \
-  "$REPO/src/compiler/types/instances.iyi" \
-  '      cached.as(GenericClassInstanceType).included_modules' \
-  '      cached.as(GenericClassInstanceType)' \
-  -- check_port_fn typing_port generic_module_walk
+# No proof of register_module_includers' read of a superclass instance's modules: a call through the module reads them
+# again, and no program found tells the two apart.
 mutate_compiler_source "a call on a module nothing includes is typed" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return false if TypeIndirection.nothing_includes?(rec_type) && leaf_call_untyped?(node, rec_type)' \
@@ -12244,11 +12230,6 @@ mutate_compiler_source "a module or a trait value meets a written generic by the
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    arg.is_a?(VirtualType) || TypeIntersect.module_like?(arg)' \
   '    arg.is_a?(VirtualType)' \
-  -- check_port_fn typing_port generic_variance
-mutate_compiler_source "the metaclass of a virtual type meets a written generic by the one instance written" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    if node.is_a?(Generic) && ArgRestriction.stands_for_subtypes?(concrete_arg)' \
-  '    if node.is_a?(Generic) && ArgRestriction.stands_for_subtypes?(concrete_arg) && free.size < 0' \
   -- check_port_fn typing_port generic_variance
 mutate_compiler_source "a metaclass restriction that names no type takes nothing" \
   "$REPO/src/compiler/semantic/match.iyi" \
@@ -13631,11 +13612,11 @@ mutate_compiler_source "a union an alias names takes a member that cannot be sto
   $'        refuse_unstored(resolved, "in unions")\n' \
   '' \
   -- check_port_fn alias_unstored_port
-mutate_compiler_source "an alias takes a type argument that cannot be stored" \
+mutate_compiler_source "a union written among the overloads takes a type argument that cannot be stored" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   $'      refuse_unstored(resolved, "as a generic type argument") if ["Union", "Pointer", "StaticArray", "Tuple", "Proc"].includes?(generic_type.full_name)\n' \
   '' \
-  -- check_port_fn alias_unstored_port
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_unstored_union_argument_refused.iyi" --prelude
 mutate_compiler_source "a generic of the program is refused an unbound one as its argument" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' if ["Union", "Pointer", "StaticArray", "Tuple", "Proc"].includes?(generic_type.full_name)' \
@@ -13705,7 +13686,7 @@ mutate_compiler_source "a restriction on a generic class nothing made makes none
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'    ts.instances.unmade_met += 1\n    true\n' \
   $'    false\n' \
-  -- check_port_fn typing_port unmade_instances
+  -- check_port_fn typing_port unmade_generic
 mutate_compiler_source "an instance nothing made is met by the walk of the argument" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'      concrete = ArgRestriction.unwrap_alias(ts, arg_type)\n' \

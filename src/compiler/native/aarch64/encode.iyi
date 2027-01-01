@@ -138,6 +138,12 @@ pub class Encoder
     end
   end
 
+  # `stp x29, x30, [sp, #-n]!` and `ldp x29, x30, [sp], #n`: n is *bytes*, or 16, the record's own, where it is 0.
+  def record_pair(base : Int64, bytes : Int64, sign : Int64) : Nil
+    scaled = sign &* (bytes == 0_i64 ? 16_i64 : bytes) // 8_i64
+    word(base | ((scaled & 0x7F_i64) << 15) | (30_i64 << 10) | (31_i64 << 5) | 29_i64)
+  end
+
   # sp <- sp + imm. Probes are SpAdjust of one page, so a frame of any size is a run of these.
   def sp_adjust(imm : Int64) : Nil
     magnitude = imm < 0 ? -imm : imm
@@ -236,9 +242,9 @@ pub class Encoder
     elsif op == MOp::SpStore
       load_store(inst, inst.uses[0].reg, 31, inst.imm, false)
     elsif op == MOp::StpFpLr
-      word(0xA9800000_i64 | (0x7E_i64 << 15) | (30_i64 << 10) | (31_i64 << 5) | 29_i64)
+      record_pair(0xA9800000_i64, inst.imm, -1_i64)
     elsif op == MOp::LdpFpLr
-      word(0xA8C00000_i64 | (2_i64 << 15) | (30_i64 << 10) | (31_i64 << 5) | 29_i64)
+      record_pair(0xA8C00000_i64, inst.imm, 1_i64)
     elsif op == MOp::MovFp
       word(0x910003FD_i64)
     elsif op == MOp::SpAdjust
@@ -763,7 +769,7 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
         rows << {start.to_i32, inst.loc} if inst.loc != -1
         code = inst.opcode
         if code == push_code
-          events << FrameEvent.new(enc.here.to_i32, FrameOp::PushFrameRecord, 0, 0_i64)
+          events << FrameEvent.new(enc.here.to_i32, FrameOp::PushFrameRecord, 0, inst.imm)
         elsif code == set_code
           events << FrameEvent.new(enc.here.to_i32, FrameOp::SetFramePointer, 0, 0_i64)
         elsif code == pop_code

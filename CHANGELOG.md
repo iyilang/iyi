@@ -94,6 +94,9 @@ repaired (see Fixed).
   generator's threads** (#476, @jwaldrip). The passes after escape analysis run
   on a copy of each function where its code is made, and a rebuild takes an
   unchanged function's code from the last build without running them.
+- **An arm64 function with a small frame makes it in one step** (#477,
+  @jwaldrip): the pair that saves the frame record moves the stack pointer down
+  for the slots too.
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.

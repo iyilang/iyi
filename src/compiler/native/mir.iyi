@@ -74,8 +74,8 @@ pub enum MOp
   StrOutgoing  # outgoing argument at sp + imm <- value (uses[0])
   SpLoad       # dst <- [sp + imm], an absolute frame offset (callee-saved reloads)
   SpStore      # [sp + imm] <- value, an absolute frame offset (callee-saved saves)
-  StpFpLr      # stp x29, x30, [sp, #-16]!
-  LdpFpLr      # ldp x29, x30, [sp], #16
+  StpFpLr      # stp x29, x30, [sp, #-16]!, or by imm bytes where imm is not 0
+  LdpFpLr      # ldp x29, x30, [sp], #16, or by imm bytes
   MovFp        # x29 <- sp
   SpAdjust     # sp <- sp + imm (sub when negative); probes are SpAdjust by 4096
   ZeroSp       # str xzr, [sp, #0]: the page probe
@@ -497,6 +497,9 @@ pub class FrameInfo
   property has_calls : Bool
   property frame_size : Int64   # bytes below the frame record, 16-aligned
   property saves_offset : Int64 # sp offset of the first callee-saved save
+  # The bytes the push of the frame record moves sp down where it is more than the record's own 16: the record and the
+  # frame, the record at sp. 0 for any other frame.
+  property record_pushed : Int64
 
   def initialize
     @slots = [] of {Int64, Int32}
@@ -506,6 +509,7 @@ pub class FrameInfo
     @has_calls = false
     @frame_size = 0_i64
     @saves_offset = 0_i64
+    @record_pushed = 0_i64
   end
 
   def add_slot(size : Int64, align : Int32) : Int32

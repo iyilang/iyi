@@ -10,9 +10,12 @@ entry:
   %r = add i64 %x, 3
   ret i64 %r
 }
+; Its third word is where `slot_caller` keeps its own, above that function's record: were this frame discarded, the store
+; would land there.
 define internal i64 @slot_leaf(i64 %x) {
 entry:
-  %slot = alloca i64, align 8
+  %words = alloca [3 x i64], align 8
+  %slot = getelementptr inbounds [3 x i64], ptr %words, i64 0, i64 2
   store i64 %x, ptr %slot, align 8
   %v = load i64, ptr %slot, align 8
   ret i64 %v
@@ -99,6 +102,37 @@ entry:
   %v = call i64 (i64) @plain_leaf(i64 %x)
   ret i64 %v
 }
+; A frame of 480 bytes is pushed with its record in one `stp`; one of 496 is past the pair's reach.
+define internal i64 @big_slot(i64 %x) {
+entry:
+  %buf = alloca [60 x i64], align 8
+  %end = getelementptr inbounds [60 x i64], ptr %buf, i64 0, i64 59
+  store i64 %x, ptr %end, align 8
+  %kept = call i64 (i64) @plain_leaf(i64 %x)
+  %back = load i64, ptr %end, align 8
+  %sum = add i64 %kept, %back
+  ret i64 %sum
+}
+define internal i64 @too_big_slot(i64 %x) {
+entry:
+  %buf = alloca [62 x i64], align 8
+  %end = getelementptr inbounds [62 x i64], ptr %buf, i64 0, i64 61
+  store i64 %x, ptr %end, align 8
+  %kept = call i64 (i64) @plain_leaf(i64 %x)
+  %back = load i64, ptr %end, align 8
+  %sum = add i64 %kept, %back
+  ret i64 %sum
+}
+; A stack argument is read by x29, which a merged record would move.
+define internal i64 @stack_kept(i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6, i64 %a7, i64 %a8) {
+entry:
+  %slot = alloca i64, align 8
+  store i64 %a8, ptr %slot, align 8
+  %kept = call i64 (i64) @plain_leaf(i64 %a8)
+  %back = load i64, ptr %slot, align 8
+  %sum = add i64 %kept, %back
+  ret i64 %sum
+}
 define i32 @main() {
 entry:
   %a = call i64 (i64) @plain_leaf(i64 5)
@@ -119,5 +153,11 @@ entry:
   %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g)
   %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %h)
   %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %j)
+  %k = call i64 (i64) @big_slot(i64 5)
+  %l = call i64 (i64) @too_big_slot(i64 6)
+  %m = call i64 (i64, i64, i64, i64, i64, i64, i64, i64, i64) @stack_kept(i64 1, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7, i64 8, i64 9)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %k)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %l)
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %m)
   ret i32 0
 }

@@ -418,6 +418,7 @@ pub class Mutex(T)
         if seen == FREE || (seen == HANDED && starving)
           if @word.compare_and_set(seen, CONTENDED)[1]
             @starving.sub(1_u64) if starving
+            IyiScheduler.stop_wanting if IyiScheduler.exiting?
             break
           end
           next
@@ -426,12 +427,15 @@ pub class Mutex(T)
           next unless @word.compare_and_set(HELD, CONTENDED)[1]
           seen = CONTENDED
         end
+        IyiScheduler.want_lock(pointerof(@holder)) if IyiScheduler.exiting?
         if Mutex.alone?
           @starving.sub(1_u64) if starving
+          IyiScheduler.stop_wanting
           raise "Mutex: deadlock: the task holding this lock is parked on this thread, and nothing left on this thread can wake it"
         end
         waited = IyiScheduler.park_on(pointerof(@word), seen)
         if waited.is_a?(Cancelled)
+          IyiScheduler.stop_wanting
           # A starving waiter counts itself out before it looks for a lock
           # handed to it meanwhile, which it lets go again; `hand_over`
           # writes `HANDED` before it reads the count, so one of the two

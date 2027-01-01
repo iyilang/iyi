@@ -19,3 +19,22 @@ entry:
   %v = sext i8 -1 to i32
   ret i32 %v
 }
+
+define internal i128 @sign_extend_wide() {
+entry:
+  %v = sext i32 -7 to i128
+  ret i128 %v
+}
+
+define internal i128 @zero_extend_wide() {
+entry:
+  %v = zext i32 -7 to i128
+  ret i128 %v
+}
+
+define internal i128 @shifted(i128 %x) {
+entry:
+  %n = sext i32 77 to i128
+  %v = shl i128 %x, %n
+  ret i128 %v
+}

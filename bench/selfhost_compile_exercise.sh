@@ -5374,9 +5374,12 @@ unit_two_files_port() {
   refusal_port two_files "$TF_DIR" main.iyi prelude && refusal_port two_files_wall "$TF_DIR" wall.iyi prelude \
     && refusal_port two_files_param "$TFP_DIR" main.iyi prelude
 }
-if refusal_shipped two_files "$TF_DIR" main.iyi prelude && refusal_shipped two_files_wall "$TF_DIR" wall.iyi prelude \
-   && refusal_shipped two_files_param "$TFP_DIR" main.iyi prelude && unit_two_files_port; then
-  echo "  compile_unit_two_files: refused with the shipped compiler's messages"
+# Of the last two 0.22.0's sentence is asked: the hosted compiler names the first for another reason and builds the second.
+for row in two_files_wall:Tally two_files_param:Coin; do
+  printf '`Shop::%s` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)\n' "${row#*:}" > "$WORK/msg_cr_${row%:*}.txt"
+done
+if refusal_shipped two_files "$TF_DIR" main.iyi prelude && unit_two_files_port; then
+  echo "  compile_unit_two_files: refused, the first with the shipped compiler's message and the others with 0.22.0's"
   refusals=$((refusals + 3))
 else
   echo "  FAIL: two files of one unit diverged: $(cat "$WORK/why" 2>/dev/null)"

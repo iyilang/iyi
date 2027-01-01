@@ -392,6 +392,10 @@ prove_caught secondanchor "a second anchor in a flow collection replaces the fir
   'refusal of "[&a &b 1, *a]' \
   $'the `!!int`.\n        fail("a second anchor", pos) unless anchor.nil?' $'the `!!int`.\n        nil'
 
+prove_caught widepoint "eight digits of a \\U escape overflow" \
+  'eight digits of \U are refused' \
+  'point = point * 16 + d if point <= 0x10FFFF' 'point = point * 16 + d'
+
 # The derive's checks, each proven by a copy of the module with the site
 # that makes it hold patched away.
 prove_caught missingkey "a missing key reads as null" \

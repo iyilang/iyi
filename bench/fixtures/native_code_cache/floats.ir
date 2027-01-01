@@ -1,0 +1,49 @@
+; iyi-ir 1
+module "floats"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare external void @print(i64)
+define external iyicc i64 @even(double %x, i64 %n) {
+entry:
+  %a = alloca double, align 8
+  %b = alloca double, align 8
+  store double %x, ptr %a, align 8
+  store double %x, ptr %b, align 8
+  %some = icmp sgt i64 %n, 3
+  br i1 %some, label %one, label %two
+one:
+  call void (i64) @print(i64 1)
+  br label %join
+two:
+  call void (i64) @print(i64 2)
+  br label %join
+join:
+  %at = phi ptr [ %a, label %one ], [ %b, label %two ]
+  %v = load double, ptr %at, align 8
+  %big = fcmp ogt double %v, 0x4330000000000000
+  br i1 %big, label %out, label %go
+go:
+  %s = fadd double %v, 0x3FF0000000000000
+  %m = sub i64 %n, 1
+  %r = call iyicc i64 (double, i64) @odd(double %s, i64 %m)
+  ret i64 %r
+out:
+  ret i64 %n
+}
+define external iyicc i64 @odd(double %x, i64 %n) {
+entry:
+  %zero = icmp eq i64 %n, 0
+  br i1 %zero, label %out, label %go
+go:
+  %m = sub i64 %n, 1
+  %r = call iyicc i64 (double, i64) @even(double %x, i64 %m)
+  ret i64 %r
+out:
+  ret i64 %n
+}
+define external double @plain(double %x) {
+entry:
+  %a = fmul double %x, 0x4004000000000000
+  %b = fadd double %a, 0x3FF0000000000000
+  ret double %b
+}

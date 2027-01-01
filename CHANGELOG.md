@@ -189,6 +189,17 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **std's parsers no longer panic, end the process or stall on input someone
+  else wrote** (all of these 0.22.0 has too). `YAML.parse?` on `"\U94775808"`
+  and `Mail.parse_date` on a year such as `2399999900` panicked;
+  `XPath.parse?` on a few hundred `(` ran a task's stack out; a regex from
+  outside could take gigabytes (`(a?)` 6,000 times is 570 MB, `(a|b){?`
+  31,000 times ended the process) or 15 s to compile; a host label of 16,000
+  bytes held `URI.ascii_host` for a second, and writing a version of 20,000
+  prerelease identifiers took seconds. A `Regex` now refuses a pattern past
+  1,048,576 states, 16,777,216 states times capture positions or 4,194,304
+  class ranges, and an `XPath` one nested more than 64 deep.
+
 - **Programs 0.22.0 builds are no longer refused by a fault of the
   compiler's own or by a wrong error.** A call in a proc or a constant whose
   subclass has a def that would take a number only by converting it; a call on

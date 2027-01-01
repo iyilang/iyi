@@ -2,7 +2,7 @@
 source_filename = "constant_run"
 target triple = "x86_64-unknown-linux-gnu"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-@"~stored:0" = private constant [16 x i64] [ i64 1000, i64 1001, i64 1002, i64 1003, i64 1004, i64 1005, i64 1006, i64 1007, i64 1008, i64 1009, i64 1010, i64 1011, i64 1012, i64 1013, i64 1014, i64 1015 ], align 8 unnamed_addr
+@"~stored:f:0" = private constant [16 x i64] [ i64 1000, i64 1001, i64 1002, i64 1003, i64 1004, i64 1005, i64 1006, i64 1007, i64 1008, i64 1009, i64 1010, i64 1011, i64 1012, i64 1013, i64 1014, i64 1015 ], align 8 unnamed_addr
 define internal void @f(ptr %dst) {
 entry:
   %e0 = getelementptr inbounds i64, ptr %dst, i64 0
@@ -21,7 +21,7 @@ entry:
   %e13 = getelementptr inbounds i64, ptr %dst, i64 13
   %e14 = getelementptr inbounds i64, ptr %dst, i64 14
   %e15 = getelementptr inbounds i64, ptr %dst, i64 15
-  intrinsic llvm.memcpy.p0.p0.i64(ptr %e0, ptr @"~stored:0", i64 128, i1 false)
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %e0, ptr @"~stored:f:0", i64 128, i1 false)
   ret void
 }
 

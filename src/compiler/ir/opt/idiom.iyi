@@ -602,7 +602,7 @@ def copy_constant_runs(mod : Module, fn : Function) : Bool
     next if runs.empty?
     instead = Hash(Inst, Inst?).new
     runs.each do |stores|
-      instead[stores[stores.size - 1]] = copy_of_constants(mod, stores)
+      instead[stores[stores.size - 1]] = copy_of_constants(mod, fn, stores)
       (stores.size - 1).times { |k| instead[stores[k]] = nil }
     end
     rebuilt = [] of Inst
@@ -649,7 +649,7 @@ def constant_address(mod : Module, value : Value) : {Value, Int64}
 end
 
 # The one copy that writes what *stores*, adjacent and in order, write.
-def copy_of_constants(mod : Module, stores : Array(Inst)) : Inst
+def copy_of_constants(mod : Module, fn : Function, stores : Array(Inst)) : Inst
   types = mod.types
   values = stores.map { |store| store.args[0] }
   first = values[0].type
@@ -658,7 +658,15 @@ def copy_of_constants(mod : Module, stores : Array(Inst)) : Inst
   stores.each { |store| total = total + constant_store_bytes(store) }
   made = Builder.new(mod)
   data = whole ? made.const_array(first, values) : made.const_struct(values, true)
-  blob = mod.add_global("~stored:#{mod.globals.size}", data.type)
+  # Named by its function and its place there: each thread of the release tier's tail has a module of its own, and the
+  # names they make are all the module's in the end (Module#adopt_global keeps the first of a name).
+  at = 0
+  name = "~stored:#{fn.name}:0"
+  while mod.global?(name)
+    at = at + 1
+    name = "~stored:#{fn.name}:#{at}" # constant-run-name
+  end
+  blob = mod.add_global(name, data.type)
   blob.linkage = Linkage::Private
   blob.constant = true
   blob.unnamed_addr = true

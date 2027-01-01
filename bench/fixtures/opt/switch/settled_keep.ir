@@ -59,3 +59,20 @@ same:
 none:
   ret i32 0
 }
+; The way behind the tests goes round to them: what gets to an arm is the test itself.
+define internal i32 @goes_round(i32 %kind) {
+entry:
+  br label %head
+head:
+  %is0 = icmp eq i32 %kind, 3
+  br i1 %is0, label %one, label %second
+second:
+  %is1 = icmp eq i32 %kind, 7
+  br i1 %is1, label %two, label %back
+back:
+  br label %head
+one:
+  ret i32 1
+two:
+  ret i32 2
+}

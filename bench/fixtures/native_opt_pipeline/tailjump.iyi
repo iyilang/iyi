@@ -13,4 +13,4 @@ def pong(n : Int64, sum : Int64) : Int64
   ping(n - 1, sum ^ n)
 end
 
-puts ping(10_000_000_i64 + Program.args.size, 0_i64)
+puts ping(10_000_000_i64 + Program.args.size.to_i64, 0_i64)

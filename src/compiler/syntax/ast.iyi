@@ -1965,13 +1965,14 @@ pub class Path < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "::" if @global
-    sb.add_mark(LocMark.named(sb.bytesize)) if sb.marks_named && @iyi_written
+    start = sb.bytesize
     i = 0
     while i < @names.size
       sb << "::" if i > 0
       sb << @names[i]
       i = i + 1
     end
+    sb.add_mark(LocMark.named(start, sb.bytesize - start)) if sb.marks_named && @iyi_written
   end
 end
 

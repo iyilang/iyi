@@ -18,7 +18,7 @@ pub class WrittenNames < SourceTransformer
   def initialize(@program : SemanticProgram, @type : Type, @holder : ModuleType)
   end
 
-  def self.read(key : UInt64, node : ASTNode) : ASTNode | String
+  def self.read(key : UInt64, below : UInt64, node : ASTNode) : ASTNode | String
     if node.is_a?(TypeNode)
       facts = node.facts
       relative = facts && facts.type_key != 0_u64 ? MacroTypeKeys.made_type(facts.type_key) : nil
@@ -33,6 +33,10 @@ pub class WrittenNames < SourceTransformer
     end
     type = MacroTypeKeys.made_type(key)
     return "`TypeNode#as_written` cannot tell where this type is written" if type.nil?
+    # A listed type that may not be named may not be asked what its own signatures name either.
+    if below != 0_u64 && (hidden = hidden_below(type, below))
+      return hidden
+    end
     holder = type.is_a?(ModuleType) ? type : type.generic_base
     return "#{type.to_s} is written nowhere" unless holder.is_a?(ModuleType)
     names = new(type.program, type, holder)

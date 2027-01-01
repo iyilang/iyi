@@ -1952,7 +1952,7 @@ pub class MacroInterpreter
       fail_at(call, "`TypeNode#as_written` cannot tell where #{type.name} is written")
       return Nop.new
     end
-    answer = MacroWrittenNames.read(facts.type_key, values[0])
+    answer = MacroWrittenNames.read(facts.type_key, type.below, values[0])
     unless answer.is_a?(ASTNode)
       fail_at(call, answer.as(String))
       return Nop.new

@@ -5,6 +5,10 @@ pub enum Status
   Live
 end
 
+# What a library that appended to `Status` would reach: it is not `pub`.
+private class StatusSecret
+end
+
 pub class Day
   getter text : String
 

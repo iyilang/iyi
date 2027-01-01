@@ -668,16 +668,17 @@ pub class Lexer
     end
   end
 
-  # Whether a mark says that the path whose first name starts at byte *start* was named by the compiler (LocMark::NAMED).
-  def named_path_at?(start : Int32) : Bool
+  # The bytes of the path the compiler named whose first name starts at byte *start* (LocMark::NAMED), or -1.
+  def named_path_length(start : Int32) : Int32
     marks = @location_marks
-    return false if marks.nil?
+    return -1 if marks.nil?
     index = @mark_index - 1
     while index >= 0 && marks[index].pos >= start
-      return true if marks[index].pos == start && marks[index].kind == LocMark::NAMED
+      mark = marks[index]
+      return mark.location.line_number if mark.pos == start && mark.kind == LocMark::NAMED
       index = index - 1
     end
-    false
+    -1
   end
 
   # The line the current one was written on, when it is a line of an inline macro's text (0 for a place in a file).

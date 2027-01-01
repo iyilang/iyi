@@ -36,6 +36,14 @@ pub def beside(obj : T) : Nil forall T
   {% end %}
 end
 
+# What the text appends to an answer is the macro's own name.
+pub def appended(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts Tag({{ T.as_written(m.args[0].restriction) }}Secret).new.told
+  {% end %}
+end
+
 pub def another(obj : T) : Nil forall T
   {% begin %}
     {% m = T.methods.find { |one| one.name == "go" } %}
@@ -64,6 +72,19 @@ pub def above(t : T.class) : Nil forall T
   {% begin %}
     {% for one in T.all_subclasses %}
       puts Tag({{ T.as_written(one.superclass) }}).new.told
+    {% end %}
+  {% end %}
+end
+
+# A listed type that may not be named is asked nothing of what its signatures name.
+pub def asked_below(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.subclasses %}
+      {% for m in one.methods %}
+        {% if m.return_type %}
+          puts Tag({{ one.as_written(m.return_type) }}).new.told
+        {% end %}
+      {% end %}
     {% end %}
   {% end %}
 end

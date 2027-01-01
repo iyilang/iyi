@@ -3,6 +3,9 @@ module burrow
 import people::{Animal}
 
 private class Rat < Animal
+  def squeak : String
+    "eek"
+  end
 end
 
 pub def rat : Animal

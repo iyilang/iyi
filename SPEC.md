@@ -2278,7 +2278,8 @@ ask a type it names would write whatever that type's signatures name, `self`
 among them, with no import. A name the macro writes, parses or builds from text
 is its own file's, and a module that file does not import is refused. What
 passes the wall is the answer itself; its text, its `resolve` and its `id` do
-not.
+not. Text appended to it (`::Other`, a longer last name) is no answer: the wall
+reads that path as it reads any other.
 
 A subclass is the one name a library has no other way to write, and listing
 subclasses reaches types no signature of the class names. So what `subclasses`

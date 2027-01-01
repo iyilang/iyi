@@ -11097,6 +11097,16 @@ mutate_compiler_source "a generic's named arguments keep the macro's meaning" \
   '      named.each { |one| one.value = one.value.transform(self) }' \
   '      named.size' \
   -- check_port_fn as_written_port
+mutate_compiler_source "a name appended to an answer passes the wall with it" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  'named = written == stop - start' \
+  'named = written >= 0 && stop > start' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a listed type that may not be named is asked its names" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  'if below != 0_u64 && (hidden = hidden_below(type, below))' \
+  'if below == 1_u64 && (hidden = hidden_below(type, below))' \
+  -- check_port_fn as_written_port
 mutate_compiler_source "the writer's parentheses are dropped" \
   "$REPO/src/compiler/semantic/written_names.iyi" \
   $'  def transform(node : Expressions) : ASTNode\n    transform_many(node.expressions)\n    node\n  end' \

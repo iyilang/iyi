@@ -2402,7 +2402,7 @@ pub class MainVisitor < TypeNodeHost
   # The visitor of a fun's, a constant's or a closure's body is made in *outer*, whose tables it writes: it makes none of its own.
   def initialize(@program : SemanticProgram, @speculation : SpeculationLedger = SpeculationLedger.new, outer : MainVisitor? = nil)
     unless outer
-      MacroWrittenNames.reader = ->(key : UInt64, node : ASTNode) : ASTNode | String { WrittenNames.read(key, node) }
+      MacroWrittenNames.reader = ->(key : UInt64, below : UInt64, node : ASTNode) : ASTNode | String { WrittenNames.read(key, below, node) }
     end
     @node_types = outer ? outer.node_types : NodeTypes.new
     @untyped_reasons = outer ? outer.untyped_reasons : NodeMap(String).new

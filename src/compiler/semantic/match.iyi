@@ -982,30 +982,6 @@ pub class CallMatch
       k += 1
     end
 
-    # A parameter left to its default is assigned through its restriction (hosted default_arguments.cr 186-192,
-    # AssignWithRestriction), which evaluates the restriction: a path to a private or unexported item there is
-    # hosted's error for the call.
-    k = 0
-    while k < count
-      if !mandatory[k] && !(splat && k == splat.as(Int32)) && definition.args[k].default_value && definition.args[k].restriction
-        written = definition.args[k].restriction.as(ASTNode)
-        if ArgRestriction.writes_unsized?(ts, defining, written, owner, self_type)
-          # The alternatives one at a time, but for the `G(M)` itself: looked up whole, the union would make it.
-          alternatives = written.is_a?(Union) ? written.as(Union).types : [written]
-          alternatives.each do |alternative|
-            next if ArgRestriction.writes_unsized?(ts, defining, alternative, owner, self_type)
-            found = ArgRestriction.lookup_free(ts, defining, alternative, owner, bound, self_type)
-            return MatchAttempt.hard(found.message) if found.is_a?(LookupError) && CallMatch.private_path_message?(found.message)
-          end
-        else
-          defaulted = ArgRestriction.of_bound(ts, defining, definition.args[k], owner, bound, self_type)
-          if (message = defaulted.error) && CallMatch.private_path_message?(message.to_s)
-            return MatchAttempt.hard(message.to_s)
-          end
-        end
-      end
-      k += 1
-    end
     # Hosted method_lookup.cr:441-445: a restriction on the double splat (other than `**T`) needs at least one
     # named argument to take.
     return MatchAttempt.none if dsplat_restriction && !dsplat_collects && !found_unmatched

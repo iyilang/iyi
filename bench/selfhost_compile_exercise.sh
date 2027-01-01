@@ -2125,7 +2125,7 @@ free_union_virtual_port() {
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends; what is asked of a jump that typing gives
 # a type.
-TYPING_FIXTURES="late_metaclass dead_capture generic_includer_subclasses generic_module_includer_subclasses abstract_generic_includer compared_instance_order macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives macro_generic_hierarchy uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output macro_union_instances splat_dispatch alias_argument_again arrow_parts macro_union_merged macro_body_defer macro_resolved_union"
+TYPING_FIXTURES="late_metaclass dead_capture generic_includer_subclasses generic_module_includer_subclasses abstract_generic_includer compared_instance_order silent_rows macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives macro_generic_hierarchy uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output macro_union_instances splat_dispatch alias_argument_again arrow_parts macro_union_merged macro_body_defer macro_resolved_union"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -5354,6 +5354,15 @@ refusal_parity "a super of an initialize the superclass's module writes" bench/f
 refusal_parity "an instance variable assigned a parameter the initialize assigned" bench/fixtures/compile_param_reassigned_refused.iyi
 refusal_parity "a new on a class value whose subclass a module gives its initialize" bench/fixtures/compile_module_initialize_refused.iyi
 refusal_parity "a variable of a root type" bench/fixtures/compile_root_variable_refused.iyi
+refusal_parity "a union written as a value of a type no variable holds" bench/fixtures/compile_value_union_refused.iyi
+refusal_parity "a union written as a value of a bare generic" bench/fixtures/compile_value_union_generic_refused.iyi
+refusal_parity "an instance variable left uninitialized of a root type" bench/fixtures/compile_uninitialized_ivar_refused.iyi
+refusal_parity "a union a free variable writes of a type no union holds" bench/fixtures/compile_free_union_local_refused.iyi
+refusal_parity "a restricted default that never returns" bench/fixtures/compile_raising_default_refused.iyi
+refusal_parity "a private name in the union of a default that never returns" bench/fixtures/compile_private_raising_default_refused.iyi
+refusal_parity "a default value its restriction with a private name does not take" bench/fixtures/compile_private_default_value_refused.iyi
+refusal_parity "a number default of a restriction a typeof is written in" bench/fixtures/compile_typeof_default_refused.iyi
+refusal_parity "a typeof in the signature of a def typed without a call" bench/fixtures/compile_typeof_restriction_refused.iyi
 refusal_parity "a splat's member of another number type" bench/fixtures/compile_splat_literal_refused.iyi
 refusal_parity "another class for a generic module's self" bench/fixtures/compile_module_self_refused.iyi
 # 8d. An instance variable whose assignments no hosted guess reads: a block's parameter, a parameter with no type and no
@@ -7000,11 +7009,6 @@ mutate_compiler_source "an interpolation with a part that never returns is NoRet
   '    elsif false
       set_type(node, @program.string_type)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_interp_refused.iyi" --prelude
-mutate_compiler_source "a method called on NoReturn written as a type is a call on a value that never returns" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if (written = node.obj) && written.is_a?(Path) && rec_type.is_a?(NoReturnType)' \
-  '    if false && (written = node.obj) && written.is_a?(Path) && rec_type.is_a?(NoReturnType)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_noreturn_class_refused.iyi"
 mutate_compiler_source "a require that finds no file says module" \
   "$LOADER_SRC" \
   '        shown = target ? target.expanded : mod_path
@@ -12053,11 +12057,6 @@ mutate_compiler_source "a parameter's union looks a G(M) with no size up whole" 
   -- check_port_fn typing_port unmade_generic
 # No proof of the two readings of ArgRestriction.writes_unsized? for a named argument and for a metaclass: nothing makes a
 # G(M) with no size, so the walk takes a restriction that writes one first (never_made?).
-mutate_compiler_source "a default left to a parameter makes the G(M) its union writes" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '        if ArgRestriction.writes_unsized?(ts, defining, written, owner, self_type)' \
-  '        if ArgRestriction.writes_unsized?(ts, defining, nil, owner, self_type)' \
-  -- check_port_fn typing_port unmade_generic
 mutate_compiler_source "a union's alternative that writes a G(M) with no size is looked up" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      found = unmade || ArgRestriction.writes_unsized?(ts, scope, alternative, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)' \
@@ -12115,8 +12114,8 @@ mutate_compiler_source "a yield of a call left untyped skips the def it is in" \
   -- check_port_fn typing_port valueless_calls
 mutate_compiler_source "a type parameter's class object has no class methods" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType) || inst.is_a?(TypeDefType) || inst.is_a?(TypeParameterType)' \
-  '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType) || inst.is_a?(TypeDefType)' \
+  '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType) || inst.is_a?(VoidType) || inst.is_a?(TypeDefType) || inst.is_a?(TypeParameterType)' \
+  '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType) || inst.is_a?(VoidType) || inst.is_a?(TypeDefType)' \
   -- check_port_fn generic_superclass_port
 mutate_compiler_source "a large element of a narrowed tuple is not copied" \
   "$REPO/src/compiler/lower/cast.iyi" \
@@ -12328,7 +12327,7 @@ mutate_compiler_source "two subclasses of one instance stay two" \
   -- check_port_fn macro_listing_refusals_port
 mutate_compiler_source "a written instance's class object is its generic's" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '      node.name_class_object if facts.type_params' \
+  $'        node.name_class_object\n' \
   '' \
   -- check_port_fn typing_port macro_written_merge
 mutate_compiler_source "a hierarchy is its class among a collection's elements" \
@@ -12823,8 +12822,8 @@ mutate_compiler_source "a proc keeps no self of a lib's typedef" \
   -- check_port_fn typing_port typedef_self
 mutate_compiler_source "a class method of a lib's typedef calls no other of its own" \
   "$REPO/src/compiler/lower/call.iyi" \
-  $' || ct.is_a?(NoReturnType) || ct.is_a?(TypeDefType)\n' \
-  $' || ct.is_a?(NoReturnType)\n' \
+  $' || ct.is_a?(TypeDefType)\n' \
+  $'\n' \
   -- check_port_fn typing_port typedef_self
 mutate_compiler_source "a value of a lib's typedef of a struct has no fields" \
   "$REPO/src/compiler/lower/instance_var.iyi" \
@@ -13123,6 +13122,82 @@ mutate_compiler_source "a class declared below a comparison is made an instance 
   '    return if writes_free?(written, vars) || writes_underscore?(written) || writes_unbound_subclass?(written, owner)' \
   '    return if writes_free?(written, vars) || writes_underscore?(written)' \
   -- check_port_fn typing_port compared_instance_order
+# The rows 0.23.0's port answered otherwise than 0.22.0 (compile_silent_rows and the _refused fixtures beside it).
+mutate_compiler_source "NoReturn written as a value is a value that never returns" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif @in_type_args == 0 && t.is_a?(NoReturnType)' \
+  '    elsif @in_type_args < 0 && t.is_a?(NoReturnType)' \
+  -- check_port_fn typing_port silent_rows
+mutate_compiler_source "Void written as a value is no class object" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif @in_type_args == 0 && t.is_a?(VoidType)' \
+  '    elsif @in_type_args < 0 && t.is_a?(VoidType)' \
+  -- check_port_fn typing_port silent_rows
+mutate_compiler_source "a class method of Void's class object is not lowered" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  ' || inst.is_a?(VoidType) ||' \
+  ' ||' \
+  -- check_port_fn typing_port silent_rows
+mutate_compiler_source "the class of a generic module's instance is the generic's before it is made" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        stand_under_object_class(facts) if facts.is_module == true' \
+  '        stand_under_object_class(facts) if false' \
+  -- check_port_fn typing_port silent_rows
+mutate_compiler_source "an include's argument is made after the generic superclasses" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        entry.node.type_vars.each { |argument| DeclarationOrder.make_argument(argument, entry.owner) }' \
+  '' \
+  -- check_port_fn typing_port silent_rows
+mutate_compiler_source "a default's private name is looked up aloud" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    @program.private_paths_unresolved = true\n    found = lookup_declared?(restriction, scope_self)' \
+  '    found = lookup_declared?(restriction, scope_self)' \
+  -- check_port_fn typing_port silent_rows
+mutate_compiler_source "only a free variable takes a default that never returns, not _" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    return val_type if restriction.is_a?(Underscore)\n' \
+  '' \
+  -- check_port_fn typing_port silent_rows
+mutate_compiler_source "a default that never returns takes no free variable" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    return val_type if restriction.is_a?(Path) && restriction.names.size == 1 && free.includes?(restriction.names[0])\n' \
+  '' \
+  -- check_port_fn typing_port silent_rows
+mutate_compiler_source "a default that never returns is taken whatever its restriction" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse_raising_default(node, restriction, defining.as(ModuleType), names, val_type) if val_type.is_a?(NoReturnType)' \
+  '    return val_type if val_type.is_a?(NoReturnType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_raising_default_refused.iyi"
+mutate_compiler_source "a default that never returns meets no private name" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if CallMatch.private_path_message?(found.message) || found.message.starts_with?("undefined constant ")' \
+  '        if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_private_raising_default_refused.iyi"
+mutate_compiler_source "a def with a typeof in its signature is not typed" \
+  "$REPO/src/compiler/semantic/definition_typing.iyi" \
+  '      if typeof_written?(lookup_scope, written)' \
+  '      if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typeof_restriction_refused.iyi"
+mutate_compiler_source "a variable written uninitialized holds a root type" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  unless node.declared_type.is_a?(Metaclass) || type_node_lookup(visitor).can_be_stored?(named)' \
+  '  unless true' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_value_union_refused.iyi"
+mutate_compiler_source "uninitialized self of a bare generic is a variable" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  $'  named = named.generic_type if named.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(named)\n' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_value_union_generic_refused.iyi"
+mutate_compiler_source "an instance variable written uninitialized holds a root type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if declared_instance.is_a?(GenericModuleType) || !(node.declared_type.is_a?(Metaclass) || TypeLookup.new(type_node_system(@program).instances).can_be_stored?(declared_instance))' \
+  '    if declared_instance.is_a?(GenericModuleType)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_uninitialized_ivar_refused.iyi"
+mutate_compiler_source "a union a free variable writes holds a root type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if member_type && !member_type.is_a?(GenericClassType) && !member_type.is_a?(GenericModuleType) && !' \
+  '        if false && !' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_free_union_local_refused.iyi"
 mutate_compiler_source "a def written again stays beside the first" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        if same_def_signature?(l[i], a_def)' \

@@ -1,0 +1,9 @@
+# A name a free variable binds is looked up with no check, so the declaration asks what its union holds.
+module main
+
+def kept(t : U.class) : Nil forall U
+  x : U? = nil
+  puts x
+end
+
+kept(Float)

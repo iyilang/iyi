@@ -2160,7 +2160,10 @@ pub class MacroInterpreter
       # An instance is never private to hosted, whatever its generic is.
       facts.is_private = false unless facts.is_private.nil?
       # Before the program makes instances these facts are the generic's, whose class object is not the instance's.
-      node.name_class_object if facts.type_params
+      if facts.type_params
+        node.name_class_object
+        stand_under_object_class(facts) if facts.is_module == true
+      end
       # These three print their arguments whatever they are asked (hosted to_s_with_options).
       facts.bare_name = node.name if sized || base == "Proc"
       # The compiler keeps these under Value; what their source says is `struct`.
@@ -2380,6 +2383,37 @@ pub class MacroInterpreter
   end
 
   # The node of a type as the program holds it; nil where no program is asked, or it does not know the type yet.
+  # The class of a generic module's instance, which no instance made yet answers for itself: hosted's has no superclass
+  # and stands under `Object.class` (GenericModuleInstanceMetaclassType#macro_ancestry), where the generic's own class
+  # is a `Class`.
+  private def stand_under_object_class(instance : MacroTypeFacts) : Nil
+    classed = instance.metaclass_of
+    lookup = @path_lookup
+    return if classed.nil? || lookup.nil?
+    instance.metaclass_of = -> : ASTNode? do
+      found = classed.call
+      if found.is_a?(TypeNode) && (held = found.facts)
+        held.superclass_of = -> : ASTNode? { NilLiteral.new }
+        held.ancestors_of = -> : Array(ASTNode)? do
+          above = [] of ASTNode
+          object = lookup.call(Path.global("Object"))
+          if object.is_a?(TypeNode) && (object_facts = object.facts) && (object_class = object_facts.metaclass_of)
+            if node = object_class.call
+              above << node
+            end
+          end
+          ["Class", "Value", "Object"].each do |name|
+            if node = lookup.call(Path.global(name))
+              above << node
+            end
+          end
+          above
+        end
+      end
+      found
+    end
+  end
+
   def written_type_node(written : ASTNode, argument : Bool = false) : TypeNode?
     lookup = @path_lookup
     return nil if lookup.nil?

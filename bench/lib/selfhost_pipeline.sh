@@ -4954,8 +4954,8 @@ prove_mutation "a private path in a generic restriction's argument passes a virt
   '    return false if node.is_a?(Generic)' -- \
   refuses_with_mutation_check pipeline_private_generic_virtual_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a defaulted parameter's restriction is not evaluated" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '        if (message = defaulted.error) && CallMatch.private_path_message?(message.to_s)' '        if (message = defaulted.error) && false' -- \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if CallMatch.private_path_message?(failure)' '      if false' -- \
   refuses_with_mutation_check pipeline_private_default_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a metaclass restriction's private instance is not evaluated for a union with a class object in it" \
   "$REPO/src/compiler/semantic/match.iyi" \

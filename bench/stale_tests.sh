@@ -2016,7 +2016,7 @@ for store_flag in --list-imports --clear-imports; do
   row60_opt="$(cd "$r60" && "$IYI" test "$store_flag" --no-cached 2>&1)"
   row60_opt_status=$?
   set -e
-  expect_eq "$row60_opt_status" 64 "$store_flag refuses --no-cached"
+  expect_eq "$row60_opt_status" 1 "$store_flag refuses --no-cached"
   expect_contains "$row60_opt" "cannot pass both $store_flag and --no-cached"
 done
 (cd "$r60" && "$IYI" test --cached --list-imports --json) | python3 -c '

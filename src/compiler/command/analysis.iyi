@@ -114,6 +114,7 @@ pub class Analysis
     unless opts.no_codegen
       config.code_cache = code_cache(opts, target)
       config.compiler_stamp = BuildInputs.compiler || ""
+      config.reuses_output = !opts.force
     end
     # A macro's `run` builds the program it names by asking this command to `build` it, with the same -D flags.
     config.macro_run = MacroRunBuild.cli(executable, opts.flags)

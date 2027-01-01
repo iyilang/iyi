@@ -173,6 +173,56 @@ printf '# a word in the prelude\n' >> library/iyi/prelude.iyi
 library_build
 grep -q ' is up to date' "$WORK/build.log" || { echo "FAIL: comment-in-the-prelude rebuilt"; exit 1; }
 echo "PASS: comment-in-the-prelude skipped"
+# A --release build whose lowered program is the last one's writes that build's executable again and runs no pass
+# (Compiler#output_memo); any other is compiled.
+mkdir -p "$WORK/kept"
+cd "$WORK/kept"
+# The `fun` is written for its name: a backtrace's, which is not its symbol.
+printf '@[Unsafe("c")]\nimport std/int\n\nfun alpha = "shared_symbol"(x : Int32) : Int32\n  x &+ 1\nend\n\ndef shout(word : String) : String\n  "#{word}!"\nend\nputs shout("kept")\n' >kept.iyi
+kept_build() {
+  IYI_CACHE_DIR="$NATIVE_CACHE/../kept-cache" "$STAGE1" build --release -s -o "kept$EXE" "$@" kept.iyi >"$WORK/kept.log" 2>&1 ||
+    { cat "$WORK/kept.log"; exit 1; }
+}
+unused=0
+unread() { unused=$((unused + 1)); printf 'UNREAD_%s = %s\n' "$unused" "$unused" >>kept.iyi; }
+written() { # written again|compiled WORD LABEL [build's words...]
+  local how=$1 word=$2 label=$3 got=compiled
+  shift 3
+  kept_build "$@"
+  ! grep -q 'its executable is kept' "$WORK/kept.log" || got=again
+  if [ "$got" != "$how" ] || [ "$("./kept$EXE" | tr -d '\r')" != "$word!" ]; then
+    echo "FAIL: $label: $got, and it says '$("./kept$EXE")'"; cat "$WORK/kept.log"; exit 1
+  fi
+  echo "PASS: $label"
+}
+as_forced() {
+  cp "kept$EXE" "$WORK/kept.was"
+  kept_build --force
+  cmp -s "kept$EXE" "$WORK/kept.was" || { echo "FAIL: $1 is not what a forced build writes"; exit 1; }
+  echo "PASS: $1 is what a forced build writes"
+}
+written compiled kept kept-first
+unread
+written again kept kept-unread-constant
+as_forced kept-unread-constant
+unread
+written compiled kept kept-forced --force
+sed 's/shout("kept")/shout("other")/' kept.iyi >"$WORK/kept.new" && cp "$WORK/kept.new" kept.iyi
+written compiled other kept-code-changed
+unread
+printf 'x' >>"kept$EXE"
+written compiled other kept-output-changed
+unread
+rm "kept$EXE"
+written compiled other kept-output-gone
+sed 's/fun alpha/fun beta/' kept.iyi >"$WORK/kept.new" && cp "$WORK/kept.new" kept.iyi
+written compiled other kept-function-renamed
+as_forced kept-function-renamed
+# The lines the program names are in it: code that only moved is another program.
+{ echo '# a line before'; cat kept.iyi; } >"$WORK/kept.new" && cp "$WORK/kept.new" kept.iyi
+written compiled other kept-lines-moved
+as_forced kept-lines-moved
+cd "$WORK/app"
 rm -rf library uses.iyi "uses$EXE" uses.dwarf
 # Nor where the directory is reached by a link, and the entry is read under both names of it.
 if ln -s "$WORK/app" "$WORK/linked" 2>/dev/null && [ -L "$WORK/linked" ]; then

@@ -15,6 +15,7 @@
 module compiler/native/code_cache
 
 import compiler/ir/opt/tailrec::{extension}
+import compiler/ir/module::{Module}
 import compiler/ir/types::{IrType}
 import compiler/ir/inst::{AsmAux, Attribute, CallAux, CallConv, DebugLoc, GepAux, Inst, InstAux, IntrinsicAux, MemAux, Op}
 import compiler/ir/values::{Param, Value}
@@ -40,7 +41,7 @@ pub def foreign?(value : Value) : Bool
 end
 
 # 128 bits over a run of words: the step of MurmurHash3's 128-bit form, a word at a time, the lanes changing places.
-class WordMix
+pub class WordMix
   property high : UInt64 = 0_u64
   property low : UInt64 = 0_u64
   @count : UInt64 = 0_u64
@@ -184,6 +185,9 @@ pub class CodeDigest
 
   # The cycle of calls the function read last is on (ir/opt/tailrec.iyi `note_jumps`).
   @group : Int32 = 0
+  # Reads what the whole module's code is made of and one function's is not: its source places by what they say, its loops'
+  # numbers and the rest of what the lowering notes on a function (`module_digest`).
+  property whole : Bool = false
 
   # *tail*: the release tier's tail runs on the function before its code is made, and reads more of what it names.
   def initialize(@seed_high : UInt64, @seed_low : UInt64, @tail : Bool = false)
@@ -199,7 +203,8 @@ pub class CodeDigest
 
   # Digests *fn*; false for one whose code is not kept.
   def read(fn : Function) : Bool
-    return false unless fn.personality.nil?
+    personality = fn.personality
+    return false unless personality.nil? || @whole
     @mix.restart
     @objects.restart
     @symbols.clear
@@ -234,11 +239,55 @@ pub class CodeDigest
       word(block.insts.size.to_u64.unsafe_shl(1_u64) | flag(block.no_vectorize))
       # A loop the tail's passes leave as it is (ir/opt/ifconv.iyi, thread.iyi, pack.iyi); the loop's number is the module's.
       word(flag(block.loop_id != 0)) if @tail # digest-loop
+      word(block.loop_id.to_i64.unsafe_to_u64) if @whole
       @mix.text(block.name)
       block.insts.each { |inst| instruction(inst) }
     end
+    if @whole
+      word(flag(fn.behind_jump) | flag(fn.jump_free).unsafe_shl(1_u64) | flag(fn.bit_tests == true).unsafe_shl(2_u64) | flag(fn.bit_tests.nil?).unsafe_shl(3_u64) | fn.jump_group.to_i64.unsafe_to_u64.unsafe_shl(8_u64))
+      text?(fn.import_library)
+      # What a backtrace and a program database call it, which need not be its symbol.
+      if made = fn.subprogram
+        word(1_u64)
+        @mix.text(made.display_name) # digest-subprogram
+        @mix.text(made.linkage_name)
+        word(made.file.to_i64.unsafe_to_u64.unsafe_shl(32_u64) ^ made.line.to_i64.unsafe_to_u64)
+      else
+        word(0_u64)
+      end
+      operand(personality.as(Value), false) unless personality.nil?
+    end
     @mix.settle
     true
+  end
+
+  # Digests a global of the module: all of it, its initializer too.
+  def global(given : Global) : Nil
+    @mix.restart
+    @objects.restart
+    @symbols.clear
+    @own.clear
+    @met = 0
+    @mix.text(given.name)
+    type(given.type)
+    type(given.value_type)
+    value = given.initializer
+    word(given.linkage.value.to_u64 | given.tls.value.to_u64.unsafe_shl(8_u64) | given.visibility.value.to_u64.unsafe_shl(16_u64) | flag(given.constant).unsafe_shl(24_u64) | flag(given.dso_local).unsafe_shl(25_u64) | flag(given.unnamed_addr).unsafe_shl(26_u64) | flag(given.dll_import).unsafe_shl(27_u64) | flag(!value.nil?).unsafe_shl(28_u64) | given.alignment.to_i64.unsafe_to_u64.unsafe_shl(32_u64))
+    text?(given.section)
+    text?(given.import_library)
+    operand(value.as(Value), false) unless value.nil?
+    @mix.settle
+    nil
+  end
+
+  # Takes back the numbers `read` gave the function's values and blocks, so that the passes find them as the lowering left them.
+  def forget_numbers(fn : Function) : Nil
+    fn.params.each { |param| param.number = 0 }
+    fn.blocks.each do |block|
+      block.number = 0
+      block.insts.each { |inst| inst.number = 0 }
+    end
+    nil
   end
 
   # Whether what the function called without a body still has none, as when it was read.
@@ -300,6 +349,13 @@ pub class CodeDigest
     word(inst.aux_int.unsafe_to_u64)
     word(place_met(loc)) if loc
     word(written_at(loc)) if loc && @tail && inst.op == Op::Call # digest-written
+    if @whole
+      if loc
+        word(loc.file.to_i64.unsafe_to_u64.unsafe_shl(32_u64) ^ loc.line.to_i64.unsafe_to_u64)
+        word(loc.column.to_i64.unsafe_to_u64.unsafe_shl(32_u64) ^ loc.scope.to_i64.unsafe_to_u64)
+      end
+      word(inst.loop_mark.to_i64.unsafe_to_u64)
+    end
     aux(beside) if beside
     called = inst.op == Op::Call || inst.op == Op::Invoke
     @by_c = called && !(beside.is_a?(CallAux) && beside.as(CallAux).cc == CallConv::Iyi)
@@ -519,6 +575,37 @@ pub class CodeDigest
     @type_mix.word(part ? 1_u64 : 0_u64)
     part ? type_words(part) : true
   end
+end
+
+# 128 bits over all of *mod* that its passes and back end read, every source place with it, into *mix*: two modules of one
+# digest are made into the same objects by one compiler asked the same. False for a module with what no digest reads.
+pub def module_digest(mod : Module, mix : WordMix, digest : CodeDigest) : Bool
+  digest.whole = true
+  mix.restart
+  mix.text(mod.name)
+  mix.text(mod.target.to_s)
+  mix.word(mod.files.size.to_u64)
+  mod.files.each { |file| mix.text(file) }
+  mod.flags.keys.sorted.each do |name|
+    mix.text(name)
+    mix.word(mod.flags[name].unsafe_to_u64)
+  end
+  mix.word((mod.debug_lines ? 1_u64 : 0_u64) | (mod.unwind_tables ? 2_u64 : 0_u64) | (mod.value_names ? 4_u64 : 0_u64) | (mod.globals_open ? 8_u64 : 0_u64))
+  mix.word(mod.globals.size.to_u64)
+  mod.globals.each do |global|
+    digest.global(global)
+    mix.word(digest.high)
+    mix.word(digest.low)
+  end
+  mix.word(mod.functions.size.to_u64)
+  mod.functions.each do |fn|
+    return false unless digest.read(fn)
+    digest.forget_numbers(fn)
+    mix.word(digest.high)
+    mix.word(digest.low)
+  end
+  mix.settle
+  true
 end
 
 # One function's code as a pack holds it: *size* bytes from *offset* on, of the pack, or of *row* when it is new, and their check.

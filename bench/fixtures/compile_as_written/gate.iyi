@@ -89,6 +89,32 @@ pub def asked_below(t : T.class) : Nil forall T
   {% end %}
 end
 
+# Nor is its class object.
+pub def asked_class_below(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.subclasses %}
+      {% for m in one.class.methods %}
+        {% if m.return_type %}
+          puts Tag({{ one.class.as_written(m.return_type) }}).new.told
+        {% end %}
+      {% end %}
+    {% end %}
+  {% end %}
+end
+
+# A trait a listed type implements for a type that may not be named is not written: its argument would be.
+pub def argument_below(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.subclasses %}
+      {% for held in one.ancestors %}
+        {% if held.name.stringify.includes?("Holds(") %}
+          puts Tag({{ T.as_written(held) }}).new.told
+        {% end %}
+      {% end %}
+    {% end %}
+  {% end %}
+end
+
 # Each of these names a type the program did not give it, and so no name of what that type's file wrote.
 pub def named(obj : T) : Nil forall T
   {% begin %}

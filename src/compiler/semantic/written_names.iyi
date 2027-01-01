@@ -1,7 +1,8 @@
 module compiler/semantic/written_names
 
 import compiler/foundation/location::{Location}
-import compiler/semantic/top_level::{normalize_path, MacroTypeKeys, MacroTypeLinks, ModuleType, SemanticProgram, Type, TypeParameterType}
+import compiler/semantic/top_level::{normalize_path, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, SemanticProgram, Type, TypeParameterType, UnionType}
+import compiler/types/types::{GenericInstanceType}
 import compiler/macros/ast::{TypeNode}
 import compiler/syntax/ast::{And, ArrayLiteral, ASTNode, BoolLiteral, Call, Cast, CharLiteral, Expressions, Generic, HashLiteral, Metaclass, NamedArgument, NamedTupleLiteral, NilLiteral, Not, NumberLiteral, Or, Path, ProcNotation, RangeLiteral, RegexLiteral, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Union}
 import compiler/syntax/transformer::{SourceTransformer}
@@ -49,8 +50,31 @@ pub class WrittenNames < SourceTransformer
   private def self.hidden_below(type : Type, below : UInt64) : String?
     base = MacroTypeKeys.made_type(below)
     return "`TypeNode#as_written` cannot tell where #{type.to_s} is declared" if base.nil?
-    return nil if exported?(declared(type)) || same_module?(declared(type), declared(base))
-    "`#{type.to_s}` is not `pub` and is declared in another module than #{base.to_s}: make it `pub` for `as_written` to name it"
+    hidden = hidden_part(type, declared(base))
+    return nil if hidden.nil?
+    "`#{hidden.to_s}` is not `pub` and is declared in another module than #{base.to_s}: make it `pub` for `as_written` to name it"
+  end
+
+  # The first type *type* is made of that may not be named beside *base*: a class object is its instance's, a union its
+  # members', and an instance writes its arguments beside its generic.
+  private def self.hidden_part(type : Type, base : Type) : Type?
+    plain = type.devirtualize
+    return hidden_part(plain.as(MetaclassType).instance_type, base) if plain.is_a?(MetaclassType)
+    if plain.is_a?(UnionType)
+      plain.as(UnionType).union_types.each do |member|
+        hidden = hidden_part(member, base)
+        return hidden if hidden
+      end
+      return nil
+    end
+    if plain.is_a?(GenericInstanceType)
+      plain.as(GenericInstanceType).type_args.each do |arg|
+        hidden = hidden_part(arg, base)
+        return hidden if hidden
+      end
+    end
+    one = declared(plain)
+    exported?(one) || same_module?(one, base) ? nil : one
   end
 
   # *type* as the program declares it: an instance's generic.

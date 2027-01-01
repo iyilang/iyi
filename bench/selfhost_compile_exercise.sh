@@ -11134,8 +11134,18 @@ mutate_compiler_source "a subclass its module does not export is written out" \
   -- check_port_fn as_written_port
 mutate_compiler_source "a private subclass of the listed class's own module is refused" \
   "$REPO/src/compiler/semantic/written_names.iyi" \
-  'exported?(declared(type)) || same_module?(declared(type), declared(base))' \
-  'exported?(declared(type))' \
+  'exported?(one) || same_module?(one, base)' \
+  'exported?(one)' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "the class object of a hidden type is named" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  '    return hidden_part(plain.as(MetaclassType).instance_type, base) if plain.is_a?(MetaclassType)' \
+  '' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a listed type's private type argument is written" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  'plain.as(GenericInstanceType).type_args.each do |arg|' \
+  'plain.as(GenericInstanceType).type_args.first(0).each do |arg|' \
   -- check_port_fn as_written_port
 mutate_compiler_source "the subclasses of a root are relatives" \
   "$REPO/src/compiler/macros/interpreter.iyi" \

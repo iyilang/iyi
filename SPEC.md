@@ -2285,7 +2285,9 @@ A subclass is the one name a library has no other way to write, and listing
 subclasses reaches types no signature of the class names. So what `subclasses`
 or `all_subclasses` gave, and what is read from those, is written only when it
 is `pub` or declared in the module of the class listed; another one is refused,
-by name, until it is `pub`. The subclasses of `Object`, `Reference`, `Value`,
+by name, until it is `pub`. That holds of every type a written name is made of,
+type arguments among them, and of a listed type's class object, asked or
+written. The subclasses of `Object`, `Reference`, `Value`,
 `Struct` and `Enum` are the whole program's types, and none of them is written.
 
 It is for a method's body. What a macro writes in a type or a file is a

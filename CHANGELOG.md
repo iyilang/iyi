@@ -117,7 +117,8 @@ repaired (see Fixed).
 - **`--release` reads a union `&&` or `||` gives without keeping it in memory.**
   `if a && b` on two `Float64?` or other nilable values built the answer on the
   stack, and both values with it; now the tag is read of whichever side was
-  taken. Sorting a column of kilim's `Table` takes 10 to 20% less.
+  taken. Sorting kilim's `Table` by a column of
+  numbers takes 8 to 13% less on x86-64.
 - **`iyi test` answers a test from its last pass** while nothing it was built
   from has changed (#471, @jwaldrip). A plain run does what `--cached` did,
   `--json` and the named cases included. A test that reads the clock, files or

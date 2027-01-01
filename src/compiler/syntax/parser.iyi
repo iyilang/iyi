@@ -383,6 +383,8 @@ pub class Parser < Lexer
     @pos = gap.stop
     @line_number = gap.line
     @column_number = 1
+    # The gap ends with a line, so a comment here is the next member's doc, whatever token was read last.
+    @token.type = TokenKind::NEWLINE
     next_token_skip_statement_end
     gap.after = {@token.start, @token.type}
     @gaps_met += 1

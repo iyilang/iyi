@@ -11890,8 +11890,8 @@ mutate_compiler_source "a hierarchy's class object is abstract as its class is" 
   -- check_port_fn typing_port macro_generic_hierarchy
 mutate_compiler_source "a macro's resolve of a union is put together as a written type is" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '        return receiver.is_a?(Union) ? resolved_union(receiver) : resolve_written_type(receiver)' \
-  '        return resolve_written_type(receiver)' \
+  '        answer = receiver.is_a?(Union) ? resolved_union(receiver) : resolve_written_type(receiver)' \
+  '        answer = resolve_written_type(receiver)' \
   -- check_port_fn typing_port macro_resolved_union
 mutate_compiler_source "a resolved union of one member is a union" \
   "$REPO/src/compiler/macros/interpreter.iyi" \

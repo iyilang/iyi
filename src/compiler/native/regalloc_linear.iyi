@@ -53,7 +53,7 @@ module compiler/native/regalloc_linear
 
 import compiler/native/mir::{MFunction, MBlock, MInst, AsmBody, Operand, OperandKind, RegClass, Role, RegFile, RegList}
 import compiler/ir/rows::{add_to, bit_row, bool_row, copy_words, cut, int_row, list_row, long_row, low_bit, word_row}
-import compiler/native/target::{isa_aarch64, isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, reads_frame?, regs_of, register_name}
+import compiler/native/target::{isa_aarch64, isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, literal_cost, typed_fpr_value?, reads_frame?, regs_of, register_name}
 
 def member?(list : Array(Int32), x : Int32) : Bool
   list.each do |y|
@@ -3594,6 +3594,30 @@ def set_aside(fn : MFunction, scan : LinearScan) : LinearScan
   scan
 end
 
+# A value without a register that one instruction makes of a number, and nothing else writes, is made again where it is read
+# rather than kept in the frame: no store where it was made, and no load. Asked behind the assignment, which has given such a
+# value a register where one was worth it.
+def mark_numbers(fn : MFunction, scan : LinearScan) : Nil
+  writes = int_row(fn.vreg_count, 0)
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.defs.each { |op| writes[op.reg] = writes[op.reg] + 1 if op.kind == OperandKind::Virtual }
+    end
+  end
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless integer_literal?(fn.isa, inst) && inst.defs.size == 1 && inst.uses.empty? && inst.asm.nil?
+      op = inst.defs[0]
+      next unless op.kind == OperandKind::Virtual && writes[op.reg] == 1 && scan.homes[op.reg] < 0 && fn.vreg_classes[op.reg] == RegClass::Gpr && !fn.vreg_wide[op.reg] # number-written-once
+      # It is made again in all 64 bits, which is what a narrower instruction made of it only if it is small and not negative.
+      next unless inst.size == 64 || (inst.imm >= 0_i64 && inst.imm <= 2147483647_i64) # number-whole
+      next unless fn.isa == isa_amd64 || literal_cost(fn.isa, inst.imm) == 1
+      fn.vreg_remat[op.reg] = inst.imm
+      fn.vreg_rematerializable[op.reg] = true
+    end
+  end
+end
+
 pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
   round = coalesce_copies_solved(fn, carry_liveness)
   solved = round[1]
@@ -3622,6 +3646,7 @@ pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
   scan.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?
   scan.assign_homes
   scan = set_aside(fn, scan)
+  mark_numbers(fn, scan) unless fn.debug_in_place?
   scan.run
   scan.insert_call_saves
   rewrite_spills(fn)

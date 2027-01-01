@@ -7,11 +7,14 @@ fn = MFunction.new("dead_spills")
 b = MBlock.new(0, "entry")
 fn.blocks << b
 live = [] of Int32
+# Negative numbers of 32 bits: one without a register is kept in the frame, not made again where it is read.
 i = 0
 while i < 23
   v = fn.new_vreg(RegClass::Gpr)
   live << v
   m = MInst.new(MOp::MovImm.value.to_i32)
+  m.size = 32
+  m.imm = -1_i64
   m.defs << Operand.new(OperandKind::Virtual, v)
   b.insts << m
   i = i + 1

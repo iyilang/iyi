@@ -1752,16 +1752,16 @@ check_set_aside() {
       echo "could not emit the set-aside fixture"
       return 2
     fi
-    echo "$name $(sed -n '/^block 1 loop/,/^block 2 /p' "$WORK/set_aside.mir" | grep -c 'slot')" >>"$out"
+    echo "$name $(grep -c 'slot' "$WORK/set_aside.mir")" >>"$out"
   done
-  if [ "$(cat "$out")" != "set_aside 1
-set_aside_changed 1
-set_aside_leave 9" ]; then
-    echo "values set aside on a rare way (function, reads of the frame on every turn):"
+  if [ "$(cat "$out")" != "set_aside 23
+set_aside_changed 29
+set_aside_leave 52" ]; then
+    echo "values set aside on a rare way (function, loads and stores of the frame in it):"
     cat "$out"
     return 1
   fi
-  echo "set aside: what a loop reads on every turn has a register there, and lies in the frame on the way it seldom takes"
+  echo "set aside: what a loop reads on every turn lies in the frame on the way it seldom takes, and is not written there elsewhere"
 }
 if check_set_aside "$DRV" >"$WORK/set_aside.pristine.log" 2>&1; then
   cat "$WORK/set_aside.pristine.log"
@@ -1984,6 +1984,26 @@ if check_remat_home "$DRV" >"$WORK/remat_home.pristine.log" 2>&1; then
 else
   cat "$WORK/remat_home.pristine.log"
   fail "rematerialized home fixture"
+fi
+# Which numbers x86_64 makes again where they are read: one written once, in all 64 bits or small and not negative.
+check_numbers_again() {
+  local ignored=$1 exe="$WORK/numbers-again-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/numbers_again.iyi")" >"$WORK/numbers-again.log" 2>&1; then
+    cat "$WORK/numbers-again.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "numbers: spilled=4 wide=true twice=false negative=false small=true" ]; then
+    echo "a number written twice, or one whose upper bits another instruction would fill, is made again, or a plain one is not: $line"
+    return 1
+  fi
+  echo "numbers again: a number written once is made again where it is read; one written twice and a negative 32-bit one are kept"
+}
+if check_numbers_again "$DRV" >"$WORK/numbers_again.pristine.log" 2>&1; then
+  cat "$WORK/numbers_again.pristine.log"
+else
+  cat "$WORK/numbers_again.pristine.log"
+  fail "numbers again fixture"
 fi
 # What a branch's target reads is kept by the clean-up behind allocation, though its block writes the register again.
 check_peephole_branch() {
@@ -2588,6 +2608,14 @@ prove_mutation "rematerialization: a spilled constant is rebuilt with the wrong 
   src/compiler/native/regalloc_linear.iyi check_mir_constants \
   '  m = new_literal(fn.isa, fn.vreg_remat[v])' \
   '  m = new_literal(fn.isa, fn.vreg_remat[v] + 1_i64)'
+prove_mutation "rematerialization: a value written twice is taken for one number" \
+  src/compiler/native/regalloc_linear.iyi check_numbers_again \
+  ' && writes[op.reg] == 1 && ' \
+  ' && '
+prove_mutation "rematerialization: a negative 32-bit number is made again in 64 bits" \
+  src/compiler/native/regalloc_linear.iyi check_numbers_again \
+  '      next unless inst.size == 64 || (inst.imm >= 0_i64 && inst.imm <= 2147483647_i64) # number-whole' \
+  '      nil # number-whole'
 prove_mutation "peephole: what a branch reads is not live in the block ahead of it" \
   src/compiler/native/amd64/peephole.iyi check_peephole_branch \
   '        live = live | (rows[targets[e]] & unwritten[e]) # read-at-target-through' \

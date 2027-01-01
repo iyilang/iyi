@@ -114,6 +114,11 @@ repaired (see Fixed).
   through a loop with calls on some of its ways waited at every turn for memory:
   kilim's Markdown relayout took 1.3 to 1.45 times what it takes built by 0.22.0,
   and takes 1.05 to 1.15 times now.
+- **`--release` reads a union `&&` or `||` gives without keeping it in memory.**
+  `if a && b` on two `Float64?` or other nilable values built the answer on the
+  stack, and both values with it; now the tag is read of whichever side was
+  taken. Sorting kilim's `Table` by a column of
+  numbers takes 8 to 13% less on x86-64.
 - **`iyi test` answers a test from its last pass** while nothing it was built
   from has changed (#471, @jwaldrip). A plain run does what `--cached` did,
   `--json` and the named cases included. A test that reads the clock, files or
@@ -133,6 +138,15 @@ repaired (see Fixed).
 - **An arm64 function with a small frame makes it in one step** (#477,
   @jwaldrip): the pair that saves the frame record moves the stack pointer down
   for the slots too.
+- **Reversing and translating ASCII text is faster:** `String#reverse` copies an
+  ASCII byte without looking back for the character it ends, and `tr` with two
+  ASCII sets reads each byte through a table of bytes.
+- **A Windows x86-64 function keeps no frame record** (@jwaldrip), as a System V
+  one has not, unless it has exception funclets, reads an argument from the
+  stack or asks for `"frame-pointer"="all"`: no `push rbp`, `lea rbp` or
+  `pop rbp`, and rbp holds values. Its unwind data describes it without them and
+  CodeView finds its variables from rsp. iyi-metric's Threadring takes about 6%
+  less time on Windows.
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.
@@ -174,6 +188,10 @@ repaired (see Fixed).
   `strip` and the rest decode only what is not ASCII: filtering and sorting
   text with `--release` runs as fast as with 0.22.0 or close to it, where a
   table filter took half again as long.
+- **A `--release` program allocates a small object with fewer instructions.** An
+  instance of at most 128 bytes with a pointer field and no header goes to an
+  allocation entry of its own, its size class worked out while the program is
+  compiled, and a chunk taken back off a list is cleared two words at a time.
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.
@@ -203,6 +221,10 @@ repaired (see Fixed).
   the module's parameter; `x.as(T)` where a proc writes `x`; and a local that a
   block, or a `defer` cleanup, declares under a name also declared later
   (`variable 'a' already declared`).
+
+- **`--release` no longer reads a local ahead of a call that writes it.** Where
+  one of two locals was read after a branch, and a branch ended in a call that
+  writes it and may raise into a `rescue`, the read was made before the call.
 
 - **A call on one of several classes runs the class's own method after a local
   is given another type further down, as in 0.22.0.** With a method that asks
@@ -33239,7 +33261,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,747-line library and nothing else. Every other
+  written against iyi's own 38,805-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

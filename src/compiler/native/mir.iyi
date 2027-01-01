@@ -500,6 +500,9 @@ pub class FrameInfo
   # The bytes the push of the frame record moves sp down where it is more than the record's own 16: the record and the
   # frame, the record at sp. 0 for any other frame.
   property record_pushed : Int64
+  # The instructions of a Win64 prologue that has no frame record (MFunction#no_frame_record): its unwind codes end
+  # behind them, as no `lea rbp` marks the end.
+  property prologue_insts : Int32
 
   def initialize
     @slots = [] of {Int64, Int32}
@@ -510,6 +513,7 @@ pub class FrameInfo
     @frame_size = 0_i64
     @saves_offset = 0_i64
     @record_pushed = 0_i64
+    @prologue_insts = 0
   end
 
   def add_slot(size : Int64, align : Int32) : Int32

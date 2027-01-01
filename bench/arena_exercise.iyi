@@ -444,6 +444,37 @@ puts "realloc: same-class, cross-class and null all hold their bytes"
   end
   puts "clearing: a freed chunk of 0xAA bytes comes back zeroed, directly, through __iyi_malloc64 and __iyi_malloc_atomic64, and in its byte"
 
+  # And through a class's own entry: a pointerful, headless instance of at
+  # most 128 bytes is `take_object`'s, which clears by the chunk's size -
+  # an odd count of words (24, 40) and an even one (16, 32, 128) - and
+  # stamps the byte and the type id itself.
+  class_sizes = [16_u64, 24_u64, 32_u64, 40_u64, 128_u64]
+  entry = 0
+  while entry < class_sizes.size
+    asked = class_sizes[entry]
+    entry = entry + 1
+    made = IyiHeap.new_object(asked, 5_u64, false, false).as(Pointer(UInt8))
+    index = 0
+    while index < asked
+      made[index] = 170_u8
+      index = index + 1
+    end
+    IyiHeap.free(made.as(Void*))
+    again = IyiHeap.new_object(asked, 6_u64, false, false).as(Pointer(UInt8))
+    raise "clearing: a class's entry did not reuse the freed chunk of #{asked.to_i64} bytes" if again.address != made.address
+    index = 0
+    while index < asked
+      if again[index] != 0_u8
+        raise "clearing: a class's #{asked.to_i64}-byte object reused chunk dirty at byte #{index}"
+      end
+      index = index + 1
+    end
+    if IyiMark.flags(again.address) != IyiMark.epoch_flag || IyiMark.type_id_of(again.address) != 6_u64
+      raise "clearing: a class's #{asked.to_i64}-byte object carried a stale byte or type id: #{IyiMark.flags(again.address).to_i64}, #{IyiMark.type_id_of(again.address).to_i64}"
+    end
+  end
+  puts "clearing: a class's pointerful instance comes back zeroed, its byte and type id its own"
+
   # A cold run taken up again is zero on a chunk's head page only: the
   # run's last chunk reaches onto a page nobody released, and a chunk
   # that was a list's when its run went cold beside it was written there

@@ -48,7 +48,7 @@ job recorded attestations has none, and `gh` says so. The installers check
 the checksum and not the attestation, which needs `gh`.
 
 The tarball is relocatable and carries every library a program can ask for:
-iyi's own 1,639 KB prelude and the 6,820 KB of `src/std` that `import std/...`
+iyi's own 1,642 KB prelude and the 6,820 KB of `src/std` that `import std/...`
 resolves to. `bin/iyi` finds both beside itself, so there is nothing to
 configure. `bin/iyi` is written in iyi and built by iyi. It writes a program's
 machine code and links it itself, so building one asks for no C compiler and no

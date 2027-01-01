@@ -132,7 +132,11 @@ pub def x86_64_target(windows : Bool) : TargetDesc
   format = windows ? ObjFormat::Coff : ObjFormat::Elf
   tls = windows ? TlsForm::WindowsTlsIndex : TlsForm::LocalExec
   if windows
-    return TargetDesc.new(name, false, format, 64, 16_i64, win64_integer_args, win64_sse_args, rcx, 8_i64, 0, false, win64_callee_saved, win64_caller_saved, scratch_gprs, win64_scratch_fprs, rbp, -1, tls, isa_amd64, win64_integer_results, win64_sse_results, rax, reserved_regs, 16_i64)
+    desc = TargetDesc.new(name, false, format, 64, 16_i64, win64_integer_args, win64_sse_args, rcx, 8_i64, 0, false, win64_callee_saved, win64_caller_saved, scratch_gprs, win64_scratch_fprs, rbp, -1, tls, isa_amd64, win64_integer_results, win64_sse_results, rax, reserved_regs, 16_i64)
+    # A function without funclets whose arguments all arrive in registers keeps no frame record either: Win64 unwinds
+    # it from its unwind codes, and rbp is the last of its callee-saved general registers.
+    desc.recordless = reg_file(win64_integer_args, win64_sse_args, [rbx, rdi, rsi, r12, r13, r14, r15, rbp, xmm(6), xmm(7), xmm(8), xmm(9), xmm(10), xmm(11), xmm(12), xmm(13), xmm(14), xmm(15)], win64_caller_saved, scratch_gprs, win64_scratch_fprs, [rsp], -1)
+    return desc
   end
   desc = TargetDesc.new(name, false, format, 64, 16_i64, sysv_integer_args, sysv_sse_args, rdi, 16_i64, 0, false, sysv_callee_saved, sysv_caller_saved, scratch_gprs, sysv_scratch_fprs, rbp, -1, tls, isa_amd64, sysv_integer_results, sysv_sse_results, rax, reserved_regs, 16_i64)
   # A System V function whose arguments all arrive in registers addresses its frame from rsp alone and its unwind table

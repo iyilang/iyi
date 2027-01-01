@@ -1200,13 +1200,16 @@ def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugB
   # What lies between the final stack pointer and the base the places count from (DebugFrame#places). The x29 of a
   # merged aarch64 frame is the final stack pointer itself.
   above = frame.record_pushed > 0_i64 ? 0_i64 : frame.frame_size
-  if windows
+  if windows && mf.no_frame_record
+    above = 0_i64 # with no frame record the places count from rsp (DebugFrame#on_sp)
+  elsif windows
     above += 8_i64 * frame.callee_saved.count { |reg| !fpr_id?(reg) }.to_i64 # rbp is set behind the registers pushed below it
   elsif mf.isa == isa_amd64
     above += mf.no_frame_record ? 8_i64 : 16_i64
   end
   places = homes.map { |slot| slot < 0 ? DebugFrame::NOWHERE : frame.offsets[slot] - above }
   told = DebugFrame.new(body, sp.file, sp.line, places, ranges, begins, starts, frame.frame_size)
+  told.on_sp = windows && mf.no_frame_record
   # The base is a register, which is the caller's again before the function returns, anywhere but on Linux for x86_64. And a slot
   # holds its argument from the function's first statement on: before it the arguments are stored.
   register = windows || mf.isa != isa_amd64

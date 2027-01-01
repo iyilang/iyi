@@ -24,6 +24,12 @@ module compiler/native/amd64/win64
 # the frame is a multiple of 16; an odd number takes 8 more. rsp does not move after the prologue, so the unwind
 # description states no frame register: rbp is only the base the selector reads incoming arguments from.
 #
+# A function without funclets that reads no incoming stack argument keeps no frame record (MFunction#no_frame_record):
+# there is no `push rbp`, `lea rbp` or `pop rbp`, and rbp is the last of its callee-saved registers. The return address
+# and an odd number of pushes then leave rsp on a boundary, so an even number takes 8 more where anything needs it; its
+# unwind codes stop at the prologue's last instruction (FrameInfo#prologue_insts), and a debugger finds its variables
+# from rsp (S_FRAMEPROC).
+#
 # The epilogue is what the unwinder recognises as one: the xmm restores (before it), then `add rsp, frame_size`,
 # the pops in reverse order, `pop rbp` and `ret`.
 #
@@ -109,7 +115,13 @@ pub def win64_lay_out(fn : MFunction, chkstk : Int32) : String?
     offset = offset + slot[0]
   end
   f.frame_size = round_up(offset, 16_i64)
-  f.frame_size = f.frame_size + 8_i64 if gprs.size % 2 == 1 # win64-frame-parity
+  if fn.no_frame_record
+    # The return address and the pushes: 8 * (gprs + 1) below a boundary of 16, wherever something needs it.
+    aligned = f.slots.any? { |slot| slot[1] > 8 } || !fprs.empty? || fn.blocks.any? { |block| block.insts.any? { |inst| inst.call } }
+    f.frame_size = f.frame_size + 8_i64 if aligned && gprs.size % 2 == 0 # win64-recordless-parity
+  else
+    f.frame_size = f.frame_size + 8_i64 if gprs.size % 2 == 1 # win64-frame-parity
+  end
   entry = fn.blocks[0]
   pro = prologue(fn, gprs, fprs, chkstk)
   fn.blocks.each do |block|
@@ -245,7 +257,7 @@ end
 def prologue(fn : MFunction, gprs : Array(Int32), fprs : Array(Int32), chkstk : Int32) : Array(MInst)
   f = fn.frame
   acc = [] of MInst
-  acc << xop(XOp::PushFp)
+  acc << xop(XOp::PushFp) unless fn.no_frame_record # win64-record
   gprs.each do |r|
     m = xop(XOp::Push)
     m.uses << phys(r)
@@ -277,11 +289,13 @@ def prologue(fn : MFunction, gprs : Array(Int32), fprs : Array(Int32), chkstk : 
     m.imm = -f.frame_size
     acc << m
   end
-  base = xop(XOp::Lea)
-  base.defs << phys(rbp)
-  base.uses << phys(rsp)
-  base.imm = f.frame_size + 8_i64 * gprs.size.to_i64
-  acc << base
+  unless fn.no_frame_record
+    base = xop(XOp::Lea)
+    base.defs << phys(rbp)
+    base.uses << phys(rsp)
+    base.imm = f.frame_size + 8_i64 * gprs.size.to_i64
+    acc << base
+  end
   k = 0
   while k < fprs.size
     m = xop(XOp::SpStore)
@@ -292,6 +306,7 @@ def prologue(fn : MFunction, gprs : Array(Int32), fprs : Array(Int32), chkstk : 
     acc << m
     k = k + 1
   end
+  f.prologue_insts = acc.size
   acc
 end
 
@@ -323,8 +338,8 @@ def insert_epilogues(fn : MFunction, block : MBlock, gprs : Array(Int32), fprs :
         acc << m
         k = k - 1
       end
-      acc << xop(XOp::PopFp)
-      acc[first].loc = inst.loc # a debugger stops at the return's line while there is a frame
+      acc << xop(XOp::PopFp) unless fn.no_frame_record
+      acc[first].loc = inst.loc if acc.size > first # a debugger stops at the return's line while there is a frame
     end
     acc << inst
   end
@@ -390,6 +405,7 @@ pub def win64_unwind_info(fn : MFunction, block : Int32 = 0, handler : Bool = fa
     inst = insts[k]
     op = amd64_op(inst.opcode)
     break if based && !(op == XOp::SpStore && inst.fp && inst.size == 128)
+    break if fn.no_frame_record && block == 0 && k >= fn.frame.prologue_insts # win64-recordless-prologue
     enc.emit(inst)
     at = enc.here
     return "the prologue is #{at} bytes, and an unwind description states at most 255" if at > 255_i64

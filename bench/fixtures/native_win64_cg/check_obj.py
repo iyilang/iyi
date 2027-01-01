@@ -12,7 +12,8 @@ src/compiler/native/driver.iyi state about it:
     a function's symbol and ends at the function's last byte, which is where the next function's padding or the
     section's end begins;
   * every function has a row, except the ones named with --naked, which have no prologue;
-  * the prologue, decoded here from the bytes of .text: `push rbp`, a push for each callee-saved general register,
+  * the prologue, decoded here from the bytes of .text: `push rbp` (a function that keeps no frame record has neither
+    it nor the `lea rbp`, and pushes rbp last where it saves it), a push for each callee-saved general register,
     the allocation (`sub rsp, n`, or for a page or more `mov r11, rax; mov eax, n; call __chkstk; sub rsp, rax;
     mov rax, r11` with the call's relocation naming __chkstk), `lea rbp, [rsp + n + 8 * pushes]`, and a `movaps`
     for each saved xmm register at a 16-byte boundary. The pushes and the allocation together leave rsp on a
@@ -34,7 +35,7 @@ import sys
 
 REL_ADDR64, REL_ADDR32NB, REL_REL32, REL_SECREL = 1, 3, 4, 11
 UWOP_PUSH, UWOP_ALLOC_LARGE, UWOP_ALLOC_SMALL, UWOP_XMM, UWOP_XMM_FAR = 0, 1, 2, 8, 9
-PUSH_BYTE = {0x53: 3, 0x57: 7, 0x56: 6}  # rbx rdi rsi
+PUSH_BYTE = {0x53: 3, 0x55: 5, 0x57: 7, 0x56: 6}  # rbx rbp rdi rsi
 REG = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
 
 
@@ -93,10 +94,6 @@ def decode_prologue(text, start, end, relocs_at, symbols):
     def byte(k):
         return text[at + k] if at + k < end else -1
 
-    if byte(0) != 0x55:
-        raise Wrong("the function does not begin with push rbp")
-    at += 1
-    events.append((at - start, UWOP_PUSH, 5, 0))
     pushes = 0
     while True:
         if byte(0) in PUSH_BYTE:
@@ -135,21 +132,29 @@ def decode_prologue(text, start, end, relocs_at, symbols):
         probed = True
     if alloc >= 4096 and not probed:
         raise Wrong("a frame of %d bytes is entered without __chkstk" % alloc)
-    if (8 * pushes + alloc) % 16 != 0:
-        raise Wrong("%d pushes and %d bytes leave rsp off a 16-byte boundary" % (pushes + 1, alloc))
-    if text[at:at + 4] == b"\x48\x8d\x6c\x24":
-        base = text[at + 4]
-        at += 5
-    elif text[at:at + 4] == b"\x48\x8d\xac\x24":
-        base = u32(text, at + 4)
-        at += 8
-    elif text[at:at + 4] == b"\x48\x8d\x2c\x24":
-        base = 0
-        at += 4
+    # A function with a frame record pushes rbp first and points it at the saved one behind the allocation.
+    record = False
+    if events and events[0][2] == 5:
+        base, size = None, 0
+        if text[at:at + 4] == b"\x48\x8d\x6c\x24":
+            base, size = text[at + 4], 5
+        elif text[at:at + 4] == b"\x48\x8d\xac\x24":
+            base, size = u32(text, at + 4), 8
+        elif text[at:at + 4] == b"\x48\x8d\x2c\x24":
+            base, size = 0, 4
+        if base == alloc + 8 * (pushes - 1):
+            record = True
+            pushes -= 1
+            at += size
+        elif base is not None and pushes == 1:
+            raise Wrong("rbp is rsp + %d, and the saved rbp lies at rsp + %d" % (base, alloc))
+    if record:
+        if (8 * pushes + alloc) % 16 != 0:
+            raise Wrong("%d pushes and %d bytes leave rsp off a 16-byte boundary" % (pushes + 1, alloc))
     else:
-        raise Wrong("the allocation is not followed by lea rbp, [rsp + n]")
-    if base != alloc + 8 * pushes:
-        raise Wrong("rbp is rsp + %d, and the saved rbp lies at rsp + %d" % (base, alloc + 8 * pushes))
+        calls = any(text[off - 1] == 0xE8 and kind == REL_REL32 for off, (sym, kind) in relocs_at.items() if start < off < end)
+        if calls and (8 + 8 * pushes + alloc) % 16 != 0:
+            raise Wrong("%d pushes and %d bytes leave rsp off a 16-byte boundary at a call" % (pushes, alloc))
     saves = 0
     while True:
         k = at
@@ -175,7 +180,7 @@ def decode_prologue(text, start, end, relocs_at, symbols):
         at = k
         saves += 1
         events.append((at - start, UWOP_XMM, reg, disp))
-    return events, pushes, alloc, probed, saves
+    return events, pushes + (1 if record else 0), alloc, probed, saves
 
 
 def unwind_codes(xdata, at):
@@ -341,7 +346,7 @@ def check(path, naked, want_tls):
                     raise Wrong("%s: the prologue %s, and the unwind data %s" % (name, describe(w, "has"), describe(g, "says")))
         if prolog != (events[-1][0] if events else 0):
             raise Wrong("%s: the unwind data states a prologue of %d bytes, and its last instruction ends at %d" % (name, prolog, events[-1][0]))
-        pushes_total += pushes + 1
+        pushes_total += pushes
         saves_total += saves
         probed_total += 1 if probed else 0
     tls_reads = sum(1 for off, sym, kind in sections[text_index]["relocs"] if kind == REL_REL32 and symbols[sym]["name"] == "_tls_index")

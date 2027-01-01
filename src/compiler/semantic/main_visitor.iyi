@@ -9594,17 +9594,16 @@ pub class MainVisitor < TypeNodeHost
       if rt = cd.return_type
         expected_ret = return_contract(rt, scope_self, cd)
         fits = return_fits?(value_t.as(Type), expected_ret)
-        if !fits || value_t.is_a?(AliasType)
+        # A recursive alias's value is left out only in a def's first return: with one before it, of any type, hosted's
+        # merge has what the alias stands for in its place (type_merge.cr), which the written type takes.
+        returns = @return_types
+        if !fits || ((returns.nil? || returns.empty?) && return_leaves_alias?(value_t.as(Type), rt, scope_self, cd))
           so_far = value_t.as(Type)
           if rts = @return_types
             rts.each { |earlier| so_far = @program.type_merge(earlier, so_far) if earlier }
           end
-          # A recursive alias's value is left out only where it is the whole of the def's type so far: a return before
-          # it makes a union of what the alias stands for, which the written type takes (hosted bindings.cr).
-          if !fits || return_leaves_alias?(so_far.as(Type), rt, scope_self, cd)
-            @unreachable = true
-            return refuse(node, return_mismatch(cd, @return_owner || @scope, expected_ret, so_far))
-          end
+          @unreachable = true
+          return refuse(node, return_mismatch(cd, @return_owner || @scope, expected_ret, so_far))
         end
       end
     end
@@ -14579,6 +14578,8 @@ pub class MainVisitor < TypeNodeHost
     @init_assigned_any = old_init_assigned_any
     @break_types = old_break_types
     @next_types = old_next_types
+    returned = @return_types
+    several_returns = !returned.nil? && returned.size > 1
     @return_types = old_return_types
     @vars = old_vars
     @handler_vars = old_handler_vars
@@ -14675,7 +14676,8 @@ pub class MainVisitor < TypeNodeHost
         remember_def_instance(cache_key, target_def, bt, block_flow)
         return bt
       end
-      if !return_fits?(bt, declared_ret) || return_leaves_alias?(bt, rt, self_type, target_def)
+      # Two returns and the body are three types to hosted's merge, which writes what an alias stands for (see Return).
+      if !return_fits?(bt, declared_ret) || (!several_returns && return_leaves_alias?(bt, rt, self_type, target_def))
         mismatch = return_mismatch(target_def, named_owner, declared_ret, bt)
         # The def's own fault, wherever the call that typed it stands: a narrowed-out branch keeps its refusals to itself.
         caller_dead_depth = @dead_depth

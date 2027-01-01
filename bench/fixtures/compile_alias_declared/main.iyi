@@ -47,6 +47,11 @@ def after_return(from : Array(Nest)) : Array(Nest) | Int32
   from[0]
 end
 
+def after_raise(from : Array(Nest)) : Array(Nest)
+  return raise("no") if from.size > 5
+  return from[0]
+end
+
 def nothing(from : Array(Nest)) : Nil
   from[0]
 end
@@ -90,3 +95,4 @@ puts out_of { a[0] }.size
 puts into(a) { |v| v.size }, nest_into(a) { |v| v.size }
 puts keep.call(a[0]).size, paren.call(a[0]).size
 puts after_return(a).as(Array(Nest)).size
+puts after_raise(a).size

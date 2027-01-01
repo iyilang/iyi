@@ -3471,7 +3471,7 @@ for f in $AD_REFUSED; do
   refusal_shipped "alias_declared_$f" "$AD_DIR" "$f.iyi" prelude || declared_ok=0
 done
 if prelude_shipped alias_declared "$AD_DIR" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_declared.txt")" = "$(printf '1\n%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_declared.txt")" = "$(printf '1\n%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)" ] \
    && [ "$declared_ok" -eq 1 ] && alias_declared_port; then
   echo "  compile_alias_declared: identical stdout, the eleven declarations that leave the alias out refused in hosted's words"
 else
@@ -7748,8 +7748,13 @@ mutate_compiler_source "a written type takes what a recursive alias stands for" 
   -- check_port_fn alias_declared_port
 mutate_compiler_source "a return of a recursive alias's value is asked alone after others" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          if !fits || return_leaves_alias?(so_far.as(Type), rt, scope_self, cd)' \
-  '          if !fits || return_leaves_alias?(value_t.as(Type), rt, scope_self, cd)' \
+  '        if !fits || ((returns.nil? || returns.empty?) && return_leaves_alias?(value_t.as(Type), rt, scope_self, cd))' \
+  '        if !fits || return_leaves_alias?(value_t.as(Type), rt, scope_self, cd)' \
+  -- check_port_fn alias_declared_port
+mutate_compiler_source "a def of several returns asks its body's recursive alias alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if !return_fits?(bt, declared_ret) || (!several_returns && return_leaves_alias?(bt, rt, self_type, target_def))' \
+  '      if !return_fits?(bt, declared_ret) || return_leaves_alias?(bt, rt, self_type, target_def)' \
   -- check_port_fn alias_declared_port
 mutate_compiler_source "a pointer that points at itself is laid out through itself" \
   "$REPO/src/compiler/lower/typer.iyi" \

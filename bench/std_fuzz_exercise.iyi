@@ -77,7 +77,7 @@
 import std/random::{Random}
 import std/gc::{GC}
 import std/asn1::{Der, DerValue, DerClass, Asn1Error}
-import std/x509::{Certificate, X509, X509Error, X509Purpose}
+import std/x509::{Certificate, X509, X509Error, X509Purpose, MlDsaCertKey}
 import std/tls::{TlsClient, TlsConfig, TlsError, TlsIdentity, TlsKeySchedule, TlsRecordCipher, TlsServer, TlsServerConfig, TlsVersion}
 import std/http::{HTTP, HTTPError, HTTPClient, Server, Request, Response, Multipart, BodyReader}
 import std/slice::{Bytes}
@@ -838,6 +838,8 @@ def run_keys(input : Array(UInt8)) : String
              key.verify(EcdsaHash::SHA256, SIGNED, signature)
            in Ed25519PublicKey
              key.verify(SIGNED, signature)
+           in MlDsaCertKey
+             key.key.verify(SIGNED, signature)
            end
     return "PROPERTY: a key from_pem took signs under #{TlsIdentity.scheme_name(scheme)} what its certificate's key does not verify" unless good
   end

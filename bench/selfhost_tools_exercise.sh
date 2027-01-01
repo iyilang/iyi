@@ -755,6 +755,11 @@ prove_mutation "a test that fails keeps its receipt" "$COMMAND/test_runner.iyi" 
   -- asks_receipts "a pass is forgotten when the test fails" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a plain run takes receipts it cannot write" "$COMMAND/driver.iyi" \
+  'cached = !cache.nil? && ModCache.usable?(File.join(cache, "test-receipts"))' 'cached = !cache.nil?' \
+  -- asks_receipts "a plain run does without a cache it cannot write" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a second file of one module takes the first one's imports away" "$REPO/src/compiler/semantic/top_level.iyi" \
   'first_defs.object_id != import_defs.object_id' 'first_defs.object_id == import_defs.object_id' \
   -- asks "two files of a package that are one module" || status=1

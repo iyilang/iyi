@@ -74,6 +74,8 @@ class Checks:
         self.only = options.only
         self.bad = 0
         self.ran = 0
+        # The names asked after: one check may be asked several times.
+        self.seen = set()
         self.dir = os.path.join(os.path.abspath(options.work), "receipts")
         shutil.rmtree(self.dir, ignore_errors=True)
         self.project = os.path.join(self.dir, "p")
@@ -106,6 +108,7 @@ class Checks:
         if self.only and name not in self.only:
             return
         self.ran += 1
+        self.seen.add(name)
         if not holds:
             self.bad += 1
             print(f"  FAILED: {name}: {seen}")
@@ -268,7 +271,7 @@ def main():
         checks.check(name, kept and told == [True, False], (kept, told, ran.stdout.decode() + ran.stderr.decode()))
 
     print(f"  {checks.ran - checks.bad} of {checks.ran} receipt checks hold")
-    unknown = checks.only and checks.ran != len(checks.only)
+    unknown = set(checks.only) - checks.seen
     if unknown:
         print("  FAILED: a check of --only is not there")
     return 1 if checks.bad or unknown else 0

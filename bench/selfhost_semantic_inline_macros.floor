@@ -105,7 +105,7 @@ src/compiler/foundation/entry_source.iyi 12
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/error_text.iyi 67
 src/compiler/foundation/errors.iyi 27
-src/compiler/foundation/location.iyi 85
+src/compiler/foundation/location.iyi 87
 src/compiler/foundation/named_key.iyi 5
 src/compiler/foundation/output_files.iyi 15
 src/compiler/foundation/panics.iyi 4
@@ -256,15 +256,15 @@ src/compiler/lsp/wire.iyi 52
 src/compiler/lsp/workspace.iyi 40
 src/compiler/macros/answers.iyi 10
 # file shrank: the file holds 43 declarations and every one agrees; this row was 44 while the file held more
-src/compiler/macros/ast.iyi 46
+src/compiler/macros/ast.iyi 52
 src/compiler/macros/collections.iyi 17
 src/compiler/macros/confinement.iyi 31
 src/compiler/macros/coverage.iyi 19
 # file shrank: the file holds 60 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/macros/engine.iyi 60
 # the count of a site's runs left the file (-2 declarations): 169 of 170; the one that differs is the bare entry's refusal
-src/compiler/macros/interpreter.iyi 186
-src/compiler/macros/interpreter.iyi@windows 187
+src/compiler/macros/interpreter.iyi 195
+src/compiler/macros/interpreter.iyi@windows 196
 # file shrank: the file holds 50 declarations and every one agrees; this row was 54 while the file held more
 src/compiler/macros/methods.iyi 53
 src/compiler/macros/nodes.iyi 22
@@ -276,7 +276,7 @@ src/compiler/macros/strings.iyi 31
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
 src/compiler/macros/trace.iyi 8
-src/compiler/macros/type_facts.iyi 137
+src/compiler/macros/type_facts.iyi 140
 src/compiler/mod/cache.iyi 14
 src/compiler/mod/fetcher.iyi 33
 src/compiler/mod/installer.iyi 16
@@ -471,11 +471,12 @@ src/compiler/semantic/type_node_host.iyi 20
 src/compiler/semantic/type_nodes.iyi 36
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 96
+src/compiler/semantic/written_names.iyi 27
 # file shrank: the file holds 2 declarations and every one agrees; this row was 4 while the file held more
 src/compiler/stage1.iyi 2
-src/compiler/syntax/ast.iyi 1752
+src/compiler/syntax/ast.iyi 1756
 # file shrank: the file holds 207 declarations and every one agrees; this row was 210 while the file held more
-src/compiler/syntax/lexer.iyi 214
+src/compiler/syntax/lexer.iyi 215
 # file shrank: the file holds 450 declarations and every one agrees; this row was 470 while the file held more
 src/compiler/syntax/parser.iyi 480
 src/compiler/syntax/token.iyi 305

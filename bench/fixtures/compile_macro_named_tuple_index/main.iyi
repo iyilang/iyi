@@ -21,3 +21,17 @@ puts {{ NamedTuple("b c": Int32, "e?": Char, d: Bool).stringify }}
 puts {{ NamedTuple("b c": Int32, "e?": Char).keys.stringify }}
 {% for name, type in NamedTuple("b c": Int32, "q\"t": Char) %}puts({{ "#{name}=#{type}" }})
 {% end %}
+
+# The key of a type bound from a value is quoted the same way: one holding `:` is not cut at it.
+def keys_of(t : T) : Nil forall T
+  puts {{ T.keys.stringify }}
+  {% for name, type in T %}puts({{ "#{name}=#{type}" }})
+  {% end %}
+end
+
+def splatted(**options : **T) : Nil forall T
+  puts {{ T.keys.stringify }}
+end
+
+keys_of({"b c": 1, "d:e": "s"})
+splatted("f:g": 1)

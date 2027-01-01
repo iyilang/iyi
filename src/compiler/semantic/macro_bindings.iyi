@@ -1,5 +1,6 @@
 module compiler/semantic/macro_bindings
 
+import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/seen_ids::{SeenIds}
 import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/macros/interpreter::{MacroFreeBinding}
@@ -318,7 +319,7 @@ pub class MacroBindings
     end
     result = if type.is_a?(NamedTupleInstanceType)
                entries = [] of String
-               type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.devirtualize.spelled}" }
+               type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{quote_for_named_argument(entry.name)}:#{entry.type.devirtualize.spelled}" }
                MacroFreeBinding.new(name, type.spelled, "named_tuple", entries, splat)
              elsif type.is_a?(TupleInstanceType)
                keyed_binding(name, type.spelled, "tuple", type.as(TupleInstanceType).tuple_types, splat)

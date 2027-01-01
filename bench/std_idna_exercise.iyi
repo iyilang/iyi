@@ -116,6 +116,11 @@ refused Punycode.decode("ib9b"), "Punycode: the number ending at byte 3 is U+D80
 assert_str "\u{10FFFF}", decoded("dn32g", "U+10FFFF decodes"), "U+10FFFF, the last code point, decodes"
 puts "  not ASCII, not a digit, cut short, overflow, past U+10FFFF and a surrogate are refused"
 
+# Punycode takes the square of a label's length: 16,000 bytes held
+# `URI.ascii_host` for 1.5 s.
+long_label = IDNA.to_ascii("é" * 3000)
+assert_true long_label.is_a?(IdnaError) && long_label.message.starts_with?("IDNA: a label of 6000 bytes is past"), "a label past 1,024 bytes is refused before it is encoded"
+
 puts "\n== punycode round trips"
 # A fixed pseudo-random walk over ASCII, Latin, CJK and the astral planes.
 seed = 20261015_i64

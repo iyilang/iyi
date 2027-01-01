@@ -5317,6 +5317,14 @@
   runs the same as hosted (exit 68); the lower-core gate catches each of the
   six receiver kinds going back to the copy.
 
+- **`std/yaml` bounds properties alone on their lines, instead of
+  overflowing the stack.** An anchor or tag alone on a line puts its node on
+  the lines below, and the parser read it with a call the stack holds but no
+  collection counted against the 100-level limit: 40,000 lines of `&a` ended
+  `YAML.parse?` and the process with a stack overflow. More than 100 such
+  lines open at once are now refused with "nesting deeper than 100 levels",
+  and a value anchored above its collection still counts as one level.
+
 - **`std/png` refuses a gAMA value past 2^31 - 1 (#440).** The value was
   converted to an `Int32` unchecked, so a file whose gAMA holds 2147483648
   or more ended the program with "arithmetic overflow". `Png.decode` now

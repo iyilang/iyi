@@ -351,6 +351,9 @@ prove_caught flowentry "'? a' and '- a' read as text in a flow collection" \
 prove_caught aliasdepth "an alias's levels are not counted against the limit" \
   'accepted "a0: &a0 x' \
   'if deepest > DEPTH_LIMIT' 'if deepest > DEPTH_LIMIT && false'
+prove_caught propertylines "properties alone on their lines are not counted against the limit" \
+  'accepted "&p0' \
+  'if @property_lines > DEPTH_LIMIT' 'if @property_lines > DEPTH_LIMIT && false'
 prove_caught escapes "the dump writes a byte order mark and C1 controls raw" \
   "a byte order mark is escaped when dumped" \
   $'size : Int32) : Int32\n    b = bytes[i]' $'size : Int32) : Int32\n    return -1\n    b = bytes[i]'

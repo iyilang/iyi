@@ -690,6 +690,6 @@ src/std/webtransport.iyi 82
 src/std/x509.iyi 304
 src/std/xml.iyi 506
 src/std/xz.iyi 246
-src/std/yaml.iyi 271
+src/std/yaml.iyi 272
 src/std/zip.iyi 167
 src/std/zstd.iyi 281

@@ -166,6 +166,13 @@ repaired (see Fixed).
   is read by the addition (or the bit operation) itself, and the low byte of a
   value that is used again is taken in one move: `std/password`'s checks take a
   further 8% fewer instructions.
+- **`--release` stores a word written a byte at a time at once, and keeps 64-bit
+  numbers in registers.** Four or eight bytes of one value stored in a row are
+  one store, two words that share a byte are each read whole, a number too wide
+  for an instruction is built once for a loop or a straight run of code, and
+  `llvm.bitreverse` swaps the bytes first. `std/aead`'s GHASH reverses its words
+  with it: `std/tls`'s ciphers (`bench/tls_speed`) take 1.12 times 0.22.0's
+  instructions, where they took 1.23.
 - **JSON numbers of 16 to 18 digits are read without a copy of their text.** A
   double written in full has seventeen: reading such a document with
   `PullParser` or `from_json` takes a fifth fewer instructions, and nothing is

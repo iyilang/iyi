@@ -1,0 +1,41 @@
+# A closure gives the variable a type it did not have before: the call that read it is typed a second time, with what
+# the first laid still on the classes, so the pass thrown away for `r` leaves it there.
+
+class Ba
+  def ov(q : Int32) : String
+    "a" + {{ @type.name.stringify }}
+  end
+
+  def ov(q : String | Nil) : String
+    "b"
+  end
+end
+
+class He < Ba
+  def ov(q : Int32) : String
+    "S" + super(q)
+  end
+end
+
+class Lo < He
+end
+
+def again(k : Int32) : Nil
+  outer = -> do
+    r : Ba = Ba.new
+    r = Lo.new if k > 0
+    v = 1
+    v = "s" if k > 5
+    pr = -> do
+      puts r.ov(v)
+      v = nil
+      nil
+    end
+    pr.call
+    nil
+  end
+  outer.call
+end
+
+again(0)
+again(1)

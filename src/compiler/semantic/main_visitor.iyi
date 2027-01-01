@@ -7554,7 +7554,7 @@ pub class MainVisitor < TypeNodeHost
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
           if @program.traces.size > 0
             from = in_place_found ? in_place_stray_mark(node, pass, settle_from) : stray_mark(pass, !widened.nil?, closured_widened)
-            take_back_traces(from, pass) if from >= 0 && from < @program.traces.size
+            take_back_traces(from, pass) if from >= 0 && from < @program.traces.size && (closured_widened || !retyped_in_place?(node))
           end
           pass.statement_traces.clear
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
@@ -9152,6 +9152,27 @@ pub class MainVisitor < TypeNodeHost
   private def in_place_stray_mark(node : Expressions, pass : DeclaredSettle, settle_from : Int32) : Int32
     at = closured_candidates(node, 0).first_widening - settle_from
     at >= 0 && at < pass.statement_traces.size ? pass.statement_traces[at] : -1
+  end
+
+  # Whether a variable of the list that a closure holds is given, once one holds it, a type it did not have before:
+  # hosted types the calls that read it a second time then, with what the first one laid still on the classes. A pass
+  # that has not seen that union widen does not know which of what it laid came before the write, so all of it stays.
+  private def retyped_in_place?(node : Expressions) : Bool
+    scan = closured_candidates(node, 0)
+    scan.held_writes.any? do |name, held_at|
+      before : Type? = nil
+      scan.writes.any? do |write|
+        next false unless write[0] == name
+        value = write[2]
+        given = value ? type_of?(value) : nil
+        if write[1] < held_at
+          before = (seen = before) ? @program.type_merge(seen, given) : given if given
+          next false
+        end
+        next true unless (seen = before) && given
+        @program.type_merge(seen, given).object_id != seen.object_id
+      end
+    end
   end
 
   # Takes back what SemanticProgram#traces holds from *from* on, last first, and marks the instances typed since to go: the
@@ -21178,6 +21199,10 @@ class ClosuredCandidates < Visitor
   @captured = Set(String).new
   @captured_blocks = Set(UInt64).new
   @depth : Int32 = 0
+  # Name -> the first statement with a closure that mentions it.
+  @held = Hash(String, Int32).new
+  # Every assignment: the name, its statement and the value, nil where the node gives none of its own.
+  getter writes : Array(Tuple(String, Int32, ASTNode?)) = [] of Tuple(String, Int32, ASTNode?)
 
   def assign(name : String) : Nil
     @assigns[name] = (@assigns[name]? || 0) + (@depth > 0 ? 2 : 1)
@@ -21188,6 +21213,7 @@ class ClosuredCandidates < Visitor
   def mention(name : String) : Nil
     if @depth > 0
       @captured.add(name)
+      @held[name] = @statement unless @held.has_key?(name)
     elsif !@first.has_key?(name)
       @first[name] = @statement
     end
@@ -21217,6 +21243,13 @@ class ClosuredCandidates < Visitor
     found
   end
 
+  # The variables of the list itself that a closure holds, with the statement that has the first such closure.
+  def held_writes : Array(Tuple(String, Int32))
+    found = [] of Tuple(String, Int32)
+    @held.each { |name, at| found << {name, at} if @first.has_key?(name) }
+    found
+  end
+
   def visit_any(node : ASTNode) : Bool
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
@@ -21229,7 +21262,7 @@ class ClosuredCandidates < Visitor
     elsif node.is_a?(Var)
       mention(node.as(Var).name)
     elsif node.is_a?(Assign)
-      add_target(node.as(Assign).target)
+      add_target(node.as(Assign).target, node.as(Assign).value)
     elsif node.is_a?(OpAssign)
       add_target(node.as(OpAssign).target)
     elsif node.is_a?(MultiAssign)
@@ -21257,8 +21290,12 @@ class ClosuredCandidates < Visitor
     nil
   end
 
-  def add_target(target : ASTNode) : Nil
-    assign(target.as(Var).name) if target.is_a?(Var)
+  def add_target(target : ASTNode, value : ASTNode? = nil) : Nil
+    if target.is_a?(Var)
+      name = target.as(Var).name
+      assign(name)
+      @writes << {name, @statement, value}
+    end
     nil
   end
 end

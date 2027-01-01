@@ -865,7 +865,7 @@ sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, timeout=60).retu
 }
 discarded_pass_port() {
   prelude_port discarded_main "$DISCARDED_DIR" main.iyi && prelude_port discarded_closed "$DISCARDED_DIR" closed.iyi \
-    && prelude_port discarded_twice "$DISCARDED_DIR" twice.iyi
+    && prelude_port discarded_twice "$DISCARDED_DIR" twice.iyi && prelude_port discarded_retyped "$DISCARDED_DIR" retyped.iyi
 }
 closed_over_port() {
   prelude_port closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi && typed_once_port compile_closed_over
@@ -2883,7 +2883,8 @@ else
   status=1
 fi
 if prelude_shipped discarded_main "$DISCARDED_DIR" main.iyi && prelude_shipped discarded_closed "$DISCARDED_DIR" closed.iyi \
-   && prelude_shipped discarded_twice "$DISCARDED_DIR" twice.iyi && discarded_pass_port \
+   && prelude_shipped discarded_twice "$DISCARDED_DIR" twice.iyi && prelude_shipped discarded_retyped "$DISCARDED_DIR" retyped.iyi \
+   && discarded_pass_port \
    && prelude_shipped discarded_chain "$DISCARDED_DIR" chain.iyi && discarded_chain_port; then
   echo "  compile_discarded_pass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_discarded_main.txt" | tr '\n' ' '))"
 else
@@ -7534,8 +7535,13 @@ mutate_compiler_source "a body that closes over a variable it assigns again has 
   -- check_port_fn closed_over_port
 mutate_compiler_source "a thrown-away pass leaves the copies it gave the classes" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'take_back_traces(from, pass) if from >= 0 && from < @program.traces.size' \
+  'take_back_traces(from, pass) if from >= 0 && from < @program.traces.size && (closured_widened || !retyped_in_place?(node))' \
   'from' \
+  -- check_port_fn discarded_pass_port
+mutate_compiler_source "what a call typed a second time finds is taken back" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'from < @program.traces.size && (closured_widened || !retyped_in_place?(node))' \
+  'from < @program.traces.size' \
   -- check_port_fn discarded_pass_port
 mutate_compiler_source "a thrown-away pass leaves the instances it made below a class" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7597,10 +7603,12 @@ mutate_compiler_source "a variable of a closure's own has the body typed in pass
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if @depth > 0
       @captured.add(name)
+      @held[name] = @statement unless @held.has_key?(name)
     elsif !@first.has_key?(name)
       @first[name] = @statement
     end' \
   '    @captured.add(name) if @depth > 0
+    @held[name] = @statement if @depth > 0 && !@held.has_key?(name)
     if !@first.has_key?(name)
       @first[name] = @statement
     end' \

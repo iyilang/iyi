@@ -48,12 +48,14 @@ COMPILER_SOURCES := $(shell find src/compiler -name '*.iyi' -o -name '*.ir') $(w
 
 export THREADS := $(threads)
 
-.PHONY: all iyi iyi-fetch
-all: iyi iyi-fetch
+.PHONY: all iyi iyi-fetch iyi-perf
+all: iyi iyi-fetch iyi-perf
 
 iyi: $(O)/iyi ## Build iyi, runnable as ./bin/iyi [default, with iyi-fetch]
 
 iyi-fetch: $(O)/iyi-fetch ## Build the HTTPS fetch helper
+
+iyi-perf: $(O)/iyi-perf ## Build the allocation comparison helper
 
 $(O)/stage1/iyi: $(COMPILER_SOURCES) seed.lock
 	sh scripts/stage.sh "$(strip $(seed))" $@ src/compiler/stage1.iyi seed
@@ -80,6 +82,12 @@ $(O)/fetch/iyi-fetch: $(O)/stage2/iyi tools/iyi-fetch/fetch.iyi
 $(O)/iyi-fetch: $(O)/fetch/iyi-fetch
 	cp "$<" "$@.new" && mv -f "$@.new" "$@"
 
+$(O)/perf/iyi-perf: $(O)/stage2/iyi tools/iyi-perf/perf.iyi $(LIBRARY_SOURCES)
+	sh scripts/stage.sh $(CURDIR)/$< $@ tools/iyi-perf/perf.iyi
+
+$(O)/iyi-perf: $(O)/perf/iyi-perf
+	cp "$<" "$@.new" && mv -f "$@.new" "$@"
+
 .PHONY: fixed_point
 fixed_point: $(O)/stage3/iyi ## Check that iyi, built by itself, is the same byte for byte
 	cmp "$(O)/stage2/iyi" "$(O)/stage3/iyi"
@@ -103,7 +111,7 @@ format: $(O)/iyi ## Format sources (check=1: only say what would change)
 	  | xargs -0 $(O)/iyi fmt$(if $(check), --check)
 
 .PHONY: install_iyi
-install_iyi: $(O)/iyi $(O)/iyi-fetch ## Install iyi and its library at DESTDIR
+install_iyi: $(O)/iyi $(O)/iyi-fetch $(O)/iyi-perf ## Install iyi and its library at DESTDIR
 # The library is replaced, not merged into: a file an older install left is
 # still found by an import. What installs before 0.23.0 had beside `iyi`, the
 # build daemon and the other compiler, go with them.
@@ -112,18 +120,19 @@ install_iyi: $(O)/iyi $(O)/iyi-fetch ## Install iyi and its library at DESTDIR
 	$(INSTALL) -d -m 0755 "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(DATADIR)/iyi/src" "$(DESTDIR)$(DATADIR)/licenses/iyi"
 	$(INSTALL) -m 0755 "$(O)/iyi" "$(DESTDIR)$(BINDIR)/iyi"
 	$(INSTALL) -m 0755 "$(O)/iyi-fetch" "$(DESTDIR)$(BINDIR)/iyi-fetch"
+	$(INSTALL) -m 0755 "$(O)/iyi-perf" "$(DESTDIR)$(BINDIR)/iyi-perf"
 	cp -R -p src/iyi src/std "$(DESTDIR)$(DATADIR)/iyi/src/"
 	$(INSTALL) -m 0644 LICENSE NOTICE.md src/compiler/mod/GO_LICENSE "$(DESTDIR)$(DATADIR)/licenses/iyi/"
 
 .PHONY: uninstall_iyi
 uninstall_iyi: ## Remove what install_iyi installed
-	rm -f "$(DESTDIR)$(BINDIR)/iyi" "$(DESTDIR)$(BINDIR)/iyi-fetch"
+	rm -f "$(DESTDIR)$(BINDIR)/iyi" "$(DESTDIR)$(BINDIR)/iyi-fetch" "$(DESTDIR)$(BINDIR)/iyi-perf"
 	rm -rf "$(DESTDIR)$(DATADIR)/iyi" "$(DESTDIR)$(DATADIR)/licenses/iyi"
 
 # The same layout in a file somebody can download. Relocatable, because the
 # compiler finds its library relative to itself.
 .PHONY: iyi-tarball
-iyi-tarball: fixed_point $(O)/iyi $(O)/iyi-fetch ## Make the archive a release publishes, at .build
+iyi-tarball: fixed_point $(O)/iyi $(O)/iyi-fetch $(O)/iyi-perf ## Make the archive a release publishes, at .build
 	@commit=$$(git rev-parse --short=10 HEAD 2>/dev/null) || exit 0; $(O)/iyi version | grep -qF "($$commit " || \
 	  { echo "$(O)/iyi was built from another commit than $$commit: make clean, then make iyi-tarball"; exit 1; }
 	rm -rf "$(O)/iyi-package"

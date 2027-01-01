@@ -115,6 +115,7 @@ src/compiler/foundation/seen_ids.iyi 7
 src/compiler/foundation/stage_clock.iyi 19
 # file shrank: the file holds 7 declarations and every one agrees; this row was 9 while the file held more
 src/compiler/foundation/standard_streams.iyi 7
+src/compiler/foundation/standard_streams.iyi@darwin 9
 src/compiler/foundation/string_pool.iyi 8
 src/compiler/foundation/suggestions.iyi 5
 src/compiler/foundation/text_scan.iyi 8
@@ -268,7 +269,7 @@ src/compiler/macros/coverage.iyi 19
 # file shrank: the file holds 60 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/macros/engine.iyi 62
 src/compiler/macros/interpreter.iyi 195
-src/compiler/macros/interpreter.iyi@windows 189
+src/compiler/macros/interpreter.iyi@windows 196
 # file shrank: the file holds 50 declarations and every one agrees; this row was 54 while the file held more
 src/compiler/macros/methods.iyi 55
 src/compiler/macros/nodes.iyi 22
@@ -355,7 +356,7 @@ src/compiler/native/lower.iyi 48
 src/compiler/native/mir.iyi 367
 src/compiler/native/mir.iyi@darwin 398
 src/compiler/native/mir.iyi@linux 398
-src/compiler/native/mir.iyi@windows 385
+src/compiler/native/mir.iyi@windows 398
 src/compiler/native/mir_clean.iyi 6
 src/compiler/native/mir_const.iyi 7
 src/compiler/native/obj/codeview.iyi 3
@@ -556,8 +557,8 @@ src/iyi/macros.iyi 1
 src/iyi/number.iyi 69
 src/iyi/object.iyi 28
 src/iyi/prelude.iyi 770
-src/iyi/prelude.iyi@darwin 781
-src/iyi/prelude.iyi@windows 877
+src/iyi/prelude.iyi@darwin 782
+src/iyi/prelude.iyi@windows 880
 src/iyi/primitives.iyi 587
 src/iyi/range.iyi 16
 src/iyi/set.iyi 13

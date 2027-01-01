@@ -1,0 +1,67 @@
+# A constant and a generic's initializer are typed once. What either was typed with in a pass thrown away stays on the
+# classes: taken back, a call through `Shape` has no arm for the object it holds.
+
+abstract class Shape
+  abstract def v
+end
+
+class Kid(T) < Shape
+  def initialize(@v : T)
+  end
+
+  def v
+    [@v]
+  end
+end
+
+class Plain < Shape
+  def v
+    1.5
+  end
+end
+
+class Holder(U)
+  getter k : Shape = Kid.new(2_u8)
+end
+
+def arm(x : T) : Int32 forall T
+  {% if T.union? %}
+    1
+  {% else %}
+    Kid.new('c').v.size
+  {% end %}
+end
+
+def arm2(x : T) : Int32 forall T
+  {% if T.union? %}
+    1
+  {% else %}
+    Kid.new(2_u8).v.size
+  {% end %}
+end
+
+def show(b : Shape) : Nil
+  puts b.v.inspect, b.class
+end
+
+C = Kid.new('c')
+
+def constant : Nil
+  x : Int32? = nil
+  y = x
+  x = 1
+  puts arm(y)
+  show(C.as(Shape))
+end
+
+def initializer : Nil
+  x : Int32? = nil
+  y = x
+  x = 1
+  puts arm2(y)
+  show(Holder(Int32).new.k)
+end
+
+constant
+initializer
+show(Plain.new.as(Shape))

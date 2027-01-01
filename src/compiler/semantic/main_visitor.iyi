@@ -21,12 +21,13 @@ import compiler/macros/trace::{MacroTrace}
 import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
+import compiler/loader::{Loader}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeDefType, UnionType, UnresolvedType, WrittenRestriction}
 import compiler/semantic/top_level::{InstanceVarInitializer, TypeDefType}
 import compiler/semantic/top_level::{NoReturnType, symbol_enum_target}
 import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{FileModule, VoidType}
-import compiler/semantic/top_level::{TypeParameterType, VirtualReach}
+import compiler/semantic/top_level::{Trace, TypeParameterType, VirtualReach}
 import compiler/semantic/top_level::{normalize_path, private_path_macro_error?}
 import compiler/semantic/top_level::{DeclarationOrder, abstract_root_type?}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
@@ -404,8 +405,12 @@ pub class SpeculativeEntry
   getter instance : TypedInstance
   property window_end : Int32
   property dirty : Bool
+  # The size of SemanticProgram#traces when its typing ended, and whether it goes because it may have found one that was
+  # taken back.
+  property traces : Int32
+  property strayed : Bool = false
 
-  def initialize(@key : String, @instance : TypedInstance, @window_end : Int32, @dirty : Bool = false)
+  def initialize(@key : String, @instance : TypedInstance, @window_end : Int32, @traces : Int32, @dirty : Bool = false)
   end
 end
 
@@ -938,12 +943,14 @@ pub class CapturedTyping
   property generation : Int32
   # The hints' epoch it was typed in (ClosuredHints#epoch).
   getter epoch : Int32 = ClosuredHints.active.epoch
+  # SemanticProgram#strays then.
+  getter strays : Int32
   # Whether something in its body was refused: a pass thrown away takes its refusals along, so the next has to make them again.
   getter refused : Bool
   # As DefInstance#redo: a pass that takes the closure as it was typed makes its writes again.
   getter redo : Array(SettleRedo)
 
-  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32, @refused : Bool, @redo : Array(SettleRedo))
+  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32, @refused : Bool, @redo : Array(SettleRedo), @strays : Int32)
   end
 end
 
@@ -1344,6 +1351,8 @@ pub class DeclaredLocal
   # The declaration's own cast was typed in a pass thrown away for a closured union: what it gave then can be wider
   # than what it gives the next one (`a.as?(T)` of an `a` still Nil is T?).
   property stale : Bool
+  # The size of SemanticProgram#traces then.
+  property widened_traces : Int32 = 0
 
   def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?, written : Type? = nil)
     @written = written || @type
@@ -1391,6 +1400,10 @@ pub class DeclaredSettle
   property in_place : Bool = false
   # MainVisitor#loop_hints where the list started, for one that may settle closured reads (MainVisitor#closured_lists).
   property hints : Hash(UInt64, LocalTable)? = nil
+  # For such a list, the size of SemanticProgram#traces before each statement of the pass.
+  getter statement_traces : Array(Int32) = [] of Int32
+  # SemanticProgram#nesting where the list stands.
+  property nesting : Int32 = 0
   getter growth : NestGrowth = NestGrowth.new
 
   def initialize(@vars : LocalTable, @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
@@ -1703,6 +1716,10 @@ end
 pub class MainVisitor < TypeNodeHost
   # The passes a statement list settles its declared locals in before more of them (declared_settle_limit).
   SETTLE_PASSES = 32
+  # The instances a compile types again for what thrown-away passes gave the classes (take_back_traces). Defs that each
+  # widen a local and call the next are typed twice as often for each one, so past this many such a pass keeps what it
+  # gave, as if the next had it from the start.
+  STRAY_BUDGET = 20_000
   # The passes over a loop's body or a block in which the type a variable enters with is what came before and what the last pass
   # left, so it can lose a type only an earlier pass left. The passes after them add only, so the loop settles.
   SHRINKING_PASSES = 8
@@ -5176,6 +5193,23 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # *value* was typed once for the whole program while a statement list settles: what was typed for it stays with it, and
+  # no pass thrown away takes back what was on the classes then (take_back_traces). The library's values hold no class of
+  # the program's.
+  private def note_kept_typing(value : ASTNode, entry_mark : Int32) : Nil
+    return nil unless @program.settling > 0
+    entries = @speculation.entries
+    (entry_mark...entries.size).each { |i| entries[i].traces = 0 }
+    @program.kept_at = @program.traces.size unless simple_literal?(value) || library_value?(value)
+    nil
+  end
+
+  # Whether *value* is written in the prelude's directory or in `std/` beside it.
+  private def library_value?(value : ASTNode) : Bool
+    return false unless (place = value.location) && (dir = @program.iyi_prelude_dir)
+    place.filename.starts_with?(dir + "/") || place.filename.starts_with?(Loader.dirname(dir) + "/std/")
+  end
+
   def simple_literal?(node : ASTNode) : Bool
     node.is_a?(Nop) || node.is_a?(NilLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NumberLiteral) ||
       node.is_a?(CharLiteral) || node.is_a?(StringLiteral) || node.is_a?(SymbolLiteral)
@@ -5573,6 +5607,7 @@ pub class MainVisitor < TypeNodeHost
             end
             inner.initializer_type_vars = names
           end
+          kept_entries = @speculation.entries.size
           # A generic's value is typed where its instance is made, with the names of the file it is written in.
           saved_imports = @program.current_imports
           saved_import_defs = @program.current_import_defs
@@ -5581,6 +5616,7 @@ pub class MainVisitor < TypeNodeHost
           @program.current_imports = saved_imports
           @program.current_import_defs = saved_import_defs
           keep_locals(value, inner)
+          note_kept_typing(value, kept_entries)
         end
         ivar = if type.is_a?(GenericClassInstanceType)
                  type.as(GenericClassInstanceType).lookup_instance_var?(entry.name)
@@ -6298,6 +6334,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if (flow = declared.flow) && declared.widened_at < 0 && merged != flow
       declared.widened_at = @refusals.size
+      declared.widened_traces = @program.traces.size
     end
     declared.assigned = merged
     declared.reassigned = (others = declared.reassigned) ? @program.type_merge(others, written) : written
@@ -7002,8 +7039,10 @@ pub class MainVisitor < TypeNodeHost
         @speculation.met = nil
         around_once = @speculation.once
         @speculation.once = true
+        kept_entries = @speculation.entries.size
         c.value.accept(inner)
         @speculation.once = around_once
+        note_kept_typing(c.value, kept_entries)
         changed = @speculation.met_outputs.find { |output| !output.same? }
         @speculation.const_typing = outer_typing
         @speculation.const_frames = outer_frames
@@ -7507,6 +7546,8 @@ pub class MainVisitor < TypeNodeHost
             settle = started
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
+            @program.settling = @program.settling + 1
+            started.nesting = @program.nesting
             settle_dead_mark = @dead_refusal_nodes.size
           end
           if @flow_dead && !dead_here
@@ -7522,6 +7563,9 @@ pub class MainVisitor < TypeNodeHost
             end
           end
           @flow_dead = false
+          if (open = settle) && open.in_place
+            open.statement_traces << @program.traces.size
+          end
           exp = node.expressions[i]
           # iyi: an annotation sits beside the def it annotates and is neither typed
           # nor walked (the hosted pass does not), so it does not end the list's type.
@@ -7557,6 +7601,7 @@ pub class MainVisitor < TypeNodeHost
         # A mutably closured variable's union widened after a read of it was typed (ClosuredHints): the pass is typed
         # again with nothing it refused kept, since every read it typed may have been narrower than hosted's.
         closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)
+        in_place_found = false
         if pass.in_place && !widened && !closured_widened && @refusals.size == pass.refusal_mark && closured_in_place?(node)
           pass.closured = true
           closured_widened = true
@@ -7564,6 +7609,7 @@ pub class MainVisitor < TypeNodeHost
           if started_hints = pass.hints
             @loop_hints = started_hints.dup
           end
+          in_place_found = true
         end
         # Hosted types a statement once, with what its locals hold when it is reached, and reports what fails there;
         # a later write widens the binding, and what hosted types after that write sees the wider type. A refusal
@@ -7580,6 +7626,11 @@ pub class MainVisitor < TypeNodeHost
           # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
           # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
+          if @program.traces.size > 0
+            from = in_place_found ? in_place_stray_mark(node, pass, settle_from) : stray_mark(pass, !widened.nil?, closured_widened)
+            take_back_traces(from, pass) if from >= 0 && from < @program.traces.size && (closured_widened || !retyped_in_place?(node))
+          end
+          pass.statement_traces.clear
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
           stale_declared_casts(pass.log_mark) if closured_widened
@@ -7616,6 +7667,11 @@ pub class MainVisitor < TypeNodeHost
           @loop_hints.clear if @closured_lists == 0 && @loop_hint_depth == 0
         end
         @settle_depth = @settle_depth - 1
+        @program.settling = @program.settling - 1
+        if @program.settling == 0
+          @program.traces.clear
+          @program.kept_at = 0
+        end
         if @settle_depth == 0
           @declared_aside.clear
           @settle_undo.truncate(0, 0)
@@ -7862,8 +7918,12 @@ pub class MainVisitor < TypeNodeHost
       end
       return -1 unless closes
     end
+    closured_candidates(node, from).first_statement
+  end
+
+  private def closured_candidates(node : Expressions, from : Int32) : ClosuredCandidates
     scan = ClosuredCandidates.new
-    if d
+    if d = @current_def
       d.args.each { |arg| scan.assign(arg.name) }
     end
     j = from
@@ -7872,7 +7932,7 @@ pub class MainVisitor < TypeNodeHost
       node.expressions[j].accept(scan)
       j = j + 1
     end
-    scan.first_statement
+    scan
   end
 
   # The closure analysis of the body just typed finds reads hosted types with the union of a variable's assignments that
@@ -9051,6 +9111,7 @@ pub class MainVisitor < TypeNodeHost
   # whether it was typed before.
   def open_loop_hint(id : UInt64, vars : LocalTable, body : ASTNode, block : Block?) : Bool
     @loop_hint_depth += 1
+    @program.nesting = @program.nesting + 1
     hint = @loop_hints[id]?
     return false if hint.nil?
     rebinds : LoopRebinds? = nil
@@ -9077,6 +9138,7 @@ pub class MainVisitor < TypeNodeHost
   def close_loop_hint(id : UInt64, settled : LocalTable) : Nil
     @loop_hints[id] = settled unless @closured_lists > 0 && ClosuredHints.active.widened_since?(@closured_list_mark)
     @loop_hint_depth -= 1
+    @program.nesting = @program.nesting - 1
     @loop_hints.clear if @loop_hint_depth == 0 && @closured_lists == 0
     nil
   end
@@ -9113,7 +9175,7 @@ pub class MainVisitor < TypeNodeHost
     through = entry_mark
     while i < entries.size
       entry = entries[i]
-      if leave_untold(entry.key)
+      if !entry.strayed && leave_untold(entry.key)
         # What it typed stays with it.
         i = entry.window_end > i ? entry.window_end : i + 1
         next
@@ -9144,6 +9206,96 @@ pub class MainVisitor < TypeNodeHost
     end
     entries.truncate(0, entry_mark)
     truncate_refusals(refusal_mark)
+    nil
+  end
+
+  # Where in SemanticProgram#traces what hosted does not have starts for *pass*, which is thrown away: at the last of the
+  # writes that first widened a variable, for hosted typed what stands behind it with that. -1 when no write tells.
+  private def stray_mark(pass : DeclaredSettle, widened : Bool, closured_widened : Bool) : Int32
+    from = -1
+    if widened
+      (pass.log_mark...@declared_log.size).each do |i|
+        declared = @declared_log[i]
+        from = declared.widened_traces if declared.widened_at >= 0 && declared.widened_traces > from
+      end
+    end
+    if closured_widened
+      behind = ClosuredHints.active.traces_before_widening(pass.closured_mark)
+      from = behind if behind > from
+    end
+    from
+  end
+
+  # The same where the closure analysis of the pass just typed found the reads: at the first statement that writes what a
+  # closure holds.
+  private def in_place_stray_mark(node : Expressions, pass : DeclaredSettle, settle_from : Int32) : Int32
+    at = closured_candidates(node, 0).first_widening - settle_from
+    at >= 0 && at < pass.statement_traces.size ? pass.statement_traces[at] : -1
+  end
+
+  # Whether a variable of the list that a closure holds is given, once one holds it, a type it did not have before:
+  # hosted types the calls that read it a second time then, with what the first one laid still on the classes. A pass
+  # that has not seen that union widen does not know which of what it laid came before the write, so all of it stays.
+  private def retyped_in_place?(node : Expressions) : Bool
+    scan = closured_candidates(node, 0)
+    scan.held_writes.any? do |name, held_at|
+      before : Type? = nil
+      scan.writes.any? do |write|
+        next false unless write[0] == name
+        value = write[2]
+        given = value ? type_of?(value) : nil
+        if write[1] < held_at
+          before = (seen = before) ? @program.type_merge(seen, given) : given if given
+          next false
+        end
+        next true unless (seen = before) && given
+        @program.type_merge(seen, given).object_id != seen.object_id
+      end
+    end
+  end
+
+  # Takes back what SemanticProgram#traces holds from *from* on, last first, and marks the instances typed since to go: the
+  # next pass makes them again, and lays again what it is given by the types its calls have then. What was made in a loop
+  # or a block inside the list stays: the next pass types those bodies with what they learned, not with what they were
+  # typed with first, as hosted typed them too.
+  private def take_back_traces(from : Int32, pass : DeclaredSettle) : Nil
+    entries = @speculation.entries
+    stale = 0
+    (pass.entry_mark...entries.size).each do |i|
+      stale += 1 if entries[i].traces > from
+    end
+    # A constant or a generic's initializer typed since is not typed again, and holds what was there then.
+    return nil if @program.kept_at > from
+    return nil if @program.stray_instances + stale > STRAY_BUDGET
+    traces = @program.traces
+    stays = [] of Trace
+    taken = false
+    while traces.size > from
+      trace = traces.pop
+      if trace.nesting > pass.nesting
+        stays << trace
+        next
+      end
+      taken = true
+      if copy = trace.copy
+        trace.owner.as(ModuleType).take_back_def(copy, trace.replaced)
+      else
+        type_node_system(@program).instances.take_back(trace.heir.as(Type).as(GenericClassInstanceType))
+      end
+    end
+    while trace = stays.pop?
+      traces << trace
+    end
+    return nil unless taken
+    @program.strays = @program.strays + 1
+    @program.stray_instances = @program.stray_instances + stale
+    (pass.entry_mark...entries.size).each do |i|
+      entry = entries[i]
+      if entry.traces > from
+        entry.dirty = true
+        entry.strayed = true
+      end
+    end
     nil
   end
 
@@ -9318,7 +9470,7 @@ pub class MainVisitor < TypeNodeHost
       instance.failed = again
       restore_refusal(again)
       entries = @speculation.entries
-      entries << SpeculativeEntry.new(key, instance.alone.as(TypedInstance), entries.size + 1, true)
+      entries << SpeculativeEntry.new(key, instance.alone.as(TypedInstance), entries.size + 1, @program.traces.size, true)
       @speculation.dirty_keys[key] = true
       said = again
       # With no pass to settle around the call it is told here.
@@ -12559,6 +12711,7 @@ pub class MainVisitor < TypeNodeHost
   # it names. Its reads count for this pass then.
   def closure_typing_holds?(made : CapturedTyping) : Bool
     return false if made.refused
+    return false unless made.strays == @program.strays
     return false unless made.epoch == ClosuredHints.active.epoch
     return false if made.names.any? { |name| made.entry[name]? != @vars[name]? }
     return false unless ClosuredHints.active.reads_current?(made.reads)
@@ -12581,7 +12734,7 @@ pub class MainVisitor < TypeNodeHost
     previous = @speculation.captured[node]?
     generation = previous ? previous.generation : 0
     reads = ClosuredHints.active.reads_since(read_mark)
-    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, unsettled_value? || @refusals.size > refusal_mark, kept_writes(undo_mark))
+    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, unsettled_value? || @refusals.size > refusal_mark, kept_writes(undo_mark), @program.strays)
     nil
   end
 
@@ -13265,6 +13418,7 @@ pub class MainVisitor < TypeNodeHost
         if index < entries.size
           entry = entries[index]
           entry.window_end = entries.size
+          entry.traces = @program.traces.size
           if tainted
             entry.dirty = true
             @speculation.dirty_keys[k] = true
@@ -14326,7 +14480,7 @@ pub class MainVisitor < TypeNodeHost
       if k = cache_key
         if @speculation.depth > 0 && !retyping
           entries = @speculation.entries
-          entries << SpeculativeEntry.new(k, typed_instance.as(TypedInstance), entries.size + 1)
+          entries << SpeculativeEntry.new(k, typed_instance.as(TypedInstance), entries.size + 1, @program.traces.size)
         end
       end
     end
@@ -15268,6 +15422,7 @@ pub class MainVisitor < TypeNodeHost
     closured_params(blk, blk.args)
     # A closure in it is typed again where the block is yielded to, with the types its variables have there.
     @blocks_ahead += 1
+    @program.nesting = @program.nesting + 1
     reads_mark = ClosuredHints.active.read_log.size
     breaks_mark = (breaks = @break_types) ? breaks.size : 0
     returns_mark = (returned = @return_types) ? returned.size : 0
@@ -15306,6 +15461,7 @@ pub class MainVisitor < TypeNodeHost
       truncate_returns(returns_mark)
     end
     @blocks_ahead -= 1
+    @program.nesting = @program.nesting - 1
     @init_block_depth = @init_block_depth - 1
     @init_found_self = saved_init_found_self
     @init_used_ivars = saved_init_used_ivars
@@ -17731,7 +17887,7 @@ pub class MainVisitor < TypeNodeHost
       covered[subtype.exact_name] = found.cover_all? unless found.empty?
       groups << found.matches unless found.empty?
     end
-    copies.each { |copy| copy[0].add_def(copy[1]) }
+    copies.each { |copy| @program.lay_copy(copy[0], copy[1]) }
     result = [] of Match
     i = groups.size
     while i > 0
@@ -21150,19 +21306,27 @@ class ClosuredCandidates < Visitor
   property statement : Int32 = 0
   # Name -> the first statement it is in outside a closure.
   @first = Hash(String, Int32).new
+  # Name -> the first statement that assigns it inside a closure, or behind one that closes over it.
+  @widens = Hash(String, Int32).new
   @assigns = Hash(String, Int32).new
   @captured = Set(String).new
   @captured_blocks = Set(UInt64).new
   @depth : Int32 = 0
+  # Name -> the first statement with a closure that mentions it.
+  @held = Hash(String, Int32).new
+  # Every assignment: the name, its statement and the value, nil where the node gives none of its own.
+  getter writes : Array(Tuple(String, Int32, ASTNode?)) = [] of Tuple(String, Int32, ASTNode?)
 
   def assign(name : String) : Nil
     @assigns[name] = (@assigns[name]? || 0) + (@depth > 0 ? 2 : 1)
+    @widens[name] = @statement if (@depth > 0 || @captured.includes?(name)) && !@widens.has_key?(name)
     mention(name)
   end
 
   def mention(name : String) : Nil
     if @depth > 0
       @captured.add(name)
+      @held[name] = @statement unless @held.has_key?(name)
     elsif !@first.has_key?(name)
       @first[name] = @statement
     end
@@ -21180,6 +21344,25 @@ class ClosuredCandidates < Visitor
     found
   end
 
+  # The first statement that writes one of those variables once a closure may hold it, -1 when there is none.
+  def first_widening : Int32
+    found = -1
+    @captured.each do |name|
+      next if (@assigns[name]? || 0) < 2 || !@first.has_key?(name)
+      if at = @widens[name]?
+        found = at if found < 0 || at < found
+      end
+    end
+    found
+  end
+
+  # The variables of the list itself that a closure holds, with the statement that has the first such closure.
+  def held_writes : Array(Tuple(String, Int32))
+    found = [] of Tuple(String, Int32)
+    @held.each { |name, at| found << {name, at} if @first.has_key?(name) }
+    found
+  end
+
   def visit_any(node : ASTNode) : Bool
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
@@ -21192,7 +21375,7 @@ class ClosuredCandidates < Visitor
     elsif node.is_a?(Var)
       mention(node.as(Var).name)
     elsif node.is_a?(Assign)
-      add_target(node.as(Assign).target)
+      add_target(node.as(Assign).target, node.as(Assign).value)
     elsif node.is_a?(OpAssign)
       add_target(node.as(OpAssign).target)
     elsif node.is_a?(MultiAssign)
@@ -21220,8 +21403,12 @@ class ClosuredCandidates < Visitor
     nil
   end
 
-  def add_target(target : ASTNode) : Nil
-    assign(target.as(Var).name) if target.is_a?(Var)
+  def add_target(target : ASTNode, value : ASTNode? = nil) : Nil
+    if target.is_a?(Var)
+      name = target.as(Var).name
+      assign(name)
+      @writes << {name, @statement, value}
+    end
     nil
   end
 end

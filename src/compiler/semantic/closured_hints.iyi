@@ -19,6 +19,8 @@ pub class ClosuredMeta
   @values : Hash(String, Type)
   getter merged : Type?
   getter version : Int32
+  # The size of SemanticProgram#traces at each widening, the first one's first.
+  getter widened_traces : Array(Int32) = [] of Int32
   # The def whose typing the union belongs to, held so that no later def takes its address (ClosuredHints#meta).
   getter instance : Def?
   # What is said of it once its union was found to nest deeper each time it is read (NestGrowth): no list around the one
@@ -45,6 +47,7 @@ pub class ClosuredMeta
     if held.nil? || held.flow_name != merged.flow_name
       @merged = merged
       @version = @version + 1
+      @widened_traces << program.traces.size
     end
   end
 
@@ -757,5 +760,22 @@ pub class ClosuredHints
 
   def truncate_log(mark : Int32) : Nil
     @read_log.truncate(0, mark) if mark < @read_log.size
+  end
+
+  # The size of SemanticProgram#traces at the first widening past a read of a variable logged from `mark` on, that of the
+  # variable where it is last; -1 when there is none.
+  def traces_before_widening(mark : Int32) : Int32
+    first = Hash(UInt64, Int32).new
+    i = mark
+    while i < @read_log.size
+      meta, version = @read_log[i]
+      if version < meta.version && ((held = first[meta.object_id]?).nil? || meta.widened_traces[version] < held)
+        first[meta.object_id] = meta.widened_traces[version]
+      end
+      i += 1
+    end
+    last = -1
+    first.each_value { |size| last = size if size > last }
+    last
   end
 end

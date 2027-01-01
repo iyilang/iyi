@@ -159,6 +159,14 @@ repaired (see Fixed).
   block, or a `defer` cleanup, declares under a name also declared later
   (`variable 'a' already declared`).
 
+- **A call on one of several classes runs the class's own method after a local
+  is given another type further down, as in 0.22.0.** With a method that asks
+  `{{ @type }}` in the class above and a local declared with a type or held by a
+  closure, the call could run the class above's copy instead of the class's own
+  method, and where a generic class stands below, `typeof`, `is_a?` and an
+  overload could see an instance such as `Kid(Nil)` that the program never
+  makes. Some forms with a closure or a loop still do, and past 20,000 methods
+  typed again in one build nothing is undone.
 - **A value nothing reads again is no longer kept by a register.** The collector
   marked from a register that still held a tree built and dropped a moment
   before, so a `--release` program that builds and drops trees in a loop kept one

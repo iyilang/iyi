@@ -6975,19 +6975,24 @@ module Iyi
       @call_args_start_locations.pop
     end
 
+    # Keywords that can stand as a name after `out`: measured against master
+    # (510ea8d) over every Keyword with `f(out KW)` + `puts KW > 0`.
+    def out_arg_keyword?(name : String) : Bool
+      name == "for" || name == "of" || name == "self" || name == "super" ||
+        name == "type" || name == "uninitialized" || name == "union" || name == "verbatim"
+    end
+
     def out_arg_follows?
-      old_pos = @reader.pos
-      old_line = @line_number
-      old_col = @column_number
-      tok = Token.new
-      tok.copy_from(@token)
-      next_token_skip_space
-      ok = (@token.type.ident? && !@token.keyword?) || @token.type.instance_var? || @token.type.underscore?
-      @reader = Char::Reader.new(@reader.string, old_pos)
-      @line_number = old_line
-      @column_number = old_col
-      @token.copy_from(tok)
-      ok
+      peek_ahead do
+        next_token_skip_space
+        if @token.type.macro_expression_start?
+          true
+        elsif @token.type.ident?
+          !@token.keyword? || out_arg_keyword?(@token.value.to_s)
+        else
+          @token.type.instance_var? || @token.type.underscore?
+        end
+      end
     end
 
     def parse_out

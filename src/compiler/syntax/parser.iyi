@@ -2718,24 +2718,26 @@ pub class Parser < Lexer
     end
   end
 
-  # `out` is an out argument only when a non-keyword name follows it on the same line.
+  # Keywords that can stand as a name after `out`: measured against master
+  # (510ea8d) over every Keyword with `f(out KW)` + `puts KW > 0`.
+  def out_arg_keyword?(name : String) : Bool
+    name == "for" || name == "of" || name == "self" || name == "super" ||
+      name == "type" || name == "uninitialized" || name == "union" || name == "verbatim"
+  end
+
+  # `out` is an out argument only when a name it can bind follows on the same line.
   def out_arg_follows? : Bool
-    old_pos = @pos
-    old_line = @line_number
-    old_column = @column_number
-    old_place = location_place
-    old_token = @temp_token
-    old_token.copy_from(@token)
-    next_token_skip_space
-    ok = (@token.type == TokenKind::IDENT && @token.keyword.nil?) ||
-         @token.type == TokenKind::INSTANCE_VAR ||
-         @token.type == TokenKind::UNDERSCORE
-    go_back(old_pos)
-    @line_number = old_line
-    @column_number = old_column
-    self.location_place = old_place
-    @token.copy_from(old_token)
-    ok
+    peek_ahead do
+      next_token_skip_space
+      t = @token.type
+      if t == TokenKind::MACRO_EXPRESSION_START
+        true
+      elsif t == TokenKind::IDENT
+        @token.keyword.nil? || out_arg_keyword?(@token.value)
+      else
+        t == TokenKind::INSTANCE_VAR || t == TokenKind::UNDERSCORE
+      end
+    end
   end
 
   # `out name`, `out @name` or `out _` as a call argument: the callee writes the variable through a pointer, and the

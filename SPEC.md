@@ -679,7 +679,7 @@ of two types of number that only those modules compare is refused with the
 name of the import, where it answered false. The owner chose the number, as
 measured with them in: 4,906.
 
-**And to 4,914, approval asked 1 January 2027, for reading ASCII without a
+**And to 4,914, owner approved 2027-01-01, for reading ASCII without a
 call.** `each_char`, `size`, `strip` and the rest handed every byte to the
 decoder, a call each: a byte below 0x80 is read in `each_point` itself now.
 Measured with it in: 4,914.

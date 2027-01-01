@@ -197,8 +197,8 @@ def measured() -> dict[str, int]:
 # `Char` form's own faster loop. And to 4,857, owner approved 2026-12-24:
 # `Hash#dup` copies its arrays. And to 4,906, owner approved 2026-12-25:
 # every number's `==` and `hash`, and the refusal of a comparison between two
-# types of number nothing compares. And to 4,914, approval asked 2027-01-01:
-# `String` reads a byte below 0x80 without a call.
+# types of number nothing compares. And to 4,914, owner approved 2027-01-01,
+# for reading ASCII without a call.
 CEILING = 4_914
 
 

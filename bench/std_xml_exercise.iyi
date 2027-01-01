@@ -997,6 +997,30 @@ bad.each do |pair|
   said = assert_panics("XPath #{pair[0].inspect}: #{pair[1]}") { XPath.parse(pair[0]) }
   puts "  #{said}"
 end
+# One level of the descent a stack frame or more: compiled and run in a
+# task, whose stack is 256 KiB, up to the limits and refused past them.
+group do |g|
+  attempt = g.spawn do
+    nested = Parser.new("<a>" * 120 + "</a>" * 120).parse
+    XPath.parse("(" * 63 + "1" + ")" * 63).string(nested) +
+      " " + XPath.parse("-" * 63 + "1").string(nested) +
+      " " + XPath.parse("1" + "+1" * 5000).string(nested) +
+      " " + XPath.parse("false()" + " or false()" * 5000).string(nested) +
+      " " + XPath.parse("count(a" + "|a" * 5000 + ")").string(nested) +
+      " " + XPath.parse("count(//a" + "[a" * 62 + "]" * 62 + ")").string(nested) +
+      " " + XPath.parse("not(" * 62 + "1=1" + ")" * 62).string(nested)
+  end
+  got = attempt.value
+  assert_equal("1 -1 5001 false 1 58 true", got.is_a?(Panicked) ? got.message.to_s : got, "XPath at its limits, in a task")
+  0
+end
+[{"(" * 400 + "1" + ")" * 400, "expression nested more than 64 deep at column 65"},
+ {"-" * 2000 + "1", "expression nested more than 64 deep at column 64"},
+ {"1 or 1 and 1 = 1 < 1 + 1 * (" * 30 + "1" + ")" * 30, "expression more than 128 levels deep at column 1"}].each do |pair|
+  assert_true(XPath.parse?(pair[0]).nil?, "XPath.parse? refuses a deep expression: #{pair[1]}")
+  assert_panics("XPath #{pair[0].inspect}: #{pair[1]}") { XPath.parse(pair[0]) }
+end
+puts "  nesting and chains run up to their limits in a task and are refused past them"
 # What only a value can show is refused when the expression runs.
 assert_panics("count() takes a node-set, not a number") { book.xpath("count(1)") }
 assert_panics("'|' takes a node-set, not a string") { book.xpath("//a | 'x'") }

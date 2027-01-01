@@ -85,6 +85,11 @@ import std/enumerable::{Enumerable}
 import std/traits::{Comparable, Hashable}
 import std/random::{Random}
 
+# Out of line: an index site passes numbers, not a message built in place.
+@[NoInline]; pub def __iyi_indexable_index_fail(index : Int32, size : Int32, line : Int32 = __LINE__) : NoReturn
+  raise("index #{index} out of range for #{size} elements", __FILE__, line)
+end
+
 # A collection whose elements are read by position, from 0 to `size - 1`.
 # Implement `size` and `unsafe_fetch`; everything else is supplied.
 #
@@ -189,7 +194,7 @@ pub trait Indexable
   def [](index : Int32) : Elem
     asked = index
     index = size + index if index < 0
-    raise "index #{asked} out of range for #{size} elements" if index < 0 || index >= size
+    Std::Indexable.__iyi_indexable_index_fail(asked, size) if index < 0 || index >= size
     unsafe_fetch(index)
   end
 
@@ -689,7 +694,7 @@ pub trait IndexableMutable : Indexable
   def update(index : Int32, & : Elem -> Elem) : Elem
     asked = index
     index = size + index if index < 0
-    raise "index #{asked} out of range for #{size} elements" if index < 0 || index >= size
+    Std::Indexable.__iyi_indexable_index_fail(asked, size) if index < 0 || index >= size
     val = yield unsafe_fetch(index)
     unsafe_put(index, val)
     val
@@ -709,8 +714,8 @@ pub trait IndexableMutable : Indexable
     asked1 = index1
     index0 = size + index0 if index0 < 0
     index1 = size + index1 if index1 < 0
-    raise "index #{asked0} out of range for #{size} elements" if index0 < 0 || index0 >= size
-    raise "index #{asked1} out of range for #{size} elements" if index1 < 0 || index1 >= size
+    Std::Indexable.__iyi_indexable_index_fail(asked0, size) if index0 < 0 || index0 >= size
+    Std::Indexable.__iyi_indexable_index_fail(asked1, size) if index1 < 0 || index1 >= size
     unless index0 == index1
       tmp = unsafe_fetch(index0)
       unsafe_put(index0, unsafe_fetch(index1))
@@ -781,7 +786,7 @@ pub trait IndexableMutable : Indexable
     raise "negative count: #{count}" if count < 0
     asked = offset
     offset = size + offset if offset < 0
-    raise "index #{asked} out of range for #{size} elements" if offset < 0 || offset > size
+    Std::Indexable.__iyi_indexable_index_fail(asked, size) if offset < 0 || offset > size
     # Compared as room left rather than as an end, and the end named in
     # 64 bits: `offset + count` overflowed for a count near the top of
     # `Int32`, and the refusal read "arithmetic overflow" instead of this.
@@ -863,7 +868,7 @@ class ::Array(T)
   def insert(index : Int32, value : T) : Array(T)
     asked = index
     index = size + index + 1 if index < 0
-    raise "index #{asked} out of range for #{size} elements" if index < 0 || index > size
+    Std::Indexable.__iyi_indexable_index_fail(asked, size) if index < 0 || index > size
     self << value
     buffer = to_unsafe
     i = size - 1
@@ -889,7 +894,7 @@ class ::Array(T)
   def delete_at(index : Int32) : T
     asked = index
     index = size + index if index < 0
-    raise "index #{asked} out of range for #{size} elements" if index < 0 || index >= size
+    Std::Indexable.__iyi_indexable_index_fail(asked, size) if index < 0 || index >= size
     buffer = to_unsafe
     val = buffer[index]
     i = index

@@ -177,6 +177,10 @@ repaired (see Fixed).
   `strip` and the rest decode only what is not ASCII: filtering and sorting
   text with `--release` runs as fast as with 0.22.0 or close to it, where a
   table filter took half again as long.
+- **A `--release` program allocates a small object with fewer instructions.** An
+  instance of at most 128 bytes with a pointer field and no header goes to an
+  allocation entry of its own, its size class worked out while the program is
+  compiled, and a chunk taken back off a list is cleared two words at a time.
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.

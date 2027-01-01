@@ -278,6 +278,30 @@ else
   fi
 fi
 
+# A class's instance of at most 128 bytes is cleared by `take_object`, two
+# words at a time: with the pair's second store taken out, a reused chunk
+# reads its last owner's bytes.
+echo
+echo "== a class's entry that clears every other word fails by name"
+mkdir -p "$WORK/halfclear/iyi"
+cp -R "$REPO/src/iyi/." "$WORK/halfclear/iyi/"
+awk '/^      @\[Effect\(:collector\)\]; def self\.take_object\(/ { in_entry = 1 }
+     in_entry && /^      @\[NoInline\]$/ { in_entry = 0 }
+     in_entry && /write64\(word &\+ 8_u64, 0_u64\)$/ { print "              # removed"; next }
+     { print }' "$REPO/src/iyi/prelude.iyi" > "$WORK/halfclear/iyi/prelude.iyi"
+if cmp -s "$WORK/halfclear/iyi/prelude.iyi" "$REPO/src/iyi/prelude.iyi"; then
+  echo "  the awk found nothing to change"; status=1
+elif ! IYI_PATH="$WORK/halfclear${PSEP}$REPO/src" "$IYI" build -o "$WORK/halfclear/program" "$REPO/bench/arena_exercise.iyi" >"$WORK/halfclear/build.log" 2>&1; then
+  echo "  the patched prelude did not build"; sed -n '1,12p' "$WORK/halfclear/build.log"; status=1
+else
+  "$WORK/halfclear/program" >"$WORK/halfclear/out" 2>&1
+  if grep -q "panic: clearing: a class's [0-9]*-byte object reused chunk dirty" "$WORK/halfclear/out"; then
+    echo "  caught at \"$(grep -m1 'panic: clearing' "$WORK/halfclear/out" | sed 's/^iyi: panic: //')\""
+  else
+    echo "  the exercise did not fail at the class's-entry check:"; sed -n '$p' "$WORK/halfclear/out"; status=1
+  fi
+fi
+
 echo
 echo "== the allocation floor, measured against the -Dgc_iyi binary"
 # The default program floor is `bench/dependency_floor.sh`'s to state, and it

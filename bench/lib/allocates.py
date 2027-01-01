@@ -3,7 +3,8 @@
 
 The monitor and the mark's helpers are threads no stop knows of, and the pool's `grow` is called with the scheduler's lock held or
 the runtime's taken: an allocation there meets a sweep, or waits on its own lock. A run meets that once in many, so every call is
-followed instead, to `IyiHeap.take`, which every allocation of the runtime's comes through, or an entry codegen calls:
+followed instead, to `IyiHeap.take` or `IyiHeap.take_object`, which every allocation of the runtime's comes through, or an
+entry codegen calls:
 
 - from `IyiWorkers.monitor`, whose thread has no scheduler state (`state_id` answers 0);
 - from `IyiMark.helper_main`, the same;
@@ -18,7 +19,8 @@ import sys
 NAME = r'@("(?:[^"\\]|\\.)*"|[\w.$-]+)'
 LOCAL = r'%(?:"[^"]*"|[\w.$-]+)'
 ENTRY = re.compile(r"__iyi_(malloc|new|realloc)")
-TAKE, MONITOR, HELPER, GROW = "IyiHeap::take", "IyiWorkers::monitor", "IyiMark::helper_main", "IyiWorkers::grow"
+TAKES = ("IyiHeap::take", "IyiHeap::take_object")
+MONITOR, HELPER, GROW = "IyiWorkers::monitor", "IyiMark::helper_main", "IyiWorkers::grow"
 STATE, HELD, FREE = "IyiScheduler::state_id", "IyiSchedLock::held_here?", "IyiWorkers::runtime_lock_free?"
 MOST_WAYS = 200000
 
@@ -153,7 +155,7 @@ def follow(defs, start, answers):
         if any(is_def(other, asked) for other in named(lines) for asked in answers):
             lines = ways(defs[name], answers)
         for other in dict.fromkeys(named(lines)):
-            if ENTRY.match(plain(other)) or is_def(other, TAKE):
+            if ENTRY.match(plain(other)) or any(is_def(other, take) for take in TAKES):
                 path = [name]
                 while came[path[-1]]:
                     path.append(came[path[-1]])
@@ -168,8 +170,8 @@ def main():
     bad = 0
     for path in sys.argv[1:]:
         defs = read(path)
-        if not any(is_def(name, TAKE) for name in defs):
-            print(f"allocates.py: {TAKE} is not in {path}")
+        if not any(is_def(name, TAKES[0]) for name in defs):
+            print(f"allocates.py: {TAKES[0]} is not in {path}")
             sys.exit(2)
         for wanted, where, answers in ((MONITOR, "the monitor", {STATE: 0}), (HELPER, "a mark's helper", {STATE: 0}),
                                        (GROW, "grow, the scheduler's lock held", {HELD: 1}), (GROW, "grow, the runtime's lock taken", {FREE: 0})):

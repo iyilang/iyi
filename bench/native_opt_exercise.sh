@@ -377,6 +377,10 @@ fixture_check idiom fill_moving changed
 fixture_check idiom fill_moving_keep keep
 # Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
 for name in copy_bytes copy_bytes_words copy_known copy_words copy_exit_phi copy_unsigned copy_checked copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
+# Sixteen stores of numbers, one after the other, are one copy of a constant; fewer, a gap, a load between them or a
+# volatile one leave them as they are.
+fixture_check idiom constant_run changed
+fixture_check idiom constant_run_keep keep
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 fixture_check entry constant changed
 fixture_check entry keep keep
@@ -1625,6 +1629,38 @@ prove_mutation 'FM5: the pointer goes on by anything' src/compiler/ir/opt/fills.
   'int_value(moved.args[1]).as(Int64) * unit.bits.to_i64 > 0_i64' \
   -- mutation_check FM5 idiom fill_moving_keep || fail 'FM5 was not caught'
 mutation_result FM5
+prove_mutation 'CR1: a load between the stores does not break their run' src/compiler/ir/opt/idiom.iyi \
+  '      elsif inst.op != Op::Gep # constant-run-broken: anything else may read what is not yet written' \
+  '      elsif inst.op != Op::Gep && inst.op != Op::Load # constant-run-broken' \
+  -- mutation_check CR1 idiom constant_run_keep || fail 'CR1 was not caught'
+mutation_result CR1
+prove_mutation 'CR2: stores with an element between them are one run' src/compiler/ir/opt/idiom.iyi \
+  '        unless !run.empty? && from == base && at == next_at # constant-run-adjacent' \
+  '        unless !run.empty? && from == base # constant-run-adjacent' \
+  -- mutation_check CR2 idiom constant_run_keep || fail 'CR2 was not caught'
+mutation_result CR2
+prove_mutation 'CR3: a volatile store is copied from a constant' src/compiler/ir/opt/idiom.iyi \
+  '  return 0_i64 if aux.volatile || aux.ordering != Ordering::NotAtomic # constant-run-plain' \
+  '  return 0_i64 if aux.ordering != Ordering::NotAtomic # constant-run-plain' \
+  -- mutation_check CR3 idiom constant_run_keep || fail 'CR3 was not caught'
+mutation_result CR3
+prove_mutation 'SF1: traps that hand another line to the same call are one' src/compiler/ir/opt/layout.iyi \
+  '  return false unless a.op == b.op && a.type == b.type && a.aux_int == b.aux_int && a.arg_count == b.arg_count' \
+  '  return false unless a.op == b.op && a.type == b.type && a.arg_count == b.arg_count' \
+  -- mutation_check SF1 layout shared_failure_keep || fail 'SF1 was not caught'
+mutation_result SF1
+prove_mutation 'SF2: traps that hand another value to the same call are one' src/compiler/ir/opt/layout.iyi \
+  '  return false unless a.is_a?(Inst) && b.is_a?(Inst)
+  at = left' \
+  '  return true unless a.is_a?(Inst) && b.is_a?(Inst)
+  at = left' \
+  -- mutation_check SF2 layout shared_failure_keep || fail 'SF2 was not caught'
+mutation_result SF2
+prove_mutation 'SF3: the branches to a second trap stay where they were' src/compiler/ir/opt/layout.iyi \
+  '        targets[k] = other # share-failure-block' \
+  '        # share-failure-block' \
+  -- mutation_check SF3 layout shared_failure || fail 'SF3 was not caught'
+mutation_result SF3
 prove_mutation 'LB9: an index that is not below zero is counted from the end' src/compiler/ir/opt/bounds.iyi \
   '      return value(inst.args[2]) if known # bounds-from-the-end' \
   '      return value(inst.args[1]) if known # bounds-from-the-end' \

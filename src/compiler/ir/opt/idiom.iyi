@@ -3,7 +3,7 @@ module compiler/ir/opt/idiom
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, Block, Attribute, IntPredicate, GepAux, MemAux, Ordering, IntrinsicAux}
-import compiler/ir/function::{Function}
+import compiler/ir/function::{Function, Linkage}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{ValueSet}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -567,9 +567,114 @@ def shared(one : Inst, other : Inst) : Value?
   nil
 end
 
+# The fewest stores of numbers worth one copy of them: a call and its arguments are about what two stores are, and the
+# stores of a short literal are faster than a call.
+CONSTANT_RUN = 16
+
+# Numbers stored one after the other are copied from a constant that holds them. A literal of numbers, as std's math
+# tables are, was 18 bytes of code an element, and half of a program's initializers.
+def copy_constant_runs(mod : Module, fn : Function) : Bool
+  changed = false
+  fn.blocks.each do |block|
+    next if block.insts.size < CONSTANT_RUN
+    run = [] of Inst
+    base : Value? = nil
+    next_at = 0_i64
+    runs = [] of Array(Inst)
+    block.insts.each do |inst|
+      bytes = constant_store_bytes(inst)
+      if bytes > 0_i64
+        from, at = constant_address(mod, inst.args[1])
+        unless !run.empty? && from == base && at == next_at # constant-run-adjacent
+          runs << run if run.size >= CONSTANT_RUN
+          run = [] of Inst
+          base = from
+          next_at = at
+        end
+        run << inst
+        next_at = next_at + bytes
+      elsif inst.op != Op::Gep # constant-run-broken: anything else may read what is not yet written
+        runs << run if run.size >= CONSTANT_RUN
+        run = [] of Inst
+      end
+    end
+    runs << run if run.size >= CONSTANT_RUN
+    next if runs.empty?
+    instead = Hash(Inst, Inst?).new
+    runs.each do |stores|
+      instead[stores[stores.size - 1]] = copy_of_constants(mod, stores)
+      (stores.size - 1).times { |k| instead[stores[k]] = nil }
+    end
+    rebuilt = [] of Inst
+    block.insts.each do |inst|
+      if instead.has_key?(inst)
+        if copy = instead[inst]
+          rebuilt << copy
+        end
+      else
+        rebuilt << inst
+      end
+    end
+    refill(block.insts, rebuilt)
+    changed = true
+  end
+  changed
+end
+
+# The bytes a plain store of an integer or float constant writes, or 0.
+def constant_store_bytes(inst : Inst) : Int64
+  return 0_i64 unless inst.op == Op::Store && inst.aux.is_a?(MemAux)
+  aux = inst.aux.as(MemAux)
+  return 0_i64 if aux.volatile || aux.ordering != Ordering::NotAtomic # constant-run-plain
+  value = inst.args[0]
+  return 0_i64 unless value.is_a?(Inst) && (value.as(Inst).op == Op::ConstInt || value.as(Inst).op == Op::ConstFloat)
+  t = value.type
+  return 0_i64 unless t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32 || t.bits == 64) || t.float? && (t.bits == 32 || t.bits == 64)
+  (t.bits // 8).to_i64
+end
+
+# An address as a value and the constant bytes the indices from it come to.
+def constant_address(mod : Module, value : Value) : {Value, Int64}
+  distance = 0_i64
+  while value.is_a?(Inst)
+    inst = value.as(Inst)
+    break unless inst.op == Op::Gep && inst.arg_count == 2 && inst.aux.is_a?(GepAux)
+    index = int_value(inst.args[1])
+    break if index.nil?
+    distance = distance &+ index &* mod.layout.alloc_size(inst.aux.as(GepAux).source_type)
+    value = inst.args[0]
+  end
+  {value, distance}
+end
+
+# The one copy that writes what *stores*, adjacent and in order, write.
+def copy_of_constants(mod : Module, stores : Array(Inst)) : Inst
+  types = mod.types
+  values = stores.map { |store| store.args[0] }
+  first = values[0].type
+  whole = values.all? { |value| value.type == first }
+  total = 0_i64
+  stores.each { |store| total = total + constant_store_bytes(store) }
+  made = Builder.new(mod)
+  data = whole ? made.const_array(first, values) : made.const_struct(values, true)
+  blob = mod.add_global("~stored:#{mod.globals.size}", data.type)
+  blob.linkage = Linkage::Private
+  blob.constant = true
+  blob.unnamed_addr = true
+  blob.alignment = 8
+  blob.initializer = data
+  size = Inst.new(Op::ConstInt, types.int64, nil, total, nil, nil, nil)
+  plain = Inst.new(Op::ConstInt, types.int1, nil, 0_i64, nil, nil, nil)
+  none = [] of Array(Attribute)
+  copy = new_inst(Op::Intrinsic, types.void, [stores[0].args[1], blob, size, plain] of Value, 0_i64, IntrinsicAux.new(IntrinsicId::Memcpy, [types.ptr, types.ptr, types.int64], none))
+  copy.loc = stores[0].loc
+  copy
+end
+
 pub def run_idiom(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
   chosen = choose_by_bits(fn)
+  chosen = true if copy_constant_runs(mod, fn)
   chosen = true if words_from_bytes(mod, fn)
   chosen = true if widen_fills(mod, fn)
   copies_made(mod, fn) || chosen

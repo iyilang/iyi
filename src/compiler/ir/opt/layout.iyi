@@ -1,11 +1,13 @@
 module compiler/ir/opt/layout
 
 import compiler/ir/function::{Function}
-import compiler/ir/inst::{Block, Inst, IntrinsicAux, Op, IntPredicate}
+import compiler/ir/inst::{Block, Inst, IntrinsicAux, Op, IntPredicate, CallAux, GepAux}
+import compiler/ir/values::{Value}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/module::{Module}
 import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
+import compiler/ir/opt/cfg_simplify::{remove_unreachable}
 
 class BlockLayout
   def initialize(@fn : Function, @cfg : Cfg, @dom : DomTree)
@@ -506,9 +508,104 @@ class BlockLayout
   end
 end
 
+# Two blocks that end in a trap and do the same in front of it are one: every branch goes to the first. A checked
+# operation made a call and a trap of its own, and a copy of a callee one more for each index it asks, where LLVM
+# merges them. What a panic says is in the call's arguments, which are the same, and no line is read from where the
+# call stands. A function with an invoke is left as it is, where the same call may lie in a funclet and belong to it.
+def share_failure_blocks(fn : Function) : Bool
+  kept = [] of Block
+  instead = Hash(Block, Block).new
+  fn.blocks.each do |block|
+    return false if block.terminator.op == Op::Invoke # share-failure-invoke
+    next unless block.terminator.op == Op::Unreachable && block.insts.size > 1 && block.insts[0].op != Op::Phi
+    like = kept.find { |other| same_work?(other, block) }
+    if like
+      instead[block] = like
+    else
+      kept << block
+    end
+  end
+  return false if instead.empty?
+  fn.blocks.each do |block|
+    targets = block.terminator.targets
+    k = 0
+    while k < targets.size
+      if other = instead[targets[k]]?
+        targets[k] = other # share-failure-block
+      end
+      k = k + 1
+    end
+  end
+  fn.relink
+  remove_unreachable(fn)
+  KeptTables.forget(fn)
+  true
+end
+
+def same_work?(left : Block, right : Block) : Bool
+  return false unless left.insts.size == right.insts.size
+  k = 0
+  while k < left.insts.size
+    return false unless same_inst?(left.insts[k], right.insts[k], left, right)
+    k = k + 1
+  end
+  true
+end
+
+def same_inst?(a : Inst, b : Inst, left : Block, right : Block) : Bool
+  return false unless a.op == b.op && a.type == b.type && a.aux_int == b.aux_int && a.arg_count == b.arg_count
+  return false unless same_aux?(a, b)
+  k = 0
+  while k < a.arg_count
+    return false unless same_operand?(a.args[k], b.args[k], left, right) # share-failure-operands
+    k = k + 1
+  end
+  true
+end
+
+# The same value from outside both, what stands at the same place in each, or two writings of one constant.
+def same_operand?(a : Value, b : Value, left : Block, right : Block) : Bool
+  return true if a == b
+  return false unless a.is_a?(Inst) && b.is_a?(Inst)
+  at = left.insts.index(a.as(Inst))
+  other = right.insts.index(b.as(Inst))
+  return at == other if at || other
+  case a.as(Inst).op
+  when Op::ConstInt, Op::ConstFloat then a.type.bits <= 64 && same_inst?(a.as(Inst), b.as(Inst), left, right)
+  when Op::ConstNull, Op::ConstExpr then same_inst?(a.as(Inst), b.as(Inst), left, right)
+  else                                   false
+  end
+end
+
+def plain_call?(aux : CallAux) : Bool
+  aux.fn_attrs.empty? && aux.ret_attrs.empty? && aux.param_attrs.all? { |attrs| attrs.empty? }
+end
+
+# A call's and an address's own words, the two a trap's block is made of.
+def same_aux?(a : Inst, b : Inst) : Bool
+  case a.op
+  when Op::Call
+    return false unless a.aux.is_a?(CallAux) && b.aux.is_a?(CallAux)
+    x = a.aux.as(CallAux)
+    y = b.aux.as(CallAux)
+    x.fn_type == y.fn_type && x.cc == y.cc && x.tail == y.tail && plain_call?(x) && plain_call?(y)
+  when Op::Gep, Op::ConstExpr
+    return a.aux.nil? && b.aux.nil? unless a.aux.is_a?(GepAux) && b.aux.is_a?(GepAux)
+    x = a.aux.as(GepAux)
+    y = b.aux.as(GepAux)
+    x.source_type == y.source_type && x.inbounds == y.inbounds
+  when Op::Unreachable, Op::ConstInt, Op::ConstFloat, Op::ConstNull
+    true
+  else
+    false
+  end
+end
+
 pub def run_layout(mod : Module, fn : Function) : Bool
-  return false if fn.declaration? || fn.blocks.size < 3
+  return false if fn.declaration?
+  shared = share_failure_blocks(fn)
+  return shared if fn.blocks.size < 3
   cfg = KeptTables.cfg(fn)
   dom = KeptTables.dom(fn)
-  BlockLayout.new(fn, cfg, dom).run
+  BlockLayout.new(fn, cfg, dom).run || shared
 end

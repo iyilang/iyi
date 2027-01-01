@@ -1,0 +1,35 @@
+; iyi-ir 1
+source_filename = "shared_failure"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Two traps that do the same become one: the same call with the same constant arguments, each address written on its own.
+@message = private constant [4 x i8] c"bad\00"
+declare external void @raise_overflow()
+declare external void @raise_at(ptr, i32)
+
+define internal i32 @shared_failure(i1 %a, i1 %b, i1 %c, i1 %d, i32 %value) {
+entry:
+  br i1 %a, label %first, label %one
+one:
+  br i1 %b, label %second, label %two
+two:
+  br i1 %c, label %third, label %three
+three:
+  br i1 %d, label %fourth, label %done
+done:
+  ret i32 %value
+first:
+  call void () @raise_overflow()
+  unreachable
+second:
+  call void () @raise_overflow()
+  unreachable
+third:
+  %p = getelementptr inbounds i8, ptr @message, i64 0
+  call void (ptr, i32) @raise_at(ptr %p, i32 7)
+  unreachable
+fourth:
+  %q = getelementptr inbounds i8, ptr @message, i64 0
+  call void (ptr, i32) @raise_at(ptr %q, i32 7)
+  unreachable
+}

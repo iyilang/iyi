@@ -2260,6 +2260,10 @@ virtual_self_single_port() {
 macro_named_tuple_index_port() {
   prelude_port macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_named_tuple_index" main.iyi
 }
+# Annotations of a def, a parameter and an instance variable come by annotation type.
+macro_annotation_kinds_port() {
+  prelude_port macro_annotation_kinds "$REPO/bench/fixtures/compile_macro_annotation_kinds" main.iyi
+}
 # The metaclass of a union, written in a restriction or looked up through a bound free variable.
 union_metaclass_port() {
   prelude_port union_metaclass "$REPO/bench/fixtures/compile_union_metaclass" main.iyi
@@ -4636,6 +4640,15 @@ if prelude_shipped macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_n
   echo "  compile_macro_named_tuple_index: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a macro's `T[name]` of a named tuple diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_annotation_kinds "$REPO/bench/fixtures/compile_macro_annotation_kinds" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_annotation_kinds.txt" | tr '\n' ' ')" = '[@[Tag(1)], @[Tag(3)], @[Note(2)]] [@[Tag(4)], @[Tag(6)], @[Note(5)]] [@[Tag(4)], @[Tag(6)]] [@[Tag(1)], @[Tag(3)], @[Note(2)]] [@[Tag(7)], @[Tag(9)], @[Note(8)]] [] ' ] \
+   && macro_annotation_kinds_port; then
+  echo "  compile_macro_annotation_kinds: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_annotation_kinds.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a def's, a parameter's or an instance variable's annotations diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -10266,6 +10279,20 @@ mutate_compiler_source "a quoted key of a named tuple type is read without its q
   '    literal.is_a?(StringLiteral) ? written : nil
 ' \
   -- check_port_fn macro_named_tuple_index_port
+mutate_compiler_source "annotations come by annotation type" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    kinds.each { |kind| carried.each { |written| ordered << written if written.type_key == kind } }
+' \
+  '    carried.each { |written| ordered << written unless written.type_key == 0_u64 }
+' \
+  -- check_port_fn macro_annotation_kinds_port
+mutate_compiler_source "a node the program has not seen has no annotations" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    carried.each { |written| kinds << written.type_key unless written.type_key == 0_u64 || kinds.includes?(written.type_key) }
+' \
+  '    carried.each { |written| kinds << written.type_key unless kinds.includes?(written.type_key) }
+' \
+  -- check_port_fn macro_annotation_kinds_port
 mutate_compiler_source "a macro reads the metaclass of a union" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass

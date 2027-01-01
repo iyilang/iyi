@@ -454,7 +454,7 @@ pub class MacroMethods
   end
 
   def self.keyed_annotation(carried : Array(Annotation)?, class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
-    return carried_annotations(carried || [] of Annotation, class_name, method, args, named_args, block) if method == "annotations"
+    return carried_annotations(by_annotation_type(carried || [] of Annotation), class_name, method, args, named_args, block) if method == "annotations"
     return nil unless plain_args?(class_name, method, args, named_args, block, 1, 1)
     unless args[0].is_a?(TypeNode)
       return refuse("argument to '#{class_name}#annotation' must be a TypeNode, not #{node_class_name(args[0])}")
@@ -471,6 +471,17 @@ pub class MacroMethods
     end
     return found.as(Annotation) unless found.nil?
     NilLiteral.new
+  end
+
+  # Hosted Annotatable#all_annotations, of the annotations a def, a parameter or a variable was written with: those the
+  # declaration pass resolved, by annotation type in the order each type first appears. A node the pass has not seen (a
+  # def or a parameter handed to a macro) has none.
+  private def self.by_annotation_type(carried : Array(Annotation)) : Array(Annotation)
+    kinds = [] of UInt64
+    carried.each { |written| kinds << written.type_key unless written.type_key == 0_u64 || kinds.includes?(written.type_key) }
+    ordered = [] of Annotation
+    kinds.each { |kind| carried.each { |written| ordered << written if written.type_key == kind } }
+    ordered
   end
 
   # Whether type *a* implements type *b* (hosted `a.devirtualize.implements?(b.devirtualize)`): asked of

@@ -246,6 +246,15 @@ pub class CodeDigest
     if @whole
       word(flag(fn.behind_jump) | flag(fn.jump_free).unsafe_shl(1_u64) | flag(fn.bit_tests == true).unsafe_shl(2_u64) | flag(fn.bit_tests.nil?).unsafe_shl(3_u64) | fn.jump_group.to_i64.unsafe_to_u64.unsafe_shl(8_u64))
       text?(fn.import_library)
+      # What a backtrace and a program database call it, which need not be its symbol.
+      if made = fn.subprogram
+        word(1_u64)
+        @mix.text(made.display_name) # digest-subprogram
+        @mix.text(made.linkage_name)
+        word(made.file.to_i64.unsafe_to_u64.unsafe_shl(32_u64) ^ made.line.to_i64.unsafe_to_u64)
+      else
+        word(0_u64)
+      end
       operand(personality.as(Value), false) unless personality.nil?
     end
     @mix.settle

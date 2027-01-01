@@ -415,6 +415,29 @@ def imported(text, rng):
 KINDS = [number, number, string, statement, statement, comment, comment, blank, gone, twice, swapped, operator, operator, parameter, definition, field, imported]
 
 
+# A `fun` whose symbol is written: its own name is the one a backtrace tells, and nothing else of the code.
+RECORD_PROGRAMS = {
+    "named": {
+        "main.iyi": '''@[Unsafe("a fun of a symbol that is written")]
+import std/int
+
+fun alpha = "shared_symbol"(x : Int32) : Int32
+  x &+ 1
+end
+
+puts 41
+''',
+    },
+}
+
+
+def renamed(text, rng):
+    for old, new in (("fun alpha =", "fun beta ="), ("fun beta =", "fun alpha =")):
+        if old in text:
+            return text.replace(old, new, 1)
+    return None
+
+
 # The edits of a library file: what is written there is in every program, and at its end stands no statement.
 LIBRARY_KINDS = [number, number, comment, blank, operator, parameter]
 
@@ -469,7 +492,9 @@ def main():
     refused = 0
     taken = [0, 0]
     flag_sets = [["--release"], ["--release"], ["--release", "-Dspare"], ["--release", "--no-debug"]] if options.record else FLAGS
-    kinds = KINDS + [unused] * 8 if options.record else KINDS
+    kinds = KINDS + [unused] * 8 + [renamed] * 6 if options.record else KINDS
+    if options.record and not options.programs:
+        programs.update(RECORD_PROGRAMS)
 
     def build(name, warm, flags, into=out, compiler=iyi, path=None):
         over = options.record and warm

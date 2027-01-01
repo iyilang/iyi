@@ -177,7 +177,8 @@ echo "PASS: comment-in-the-prelude skipped"
 # (Compiler#output_memo); any other is compiled.
 mkdir -p "$WORK/kept"
 cd "$WORK/kept"
-printf 'def shout(word : String) : String\n  "#{word}!"\nend\nputs shout("kept")\n' >kept.iyi
+# The `fun` is written for its name: a backtrace's, which is not its symbol.
+printf '@[Unsafe("c")]\nimport std/int\n\nfun alpha = "shared_symbol"(x : Int32) : Int32\n  x &+ 1\nend\n\ndef shout(word : String) : String\n  "#{word}!"\nend\nputs shout("kept")\n' >kept.iyi
 kept_build() {
   IYI_CACHE_DIR="$NATIVE_CACHE/../kept-cache" "$STAGE1" build --release -s -o "kept$EXE" "$@" kept.iyi >"$WORK/kept.log" 2>&1 ||
     { cat "$WORK/kept.log"; exit 1; }
@@ -214,6 +215,9 @@ written compiled other kept-output-changed
 unread
 rm "kept$EXE"
 written compiled other kept-output-gone
+sed 's/fun alpha/fun beta/' kept.iyi >"$WORK/kept.new" && cp "$WORK/kept.new" kept.iyi
+written compiled other kept-function-renamed
+as_forced kept-function-renamed
 # The lines the program names are in it: code that only moved is another program.
 { echo '# a line before'; cat kept.iyi; } >"$WORK/kept.new" && cp "$WORK/kept.new" kept.iyi
 written compiled other kept-lines-moved

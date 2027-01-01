@@ -1,0 +1,86 @@
+module peephole_branch
+
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/amd64/peephole::{peephole_function}
+
+# A branch may stand ahead of more of its block (a check's way to its trap, a chain of tests), and what its target reads is
+# live there though the block writes the register again behind it. Four functions of the registers themselves, each with a
+# value only the branch's target reads: the clean-up behind allocation has to keep what made it.
+def put(block : MBlock, op : XOp, defs : Array(Int32), uses : Array(Int32), imm : Int64 = 0_i64) : MInst
+  m = MInst.new(op.value.to_i32)
+  defs.each { |r| m.defs << Operand.new(OperandKind::Physical, r) }
+  uses.each { |r| m.uses << Operand.new(OperandKind::Physical, r) }
+  m.imm = imm
+  block.insts << m
+  m
+end
+
+def to(block : MBlock, op : XOp, target : Int32) : Nil
+  m = put(block, op, [] of Int32, [] of Int32)
+  m.target = target
+  m.terminator = true
+end
+
+def function(name : String, blocks : Int32) : MFunction
+  fn = MFunction.new(name)
+  fn.isa = isa_amd64
+  fn.regs = x86_64_target(false).regs
+  blocks.times { |b| fn.blocks << MBlock.new(b, "b" + b.to_s) }
+  fn
+end
+
+# The test, the way to block `target`, and what the block goes on to: register 0 written again.
+def leave_then_write(block : MBlock, target : Int32, last : Int32) : Nil
+  put(block, XOp::Cmp, [] of Int32, [7, 6])
+  to(block, XOp::Jcc, target)
+  put(block, XOp::MovImm, [0], [] of Int32, 7_i64)
+  to(block, XOp::Jmp, last)
+end
+
+def fives(block : MBlock) : Int32
+  count = 0
+  block.insts.each { |i| count = count + 1 if i.opcode == XOp::MovImm.value.to_i32 && i.imm == 5_i64 && i.defs[0].reg == 0 }
+  count
+end
+
+# In one block.
+one = function("one", 3)
+put(one.blocks[0], XOp::MovImm, [0], [] of Int32, 5_i64)
+leave_then_write(one.blocks[0], 1, 2)
+put(one.blocks[1], XOp::Ret, [] of Int32, [0])
+put(one.blocks[2], XOp::Ret, [] of Int32, [0])
+
+# Made in the block ahead of the one that branches.
+across = function("across", 4)
+put(across.blocks[0], XOp::MovImm, [0], [] of Int32, 5_i64)
+to(across.blocks[0], XOp::Jmp, 1)
+leave_then_write(across.blocks[1], 2, 3)
+put(across.blocks[2], XOp::Ret, [] of Int32, [0])
+put(across.blocks[3], XOp::Ret, [] of Int32, [0])
+
+# Copied before the branch: the instruction that made it may not write the copy's register in its place.
+moved = function("moved", 3)
+put(moved.blocks[0], XOp::MovImm, [0], [] of Int32, 5_i64)
+put(moved.blocks[0], XOp::Mov, [1], [0])
+leave_then_write(moved.blocks[0], 1, 2)
+put(moved.blocks[1], XOp::Ret, [] of Int32, [0, 1])
+put(moved.blocks[2], XOp::Ret, [] of Int32, [0, 1])
+
+# An address read through behind the branch: it may not be folded into that read while the target reads it.
+address = function("address", 3)
+put(address.blocks[0], XOp::Lea, [0], [6], 8_i64)
+put(address.blocks[0], XOp::Cmp, [] of Int32, [7, 6])
+to(address.blocks[0], XOp::Jcc, 1)
+put(address.blocks[0], XOp::Load, [1], [0])
+put(address.blocks[0], XOp::MovImm, [0], [] of Int32, 7_i64)
+to(address.blocks[0], XOp::Jmp, 2)
+put(address.blocks[1], XOp::Ret, [] of Int32, [0])
+put(address.blocks[2], XOp::Ret, [] of Int32, [0, 1])
+
+[one, across, moved, address].each { |fn| peephole_function(fn) }
+leas = 0
+address.blocks[0].insts.each { |i| leas = leas + 1 if i.opcode == XOp::Lea.value.to_i32 }
+puts "peephole_branch: one=#{fives(one.blocks[0])} across=#{fives(across.blocks[0])} moved=#{fives(moved.blocks[0])} address=#{leas}"

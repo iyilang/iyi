@@ -51,7 +51,7 @@ A=src/compiler/native/regalloc_linear.iyi
 prove_mutation 'a value in a register a call overwrites is not saved round it' "$A" \
   'if !calls.empty? && calls.last == k # call-saves-of-this-call' 'if false # call-saves-of-this-call' -- broken_holds || exit 1
 prove_mutation 'a value a loop keeps in a register is not loaded again after a call' "$A" \
-  'next unless @block_at[c] == b && c >= i && member?(instruction(c).clobbers, r) # loop-reload-after-call' 'next # loop-reload-after-call' -- broken_holds || exit 1
+  'valid = false if held_at_read || clobbers?(b, e, r) # loop-register-lost' 'valid = false if held_at_read # loop-register-lost' -- broken_holds || exit 1
 prove_mutation 'a spill slot is given on while its value is still read' "$A" \
   'while !alone && ends[ending[done]] > starts[iv] # spill-share-disjoint' \
   'while !alone && done < kept.size - 1 && ending[done] != iv # spill-share-disjoint' -- broken_holds || exit 1

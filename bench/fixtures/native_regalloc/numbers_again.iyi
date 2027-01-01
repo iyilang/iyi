@@ -1,0 +1,55 @@
+module numbers_again
+
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{allocate_linear}
+
+# Which numbers x86_64 without a register makes again where they are read rather than keeping them in the frame: one
+# written once, in all 64 bits or small and not negative. One written twice has no one number, and a negative one made by a 32-bit instruction
+# has zeros above it, which the 64-bit instruction that would make it again does not leave.
+def number(block : MBlock, v : Int32, imm : Int64, size : Int32) : Nil
+  m = MInst.new(XOp::MovImm.value.to_i32)
+  m.imm = imm
+  m.size = size
+  m.defs << Operand.new(OperandKind::Virtual, v)
+  block.insts << m
+end
+
+def read(block : MBlock, from : Int32, to : Int32) : Nil
+  m = MInst.new(XOp::Lea.value.to_i32)
+  m.uses << Operand.new(OperandKind::Virtual, from)
+  m.defs << Operand.new(OperandKind::Virtual, to)
+  block.insts << m
+end
+
+fn = MFunction.new("numbers_again")
+fn.isa = isa_amd64
+fn.regs = x86_64_target(false).regs
+entry = MBlock.new(0, "entry")
+fn.blocks << entry
+wide = fn.new_vreg(RegClass::Gpr)
+twice = fn.new_vreg(RegClass::Gpr)
+negative = fn.new_vreg(RegClass::Gpr)
+small = fn.new_vreg(RegClass::Gpr)
+# Twenty values read more often than the four, so that those have no register.
+fillers = [] of Int32
+20.times do |i|
+  f = fn.new_vreg(RegClass::Gpr)
+  number(entry, f, i.to_i64 &+ 100_i64, 64)
+  fillers << f
+end
+number(entry, wide, -2_i64, 64)
+number(entry, twice, 5_i64, 64)
+number(entry, twice, 6_i64, 64)
+number(entry, negative, -2_i64, 32)
+number(entry, small, 5_i64, 32)
+fillers.each { |f| read(entry, f, fn.new_vreg(RegClass::Gpr)) }
+[wide, twice, negative, small].each { |v| read(entry, v, fn.new_vreg(RegClass::Gpr)) }
+3.times do
+  fillers.each { |f| read(entry, f, fn.new_vreg(RegClass::Gpr)) }
+end
+entry.insts << MInst.new(XOp::Ret.value.to_i32)
+allocate_linear(fn)
+puts "numbers: spilled=#{[wide, twice, negative, small].count { |v| fn.vreg_home[v] < 0 }} wide=#{fn.vreg_rematerializable[wide]} twice=#{fn.vreg_rematerializable[twice]} negative=#{fn.vreg_rematerializable[negative]} small=#{fn.vreg_rematerializable[small]}"

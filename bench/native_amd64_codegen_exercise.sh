@@ -754,7 +754,8 @@ want = {
 got = {
     "lock cmpxchg": len(re.findall(r"\block\s+cmpxchg", asm)),
     "lock xadd": len(re.findall(r"\block\s+xadd", asm)),
-    "xchg": len(re.findall(r"(?<![a-z])xchg", asm)),
+    # A two-byte pad before a loop's head is 66 90, which GNU objdump prints as `xchg %ax,%ax`.
+    "xchg": len(re.findall(r"(?<![a-z])xchg(?![ \t]+%ax,%ax\b)", asm)),
     "mfence": len(re.findall(r"\bmfence\b", asm)),
 }
 unlocked = len(re.findall(r"(?<![a-z])(?:cmpxchg|xadd)", asm)) - got["lock cmpxchg"] - got["lock xadd"]

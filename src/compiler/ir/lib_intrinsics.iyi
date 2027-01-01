@@ -1,0 +1,117 @@
+module compiler/ir/lib_intrinsics
+
+# Which `llvm.*` names a lib's fun may bind, for which processor. `iyi check` (semantic/main_visitor.iyi) and the
+# lowering (lower/call.iyi, lower/lib_intrinsics.iyi) both read it, so that a name the one takes the other writes.
+
+import compiler/ir/intrinsics::{IntrinsicId, intrinsic_match}
+import compiler/ir/types::{IrType, TypeTable}
+
+# What the name of an intrinsic with no member in the IR says: `smax` at the type i32 for `llvm.smax.i32`.
+pub class NamedIntrinsic
+  getter family : String
+  getter type : IrType
+  # The second type the name spells: the result of `llvm.lround.i64.f64`.
+  getter result : IrType?
+
+  def initialize(@family : String, @type : IrType, @result : IrType? = nil)
+  end
+end
+
+# The type a part of a name spells, nil where it is none this compiler computes with.
+def spelled_type(types : TypeTable, spelled : String) : IrType?
+  return nil if spelled.size < 2
+  bits = spelled[1, spelled.size - 1].to_i?
+  return nil if bits.nil?
+  return types.int(bits) if spelled.starts_with?("i") && (bits == 8 || bits == 16 || bits == 32 || bits == 64 || bits == 128)
+  return types.float(bits) if spelled.starts_with?("f") && (bits == 32 || bits == 64)
+  nil
+end
+
+# The family and the types a name spells, nil where a type is none this compiler computes with.
+pub def named_intrinsic(types : TypeTable, name : String) : NamedIntrinsic?
+  parts = name.split('.')
+  return nil if parts.size < 3
+  # `llvm.ldexp.f64.i32`: the exponent's type is the only one the family takes.
+  parts.pop if parts.size == 4 && parts[1] == "ldexp" && parts[3] == "i32"
+  return NamedIntrinsic.new("expect.with.probability", types.int1) if name == "llvm.expect.with.probability.i1"
+  type = spelled_type(types, parts[parts.size - 1])
+  return nil if type.nil?
+  # `llvm.lround.i64.f64`: the result's type comes before the operand's.
+  if parts.size == 4 && (parts[1] == "lround" || parts[1] == "llround" || parts[1] == "lrint" || parts[1] == "llrint")
+    result = spelled_type(types, parts[2])
+    return nil if result.nil? || !result.int? || !type.float?
+    return NamedIntrinsic.new(parts[1], type, result)
+  end
+  NamedIntrinsic.new(parts[1, parts.size - 2].join("."), type)
+end
+
+# The result and the parameters LLVM gives a family of `named_intrinsic`, nil for a family that is not lowered.
+pub def lib_intrinsic_signature(types : TypeTable, named : NamedIntrinsic) : {IrType, Array(IrType)}?
+  t = named.type
+  if result = named.result
+    {result, [t]}
+  elsif t.int?
+    case named.family
+    when "smax", "smin", "umax", "umin", "sadd.sat", "uadd.sat", "ssub.sat", "usub.sat", "expect" then {t, [t, t]}
+    when "abs"                                                                                    then {t, [t, types.int1]}
+    when "bitreverse"                                                                             then {t, [t]}
+    when "expect.with.probability"                                                                then {t, [t, t, types.double]}
+    else                                                                                               nil
+    end
+  else
+    case named.family
+    when "fmuladd"                                                                   then {t, [t, t, t]}
+    when "minimum", "maximum", "atan2"                                               then {t, [t, t]}
+    when "canonicalize", "tan", "nearbyint", "exp10", "asin", "acos", "atan", "sinh" then {t, [t]}
+    when "cosh", "tanh"                                                              then {t, [t]}
+    when "ldexp"                                                                     then {t, [t, types.int32]}
+    else                                                                                  nil
+    end
+  end
+end
+
+# `llvm.memcpy.inline.p0.p0.i64` and `llvm.memset.inline.p0.i64` are the intrinsic without `.inline`, which only says
+# that no function may be called for it.
+pub def without_inline(name : String) : String
+  return name unless name.starts_with?("llvm.memcpy.inline.") || name.starts_with?("llvm.memset.inline.")
+  head = "llvm.memcpy".bytesize
+  skipped = head + ".inline".bytesize
+  name[0, head] + name[skipped, name.bytesize - skipped]
+end
+
+# The processor whose instruction, or whose own intrinsic, *name* is; nil for one every target has.
+pub def lib_intrinsic_processor(name : String) : String?
+  case name
+  when "llvm.x86.sse2.pause", "llvm.x86.sse2.lfence", "llvm.x86.sse2.mfence", "llvm.x86.sse.sfence", "llvm.x86.sse2.clflush" then "x86_64"
+  when "llvm.x86.rdtsc", "llvm.x86.rdtscp", "llvm.x86.xgetbv"                                                                then "x86_64"
+  when "llvm.aarch64.hint", "llvm.aarch64.isb", "llvm.aarch64.dmb", "llvm.aarch64.dsb", "llvm.aarch64.clrex"                 then "aarch64"
+  when "llvm.wasm.memory.grow.i32", "llvm.wasm.memory.size.i32"                                                              then "wasm32"
+  else                                                                                                                            nil
+  end
+end
+
+# Why a program built for *architecture* cannot bind *name*, as the end of a sentence, nil where it can.
+pub def lib_intrinsic_refusal(types : TypeTable, name : String, architecture : String) : String?
+  if processor = lib_intrinsic_processor(name)
+    return nil if processor == architecture
+    return "is an instruction of #{processor}, and this program is built for #{architecture}: keep the call inside `{% if flag?(:#{processor}) %}`"
+  end
+  if match = intrinsic_match(without_inline(name), types)
+    case match.id
+    when IntrinsicId::Frameaddress
+      return nil if architecture == "wasm32"
+      return "this compiler does not lower: read the register with `asm`, or take the `pointerof` of a local"
+    when IntrinsicId::Returnaddress
+      return "this compiler does not lower: read it with `asm`, or take __FILE__ and __LINE__ as a parameter's default to tell who calls"
+    when IntrinsicId::VaStart, IntrinsicId::VaEnd
+    else
+      return nil
+    end
+  elsif name == "llvm.sideeffect" || name == "llvm.prefetch.p0" || name == "llvm.prefetch" || name == "llvm.ubsantrap"
+    return nil
+  elsif (named = named_intrinsic(types, name)) && lib_intrinsic_signature(types, named)
+    return nil
+  end
+  way = architecture == "wasm32" ? "write it in iyi" : "write the instructions with `asm`"
+  "this compiler does not lower: #{way}, or bind a C function that does the same"
+end

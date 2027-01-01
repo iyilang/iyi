@@ -1,0 +1,16 @@
+# A name that is not lowered is refused where it can be called, and not in a branch that never runs.
+@[Unsafe("binds LLVM's intrinsics to call them")]
+module main
+
+lib LibBits
+  fun crc = "llvm.x86.sse42.crc32.32.8"(crc : UInt32, byte : UInt8) : UInt32
+  fun spare = "llvm.x86.sse42.crc32.32.32"(crc : UInt32, word : UInt32) : UInt32
+end
+
+def unused : UInt32
+  LibBits.spare(0_u32, 1_u32)
+end
+
+x = 1
+LibBits.crc(0_u32, 7_u8) if x.is_a?(String)
+puts x

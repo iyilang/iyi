@@ -453,7 +453,9 @@ jobs:
     runs-on: ubuntu-24.04
     # The stale acceptance suite shares this job; the four-target effect
     # census runs separately so its result remains a fast-tier gate.
-    timeout-minutes: 90
+    # It took 44 to 69 minutes in the seven runs I timed (the runs from
+    # 49238536052 to 49474372518). The limit is 150, over twice the longest.
+    timeout-minutes: 150
     container:
       image: crystallang/crystal:1.21.0-build
     env:
@@ -728,7 +730,13 @@ jobs:
     needs: [plan, iyi]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-fresh') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Its census step (bench/stale_census.sh) prints nothing until it ends and
+    # took 26 to 45 minutes in the runs I timed, 38 on #304's run 49474372518.
+    # The job took 35 to 58 minutes in seven runs, and on run 49530022116 the
+    # census was still running when the job was cancelled at its old limit of
+    # 60 (job 152520353501). The census times every bench/std_*_exercise.iyi,
+    # 131 programs on this branch against 113 on master. The limit is 120.
+    timeout-minutes: 120
     permissions:
       actions: read
     container:
@@ -2554,13 +2562,15 @@ jobs:
   # Every std exercise read from its own artifacts for darwin, Windows,
   # aarch64 and musl (bench/std_platforms.sh), beside the foundation: a
   # section of it took 2,175 to 2,222 s of the std job's 4,520 to 4,626
-  # (the four jobs named above it). Sixty minutes, over half again the
-  # longest of those with this job's own build.
+  # (the four jobs named above it). Sixty minutes was over half again the
+  # longest of those with this job's own build. It took 24 to 50 minutes in
+  # the seven runs I timed (the runs from 49238536052 to 49474372518), so the
+  # limit is 120.
   std-platforms:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'std-platforms') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     container:
       image: crystallang/crystal:1.21.0-build
     name: "Every std exercise from its artifacts, for the platforms this runner is not"
@@ -3537,7 +3547,13 @@ jobs:
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
-    timeout-minutes: 105
+    # Each sibling has 60 minutes here (SIBLING_MINUTES below), where
+    # bench/std_siblings.sh gives 35. On macos-15 std_tls_exercise took 17 to
+    # 30 minutes in four runs, and run 49626701393 stopped it at the 35, a
+    # second after it began printing the results of its broken copies (job
+    # 152836686158). A shard took 40 to 72 minutes when it passed, so the
+    # job's limit is 150.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -3615,6 +3631,8 @@ jobs:
           go-version: stable
           cache: false
       - name: The module exercises of this shard, on darwin
+        env:
+          SIBLING_MINUTES: "60"
         run: bash bench/std_siblings.sh ${{ matrix.shard }} 4
 
   # The standard library's own gates, on the platform the darwin tarball

@@ -174,7 +174,7 @@ fi
 
 echo
 echo "== every tls section reported"
-for phrase in "== RFC 8448's simple 1-RTT handshake, through the key schedule" "== the trace's records, sealed and opened" "== TLS 1.2's PRF, through the key schedule" "== server_name's form (RFC 6066 section 3)" "== a session's tickets, between this run's own client and server" "== a mutual ML-DSA-44 session, resumed" "== Encrypted Client Hello (RFC 9849)"; do
+for phrase in "== RFC 8448's simple 1-RTT handshake, through the key schedule" "== the trace's records, sealed and opened" "== TLS 1.2's PRF, through the key schedule" "== server_name's form (RFC 6066 section 3)" "== a session's tickets, between this run's own client and server" "== a mutual ML-DSA-44 session, resumed" "== trust anchor IDs the server does not support" "== Encrypted Client Hello (RFC 9849)"; do
   if ! grep -q "$phrase" "$WORK/tls-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -3892,6 +3892,9 @@ prove_broken 'a ticket that came over ECH held for the public_name' 'a ticket th
 prove_broken 'a ClientHello past one record written as one' 'mutual ML-DSA-44: connection 2 resumes' \
   '    put(plain_records(type, content, first ? 1_u8 : 3_u8))' \
   '    put([type, 3_u8, first ? 1_u8 : 3_u8] + TlsBytes.u16(content.size) + content)'
+prove_broken 'an unsupported trust anchor ID refused' "a ClientHello's trust anchor IDs, a component of 2^64, are accepted" \
+  '    MtcId.parse(id).is_a?(MtcError) ? nil : id' \
+  '    MtcId.parse(id).is_a?(MtcError) ? TlsError.new("a malformed trust anchor ID", TlsAlert::DECODE_ERROR) : id'
 mutations_report
 # A server stop_server could not end was named where it was stopped, in a
 # broken copy's subshell as often as not; the gate fails for it here.

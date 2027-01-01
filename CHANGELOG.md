@@ -79,6 +79,9 @@ repaired (see Fixed).
 - **Post-quantum TLS and certificates** (#303, @jwaldrip): `std/mldsa`
   (ML-DSA-44, -65, -87) in `std/x509` and TLS 1.3, ML-KEM-1024, and the
   SecP256r1MLKEM768 and SecP384r1MLKEM1024 hybrid groups.
+- **`std/mtc`** (#305, @jwaldrip): Merkle Tree Certificates
+  (draft-ietf-plants-merkle-tree-certs-09), verified by `std/x509` and
+  negotiated by `std/tls`.
 - **Property tests and allocation budgets**, `std/property` and `std/budget`.
 - **`iyi lsp`** in one process: references, renames and calls through a whole
   workspace while hover and completion go on.
@@ -2378,6 +2381,18 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **An inline asm input in a callee-saved register is saved, and the reference allocator pins no value to one (present since amd64-m3 on x86_64 Linux; on AArch64 the selector had the same staging).** An input the constraints put in a callee-saved register (`{r12}`, `{x19}`) is copied there before the asm, and the frame saved only the registers an output or a clobber named, so code from the linear allocator returned with the caller's registers holding the inputs: `__iyi_thread_clone` on x86_64 Linux handed `rbx` and `r12`–`r15` back changed in every program that starts a thread. A function now saves every callee-saved register it writes. Under `IYI_NATIVE_REGALLOC=pin` the clone's parameters were pinned to those same registers and the copies overwrote each other, so every input became the first and a mark helper started executing at its stack top; pin now leaves out any register an instruction names. `asm_rt.ir` checks both on x86_64 Linux under both allocators against C, `native_regalloc/asm_named.ir` on macOS arm64, and a broken copy of each fix is caught at run time on Linux.
 
 #### The language, the library and the runtime
+
+- **std/mtc: Merkle Tree Certificate proof verification.** Reads the
+  draft-ietf-plants-merkle-tree-certs-09 MTCProof, SHA-256 CA parameters,
+  and certificate log entry; checks subtree inclusion, configured
+  landmarks, serial revocation, and CA and cosigner signatures with
+  ML-DSA, Ed25519, ECDSA or RSA. `bench/std_mtc_exercise.sh` checks
+  published large-tree vectors, certificates from the IETF demo, and
+  signatures from Python cryptography, and catches a removed CA signature
+  check. `std/x509` verifies a policy-bound MTC leaf with the existing
+  path checks, and `std/tls` negotiates standalone CA IDs and can present
+  a configured standalone MTC. Landmark updates and server-side
+  landmark-relative selection remain outside this module (#305, @jwaldrip).
 
 - **std/mlkem: ML-KEM-1024 (FIPS 203).** `MlKem1024` and
   `MlKem1024PrivateKey` beside ML-KEM-768's, the parameter set CNSA 2.0

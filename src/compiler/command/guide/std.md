@@ -70,6 +70,6 @@ prints a prelude type's.
 | --- | --- |
 | `std/digest`, `std/crypto`, `std/aead`, `std/password`, `std/otp` | hashing and encryption |
 | `std/curve25519`, `std/ecdsa`, `std/p256`, `std/p384`, `std/rsa`, `std/mlkem`, `std/mldsa`, `std/hpke` | keys and signatures |
-| `std/tls`, `std/x509`, `std/asn1`, `std/ocsp`, `std/system_roots`, `std/acme`, `std/autocert` | certificates and TLS |
+| `std/tls`, `std/x509`, `std/mtc`, `std/asn1`, `std/ocsp`, `std/system_roots`, `std/acme`, `std/autocert` | certificates and TLS |
 
 `std/tls` has not been audited.

@@ -405,6 +405,11 @@ fixture_check idiom constant_run changed
 fixture_check idiom constant_run_keep keep
 # The run copied where another rule of the pass has asked who uses what, and one behind asks again.
 fixture_check idiom constant_run_uses changed
+# The bytes of a word stored one after the other are one store; with a gap, out of their order, a read between them, a volatile one
+# or too few of them they stay. Two words that share a byte are each read whole.
+fixture_check idiom store_bytes changed
+fixture_check idiom store_bytes_keep keep
+fixture_check idiom shared_bytes changed
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 fixture_check entry constant changed
 fixture_check entry keep keep
@@ -1722,6 +1727,31 @@ prove_mutation 'CR4: the uses held before a run was copied are read after it' sr
   '  # constant-run-forget' \
   -- unsaid_mutation_check CR4 idiom constant_run_uses || fail 'CR4 was not caught'
 mutation_result CR4
+prove_mutation 'SB1: bytes stored at places that are not in a row are one word' src/compiler/ir/opt/bytes.iyi \
+  '        break unless here.base == spot.base && here.index == spot.index && here.offset == spot.offset &+ found.size.to_i64 # stored-in-a-row' \
+  '        break unless here.base == spot.base && here.index == spot.index # stored-in-a-row' \
+  -- mutation_check SB1 idiom store_bytes_keep || fail 'SB1 was not caught'
+mutation_result SB1
+prove_mutation 'SB2: bytes stored out of their order are one word' src/compiler/ir/opt/bytes.iyi \
+  '        break unless byte.from == word && byte.place == (big ? one.place - found.size : found.size)                        # stored-byte-next' \
+  '        break unless byte.from == word # stored-byte-next' \
+  -- mutation_check SB2 idiom store_bytes_keep || fail 'SB2 was not caught'
+mutation_result SB2
+prove_mutation 'SB3: a read between the stores does not break their run' src/compiler/ir/opt/bytes.iyi \
+  '      elsif !pure?(inst) # stored-unread' \
+  '      elsif false # stored-unread' \
+  -- mutation_check SB3 idiom store_bytes_keep || fail 'SB3 was not caught'
+mutation_result SB3
+prove_mutation 'SB4: a volatile byte is stored with its neighbours' src/compiler/ir/opt/bytes.iyi \
+  '    return nil unless inst.op == Op::Store && !opaque?(inst) && inst.args[0].type.int? && inst.args[0].type.bits == 8' \
+  '    return nil unless inst.op == Op::Store && inst.args[0].type.int? && inst.args[0].type.bits == 8' \
+  -- mutation_check SB4 idiom store_bytes_keep || fail 'SB4 was not caught'
+mutation_result SB4
+prove_mutation 'SB5: a widening two words share hides their byte' src/compiler/ir/opt/bytes.iyi \
+  '    if v.is_a?(Inst) && deep < MOST_DEEP && (root || v.as(Inst).op == Op::ZExt || @uses.use_count(v) == 1)' \
+  '    if v.is_a?(Inst) && deep < MOST_DEEP && (root || @uses.use_count(v) == 1)' \
+  -- mutation_check SB5 idiom shared_bytes || fail 'SB5 was not caught'
+mutation_result SB5
 prove_mutation 'SF1: traps that hand another line to the same call are one' src/compiler/ir/opt/layout.iyi \
   '  return false unless a.op == b.op && a.type == b.type && a.aux_int == b.aux_int && a.arg_count == b.arg_count' \
   '  return false unless a.op == b.op && a.type == b.type && a.arg_count == b.arg_count' \

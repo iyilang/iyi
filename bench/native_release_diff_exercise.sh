@@ -718,6 +718,18 @@ mutation 'bytes: bytes read from places that are not in a row are one word' src/
 mutation 'bytes: bytes read with a write between them are one word' src/compiler/ir/opt/bytes.iyi \
   '      return nil if writes_memory?(inst) || opaque?(inst) # bytes-unwritten' \
   '      nil # bytes-unwritten' release word_forms
+mutation 'bytes: bytes stored at places that are not in a row are one word' src/compiler/ir/opt/bytes.iyi \
+  '        break unless here.base == spot.base && here.index == spot.index && here.offset == spot.offset &+ found.size.to_i64 # stored-in-a-row' \
+  '        break unless here.base == spot.base && here.index == spot.index # stored-in-a-row' release word_forms
+mutation 'bytes: bytes stored out of their order are one word' src/compiler/ir/opt/bytes.iyi \
+  '        break unless byte.from == word && byte.place == (big ? one.place - found.size : found.size)                        # stored-byte-next' \
+  '        break unless byte.from == word # stored-byte-next' release word_forms
+mutation 'bytes: bytes stored with a read between them are one word' src/compiler/ir/opt/bytes.iyi \
+  '      elsif !pure?(inst) # stored-unread' \
+  '      elsif false # stored-unread' release word_forms
+mutation 'bytes: a word stored the highest byte first is not turned round' src/compiler/ir/opt/bytes.iyi \
+  '    value = put(swap(value)) if big # stored-turned' \
+  '    nil # stored-turned' release word_forms
 mutation 'bytes: a word turned round is one byte off' src/compiler/ir/opt/bytes.iyi \
   '    result = put(new_inst(Op::LShr, wide, [result, number(wide, off)] of Value)) if off > 0    # bytes-low' \
   '    result = put(new_inst(Op::LShr, wide, [result, number(wide, off - 8)] of Value)) if off > 0    # bytes-low' release word_forms

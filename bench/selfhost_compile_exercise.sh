@@ -10407,7 +10407,7 @@ mutate_compiler_source "a macro's defer covers no declaration" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_defer_def_refused.iyi" --prelude
 mutate_compiler_source "a macro site's defer covers nothing" \
   "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  '    normalizer.site_pieces[n.object_id] = inner unless declarations.nil?
+  '    normalizer.site_pieces[n.object_id] = {n, inner} unless declarations.nil?
 ' \
   '' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_defer_site_refused.iyi" --prelude

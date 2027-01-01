@@ -602,7 +602,7 @@ pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filenam
       out << Nop.new.at(n)
       next
     end
-    normalizer.site_pieces[n.object_id] = inner unless declarations.nil?
+    normalizer.site_pieces[n.object_id] = {n, inner} unless declarations.nil?
     out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations, in_def, macro_def))
   end
   out

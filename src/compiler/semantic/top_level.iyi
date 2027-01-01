@@ -10665,8 +10665,8 @@ pub class TopLevelVisitor < Visitor
       end
     end
     list.each do |exp|
-      if pieces = @program.normalizer.site_pieces[exp.object_id]?
-        refuse_declarations_under_defer(pieces)
+      if site = @program.normalizer.site_pieces[exp.object_id]?
+        refuse_declarations_under_defer(site[1])
       end
     end
   end
@@ -10675,8 +10675,8 @@ pub class TopLevelVisitor < Visitor
   # written there whose expansion lists one (a hook's expansion is typed apart).
   private def leaves_defer?(exp : ASTNode) : Bool
     return true if exp.is_a?(Defer)
-    if pieces = @program.normalizer.site_pieces[exp.object_id]?
-      return pieces.any? { |piece| piece.is_a?(Defer) }
+    if site = @program.normalizer.site_pieces[exp.object_id]?
+      return site[1].any? { |piece| piece.is_a?(Defer) }
     end
     return false unless exp.is_a?(Call) && !@program.hook_statements.includes?(exp.object_id)
     expansion = exp.as(Call).expanded
@@ -10684,8 +10684,8 @@ pub class TopLevelVisitor < Visitor
   end
 
   private def refuse_covered(node : ASTNode) : Nil
-    if pieces = @program.normalizer.site_pieces[node.object_id]?
-      pieces.each { |piece| refuse_covered(piece) }
+    if site = @program.normalizer.site_pieces[node.object_id]?
+      site[1].each { |piece| refuse_covered(piece) }
     elsif node.is_a?(Expressions)
       node.as(Expressions).expressions.each { |child| refuse_covered(child) }
     elsif node.is_a?(VisibilityModifier)

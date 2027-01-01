@@ -1,0 +1,280 @@
+@[Unsafe("sub_limbs and scale read and write their arrays' limbs through pointers, as std/big's loops do, so the two ways of a borrow are one choice")]
+module limb_chains
+
+import std/int
+
+# Sums wider than 64 bits made a limb at a time, whose carries the back end keeps in the flag (amd64/peephole.iyi,
+# chain_carries), and what only looks like them; flags made numbers and asked again; a factor and a product read from
+# memory; and arguments that arrive on the stack, read where they arrived when no register is left for them.
+
+@[NoInline]
+def seed(n : UInt64) : UInt64
+  x = n &* 0x9e3779b97f4a7c15_u64 &+ 0x1234567_u64
+  x ^ x.unsafe_shr(29)
+end
+
+# One of the values at the edges, or a mixed one.
+def pick(n : Int32) : UInt64
+  case n % 5
+  when 0 then 0xffffffffffffffff_u64
+  when 1 then 0_u64
+  when 2 then 0x8000000000000000_u64
+  when 3 then 0xfffffffffffffffe_u64
+  else        seed(n.to_u64)
+  end
+end
+
+def fold(h : UInt64, v : UInt64) : UInt64
+  (h ^ v) &* 0x100000001b3_u64
+end
+
+# Products accumulated a limb at a time, as a multiplication of long numbers does it.
+@[NoInline]
+def mul_limbs(a0 : UInt64, a1 : UInt64, a2 : UInt64, bi : UInt64, t0 : UInt64, t1 : UInt64, t2 : UInt64, t3 : UInt64) : {UInt64, UInt64, UInt64, UInt64, UInt64}
+  w = a0.to_u128 &* bi.to_u128 &+ t0.to_u128
+  r0 = w.unsafe_to_u64
+  w = a1.to_u128 &* bi.to_u128 &+ t1.to_u128 &+ w.unsafe_shr(64)
+  r1 = w.unsafe_to_u64
+  w = a2.to_u128 &* bi.to_u128 &+ t2.to_u128 &+ w.unsafe_shr(64)
+  r2 = w.unsafe_to_u64
+  w = t3.to_u128 &+ w.unsafe_shr(64)
+  r3 = w.unsafe_to_u64
+  {r0, r1, r2, r3, w.unsafe_shr(64).unsafe_to_u64}
+end
+
+# A sum of four limbs and its carry out, the carry alone going from limb to limb.
+@[NoInline]
+def add_limbs(a0 : UInt64, a1 : UInt64, a2 : UInt64, a3 : UInt64, b0 : UInt64, b1 : UInt64, b2 : UInt64, b3 : UInt64) : {UInt64, UInt64, UInt64, UInt64, UInt64}
+  w = a0.to_u128 &+ b0.to_u128
+  s0 = w.unsafe_to_u64
+  w = a1.to_u128 &+ b1.to_u128 &+ w.unsafe_shr(64)
+  s1 = w.unsafe_to_u64
+  w = a2.to_u128 &+ b2.to_u128 &+ w.unsafe_shr(64)
+  s2 = w.unsafe_to_u64
+  w = a3.to_u128 &+ b3.to_u128 &+ w.unsafe_shr(64)
+  {s0, s1, s2, w.unsafe_to_u64, w.unsafe_shr(64).unsafe_to_u64}
+end
+
+# A product and three numbers wrap 128 bits, and the high word the carry is added to wraps with them: that word is not
+# the next limb's to take from the flag.
+@[NoInline]
+def wrapping(a : UInt64, b : UInt64, c : UInt64, d : UInt64, e : UInt64, x : UInt64) : {UInt64, UInt64, UInt64}
+  w = a.to_u128 &* b.to_u128 &+ c.to_u128 &+ d.to_u128 &+ e.to_u128
+  low = w.unsafe_to_u64
+  w = x.to_u128 &+ w.unsafe_shr(64)
+  {low, w.unsafe_to_u64, w.unsafe_shr(64).unsafe_to_u64}
+end
+
+# The high word is read for itself beside the next limb.
+@[NoInline]
+def word_twice(a : UInt64, b : UInt64, c : UInt64, d : UInt64) : {UInt64, UInt64, UInt64, UInt64}
+  w = a.to_u128 &* b.to_u128 &+ c.to_u128
+  low = w.unsafe_to_u64
+  high = w.unsafe_shr(64).unsafe_to_u64
+  w = d.to_u128 &+ w.unsafe_shr(64)
+  {low, high, w.unsafe_to_u64, w.unsafe_shr(64).unsafe_to_u64}
+end
+
+# The borrow is a flag made a number, turned round and asked again, as std/big's subtraction of limbs writes it; the
+# differences are kept in an array, so the two ways are one choice.
+@[NoInline]
+def sub_limbs(x : Array(UInt64), y : Array(UInt64), m : Int32) : UInt64
+  r = Array(UInt64).new(x.size, 0_u64)
+  differences = r.to_unsafe
+  px = x.to_unsafe
+  py = y.to_unsafe
+  borrow = 0_u64
+  i = 0
+  while i < x.size
+    sub = (i < m ? py[i] : 0_u64) &+ borrow
+    va = px[i]
+    if va >= sub
+      differences[i] = va &- sub
+      borrow = 0_u64
+    else
+      differences[i] = va &+ 0x100000000_u64 &- sub
+      borrow = 1_u64
+    end
+    i = i + 1
+  end
+  h = 1_u64
+  r.each { |v| h = fold(h, v) }
+  fold(h, borrow)
+end
+
+# A carry that a loop keeps, and a factor it multiplies the limbs read from memory by.
+@[NoInline]
+def scale(x : Array(UInt64), by : UInt64) : UInt64
+  r = Array(UInt64).new(x.size, 0_u64)
+  products = r.to_unsafe
+  px = x.to_unsafe
+  carry = 0_u64
+  i = 0
+  while i < x.size
+    product = px[i] &* by &+ carry
+    products[i] = product & 0xffffffff_u64
+    carry = product.unsafe_shr(32)
+    i = i + 1
+  end
+  h = 2_u64
+  r.each { |v| h = fold(h, v) }
+  fold(h, carry)
+end
+
+# A factor read from a struct that is itself behind a pointer.
+struct Factors
+  getter f0 : UInt64
+  getter f1 : UInt64
+  getter f2 : UInt64
+
+  def initialize(@f0 : UInt64, @f1 : UInt64, @f2 : UInt64)
+  end
+
+  @[NoInline]
+  def against(q : UInt64, t : UInt64) : {UInt64, UInt64, UInt64}
+    w = q.to_u128 &* @f0.to_u128 &+ t.to_u128
+    w = q.to_u128 &* @f1.to_u128 &+ w.unsafe_shr(64)
+    r0 = w.unsafe_to_u64
+    w = q.to_u128 &* @f2.to_u128 &+ w.unsafe_shr(64)
+    {r0, w.unsafe_to_u64, w.unsafe_shr(64).unsafe_to_u64}
+  end
+end
+
+# More arguments than registers, each read once or often, under more values than there are registers.
+@[NoInline]
+def many(a : UInt64, b : UInt64, c : UInt64, d : UInt64, e : UInt64, f : UInt64, g : UInt64, h : UInt64, i : UInt64, j : UInt64, k : UInt64, l : UInt64, n : Int32) : UInt64
+  x0 = a &* 3_u64
+  x1 = b &* 5_u64
+  x2 = c &* 7_u64
+  x3 = d &* 11_u64
+  x4 = e &* 13_u64
+  x5 = f &* 17_u64
+  acc = 0_u64
+  t = 0
+  while t < n
+    x0 = x0 &+ g
+    x1 = x1 &+ h &+ x0
+    x2 = x2 ^ i &+ x1
+    x3 = x3 &+ j &* x2
+    x4 = x4 ^ (k &+ x3)
+    x5 = x5 &+ g &+ x4
+    acc = acc &+ x5
+    t = t + 1
+  end
+  fold(fold(fold(acc, x0 &+ x1), x2 &+ x3), x4 &+ x5 &+ l &+ l.unsafe_shr(7) &+ k)
+end
+
+# A stack argument the loop writes: what arrived is not what is read after.
+@[NoInline]
+def counted(a : UInt64, b : UInt64, c : UInt64, d : UInt64, e : UInt64, f : UInt64, g : UInt64, h : UInt64, n : Int32) : UInt64
+  x0 = a
+  x1 = b
+  x2 = c
+  x3 = d
+  x4 = e
+  x5 = f
+  x6 = a &+ b
+  x7 = c &+ d
+  x8 = e &+ f
+  y = g
+  z = h
+  t = 0
+  while t < n
+    y = y &+ x0
+    z = z ^ y
+    x0 = x0 &+ x1
+    x1 = x1 ^ x2
+    x2 = x2 &+ x3
+    x3 = x3 ^ x4
+    x4 = x4 &+ x5
+    x5 = x5 ^ x6
+    x6 = x6 &+ x7
+    x7 = x7 ^ x8
+    x8 = x8 &+ z
+    t = t + 1
+  end
+  fold(fold(fold(fold(fold(y, z), x0 &+ x1), x2 &+ x3), x4 &+ x5), x6 &+ x7 &+ x8)
+end
+
+# Two functions that jump to each other and hand the stack arguments round, so a call writes the area it reads from.
+@[NoInline]
+def pass_one(a : UInt64, b : UInt64, c : UInt64, d : UInt64, e : UInt64, f : UInt64, g : UInt64, h : UInt64, i : UInt64, j : UInt64, n : Int32) : UInt64
+  return fold(fold(fold(fold(a, b &+ c), d ^ e), f &+ g), h &* 31_u64 &+ i &* 7_u64 &+ j) if n == 0
+  x0 = a &* 3_u64 &+ f
+  x1 = b &* 5_u64 ^ g
+  x2 = c &* 7_u64 &+ h
+  x3 = d &* 11_u64 ^ i
+  x4 = e &* 13_u64 &+ j
+  x5 = x0 &+ x1
+  x6 = x2 &+ x3
+  x7 = x4 &+ x5
+  pass_two(x0, x1, x2, x3, x4 &+ x6 &+ x7, h, j, i, g, f, n - 1)
+end
+
+@[NoInline]
+def pass_two(a : UInt64, b : UInt64, c : UInt64, d : UInt64, e : UInt64, f : UInt64, g : UInt64, h : UInt64, i : UInt64, j : UInt64, n : Int32) : UInt64
+  return fold(fold(fold(fold(a, b &+ c), d ^ e), f &+ g), h &* 31_u64 &+ i &* 7_u64 &+ j) if n == 0
+  x0 = a &+ f &* 3_u64
+  x1 = b ^ g &* 5_u64
+  x2 = c &+ h &* 7_u64
+  x3 = d ^ i &* 11_u64
+  x4 = e &+ j &* 13_u64
+  x5 = x0 &+ x1
+  x6 = x2 &+ x3
+  x7 = x4 &+ x5
+  pass_one(x0, x1, x2, x3, x4 &+ x6 &+ x7, j, f, g, h, i, n - 1)
+end
+
+# The stack arguments turned one place on at each jump, and nothing else asks for most of them: one read where it arrived
+# has to be read before its place is written.
+@[NoInline]
+def turn_one(a : UInt64, b : UInt64, c : UInt64, d : UInt64, e : UInt64, f : UInt64, g : UInt64, h : UInt64, i : UInt64, j : UInt64, k : UInt64, l : UInt64, m : UInt64, n : Int32) : UInt64
+  return fold(fold(fold(fold(fold(fold(a, b), c &+ d), e &+ f), g &+ h &* 3_u64), i &+ j &* 5_u64), k &+ l &* 7_u64 &+ m &* 11_u64) if n == 0
+  turn_two(a &+ 1_u64, b ^ a, c &+ b, d ^ c, e &+ d, m, f, g, h, i, j, k, l, n - 1)
+end
+
+@[NoInline]
+def turn_two(a : UInt64, b : UInt64, c : UInt64, d : UInt64, e : UInt64, f : UInt64, g : UInt64, h : UInt64, i : UInt64, j : UInt64, k : UInt64, l : UInt64, m : UInt64, n : Int32) : UInt64
+  return fold(fold(fold(fold(fold(fold(a, b), c &+ d), e &+ f), g &+ h &* 13_u64), i &+ j &* 17_u64), k &+ l &* 19_u64 &+ m &* 23_u64) if n == 0
+  turn_one(a ^ e, b &+ a, c ^ b, d &+ c, e ^ d, m, f, g, h, i, j, k, l, n - 1)
+end
+
+def show(label : String, values : Array(UInt64)) : Nil
+  h = 7_u64
+  values.each { |v| h = fold(h, v) }
+  puts "#{label} #{h}"
+end
+
+i = 0
+while i < 400
+  a = pick(i)
+  b = pick(i // 5)
+  c = pick(i // 25)
+  d = pick(i &* 7 + 3)
+  e = pick(i // 3 + 1)
+  f = pick(i // 2 + 2)
+  g = pick(i + 11)
+  h = pick(i // 7 + 4)
+  r = mul_limbs(a, b, c, d, e, f, g, h)
+  s = add_limbs(a, b, c, d, e, f, g, h)
+  w = wrapping(a, b, c, d, e, f)
+  u = word_twice(a, b, c, d)
+  v = Factors.new(a, b, c).against(d, e)
+  if i % 8 == 0
+    puts "mul #{r}"
+    puts "add #{s}"
+    puts "wrap #{w}"
+    puts "twice #{u}"
+    puts "factors #{v}"
+    xs = [a, b, c, d, e, f, g, h]
+    ys = [h, a, g, b, f]
+    puts "sub #{sub_limbs(xs, ys, ys.size)} #{scale(xs, b & 0xffffffff_u64)} #{scale(ys, 1000003_u64)}"
+    puts "many #{many(a, b, c, d, e, f, g, h, a ^ c, b ^ d, e ^ g, f ^ h, i % 13)}"
+    puts "counted #{counted(a, b, c, d, e, f, g, h, i % 17)}"
+    puts "passed #{pass_one(a, b, c, d, e, f, g, h, a ^ b, c ^ d, i % 23)}"
+    puts "turned #{turn_one(a, b, c, d, e, f, g, h, a ^ 1_u64, b ^ 2_u64, c ^ 3_u64, d ^ 4_u64, e ^ 5_u64, i % 19)}"
+  else
+    show("r#{i}", [r[0], r[1], r[2], r[3], r[4], s[0], s[1], s[2], s[3], s[4], w[0], w[1], w[2], u[0], u[1], u[2], u[3], v[0], v[1], v[2]])
+  end
+  i = i + 1
+end

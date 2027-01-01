@@ -12,10 +12,11 @@ module compiler/native/alloc_check
 
 import compiler/foundation/errors::{raise}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, OperandList, RegClass, Role}
-import compiler/native/target::{is_role?, regs_of, distinct_inputs_and_defs?, block_branch?, table_branch?, leaves_block?, op_name, register_name, integer_literal?}
+import compiler/native/target::{is_role?, regs_of, distinct_inputs_and_defs?, block_branch?, table_branch?, leaves_block?, op_name, register_name, integer_literal?, arrival_load?}
 
 # What the places hold: for each register (0 to 63) and spill slot (from 64) the values in it. A value past the function's own
-# stands for a register by its number, as selection wrote it, or for a number that is made again where it is read.
+# stands for a register by its number, as selection wrote it, for a number that is made again where it is read, or for a
+# place of the caller's outgoing area that is read again.
 class HeldValues
   getter places : Array(Array(Int32))
   # The values given one on every way here.
@@ -67,9 +68,10 @@ pub class AllocationCheck
   @uses : Array(Array(Array(Operand)))
   @at : Hash(UInt64, Int32)
   @literals : Hash(Int64, Int32)
-  # The number of each value whose making was left out: the allocator makes it where it is read, under the name copy merging
-  # gave it, which is not the one selection wrote.
-  @numbers : Hash(Int32, Int64)
+  @arrived : Hash(Int64, Int32) # by how the caller's outgoing area is read: its place, size and extension
+  # The place of each value whose making was left out, of its number or of where it arrived: the allocator makes it where
+  # it is read, under the name copy merging gave it, which is not the one selection wrote.
+  @numbers : Hash(Int32, Int32)
 
   # Before allocation.
   def initialize(@fn : MFunction)
@@ -79,7 +81,8 @@ pub class AllocationCheck
     @uses = [] of Array(Array(Operand))
     @at = Hash(UInt64, Int32).new
     @literals = Hash(Int64, Int32).new
-    @numbers = Hash(Int32, Int64).new
+    @arrived = Hash(Int64, Int32).new
+    @numbers = Hash(Int32, Int32).new
     @told = false
     @fn.blocks.each do |block|
       @order << block.insts.dup
@@ -181,6 +184,8 @@ pub class AllocationCheck
       held.put(64 + inst.uses[1].reg, held.places[inst.uses[0].reg].dup)
     elsif integer_literal?(@fn.isa, inst)
       held.put(inst.defs[0].reg, [literal(inst.imm)])
+    elsif arrival_load?(@fn.isa, inst)
+      held.put(inst.defs[0].reg, [arrival(inst)])
     else
       raise "register check: #{@fn.name}: the allocator put in #{op_name(@fn.isa, inst.opcode)}"
     end
@@ -188,16 +193,24 @@ pub class AllocationCheck
   end
 
   private def literal(number : Int64) : Int32
-    @literals[number] ||= @count + 64 + @literals.size
+    @literals[number] ||= @count + 64 + @literals.size + @arrived.size
+  end
+
+  private def arrival(load : MInst) : Int32
+    key = load.imm * 512_i64 + load.size.to_i64 * 2_i64 + (load.signed ? 1_i64 : 0_i64)
+    @arrived[key] ||= @count + 64 + @literals.size + @arrived.size
   end
 
   # An instruction that allocation left out: a copy, or a number that is made where it is read.
   private def gone(b : Int32, k : Int32, inst : MInst, held : HeldValues) : Nil
     to = @defs[b][k][0]
-    if to.kind == OperandKind::Virtual && (@fn.vreg_rematerializable[to.reg] || integer_literal?(@fn.isa, inst))
+    # A load from the caller's area that is left out still names what it made, by its name after copy merging.
+    arrives = arrival_load?(@fn.isa, inst) && inst.defs[0].kind == OperandKind::Virtual && @fn.arrival?(inst.defs[0].reg)
+    if to.kind == OperandKind::Virtual && (@fn.vreg_rematerializable[to.reg] || integer_literal?(@fn.isa, inst) || arrives)
       held.forget(to.reg)
       held.defined[to.reg] = true
-      @numbers[to.reg] = inst.imm if integer_literal?(@fn.isa, inst)
+      @numbers[to.reg] = literal(inst.imm) if integer_literal?(@fn.isa, inst)
+      @numbers[to.reg] = arrival(inst) if arrives
       return nil
     end
     from = @uses[b][k][0]
@@ -226,9 +239,9 @@ pub class AllocationCheck
   # The place of the number a value is, or -1 for one that is not made where it is read.
   private def number_of(v : Int32) : Int32
     return -1 unless v < @count
+    return arrival(@fn.arrivals.as(Hash(Int32, MInst))[v]) if @fn.arrival?(v)
     return literal(@fn.vreg_remat[v]) if @fn.vreg_rematerializable[v]
-    known = @numbers[v]?
-    known.nil? ? -1 : literal(known.as(Int64))
+    @numbers[v]? || -1
   end
 
   private def kept(b : Int32, k : Int32, inst : MInst, held : HeldValues) : Nil

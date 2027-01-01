@@ -2422,7 +2422,7 @@ class X64Isel
       return
     end
     b = first_leaf(i.args[1])
-    if op != Op::Sub && ends_here?(i.args[0], i.args[1]) || (op != Op::Sub && own_load?(i.args[0]) && !own_load?(i.args[1]))
+    if op != Op::Sub && (ends_here?(i.args[0], i.args[1]) || carried_next?(i.args[0], i.args[1], i)) || (op != Op::Sub && own_load?(i.args[0]) && !own_load?(i.args[1]))
       b = a
       a = first_leaf(i.args[1])
     end
@@ -2473,7 +2473,8 @@ class X64Isel
       hi = gpr
       move(vop(hi), vop(a[1]), false)
       m = xop(XOp::CarryImm)
-      m.cond = 2 # adc
+      m.cond = 2                       # adc
+      m.signed = wide_terms(i, 3) <= 6 # carry-cannot-wrap
       m.defs << vop(hi)
       m.uses << vop(hi)
       emit(m)
@@ -2498,6 +2499,18 @@ class X64Isel
     else
       bind_result(i, wide_divide(op, a, b))
     end
+  end
+
+  # How large the 128-bit value `v` can be, in words: a number of 64 bits is 1, a product of two of them 4, a sum the two
+  # together, and what is not known 8. Up to 6 it fits: (2^64 - 1)^2 + 2 (2^64 - 1) = 2^128 - 1. A sum then wraps no
+  # high word its carry is added to (amd64/peephole.iyi, chain_carries).
+  def wide_terms(v : Value, deep : Int32) : Int32
+    return 1 if high_word_zero?(v)
+    return 8 unless v.is_a?(Inst) && deep > 0
+    inst = v.as(Inst)
+    return 4 if inst.op == Op::Mul && high_word_zero?(inst.args[0]) && high_word_zero?(inst.args[1]) # wide-terms-product
+    return 8 unless inst.op == Op::Add
+    wide_terms(inst.args[0], deep - 1) + wide_terms(inst.args[1], deep - 1)
   end
 
   # A 128-bit add whose next instruction asks whether it wrapped, `(a + b) <u b`: that is the carry the adc has just left,
@@ -4151,6 +4164,14 @@ class X64Isel
     # What a loop carries is written over: the sum is its next value.
     return false if first.is_a?(Inst) && first.as(Inst).op == Op::Phi              # ends-carried
     (@uses[second]? || 0) == 1 && (!first.is_a?(Inst) || (@uses[first]? || 0) > 1) # ends-here
+  end
+
+  # Whether `sum` is what the loop of the phi `second` carries next, itself or its high bits, and `first` is no phi. Made in
+  # the phi's register, which holds nothing wanted behind it, it stays there for the next turn.
+  def carried_next?(first : Value, second : Value, sum : Inst) : Bool
+    return false unless second.is_a?(Inst) && second.as(Inst).op == Op::Phi
+    return false if first.is_a?(Inst) && first.as(Inst).op == Op::Phi
+    second.as(Inst).args.any? { |next_value| next_value == sum || (next_value.is_a?(Inst) && next_value.as(Inst).op == Op::LShr && next_value.as(Inst).args[0] == sum) } # ends-in-carried
   end
 
   def single_local_use?(v : Value, block : Int32) : Bool

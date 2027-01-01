@@ -93,6 +93,11 @@ repaired (see Fixed).
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.
+- **The collector's mark costs less processor time** (#473, @jwaldrip): a mark
+  worker keeps a live count for each of up to 64 arenas and adds each once,
+  where it added one count, atomically, at every change of arena. Building the
+  compiler with itself took 49% fewer cycles in a debug build and 30% fewer
+  with `--release` on an 18-core arm64 Mac, as measured on the change.
 - **A server's memory stops growing with the time it runs**: task stacks are
   shared by its threads.
 - **`--release` compares with a string literal and reads digits with fewer
@@ -32949,7 +32954,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,666-line library and nothing else. Every other
+  written against iyi's own 38,703-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

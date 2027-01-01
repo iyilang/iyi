@@ -610,6 +610,8 @@ pub class MFunction
   # Whether it computes with integers of two registers: a half of one may have no reader (amd64/peephole.iyi, drop_unread_halves).
   property wide : Bool
   property vreg_home : Array(Int32)   # regalloc: physical register, or -1 for a spill slot
+  # regalloc: {vreg, register} where a loop keeps a copy of a value without a home in a register (LoopReloads)
+  property loop_copies : Array({Int32, Int32})
   property vreg_slot : Array(Int32)   # regalloc: spill slot index when vreg_home is -1
   property vreg_pointer : Array(Bool) # the vreg holds a pointer or a copy of one's bits; see mark_pointer
   property vreg_wide : Array(Bool)    # the vreg holds 16 bytes, in a floating-point register; its spill slot is as wide
@@ -646,6 +648,7 @@ pub class MFunction
     @vreg_classes = [] of RegClass
     @wide = false
     @vreg_home = [] of Int32
+    @loop_copies = [] of {Int32, Int32}
     @vreg_slot = [] of Int32
     @vreg_pointer = [] of Bool
     @vreg_wide = [] of Bool

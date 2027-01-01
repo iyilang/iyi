@@ -255,8 +255,8 @@ pub def root_values(fn : MFunction) : RootValues?
 end
 
 # The registers that may hold an address once the allocator has run: the home of every value that may, the ones named
-# before, and those a load from the frame or a template writes, which brings back a value into a register that is not
-# its home.
+# before, and those that hold such a value outside its home: a loop's copy of a spilled one, which is written where the
+# value is, and what a load from the frame or a template writes.
 def rooted_registers(fn : MFunction, roots : RootValues) : UInt64
   found = roots.named
   v = 0
@@ -264,6 +264,10 @@ def rooted_registers(fn : MFunction, roots : RootValues) : UInt64
     home = fn.vreg_home[v]
     found = found | (1_u64 << home) if home >= 0 && home < 64 && (v >= roots.values.size || roots.values[v]) # home-of-an-address
     v = v + 1
+  end
+  fn.loop_copies.each do |copy|
+    v = copy[0]
+    found = found | (1_u64 << copy[1]) if v >= roots.values.size || roots.values[v] # loop-copy-of-an-address
   end
   fn.blocks.each do |block|
     block.insts.each do |inst|

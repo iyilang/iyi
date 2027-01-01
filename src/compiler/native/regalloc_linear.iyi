@@ -3205,6 +3205,7 @@ class LoopReloads
   end
 
   def write_to(inst : MInst, v : Int32, r : Int32) : Nil
+    @scan.fn.loop_copies << {v, r} if inst.defs.any? { |d| d.kind == OperandKind::Virtual && d.reg == v }
     k = 0
     while k < inst.defs.size
       op = inst.defs[k]

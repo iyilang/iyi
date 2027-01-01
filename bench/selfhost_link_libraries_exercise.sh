@@ -167,6 +167,13 @@ same() {
     return 1
   fi
   run_of own
+  # `__iyi_index_fail` ends in its call of `raise`, so the return address of hosted's program, which LLVM lays out with
+  # nothing after that call, is the next function's first byte and is named for it: frame 0 is held to its file and line.
+  if [ "$name" = lines ]; then
+    for who in hosted own; do
+      sed -E 's/^(0 +).* at /\1at /' "$WORK/out/$who.said" >"$WORK/out/$who.held" && mv "$WORK/out/$who.held" "$WORK/out/$who.said"
+    done
+  fi
   if ! cmp -s "$WORK/out/hosted.said" "$WORK/out/own.said"; then
     echo "decisive: $label: the program says something else than hosted's"
     diff "$WORK/out/hosted.said" "$WORK/out/own.said"

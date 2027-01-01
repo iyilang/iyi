@@ -1,0 +1,160 @@
+module compiler/native/aarch64/narrow
+
+# The selector keeps every integer sign-extended to 64 bits in its register (isel.iyi), so a 32-bit value is extended
+# after each operation that makes it, and loaded extended. Where no instruction reads past bit 31 of the register, the
+# extension is a copy, which the allocator gives no instruction, and the load is the 32-bit one.
+
+import compiler/native/mir::{MFunction, MInst, MOp, Operand, OperandKind}
+
+# Rewrites a function's virtual-register instructions so that a register may hold anything above bit 31 where nothing
+# reads it. Its low 32 bits are what they were, and a register something reads whole holds what it held.
+pub def narrow(fn : MFunction) : Nil
+  count = fn.vreg_count
+  extended = extended_registers(fn, count)
+  whole = registers_read_whole(fn, count, extended)
+  reads = Array(Int32).new(count, 0)
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      op = MOp.new(inst.opcode)
+      if op == MOp::Sbfm && inst.imm == 32_i64 && unread_above?(inst, whole)
+        inst.opcode = MOp::Mov.value.to_i32
+        inst.imm = 0_i64
+      elsif (op == MOp::Cmp || op == MOp::CmpImm || op == MOp::CmnImm || op == MOp::Cbz || op == MOp::Cbnz) && extended_inputs?(inst, extended)
+        inst.size = 32
+      elsif (op == MOp::Tbz || op == MOp::Tbnz) && inst.imm >= 32_i64 && extended_inputs?(inst, extended)
+        inst.imm = 31_i64
+      elsif (op == MOp::Ldr || op == MOp::LdrReg) && !inst.fp && inst.size == 32 && inst.signed && unread_above?(inst, whole)
+        inst.signed = false
+      end
+      inst.uses.each { |use| reads[use.reg] += 1 if use.kind == OperandKind::Virtual }
+    end
+  end
+  drop_unread(fn, reads)
+end
+
+# By register: every instruction that writes it leaves bits 32 to 63 as copies of bit 31. A copy and a select leave
+# what their inputs hold, so the answer starts from yes and is taken back until nothing changes.
+def extended_registers(fn : MFunction, count : Int32) : Array(Bool)
+  extended = Array(Bool).new(count, true)
+  again = true
+  while again
+    again = false
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        inst.defs.each do |d|
+          next unless d.kind == OperandKind::Virtual && extended[d.reg]
+          unless writes_extended?(inst, extended)
+            extended[d.reg] = false
+            again = true
+          end
+        end
+      end
+    end
+  end
+  extended
+end
+
+def writes_extended?(inst : MInst, extended : Array(Bool)) : Bool
+  case MOp.new(inst.opcode)
+  when MOp::Sbfm             then inst.imm <= 32_i64
+  when MOp::Cset             then true
+  when MOp::MovImm           then inst.imm >= -2147483648_i64 && inst.imm <= 2147483647_i64
+  when MOp::Mov, MOp::Csel   then extended_inputs?(inst, extended)
+  when MOp::Ldr, MOp::LdrReg then !inst.fp && inst.size == 32 && inst.signed
+  else                            false
+  end
+end
+
+def extended_inputs?(inst : MInst, extended : Array(Bool)) : Bool
+  inst.uses.all? { |use| use.kind == OperandKind::Virtual && extended[use.reg] }
+end
+
+# Whether nothing reads past bit 31 of the register the instruction writes.
+def unread_above?(inst : MInst, whole : Array(Bool)) : Bool
+  inst.defs[0].kind == OperandKind::Virtual && !whole[inst.defs[0].reg]
+end
+
+# By register: some instruction reads bits 32 to 63 of it, or passes them on to one that does.
+def registers_read_whole(fn : MFunction, count : Int32, extended : Array(Bool)) : Array(Bool)
+  whole = Array(Bool).new(count, false)
+  again = true
+  while again
+    again = false
+    # From the last instruction to the first: a value's readers are mostly after what writes it.
+    b = fn.blocks.size - 1
+    while b >= 0
+      insts = fn.blocks[b].insts
+      k = insts.size - 1
+      while k >= 0
+        inst = insts[k]
+        input = 0
+        while input < inst.uses.size
+          use = inst.uses[input]
+          if use.kind == OperandKind::Virtual && !whole[use.reg] && !reads_low_half?(inst, input, whole, extended)
+            whole[use.reg] = true
+            again = true
+          end
+          input += 1
+        end
+        k -= 1
+      end
+      b -= 1
+    end
+  end
+  whole
+end
+
+# Whether nothing above bit 31 of this input changes what the program does. An instruction not named here reads it
+# whole: an address and its index, a divide, a shift to the right, a conversion, asm text.
+def reads_low_half?(inst : MInst, input : Int32, whole : Array(Bool), extended : Array(Bool)) : Bool
+  case MOp.new(inst.opcode)
+  when MOp::Adds, MOp::Subs, MOp::AddsImm, MOp::SubsImm
+    inst.size == 32
+  when MOp::Str, MOp::StrReg, MOp::StrFrame
+    input == 0 && !inst.fp && inst.size <= 32 # narrow-stored-value
+  when MOp::Sbfm, MOp::Ubfm
+    inst.imm <= 32_i64
+  when MOp::Mov
+    # A register of the convention is read as its mark says: the callee and the caller extend a 32-bit value anew.
+    inst.defs[0].kind == OperandKind::Virtual ? !whole[inst.defs[0].reg] : inst.low_half # narrow-copy
+  when MOp::Add, MOp::Sub, MOp::Mul, MOp::And, MOp::Orr, MOp::Eor, MOp::AddImm, MOp::SubImm, MOp::Csel
+    unread_above?(inst, whole) # narrow-result
+  when MOp::Cmp, MOp::CmpImm, MOp::CmnImm, MOp::Cbz, MOp::Cbnz
+    extended_inputs?(inst, extended) # narrow-compare
+  when MOp::Tbz, MOp::Tbnz
+    inst.imm < 32_i64 || extended_inputs?(inst, extended)
+  else
+    false
+  end
+end
+
+# Whether writing its one register is all the instruction does.
+def only_writes?(op : MOp) : Bool
+  op == MOp::Mov || op == MOp::MovImm || op == MOp::Sbfm || op == MOp::Ubfm || op == MOp::Cset || op == MOp::Csel || op == MOp::Add || op == MOp::Sub || op == MOp::AddImm || op == MOp::SubImm || op == MOp::And || op == MOp::Orr || op == MOp::Eor
+end
+
+def unread?(inst : MInst, reads : Array(Int32)) : Bool
+  only_writes?(MOp.new(inst.opcode)) && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Virtual && reads[inst.defs[0].reg] == 0
+end
+
+# Removes the instructions whose register nothing reads. From the last to the first, so that what only fed one of
+# them goes too.
+def drop_unread(fn : MFunction, reads : Array(Int32)) : Nil
+  b = fn.blocks.size - 1
+  while b >= 0
+    block = fn.blocks[b]
+    insts = block.insts
+    found = false
+    k = insts.size - 1
+    while k >= 0
+      inst = insts[k]
+      if unread?(inst, reads)
+        found = true
+        inst.uses.each { |use| reads[use.reg] -= 1 if use.kind == OperandKind::Virtual }
+      end
+      k -= 1
+    end
+    block.insts = insts.reject { |inst| unread?(inst, reads) } if found
+    b -= 1
+  end
+end

@@ -115,7 +115,7 @@ src/compiler/ir/opt/layout.iyi 2
 src/compiler/ir/opt/licm.iyi 2
 src/compiler/ir/opt/mem2reg.iyi 3
 src/compiler/ir/opt/pack.iyi 4
-src/compiler/ir/opt/pipeline.iyi 5
+src/compiler/ir/opt/pipeline.iyi 6
 src/compiler/ir/opt/pool.iyi 1
 src/compiler/ir/opt/prove.iyi 6
 src/compiler/ir/opt/reduce.iyi 3
@@ -248,6 +248,7 @@ src/compiler/native/aarch64/asm_vector.iyi 2
 src/compiler/native/aarch64/encode.iyi 3
 src/compiler/native/aarch64/fold.iyi 4
 src/compiler/native/aarch64/isel.iyi 4
+src/compiler/native/aarch64/narrow.iyi 2
 src/compiler/native/aarch64/opcodes.iyi 2
 src/compiler/native/aarch64/peephole.iyi 2
 src/compiler/native/aarch64/regs.iyi 4

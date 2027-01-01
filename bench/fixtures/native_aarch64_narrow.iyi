@@ -1,0 +1,92 @@
+module native_aarch64_narrow
+
+# aarch64/narrow.iyi on hand-written MIR: each extension and load that something reads whole stays, and each one
+# that nothing reads past bit 31 goes.
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass}
+import compiler/native/aarch64/narrow::{narrow}
+
+def virtual(reg : Int32) : Operand
+  Operand.new(OperandKind::Virtual, reg)
+end
+
+def physical(reg : Int32) : Operand
+  Operand.new(OperandKind::Physical, reg)
+end
+
+def test(op : MOp, defs : Array(Int32), uses : Array(Int32), imm : Int64 = 0_i64, size : Int32 = 64) : MInst
+  inst = MInst.new(op.value.to_i32)
+  defs.each { |reg| inst.defs << virtual(reg) }
+  uses.each { |reg| inst.uses << virtual(reg) }
+  inst.imm = imm
+  inst.size = size
+  inst
+end
+
+# A function of one block over `count` registers. Register 0 arrives in x0, its high half anything, as a parameter does.
+def function(count : Int32, insts : Array(MInst)) : MFunction
+  fn = MFunction.new("narrow")
+  count.times { |i| fn.new_vreg(RegClass::Gpr) }
+  block = MBlock.new(0, "entry")
+  arrival = test(MOp::Mov, [0], [] of Int32)
+  arrival.uses << physical(0)
+  block.insts << arrival
+  insts.each { |inst| block.insts << inst }
+  fn.blocks << block
+  fn
+end
+
+def extension(reg : Int32) : MInst
+  test(MOp::Sbfm, [reg], [0], 32_i64)
+end
+
+# Whether the extension of register 0 into register 1 is still one after `readers`.
+def kept?(count : Int32, readers : Array(MInst)) : Bool
+  widened = extension(1)
+  insts = [widened]
+  readers.each { |inst| insts << inst }
+  narrow(function(count, insts))
+  widened.opcode == MOp::Sbfm.value.to_i32
+end
+
+def main : Nil
+  raise "wide store" unless kept?(2, [test(MOp::StrOutgoing, [] of Int32, [1])])
+  raise "low store" if kept?(3, [test(MOp::Str, [] of Int32, [1, 2], 0_i64, 32)])
+  raise "doubleword store" unless kept?(3, [test(MOp::Str, [] of Int32, [1, 2])])
+  raise "address index" unless kept?(4, [test(MOp::LdrReg, [3], [2, 1], 0_i64, 32), test(MOp::StrOutgoing, [] of Int32, [3], 0_i64, 64)])
+  raise "widened sum" unless kept?(3, [test(MOp::Add, [2], [1, 1]), test(MOp::StrOutgoing, [] of Int32, [2])])
+  raise "low sum" if kept?(4, [test(MOp::Add, [2], [1, 1]), test(MOp::Str, [] of Int32, [2, 3], 0_i64, 32)])
+  raise "copy to a wide reader" unless kept?(3, [test(MOp::Mov, [2], [1]), test(MOp::StrOutgoing, [] of Int32, [2])])
+  # A product is not an extended value, so what it is compared with is read whole.
+  product = test(MOp::Mul, [2], [0, 0])
+  compared = test(MOp::Cmp, [] of Int32, [2, 1])
+  raise "compare with a product" unless kept?(3, [product, compared]) && compared.size == 64
+  both = test(MOp::Cmp, [] of Int32, [1, 1])
+  raise "compare of two 32-bit values" unless !kept?(2, [both]) && both.size == 32
+  zero = test(MOp::Cbnz, [] of Int32, [1])
+  raise "zero branch" unless !kept?(2, [zero]) && zero.size == 32
+  sign = test(MOp::Tbnz, [] of Int32, [1], 63_i64)
+  raise "sign branch" unless !kept?(2, [sign]) && sign.imm == 31_i64
+  held = test(MOp::Tbnz, [] of Int32, [0], 63_i64)
+  raise "sign branch of a whole register" unless kept?(2, [held, test(MOp::StrOutgoing, [] of Int32, [1])]) && held.imm == 63_i64
+  argument = test(MOp::Mov, [] of Int32, [1])
+  argument.defs << physical(0)
+  raise "argument register read whole" unless kept?(2, [argument])
+  low = test(MOp::Mov, [] of Int32, [1])
+  low.defs << physical(0)
+  low.low_half = true
+  raise "32-bit argument register" if kept?(2, [low])
+  wide_load = test(MOp::Ldr, [1], [0], 0_i64, 32)
+  wide_load.signed = true
+  narrow(function(2, [wide_load, test(MOp::StrOutgoing, [] of Int32, [1])]))
+  raise "widened load" unless wide_load.signed
+  low_load = test(MOp::Ldr, [1], [0], 0_i64, 32)
+  low_load.signed = true
+  narrow(function(3, [low_load, test(MOp::Str, [] of Int32, [1, 2], 0_i64, 32)]))
+  raise "32-bit load" if low_load.signed
+  unread = function(3, [test(MOp::MovImm, [1], [] of Int32, 1_i64), test(MOp::Add, [2], [1, 1]), test(MOp::Ret, [] of Int32, [] of Int32)])
+  narrow(unread)
+  raise "unread values" unless unread.blocks[0].insts.size == 1
+end
+
+main

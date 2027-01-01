@@ -1151,6 +1151,11 @@ esac
 # '__iyi_mmap' for IyiStdinReader.class". Cross-compiled, so every host
 # holds it, and run with a line piped in where the host is Windows; a copy
 # whose reader asks `__iyi_mmap` again is refused the same way.
+# What asks for a removed switch is not asked of the compiler that refuses it.
+. "$REPO/bench/lib/removed.sh"
+if not_asked "standard input with no collector" -Dgc_none; then
+  :
+else
 echo
 echo "== Standard input with no collector =="
 printf 'module stdin_line\n\nline = STDIN.gets(chomp: true)\nputs "read #{line}"\n' > "$WORK/stdin_line.iyi"
@@ -1184,6 +1189,7 @@ elif grep -q "undefined method '__iyi_mmap' for IyiStdinReader.class" "$WORK/std
   echo "  a reader whose page is __iyi_mmap's is refused: \"undefined method '__iyi_mmap' for IyiStdinReader.class\""
 else
   echo "  a reader whose page is __iyi_mmap's failed some other way:"; grep -m1 'Error' "$WORK/stdinmmap.log" || tail -3 "$WORK/stdinmmap.log"; status=1
+fi
 fi
 
 # 3. Proving Checks Can Fail (Patched copy trick)

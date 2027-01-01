@@ -99,7 +99,10 @@ fi
 
 echo
 echo "== a -Dgc_none build is refused with a sentence"
-if "$IYI" build -Dgc_none -o "$WORK/gc-none" "$REPO/bench/std_gc_exercise.iyi" >"$WORK/gc-none.log" 2>&1; then
+. "$REPO/bench/lib/removed.sh"
+if not_asked "gc_none" -Dgc_none; then
+  :
+elif "$IYI" build -Dgc_none -o "$WORK/gc-none" "$REPO/bench/std_gc_exercise.iyi" >"$WORK/gc-none.log" 2>&1; then
   echo "  the module BUILT under -Dgc_none (it should have refused)"
   status=1
 elif grep -q "^Error: std/gc speaks for iyi's own collector, and -Dgc_none builds without one" "$WORK/gc-none.log"; then

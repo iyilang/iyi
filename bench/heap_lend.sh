@@ -29,6 +29,8 @@ set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
+not_asked "a heap in partitions" -Dheap_partitions && exit 0
 WORK="${KEEP:-$(mktemp -d)}"
 mkdir -p "$WORK"
 PART="${1:-all}"

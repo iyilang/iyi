@@ -229,7 +229,10 @@ while i < 1000
 end
 puts "held #{kept} cleared #{cleared}"
 IYI
-if ! "$IYI" build -Dgc_none -o "$WORK/none" "$WORK/collectors.iyi" >"$WORK/none.build.log" 2>&1; then
+. "$REPO/bench/lib/removed.sh"
+if not_asked "gc_none" -Dgc_none; then
+  :
+elif ! "$IYI" build -Dgc_none -o "$WORK/none" "$WORK/collectors.iyi" >"$WORK/none.build.log" 2>&1; then
   tail -8 "$WORK/none.build.log"
   fail "-Dgc_none: build failed"
 elif [ "$("$WORK/none")" != "held 500 cleared 0" ]; then

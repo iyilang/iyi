@@ -63,6 +63,9 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 IYI="${IYI:-$REPO/bin/iyi}"
 WORK="$(mktemp -d)"
 FLAGS="${FLAGS--Dheap_partitions -Dheap_verify -Diyi_chaos}"
+case "$FLAGS" in
+  *heap_partitions*) . "$REPO/bench/lib/removed.sh"; not_asked "a heap in partitions" -Dheap_partitions && exit 0 ;;
+esac
 SEED="${SEED:-1}"
 RUNS="${RUNS:-2}"
 case "$(uname -s)" in

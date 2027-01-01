@@ -39,6 +39,9 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 IYI="${IYI:-$REPO/bin/iyi}"
 WORK="$(mktemp -d)"
 FLAGS="${FLAGS--Dheap_partitions -Dheap_verify}"
+case "$FLAGS" in
+  *heap_partitions*) . "$REPO/bench/lib/removed.sh"; not_asked "a heap in partitions" -Dheap_partitions && exit 0 ;;
+esac
 RELEASE_COPIES="${RELEASE_COPIES:-0}"
 
 WINDOWS=0

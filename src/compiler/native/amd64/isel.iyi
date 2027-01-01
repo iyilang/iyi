@@ -727,7 +727,9 @@ class X64Isel
 
   # The address `off` bytes past a symbol as one `lea sym+off(%rip)`, the distance in the relocation's addend, and nil
   # where that cannot be: `v` is no symbol plus a constant, the symbol is read from the GOT or the import table or is a
-  # thread-local, its code is another image's, or the distance does not fit.
+  # thread-local, its code is another image's, or the distance leaves the symbol. The 32 bits of the displacement reach
+  # what lies in the image, a global's bytes and the end behind them or a function's first byte; an address further off
+  # is added in a register, where it need not be near the code.
   def near_address(v : Value, off : Int64) : Int32?
     if v.is_a?(Inst)
       return nil unless v.as(Inst).op == Op::ConstExpr
@@ -741,10 +743,10 @@ class X64Isel
     return nil unless fits_simm32?(off)
     sym = -1
     if v.is_a?(Function)
-      sym = symbol_index(v.as(Function).name) unless v.as(Function).declaration? # near-defined-code
+      sym = symbol_index(v.as(Function).name) unless v.as(Function).declaration? || off != 0_i64 # near-defined-code
     else
-      found = direct_global(v) # near-not-through-got
-      sym = found.as(Int32) unless found.nil?
+      found = direct_global(v)                                                                                    # near-not-through-got
+      sym = found.as(Int32) unless found.nil? || off < 0_i64 || off > @layout.alloc_size(v.as(Global).value_type) # near-in-reach
     end
     return nil if sym < 0
     d = gpr

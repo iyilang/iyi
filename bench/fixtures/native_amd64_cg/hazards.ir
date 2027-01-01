@@ -200,9 +200,18 @@ entry:
   ret i64 %v
 }
 
+define internal i64 @span(ptr %to, ptr %from) {
+entry:
+  %t = ptrtoint ptr %to to i64
+  %f = ptrtoint ptr %from to i64
+  %d = sub i64 %t, %f
+  ret i64 %d
+}
+
 ; Globals reached rip-relative: stores and loads at offsets, a constant struct, an address held in data, a
 ; function reached through a pointer read from data, and addresses inside a global handed on as values, written as
-; a constant expression and as a getelementptr with constant indices.
+; a constant expression and as a getelementptr with constant indices. Addresses 2147483647 bytes past a global and a
+; function, which no displacement from the code reaches, are added in a register.
 define internal i64 @ripdata(i64 %a) {
 entry:
   %p0 = getelementptr [4 x i64], ptr @cells, i64 0, i64 0
@@ -239,7 +248,14 @@ entry:
   %r6 = call i64 (i64, i64) @mix(i64 %r5, i64 %c1)
   %r7 = call i64 (i64, i64) @mix(i64 %r6, i64 %c2)
   %r8 = call i64 (i64, i64) @mix(i64 %r7, i64 %c3)
-  ret i64 %r8
+  %far = getelementptr i8, ptr @cells, i64 2147483647
+  %d1 = call i64 (ptr, ptr) @span(ptr %far, ptr @cells)
+  %d2 = call i64 (ptr, ptr) @span(ptr getelementptr (i8, ptr @cells, i64 2147483647), ptr @cells)
+  %d3 = call i64 (ptr, ptr) @span(ptr getelementptr (i8, ptr @leaf, i64 2147483647), ptr @leaf)
+  %r9 = call i64 (i64, i64) @mix(i64 %r8, i64 %d1)
+  %r10 = call i64 (i64, i64) @mix(i64 %r9, i64 %d2)
+  %r11 = call i64 (i64, i64) @mix(i64 %r10, i64 %d3)
+  ret i64 %r11
 }
 
 ; A switch of eleven sparse cases, which no table takes: a search through its keys. Each case adds a number of its own, and

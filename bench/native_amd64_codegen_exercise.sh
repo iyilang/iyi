@@ -660,6 +660,18 @@ check_twin() {
 }
 check_abi() { check_twin "$1" abi "$WORK/abi_twin" "$XFIX/abi_c.c"; }
 check_hazards() { check_twin "$1" hazards "$WORK/hazards_twin"; }
+# check_reach DRV: hazards.ir, where a link that refuses a relocation is the mismatch looked for: a displacement that
+# cannot hold its distance is not a program that could not be measured.
+check_reach() {
+  local status
+  rm -f "$WORK/t.hazards.link.log"
+  check_twin "$1" hazards "$WORK/hazards_twin"
+  status=$?
+  if [ "$status" -eq 124 ] && grep -Eq 'relocation (truncated to fit|R_X86_64_PC32 out of range)' "$WORK/t.hazards.link.log" 2>/dev/null; then
+    return 1
+  fi
+  return "$status"
+}
 check_wide_move() { check_twin "$1" wide_move "$WORK/wide_move_twin" "$XFIX/wide_move_c.c" "$FIX/rt_stub.c"; }
 check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_abi_c.c"; }
 check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
@@ -1332,6 +1344,10 @@ prove_mutation "rip-relative: an address inside a global is the global's first b
   '    m.imm = off # near-addend' \
   '    m.imm = 0_i64 # near-addend' \
   check_hazards
+prove_mutation "rip-relative: an address far past a global goes into the displacement, which does not reach it" "$ISEL" \
+  'found.nil? || off < 0_i64 || off > @layout.alloc_size(v.as(Global).value_type) # near-in-reach' \
+  'found.nil? # near-in-reach' \
+  check_reach
 prove_mutation "widths: a zero extension from 32 bits is a 64-bit move, which keeps the upper half" "$ENCODE" \
   '        put(mov(32, reg(inst.uses[0]), reg(inst.defs[0]))) # zero-extend-32' \
   '        put(mov(64, reg(inst.uses[0]), reg(inst.defs[0]))) # zero-extend-32' \
@@ -1933,11 +1949,11 @@ prove_mutation "dead constants: what a written constant names is not, so a strin
   '      todo << at if r.symbol < 0' \
   check_dead_constants
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 149 ] || fail "the mutation inventory is not 149"
+[ "$mutation_total" -eq 150 ] || fail "the mutation inventory is not 150"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 149 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 150 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 149 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 150 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

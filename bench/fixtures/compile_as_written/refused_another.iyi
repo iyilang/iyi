@@ -1,0 +1,4 @@
+import gate::{another}
+import users::{User}
+
+another(User.new)

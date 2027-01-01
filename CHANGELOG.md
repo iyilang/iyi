@@ -104,6 +104,10 @@ repaired (see Fixed).
 - **Property tests and allocation budgets**, `std/property` and `std/budget`.
 - **`std/region`**, raw bytes bump-allocated and freed all at once,
   `@[Unsafe]` (#431, @jwaldrip).
+- **`T.as_written(node)` in a macro** writes a type, default value or annotation
+  argument read from `T` with the meaning it has in the file that wrote it,
+  private and imported names included, so a library can write the types of a
+  signature it was given (SPEC.md II.11; #487, @jwaldrip).
 - **`iyi test --list`** prints the tests a run would run, and `--reaching NAME`
   only those whose program reaches a definition (#444, @jwaldrip). The MCP
   `test` tool takes `reaching`.

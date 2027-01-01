@@ -1,0 +1,13 @@
+module app/animals
+
+pub class Animal
+  def initialize
+  end
+end
+
+private class Dog < Animal
+end
+
+pub def dog : Animal
+  Dog.new
+end

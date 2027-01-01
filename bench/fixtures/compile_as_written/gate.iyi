@@ -1,0 +1,174 @@
+module gate
+
+# Each def writes, as a library would, one thing T.as_written refuses. It imports no module the user's names come from.
+import lib::{Tag}
+
+pub def written(obj : T) : Nil forall T
+  {% begin %}
+    puts Tag({{ T.as_written(Kinds::Status) }}).new.told
+  {% end %}
+end
+
+pub def parsed(obj : T) : Nil forall T
+  {% begin %}
+    puts Tag({{ T.as_written(parse_type("Kinds::Status")) }}).new.told
+  {% end %}
+end
+
+pub def text_of(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts Tag({{ T.as_written(m.args[0].restriction).stringify.id }}).new.told
+  {% end %}
+end
+
+pub def type_of(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts Tag({{ T.as_written(m.args[0].restriction).resolve }}).new.told
+  {% end %}
+end
+
+pub def beside(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts Tag({{ T.as_written(m.args[0].restriction) }} | ::Kinds::Status).new.told
+  {% end %}
+end
+
+# What the text appends to an answer is the macro's own name.
+pub def appended(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts Tag({{ T.as_written(m.args[0].restriction) }}Secret).new.told
+  {% end %}
+end
+
+pub def another(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts Tag({{ String.as_written(m.args[0].restriction) }}).new.told
+  {% end %}
+end
+
+pub def root(obj : T) : Nil forall T
+  {% begin %}
+    {% for one in T.ancestors.last.subclasses %}
+      puts Tag({{ T.as_written(one) }}).new.told
+    {% end %}
+  {% end %}
+end
+
+pub def lower(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.subclasses %}
+      puts Tag({{ T.as_written(one) }}).new.told
+    {% end %}
+  {% end %}
+end
+
+# The superclass of what was listed below T is below T too.
+pub def above(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.all_subclasses %}
+      puts Tag({{ T.as_written(one.superclass) }}).new.told
+    {% end %}
+  {% end %}
+end
+
+# A listed type that may not be named is asked nothing of what its signatures name.
+pub def asked_below(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.subclasses %}
+      {% for m in one.methods %}
+        {% if m.return_type %}
+          puts Tag({{ one.as_written(m.return_type) }}).new.told
+        {% end %}
+      {% end %}
+    {% end %}
+  {% end %}
+end
+
+# Nor is its class object.
+pub def asked_class_below(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.subclasses %}
+      {% for m in one.class.methods %}
+        {% if m.return_type %}
+          puts Tag({{ one.class.as_written(m.return_type) }}).new.told
+        {% end %}
+      {% end %}
+    {% end %}
+  {% end %}
+end
+
+# A trait a listed type implements for a type that may not be named is not written: its argument would be.
+pub def argument_below(t : T.class) : Nil forall T
+  {% begin %}
+    {% for one in T.subclasses %}
+      {% for held in one.ancestors %}
+        {% if held.name.stringify.includes?("Holds(") %}
+          puts Tag({{ T.as_written(held) }}).new.told
+        {% end %}
+      {% end %}
+    {% end %}
+  {% end %}
+end
+
+# Each of these names a type the program did not give it, and so no name of what that type's file wrote.
+pub def named(obj : T) : Nil forall T
+  {% begin %}
+    {% v = Posts::Post %}
+    {% m = v.methods.find { |one| one.name == "me" } %}
+    puts Tag({{ v.as_written(m.return_type) }}).new.told
+  {% end %}
+end
+
+pub def parsed_receiver(obj : T) : Nil forall T
+  {% begin %}
+    {% v = parse_type("Posts::Post").resolve %}
+    {% m = v.methods.find { |one| one.name == "me" } %}
+    puts Tag({{ v.as_written(m.return_type) }}).new.told
+  {% end %}
+end
+
+pub def constant_receiver(obj : T) : Nil forall T
+  {% begin %}
+    {% v = Posts.constant("Post") %}
+    {% m = v.methods.find { |one| one.name == "me" } %}
+    puts Tag({{ v.as_written(m.return_type) }}).new.told
+  {% end %}
+end
+
+pub def named_relatives(obj : T) : Nil forall T
+  {% begin %}
+    {% for one in Faces::Named.includers %}
+      puts Tag({{ T.as_written(one) }}).new.told
+    {% end %}
+  {% end %}
+end
+
+pub def borrowed(obj : T) : Nil forall T
+  {% begin %}
+    {% m = Posts::Post.methods.find { |one| one.name == "with_status" } %}
+    puts Tag({{ T.as_written(m.args[0].restriction) }}).new.told
+  {% end %}
+end
+
+# A type becomes one the program gave by being passed as a type argument, which the import wall reads.
+pub def passed(obj : T) : Nil forall T
+  asked(Faces::Named)
+end
+
+def asked(t : U.class) : Nil forall U
+  {% for one in U.includers %}
+    puts Tag({{ U.as_written(one) }}).new.told
+  {% end %}
+end
+
+pub def call_of(obj : T) : Nil forall T
+  {% begin %}
+    {% m = T.methods.find { |one| one.name == "go" } %}
+    puts ({{ T.as_written(m.args[0].default_value) }}).to_s
+  {% end %}
+end

@@ -1,0 +1,5 @@
+import gate::{parsed_receiver}
+import users::{User}
+import posts
+
+parsed_receiver(User.new)

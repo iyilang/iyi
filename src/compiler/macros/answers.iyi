@@ -9,6 +9,8 @@ import compiler/macros/ast::{MacroId, MetaMacroVar, TypeNode}
 #
 # The macro methods the hosted compiler answers on a receiver of each AST type,
 # and the receiverless calls it answers. A name not listed is undefined there.
+# This compiler answers these too, which the hosted one does not (PORT_ONLY):
+#   TypeNode: as_written
 pub class MacroAnswers
   # Whether the hosted compiler answers `method` on a receiver of `class_name`.
   def self.receiver?(class_name : String, method : String) : Bool
@@ -378,7 +380,7 @@ pub class MacroAnswers
     when "TypeDef"
       "name type id stringify symbolize class_name doc doc_comment raise warning filename line_number column_number end_line_number end_column_number == != ! nil?"
     when "TypeNode"
-      "abstract? union? module? class? struct? nilable? union_types name type_vars instance_vars class_vars ancestors superclass subclasses all_subclasses includers constants constant has_constant? methods all_methods has_method? annotation annotations size keys [] class instance == != < <= > >= overrides? resolve resolve? private? public? visibility has_inner_pointers? id stringify symbolize class_name doc doc_comment raise warning filename line_number column_number end_line_number end_column_number ! nil?"
+      "abstract? union? module? class? struct? nilable? union_types name type_vars instance_vars class_vars ancestors superclass subclasses all_subclasses includers constants constant has_constant? methods all_methods has_method? annotation annotations size keys [] class instance == != < <= > >= overrides? resolve resolve? private? public? visibility has_inner_pointers? id stringify symbolize class_name doc doc_comment raise warning filename line_number column_number end_line_number end_column_number ! nil? as_written"
     when "TypeOf"
       "args id stringify symbolize class_name doc doc_comment raise warning filename line_number column_number end_line_number end_column_number == != ! nil?"
     when "UnaryExpression"

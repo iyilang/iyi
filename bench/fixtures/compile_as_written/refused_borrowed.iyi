@@ -1,0 +1,5 @@
+import gate::{borrowed}
+import users::{User}
+import posts
+
+borrowed(User.new)

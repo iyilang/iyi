@@ -4020,6 +4020,9 @@ pub class Parser < Lexer
     end
 
     check(TokenKind::CONST)
+    start = @token.start
+    written = named_path_length(start)
+    stop = start + @token.value.bytesize
     names = [@token.value] of String
     end_location = token_end_location
     @wants_regex = false
@@ -4032,13 +4035,19 @@ pub class Parser < Lexer
         syntax_error("a module's function is called with `.`: `#{names.join("::")}.#{@token.value}`; `::` reaches a type or a constant", colons, 2, ".")
       end
       check(TokenKind::CONST)
+      stop = @token.start + @token.value.bytesize
       names << @token.value
       end_location = token_end_location
       @wants_regex = false
       next_token
     end
 
-    Path.new(names, global).at(location).at_end(end_location)
+    path = Path.new(names, global)
+    # What the macro's text appended to a named path (`::Other`, a longer last name) is the macro's own.
+    named = written == stop - start
+    path.iyi_synthetic = named
+    path.iyi_written = named
+    path.at(location).at_end(end_location)
   end
 
   def inside_def? : Bool

@@ -18,7 +18,8 @@ import std/digest
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/strings::{MacroStrings}
 import compiler/macros/trace::{MacroTrace}
-import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
+import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts, MacroWrittenNames}
+import compiler/semantic/written_names::{WrittenNames}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/loader::{Loader}
@@ -2400,6 +2401,9 @@ pub class MainVisitor < TypeNodeHost
 
   # The visitor of a fun's, a constant's or a closure's body is made in *outer*, whose tables it writes: it makes none of its own.
   def initialize(@program : SemanticProgram, @speculation : SpeculationLedger = SpeculationLedger.new, outer : MainVisitor? = nil)
+    unless outer
+      MacroWrittenNames.reader = ->(key : UInt64, below : UInt64, node : ASTNode) : ASTNode | String { WrittenNames.read(key, below, node) }
+    end
     @node_types = outer ? outer.node_types : NodeTypes.new
     @untyped_reasons = outer ? outer.untyped_reasons : NodeMap(String).new
     @call_target_defs = outer ? outer.call_target_defs : CallTargets.new

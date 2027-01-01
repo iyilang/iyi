@@ -1,0 +1,26 @@
+module burrow
+
+import people::{Animal}
+
+pub trait Holds(A)
+end
+
+private class Cheese
+end
+
+private class Rat < Animal
+  def self.call : String
+    "rat"
+  end
+
+  def squeak : String
+    "eek"
+  end
+end
+
+impl Holds(Cheese) for Rat
+end
+
+pub def rat : Animal
+  Rat.new
+end

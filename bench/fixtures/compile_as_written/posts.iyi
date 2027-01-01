@@ -1,0 +1,95 @@
+module posts
+
+import kinds::{Status, Day, Box, LIMIT}
+import lib::{Members}
+import std/regex::{Regex}
+
+private enum Hidden
+  Seen
+  Unseen
+end
+
+private class Secret
+  def initialize
+  end
+end
+
+pub class Post
+  def initialize
+  end
+
+  def with_status(status : Status = Status::Live) : String
+    status.to_s
+  end
+
+  def on(day : Day = Day.new("monday")) : Day?
+    day
+  end
+
+  def many(all : Array(Status), one : Status | Day, maybe : Status? = nil) : Box(Status)
+    Box.new(all[0])
+  end
+
+  def hidden(h : Hidden = Hidden::Unseen, most : Int32 = LIMIT, deep : Array(Box(Hidden)) = [] of Box(Hidden)) : Hidden
+    h
+  end
+
+  def me : self
+    self
+  end
+end
+
+# One parameter for each kind of node `as_written` writes.
+pub class Every
+  def initialize
+  end
+
+  def go(
+    kind : Status.class = Status,
+    made : (Status -> Day)? = nil,
+    named : NamedTuple(s: Status) = {s: Status::Live},
+    sum : Int32 = (LIMIT + 1),
+    letter : Char = 'c',
+    yes : Bool = true,
+    draft : Status = :draft,
+    pattern : Regex = /d#{LIMIT}/,
+    said : String = "at #{LIMIT}",
+    none : Array(Status) = [] of Status,
+    empty : Hash(String, Status) = {} of String => Status,
+    list : Array(Status) = Array(Status){Status::Draft},
+    map : Hash(String, Status) = Hash(String, Status){"a" => Status::Live},
+    span : Range(Int32, Int32) = (1..LIMIT),
+    pair : {Status, Int32} = {Status::Live, LIMIT},
+    flat : {Int32, Int32} = {*{1, LIMIT}},
+    no : Bool = !(LIMIT > 1),
+    both : Bool = LIMIT > 1 && LIMIT < 9,
+    either : Bool = LIMIT > 9 || LIMIT > 1,
+    grouped : Bool = (LIMIT > 1 || LIMIT > 9) && LIMIT > 100,
+    held : Int32 = LIMIT.as(Int32),
+    text : String = Day.new(text: "t").text,
+  ) : Nil
+  end
+end
+
+pub class Page(N)
+  def initialize(@held : Array(N))
+  end
+
+  def nodes(first : N?) : Array(N)
+    @held
+  end
+end
+
+@[Members(Post, Day, adds: [Secret, Box(Status)])]
+pub class Search
+  def initialize
+  end
+end
+
+pub def secret : Secret
+  Secret.new
+end
+
+pub def page : Page(Hidden)
+  Page.new([Hidden::Seen])
+end

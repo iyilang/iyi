@@ -1,0 +1,10 @@
+module strays
+
+# A subclass another module cannot name: it is not `pub`.
+import people::{Animal}
+
+class Fox < Animal
+end
+
+pub class Kit < Fox
+end

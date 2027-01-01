@@ -103,6 +103,10 @@ if runs_code; then
     '          if (live_after[j] & bit_of(a)) == 0_u64' \
     '          if true' \
     -- changes_a_function native_cg code || fail 'the machine code check does not see the peephole'
+  prove_mutation 'peephole: a turned loop test keeps its branch target' src/compiler/native/amd64/peephole.iyi \
+    '    branch.target = other
+    block.insts << branch' '    block.insts << branch' \
+    -- changes_a_function native_cg code || fail 'the machine code check does not see a turned loop test'
   prove_mutation 'optimizer: a constant of two words is passed as its low one' src/compiler/ir/opt/deadfn.iyi \
     ' && value.type.bits <= 64) # fixed-params-one-word' ') # fixed-params-one-word' \
     -- changes_a_function ir_opt rule || fail "the rules' code does not see a parameter"

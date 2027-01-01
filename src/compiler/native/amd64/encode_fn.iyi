@@ -10,8 +10,10 @@ module compiler/native/amd64/encode_fn
 # never used. In a Windows exception funclet rsp is the funclet's own and rbp the parent's, so a slot is addressed
 # from rbp there (AMD64.md, "Exception funclets").
 #
-# A branch to a block is the rel32 form, fixed up once every block is placed. A constant is never written as
-# `xor`: MovImm leaves the flags alone (amd64/opcodes.iyi, "Flags").
+# A branch to a block is the rel32 form, fixed up once every block is placed. A block that a branch from at or below it
+# goes back to, a loop's head, starts on a 16-byte boundary of the function, which itself does: a loop of a few
+# instructions that straddles a boundary runs markedly slower. A constant is never written as `xor`: MovImm leaves the
+# flags alone (amd64/opcodes.iyi, "Flags").
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, FrameInfo}
 import compiler/native/obj/object::{Reloc, RelocKind, FrameEvent, FrameOp}
@@ -543,6 +545,54 @@ pub class FnEncoder
   end
 end
 
+# The blocks a jump from themselves or from a later one goes to, as the blocks are laid out.
+def loop_heads(fn : MFunction) : Array(Bool)
+  heads = [] of Bool
+  fn.blocks.each { |_| heads << false }
+  jump = XOp::Jmp.value.to_i32
+  branch = XOp::Jcc.value.to_i32
+  fn.blocks.each_with_index do |b, at|
+    b.insts.each do |inst|
+      next unless inst.opcode == jump || inst.opcode == branch
+      heads[inst.target] = true if inst.target <= at # loop-head-backward
+    end
+  end
+  heads
+end
+
+# No-operation instructions of one to nine bytes (Intel's recommended forms), so that few instructions fill a gap.
+def put_nops(bytes : Array(UInt8), count : Int32) : Nil
+  left = count
+  while left > 0
+    n = left > 9 ? 9 : left
+    bytes << 0x66_u8 if n == 2 || n == 6 || n == 9
+    core = n == 2 || n == 6 || n == 9 ? n - 1 : n
+    if core == 1
+      bytes << 0x90_u8
+    else
+      bytes << 0x0F_u8
+      bytes << 0x1F_u8
+      if core == 3
+        bytes << 0x00_u8
+      elsif core == 4
+        bytes << 0x40_u8
+        bytes << 0x00_u8
+      elsif core == 5
+        bytes << 0x44_u8
+        bytes << 0x00_u8
+        bytes << 0x00_u8
+      elsif core == 7
+        bytes << 0x80_u8
+        4.times { bytes << 0x00_u8 }
+      else
+        bytes << 0x84_u8
+        5.times { bytes << 0x00_u8 }
+      end
+    end
+    left = left - n
+  end
+end
+
 # Encodes a whole function. Each block is placed in order; branches are fixed up at the end. A function with
 # exception funclets also records each call: where it starts and ends, its state (MInst#eh_state) and its funclet.
 # And there a call is never the last instruction before an epilogue: the unwinder takes a return address at `add
@@ -574,7 +624,9 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   jump_code = XOp::TailJmp.value.to_i32
   save_code = XOp::SpStore.value.to_i32
   adjust_code = XOp::SpAdjust.value.to_i32
-  fn.blocks.each do |b|
+  heads = loop_heads(fn)
+  fn.blocks.each_with_index do |b, at|
+    put_nops(enc.bytes, ((16_i64 - (enc.here & 15_i64)) & 15_i64).to_i32) if heads[at] # loop-head-aligned
     offsets << enc.here
     enc.in_funclet = b.funclet >= 0
     b.insts.each do |inst|

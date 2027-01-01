@@ -4,6 +4,7 @@ import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind}
 import std/env::{ENV}
 import compiler/native/amd64/opcodes::{XOp, amd64_op, register_alu_digit, frame_alu_digit, store_imm_operand, store_imm_disp, store_imm_value}
 import compiler/native/regalloc_linear::{block_successors}
+import compiler/native/target::{invert_branch}
 import compiler/ir/rows::{bool_row, int_row, word_row}
 
 # Copies the allocator left in the code, after it has run: a register that holds a copy of another is read through the
@@ -341,38 +342,79 @@ end
 
 # The most a loop's test may do before it branches to be copied: a compare, and what one compare reads.
 LOOP_TEST_INSTS = 2
+LOOP_TEST_PARTS = 2 # loop-test-parts
 
-# A turn of a loop that ends in a jump to the loop's test, `jmp test` ... `test: cmp; jcc body; jmp out`, makes the test itself
-# and jumps once: a copy of the test takes the place of the jump. Registers are given out already, so the copy reads what the
-# test would have read.
+# A turn of a loop that ends in a jump to the loop's test, `jmp test` ... `test: cmp; jcc out` and on to the body (or
+# `jcc body; jmp out`), makes the test itself: a copy of the test takes the place of the jump, and where one of its two ways
+# is the code that follows, its branch is turned to name the other, so a turn ends in one branch. A test in two parts, a
+# checked sum and then a comparison, is copied one part after the other. Registers are given out already, so the copy reads
+# what the test would have read.
 def copy_loop_tests(fn : MFunction) : Nil
   b = 0
   while b < fn.blocks.size
     block = fn.blocks[b]
-    n = block.insts.size
-    if n > 0 && amd64_op(block.insts[n - 1].opcode) == XOp::Jmp && block.eh_succs.empty?
+    parts = 0
+    while parts < LOOP_TEST_PARTS
+      n = block.insts.size
+      break unless n > 0 && amd64_op(block.insts[n - 1].opcode) == XOp::Jmp && block.eh_succs.empty?
       t = block.insts[n - 1].target
-      if t != b + 1 && t != b && loop_test_of?(fn, t, b)
-        block.insts.pop
-        fn.blocks[t].insts.each { |inst| block.insts << copy_of_inst(inst) }
-      end
+      break unless t != b + 1 && t != b && loop_test_of?(fn, t, b)
+      copy_test(fn, b, t)
+      parts = parts + 1
     end
     b = b + 1
   end
 end
 
-# Whether block t is a test that sends a turn ending in block b back to a block at or before b: it holds a few instructions, a
-# branch and a jump, and calls nothing.
+def copy_test(fn : MFunction, b : Int32, t : Int32) : Nil
+  block = fn.blocks[b]
+  jump = block.insts.pop
+  test = fn.blocks[t].insts
+  at = test_branch_at(test)
+  k = 0
+  while k < at
+    block.insts << copy_of_inst(test[k])
+    k = k + 1
+  end
+  branch = copy_of_inst(test[at])
+  other = at + 1 < test.size ? test[at + 1].target : t + 1
+  # The block whose code follows: empty blocks in between have none.
+  after = b + 1
+  while after < fn.blocks.size && fn.blocks[after].insts.empty?
+    after = after + 1
+  end
+  follows = after < fn.blocks.size && fn.blocks[after].funclet == block.funclet
+  if follows && branch.target == after && other != after && invert_branch(fn.isa, branch) # loop-test-inverted
+    branch.target = other
+    block.insts << branch
+    return
+  end
+  block.insts << branch
+  return if follows && other == after # loop-test-falls
+  jump.target = other
+  block.insts << jump
+end
+
+# Where a loop test's branch stands: last, or ahead of the jump that takes the other way.
+def test_branch_at(insts : Array(MInst)) : Int32
+  n = insts.size
+  return n - 1 if n > 0 && amd64_op(insts[n - 1].opcode) == XOp::Jcc
+  return n - 2 if n > 1 && amd64_op(insts[n - 1].opcode) == XOp::Jmp && amd64_op(insts[n - 2].opcode) == XOp::Jcc
+  -1
+end
+
+# Whether block t is a test that sends a turn ending in block b back to a block at or before b: it holds a few instructions
+# and a branch, and calls nothing.
 def loop_test_of?(fn : MFunction, t : Int32, b : Int32) : Bool
   test = fn.blocks[t]
-  n = test.insts.size
-  return false unless n >= 2 && n <= LOOP_TEST_INSTS + 2 && test.eh_succs.empty?
-  jump = test.insts[n - 1]
-  branch = test.insts[n - 2]
-  return false unless amd64_op(jump.opcode) == XOp::Jmp && amd64_op(branch.opcode) == XOp::Jcc
-  return false unless t <= b || branch.target <= b || jump.target <= b # loop-test-turns
+  at = test_branch_at(test.insts)
+  return false unless at >= 0 && at <= LOOP_TEST_INSTS && test.eh_succs.empty?
+  return false unless at + 1 < test.insts.size || t + 1 < fn.blocks.size && fn.blocks[t + 1].funclet == test.funclet
+  branch = test.insts[at]
+  other = at + 1 < test.insts.size ? test.insts[at + 1].target : t + 1
+  return false unless t <= b || branch.target <= b || other <= b # loop-test-turns
   k = 0
-  while k < n - 2
+  while k < at
     inst = test.insts[k]
     return false if inst.call || inst.terminator || !inst.asm.nil? || inst.loc >= 0
     k = k + 1

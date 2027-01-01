@@ -1,0 +1,217 @@
+module loop_shapes
+
+import std/tuple
+
+# Loops as the --release tier lays them out: the test is copied to the turn's end (amd64/peephole.iyi, copy_loop_tests), in
+# one part or two (a checked sum, then the comparison), with its branch turned where the way out follows, and the head of
+# each loop stands on a 16-byte boundary. bench/loop_heads.py asks the machine code of the functions named turns_* for
+# both: every branch back to a loop is a conditional one, to such a boundary. The last call overflows inside the test.
+
+# A checked sum and a comparison make the test.
+@[NoInline]
+def turns_by_four(bytes : Array(UInt8)) : Int64
+  sum = 0_i64
+  i = 0
+  while i + 4 <= bytes.size
+    sum = sum &+ bytes[i].to_i64 &* 3_i64 &+ bytes[i + 3].to_i64
+    i += 4
+  end
+  sum
+end
+
+@[NoInline]
+def turns_plain(n : Int32) : Int64
+  total = 0_i64
+  i = 0
+  while i < n
+    total = total &* 31_i64 &+ (i &* i).to_i64
+    i = i &+ 1
+  end
+  total
+end
+
+# A turn can leave by the test, by a break and by a next.
+@[NoInline]
+def turns_break(n : Int32, stop : Int32) : Int64
+  total = 0_i64
+  i = 0
+  while i < n
+    i += 1
+    next if i % 5 == 0
+    break if i == stop
+    total = total &+ i.to_i64
+  end
+  total &* 1000_i64 &+ i.to_i64
+end
+
+@[NoInline]
+def turns_nested(n : Int32) : Int64
+  total = 0_i64
+  i = 0
+  while i < n
+    k = i
+    while k > 0
+      total = total &+ (i ^ k).to_i64
+      k -= 2
+    end
+    i += 1
+  end
+  total
+end
+
+# The test reads memory a turn writes.
+@[NoInline]
+def turns_down(cells : Array(Int32)) : Int64
+  total = 0_i64
+  at = cells.size - 1
+  while at >= 0 && cells[at] != -7
+    cells[at] = cells[at] &+ 1
+    total = total &+ cells[at].to_i64
+    at -= 1
+  end
+  total
+end
+
+# Both sides of the test change, and the test's sum overflows on the last turns of the last call.
+@[NoInline]
+def turns_meet(low : Int32, high : Int32) : Int64
+  total = 0_i64
+  while low + 3 < high
+    total = total &* 7_i64 &+ (high &- low).to_i64
+    low += 2
+    high -= 1
+  end
+  total
+end
+
+@[NoInline]
+def turns_near_top(from : Int32) : Int64
+  total = 0_i64
+  i = from
+  while i + 5 < 2147483647
+    total = total &+ i.to_i64
+    puts total if i % 3 == 0
+    i += 2
+  end
+  total
+end
+
+# The test sends the turn out where it holds, so its branch is turned to take the turn again.
+@[NoInline]
+def turns_until(n : Int32) : Int64
+  total = 0_i64
+  i = 0
+  until i >= n
+    total = total &+ (i &* 7).to_i64
+    i += 1
+  end
+  total
+end
+
+@[NoInline]
+def turns_while_true(n : Int32) : Int64
+  total = 0_i64
+  i = 0
+  while true
+    break if i >= n
+    total = total &+ (i ^ 5).to_i64
+    i += 1
+  end
+  total
+end
+
+# fannkuch-redux: loops that leave by a return or a break from the middle of another.
+@[NoInline]
+def turns_flips(n : Int32) : Int64
+  perm1 = Array(Int32).new(16) { |k| k }
+  perm = Array(Int32).new(16, 0)
+  count = Array(Int32).new(16, 0)
+  most = 0
+  turn = 0
+  chk = 0
+  r = n
+  while true
+    while r > 1
+      count[r - 1] = r
+      r = r - 1
+    end
+    i = 0
+    while i < n
+      perm[i] = perm1[i]
+      i = i + 1
+    end
+    flips = 0
+    k = perm[0]
+    while k != 0
+      k2 = (k + 1) >> 1
+      i = 0
+      while i < k2
+        j = k - i
+        tmp = perm[i]
+        perm[i] = perm[j]
+        perm[j] = tmp
+        i = i + 1
+      end
+      flips = flips + 1
+      k = perm[0]
+    end
+    most = flips if flips > most
+    chk = chk + (turn % 2 == 0 ? flips : -flips)
+    while true
+      return chk.to_i64 &* 1000_i64 &+ most.to_i64 if r == n
+      first = perm1[0]
+      i = 0
+      while i < r
+        j = i + 1
+        tmp = perm1[i]
+        perm1[i] = perm1[j]
+        perm1[j] = tmp
+        i = i + 1
+      end
+      perm1[r] = first
+      count[r] = count[r] - 1
+      break if count[r] > 0
+      r = r + 1
+    end
+    turn = turn + 1
+  end
+  0_i64
+end
+
+# A search that leaves from the middle keeps its test at the top, which the turn's end then makes itself, turned.
+@[NoInline]
+def turns_search(n : Int32, wanted : Int32) : Int32
+  i = 0
+  while i < n
+    return i if (i &* i) % 1009 == wanted
+    i = i &+ 1
+  end
+  -1
+end
+
+bytes = Array(UInt8).new(64) { |k| (k * 73 % 251).to_u8 }
+n = 0
+while n < 10
+  puts turns_by_four(bytes[0, n])
+  n += 1
+end
+puts turns_by_four(bytes)
+{0, 1, 2, 7, 100}.each do |n|
+  puts turns_plain(n)
+  puts turns_break(n, 3)
+  puts turns_break(n, 53)
+  puts turns_nested(n)
+  puts turns_until(n), turns_while_true(n)
+end
+puts turns_down([1, 2, 3])
+puts turns_down([1, -7, 3, 4])
+puts turns_down([] of Int32)
+cells = Array(Int32).new(50) { |k| k - 20 }
+puts turns_down(cells), cells.join(" ")
+{0, 1, 5, 40, 41}.each do |n|
+  puts turns_meet(0, n), turns_meet(n, n &+ 4)
+end
+puts turns_flips(7), turns_flips(1), turns_flips(2)
+puts turns_search(100, 49), turns_search(100, 50), turns_search(0, 0), turns_search(1, 0)
+puts turns_near_top(2147483627)
+puts turns_near_top(2147483638)

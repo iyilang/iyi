@@ -2694,6 +2694,12 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   turn. Decoding Base64 (iyi-metric's Base64Decode, `--release`) took 1.4
   times as long as with 0.22.0 and now takes as long.
 
+- **On x86-64 every loop begins on a 16-byte boundary, and a loop whose test
+  stands at its head makes the test itself at the end of a turn**, as LLVM
+  lays them out. A loop of a few instructions across a boundary ran markedly
+  slower. On iyi-metric's programs (`--release`), Revcomp, Base64Decode and
+  RegexDna take about 5% less time.
+
 - **A loop that turns integers into floats is up to six times as fast on
   x86-64.** `cvtsi2sd`, `sqrtsd` and the conversions between `Float32` and
   `Float64` write a part of their register, and each waited for what the turn

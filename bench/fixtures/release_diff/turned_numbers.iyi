@@ -1,0 +1,39 @@
+@[Unsafe("a table indexed through its address, as std/password indexes Blowfish's boxes")]
+module turned_numbers
+
+import std/int
+
+# A number on the left of a sum, a product or a bit operation, which the optimizer turns to the right; a difference is
+# not turned. As indexes, the sums go into the address's displacement.
+
+@[NoInline]
+def boxes(s : Pointer(UInt32), x : UInt32) : UInt32
+  a = s[x.unsafe_shr(24).unsafe_to_i32]
+  b = s[256 + (x.unsafe_shr(16) & 255_u32).unsafe_to_i32]
+  c = s[512 + (x.unsafe_shr(8) & 255_u32).unsafe_to_i32]
+  d = s[768 + (x & 255_u32).unsafe_to_i32]
+  ((a &+ b) ^ c) &+ d
+end
+
+@[NoInline]
+def turned(x : Int32, y : Int64) : Int64
+  a = 100 &- x
+  b = 7 &* x
+  c = 255 & x
+  d = 4096 | x
+  e = -1 ^ x
+  f = 9000000000_i64 &+ y
+  g = 5_i64 &- y
+  ((a.to_i64 &* 31_i64 &+ b.to_i64) &* 31_i64 &+ c.to_i64 &* 31_i64 &+ d.to_i64) ^ (e.to_i64 &+ f &* 3_i64 &+ g)
+end
+
+table = [] of UInt32
+1024.times { |k| table << (k.unsafe_to_u32 &* 2654435761_u32) }
+h = 0_u32
+t = 0_i64
+3000.times do |k|
+  h = h &* 31_u32 &+ boxes(table.to_unsafe, k.unsafe_to_u32 &* 2246822519_u32)
+  t = t &* 1000003_i64 &+ turned(k &* 715827883, k.to_i64 &* -6148914691236517205_i64)
+end
+puts h
+puts t

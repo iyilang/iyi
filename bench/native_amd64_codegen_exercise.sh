@@ -1399,8 +1399,8 @@ prove_mutation "targets: any x86_64 triple takes the System V description, so a 
   check_no_target
 ABI=src/compiler/native/amd64/abi.iyi
 prove_mutation "i128 add: the high halves add without the carry" "$ISEL" \
-  'tied(XOp::Adc, a[1], b[1])]) # wide-add-carry' \
-  'tied(XOp::Add, a[1], b[1])]) # wide-add-carry' \
+  'tied(XOp::Adc, a[1], b[1])) # wide-add-carry' \
+  'tied(XOp::Add, a[1], b[1])) # wide-add-carry' \
   check_wide
 prove_mutation "i128 shift: an amount of 64 or more is taken as the amount less 64, with no half moved" "$ISEL" \
   '      return [cmov_cc(zero, lo, cc_ne), cmov_cc(lo, hi, cc_ne)] # wide-shift-over-63' \

@@ -259,9 +259,74 @@ class Simplifier
     replace(inst, narrow)
   end
 
+  # The carry out of a 128-bit sum taken in halves, as a program writes it where it has no carry to read:
+  #
+  #   low  = zext(trunc a) + zext(trunc b)
+  #   high = (a >> 64) + (b >> 64) + (low >> 64)
+  #   trunc(high >> 64)
+  #
+  # is 1 when a + b wraps and 0 otherwise: `zext((a + b) <u b)`, which the back end writes as the add and its carry.
+  def carry_out(inst : Inst) : Value?
+    return nil unless inst.type.int? && inst.type.bits == 64
+    high = sum_of(high_half(inst.args[0])) # carry-of-the-high-sum
+    return nil if high.nil?
+    words = sum_of(high.as(Inst).args[0])
+    return nil if words.nil?
+    low = sum_of(high_half(high.as(Inst).args[1]))
+    return nil if low.nil?
+    a = high_half(words.as(Inst).args[0])
+    b = high_half(words.as(Inst).args[1])
+    return nil if a.nil? || b.nil?
+    p = low_half(low.as(Inst).args[0])
+    q = low_half(low.as(Inst).args[1])
+    return nil unless (p == a && q == b) || (p == b && q == a) # carry-of-the-same-two
+    sum = new_inst(Op::Add, a.as(Value).type, [a.as(Value), b.as(Value)] of Value)
+    insert_before(inst, sum)
+    wrapped = new_inst(Op::ICmp, @mod.types.int(1), [sum, b.as(Value)] of Value, IntPredicate::ULT.value.to_i64)
+    insert_before(inst, wrapped)
+    widened = new_inst(Op::ZExt, inst.type, [wrapped] of Value)
+    insert_before(inst, widened)
+    widened
+  end
+
+  # `v` where it is a 128-bit add.
+  def sum_of(v : Value?) : Inst?
+    return nil if v.nil? || !v.is_a?(Inst)
+    inst = v.as(Inst)
+    inst.op == Op::Add && inst.type.int? && inst.type.bits == 128 ? inst : nil
+  end
+
+  # `x` where `v` is `x >> 64` of a 128-bit `x`.
+  def high_half(v : Value) : Value?
+    return nil unless v.is_a?(Inst) && v.type.int? && v.type.bits == 128
+    shift = v.as(Inst)
+    return nil unless shift.op == Op::LShr
+    by = shift.args[1]
+    return nil unless by.is_a?(Inst) && by.as(Inst).op == Op::ConstInt
+    by.as(Inst).aux_int == 64_i64 && by.as(Inst).aux_hi == 0_i64 ? shift.args[0] : nil # carry-shift-64
+  end
+
+  # `x` where `v` is the low word of a 128-bit `x`, extended with zeros.
+  def low_half(v : Value) : Value?
+    return nil unless v.is_a?(Inst) && v.as(Inst).op == Op::ZExt
+    narrow = v.as(Inst).args[0]
+    return nil unless narrow.is_a?(Inst) && narrow.type.bits == 64 && narrow.as(Inst).op == Op::Trunc
+    x = narrow.as(Inst).args[0]
+    x.type.bits == 128 ? x : nil
+  end
+
   # Whether a value can be left out of the bits that are read: it is defined, and no address is made from it.
   def droppable?(value : Value) : Bool
     !indeterminate?(value) && !pointer_derived?(value)
+  end
+
+  # A sum, a product or a bit operation with the number on its left is the same with it on its right, which is where the other rules
+  # and the back end look for it: `256 + i` is an index with a displacement, as `i + 256` is.
+  def number_last(inst : Inst) : Value?
+    return nil if int_value(inst.args[0]).nil? || !int_value(inst.args[1]).nil?
+    turned = new_inst(inst.op, inst.type, [inst.args[1], inst.args[0]] of Value, inst.aux_int)
+    insert_before(inst, turned)
+    turned
   end
 
   # A compare with the number on its left asks the same with it on its right, which is where the other rules and the back end look for
@@ -886,6 +951,7 @@ class Simplifier
       value = float_identity(inst) if !value && (inst.op == Op::FAdd || inst.op == Op::FSub || inst.op == Op::FMul || inst.op == Op::FDiv)
       value = doubled_float(inst) if !value && inst.op == Op::FMul
       value = inverted_divisor(inst) if !value && inst.op == Op::FDiv
+      value = number_last(inst) if !value && (inst.op == Op::Add || inst.op == Op::Mul || inst.op == Op::And || inst.op == Op::Or || inst.op == Op::Xor)
       replace(inst, value) if value
     when Op::FPExt, Op::FPTrunc, Op::SIToFP, Op::UIToFP
       if value = fold_float_cast(@builder, inst.op, inst.args[0], inst.type)
@@ -915,6 +981,8 @@ class Simplifier
         replace(inst, value)
       elsif inst.op == Op::Trunc
         if value = simplify_word(inst)
+          replace(inst, value)
+        elsif value = carry_out(inst)
           replace(inst, value)
         else
           drop_mask(inst)

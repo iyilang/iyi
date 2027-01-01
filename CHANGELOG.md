@@ -144,6 +144,9 @@ repaired (see Fixed).
   and kilim's `bench/core` 61 KB smaller (5%). An address a fixed distance into a
   global, as a string literal's bytes are, is one instruction, for another 12 KB
   and 19 KB (2%).
+- **An element of an array that is read and written is named by each access on
+  x86-64**, base, index and size, where a `lea` made its address first: a swap's
+  loop reads each element one instruction sooner.
 - **A `--release` loop that carries a borrow is shorter.** Where a branch picks
   a number and the opposite of its test, as a subtraction of long numbers does
   for the borrow, the test is compared again with the opposite predicate

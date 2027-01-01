@@ -38,11 +38,21 @@ class Iyi::Command
   # says `crystal`.
   class_property program_name : String = "crystal"
 
-  # `git`-style: the executable on PATH that `<program> <name>` runs, if
-  # there is one. Both dispatches ask this - `iyi`'s own, which decides
-  # whether a word is a command at all, and this one's, which runs it.
+  # `git`-style: the executable that `<program> <name>` runs, if there is
+  # one, in this compiler's own directory, else on PATH (as the compiler
+  # written in iyi looks, command/front.iyi). Both dispatches ask this -
+  # `iyi`'s own, which decides whether a word is a command at all, and this
+  # one's, which runs it.
   def self.external_command(name : String) : String?
-    Process.find_executable("#{program_name}-#{name}")
+    executable = "#{program_name}-#{name}"
+    if !name.empty? && !name.includes?('/') && (own = Iyi::Config.exec_path)
+      beside = File.join(own, executable)
+      {% if flag?(:win32) %}
+        beside += ".exe"
+      {% end %}
+      return beside if File.file?(beside) && File::Info.executable?(beside)
+    end
+    Process.find_executable(executable)
   end
 
   USAGE = <<-USAGE

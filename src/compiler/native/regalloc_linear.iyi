@@ -41,6 +41,10 @@ module compiler/native/regalloc_linear
 # (share_spill_slots). Each instruction reloads the spilled operands it reads into scratch registers and stores the
 # spilled value it writes from one.
 #
+# Loops. A spilled value a loop reads is kept in a register through it where one is free enough (LoopReloads): the slot stays
+# its home and is written with every write, so the register is a copy that is read back only where it was lost and a block
+# ahead needs it: behind a call on a seldom way, at the way's end, and on the ways that go round without one nowhere.
+#
 # The collector's constraint (SPEC 2.2). No pointer-carrying value lives in a floating-point register across a call.
 # A vreg is pointer-carrying when the selector flagged it (MFunction#vreg_pointer: a pointer-typed value, a copy of
 # one, or its bits moved to fp), or when it is a bit copy of a general-purpose value (fmov to fp), which the
@@ -54,7 +58,7 @@ module compiler/native/regalloc_linear
 
 import compiler/native/mir::{MFunction, MBlock, MInst, AsmBody, Operand, OperandKind, RegClass, Role, RegFile, RegList}
 import compiler/ir/rows::{add_to, bit_row, bool_row, copy_words, cut, int_row, list_row, long_row, low_bit, word_row}
-import compiler/native/target::{isa_aarch64, isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, reads_frame?, regs_of, register_name}
+import compiler/native/target::{isa_aarch64, isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, literal_cost, typed_fpr_value?, reads_frame?, regs_of, register_name}
 
 def member?(list : Array(Int32), x : Int32) : Bool
   list.each do |y|
@@ -611,8 +615,31 @@ def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32), gprs : A
   fixed = fixed_live_before(block, regs)
   reloads = [] of MInst
   stores = [] of MInst
+  # The writes a loop's register passes on to the slot, behind the instruction that made them.
+  through = [] of MInst
   index = 0
   block.insts.each do |inst|
+    through.each { |s| acc << s }
+    through.clear
+    # An operand a loop keeps in a register (LoopReloads) is that register. What is written there is written to the slot too,
+    # and no scratch register holds the value from before.
+    k = 0
+    while k < inst.uses.size
+      op = inst.uses[k]
+      inst.uses[k] = Operand.new(OperandKind::Physical, op.imm.to_i32 - 1) if op.kind == OperandKind::Virtual && op.imm > 0_i64
+      k = k + 1
+    end
+    k = 0
+    while k < inst.defs.size
+      op = inst.defs[k]
+      if op.kind == OperandKind::Virtual && op.imm > 0_i64
+        kept = op.imm.to_i32 - 1
+        inst.defs[k] = Operand.new(OperandKind::Physical, kept)
+        cache.each_with_index { |held, c| cache[c] = -1 if held == op.reg } # loop-write-forgets
+        through << slot_access(fn, false, kept, op.reg)                     # loop-write-slot
+      end
+      k = k + 1
+    end
     blocked = fixed[index] # protect-staged-physical
     index = index + 1
     used = 0_u64
@@ -763,6 +790,7 @@ def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32), gprs : A
     end
     leaving = cache.dup if leaving.nil? && terminator?(fn.isa, inst)
   end
+  through.each { |s| acc << s }
   block.insts = acc
   if out = leaving
     cache.each_with_index { |v, r| cache[r] = -1 if out[r] != v } # reload-every-way
@@ -1203,6 +1231,8 @@ class LinearScan
   property hint_is_reg : Array(Bool)
   property nest : LoopNest?
   property loop_loads : Array(LoopLoad)
+  # The registers a loop keeps a spilled value in.
+  property split_used : Array(Bool)
   # The row of every block without an unwind edge (unwind_live). Never written.
   @no_unwind : Array(UInt64) = [] of UInt64
 
@@ -1250,6 +1280,7 @@ class LinearScan
     @nest = nil
     @cold = [] of Int32
     @loop_loads = [] of LoopLoad
+    @split_used = Array(Bool).new(64, false)
     @callee_fpr_pool = regs.callee_fprs.to_a
   end
 
@@ -2267,16 +2298,31 @@ class LinearScan
     nil
   end
 
-  # A value without a register is read from its slot at every use. Where a loop reads it and never writes it, and a register
-  # is free all through the loop, one load ahead of the loop and one after each call in it do for all of those reads.
+  # A value without a register is read from its slot at every use. Where a register is free enough through a loop, it is
+  # kept in it there (LoopReloads).
   def keep_in_loops : Nil
     nest = @nest.as(LoopNest)
-    return unless @fn.eh.nil? && nest.header.any? { |h| h }
-    spilled = @order.select { |v| @homes[v] < 0 && !@fn.vreg_rematerializable[v] }
+    # Where the unwinder resumes a function no load stands on the way.
+    return unless @fn.eh.nil? && @fn.blocks.all? { |block| block.eh_succs.empty? } && nest.header.any? { |h| h }
+    spilled = @order.select { |v| @homes[v] < 0 && !@fn.vreg_rematerializable[v] && !@fn.vreg_wide[v] }
     return if spilled.empty?
+    # The costliest first: it has the first choice of the registers a loop leaves free.
+    spilled = sort_by_key(spilled, @weights)
+    spilled.truncate(0, loop_values_limit) if spilled.size > loop_values_limit
     fresh = fresh_register_cost
     loops = LoopReloads.new(self, nest, spilled)
     spilled.each { |v| loops.settle(v, fresh) }
+  end
+
+  # How many values a function's loops are asked about: each is tried against every register.
+  def loop_values_limit : Int32
+    192
+  end
+
+  def use_in_loops(r : Int32) : Nil
+    @split_used[r] = true
+    @callee_used[r] = true if member?(@callee_pool, r)
+    nil
   end
 
   def place(iv : Int32, fresh : Int64) : Nil
@@ -2464,7 +2510,7 @@ class LinearScan
       @homes.each do |h|
         used = true if h == r
       end
-      used = true if @loop_loads.any? { |load| load.reg == r }
+      used = true if @split_used[r]
       if used && !member?(@fn.frame.callee_saved, r)
         @fn.frame.callee_saved << r
       end
@@ -2517,7 +2563,40 @@ struct LoopLoad
   end
 end
 
-# The choice of the loops a spilled value is kept in a register through (LinearScan#keep_in_loops).
+# What an instruction means to a value a loop keeps in a register: a bit each.
+def split_reads : Int32
+  1
+end
+
+def split_writes : Int32
+  2
+end
+
+def split_clobbers : Int32
+  4
+end
+
+def split_asm : Int32
+  8
+end
+
+def split_exits : Int32
+  16
+end
+
+def split_calls : Int32
+  32
+end
+
+def split_distinct : Int32
+  64
+end
+
+# The loops a value without a register is kept in one through (LinearScan#keep_in_loops). Its slot stays the home: every write
+# goes to the register and on to the slot, so the register is only ever a copy of the slot, and what reads the slot anywhere
+# else finds the value there. In the loop each block that is entered by needs the value in the register is entered with it
+# there from every side, and a block that loses it (a call, another value's turn in the register) reads it back where it is
+# next read, or at its end for the blocks it leads to, and nowhere else.
 class LoopReloads
   @scan : LinearScan
   @nest : LoopNest
@@ -2530,6 +2609,32 @@ class LoopReloads
   @preheaders : Array(Int32)
   # The blocks that lead to each block.
   @preds : Array(Array(Int32))
+  # The blocks of each loop asked for, by its header.
+  @members : Array(Array(Int32)?)
+  # The value that names each block, of those in hand.
+  @named : Array(Int32)
+  # The value and loop in hand (gather): its blocks, where each stands among them (-1 for none), the positions it is in each
+  # from and to, and the instructions of each that matter, from @first[j] up to @first[j + 1].
+  @blocks : Array(Int32)
+  @local : Array(Int32)
+  @from : Array(Int32)
+  @to : Array(Int32)
+  @first : Array(Int32)
+  @at : Array(Int32)
+  @what : Array(Int32)
+  # Of the register in hand (walk): the blocks that need the value there where they start, those that keep it from start to
+  # end, and what keeping it there reads and saves.
+  @need_in : Array(Bool)
+  @passes : Array(Bool)
+  @gives : Array(Bool)
+  # The blocks entered without the value (walk), and whether one was added by this pass.
+  @banned : Array(Bool)
+  @failed : Bool
+  # The loops inside the one in hand that lose the register somewhere (merge_loads), by their headers.
+  @dirty : Array(Int32)
+  @waiting : Array(Int32)
+  @gain : Int64
+  @cost : Int64
 
   def initialize(@scan : LinearScan, @nest : LoopNest, spilled : Array(Int32))
     fn = @scan.fn
@@ -2553,6 +2658,24 @@ class LoopReloads
         inst.defs.each { |op| note(@writers, op, b) }
       end
     end
+    @members = Array(Array(Int32)?).new(fn.blocks.size, nil)
+    @named = int_row(fn.blocks.size, -1)
+    @local = int_row(fn.blocks.size, -1)
+    @blocks = [] of Int32
+    @from = [] of Int32
+    @to = [] of Int32
+    @first = [] of Int32
+    @at = [] of Int32
+    @what = [] of Int32
+    @need_in = [] of Bool
+    @passes = [] of Bool
+    @gives = [] of Bool
+    @banned = [] of Bool
+    @failed = false
+    @dirty = [] of Int32
+    @waiting = [] of Int32
+    @gain = 0_i64
+    @cost = 0_i64
   end
 
   def note(lists : Array(Array(Int32)), op : Operand, where : Int32) : Nil
@@ -2629,117 +2752,466 @@ class LoopReloads
     end
   end
 
+  # The register that saves the most reads of the slot through loop `h`, if one saves more than it costs.
   def keep(v : Int32, h : Int32, fresh : Int64) : Bool
-    return false if @writers[v].any? { |b| inside?(b, h) } # loop-value-unwritten
-    entry = preheader(h)
-    return false if entry < 0
-    factors = @scan.block_factor
-    gain = 0_i64 - factors[entry]
-    @readers[v].each { |i| gain = gain + factors[@block_at[i]] if inside?(@block_at[i], h) }
-    return false if gain <= 0_i64
-    spans = spans_in(v, h)
-    clobberers = clobberers_in(v, spans)
     best = -1
-    best_cost = gain
+    best_net = 0_i64
     fp = @scan.fn.vreg_classes[v] == RegClass::Fpr
-    pool = fp ? fp_allocatable_pool(regs_of(@scan.fn)) : @scan.caller_pool + @scan.callee_pool
+    # A loop the value is only written in has nothing to save.
+    pool = gather(v, h) ? (fp ? fp_allocatable_pool(regs_of(@scan.fn)) : @scan.caller_pool + @scan.callee_pool) : [] of Int32
     pool.each do |r|
-      cost = !fp && member?(@scan.callee_pool, r) && !@scan.callee_used[r] ? fresh : 0_i64
-      cost = cost + upkeep(v, r, spans, clobberers, best_cost)
-      next unless cost < best_cost
+      first = !fp && member?(@scan.callee_pool, r) && !@scan.callee_used[r] ? fresh : 0_i64
+      # What it saves is told by the reads alone, what it costs is never less than nothing.
+      next unless saved_by(r) - first > best_net && walk(v, h, r, false)
+      net = @gain - @cost - first
+      next unless net > best_net # loop-gain
       best = r
-      best_cost = cost
+      best_net = net
     end
-    return false if best < 0
-    commit(v, h, entry, best, spans, clobberers)
-    true
+    if best >= 0
+      walk(v, h, best, true)
+      reserve(h, best)
+    end
+    @blocks.each { |b| @local[b] = -1 }
+    best >= 0
   end
 
-  # The spans of the loop the value is live in, one for each block. It is live at the start of each: the loop never writes it.
-  def spans_in(v : Int32, h : Int32) : Array(Int32)
-    spans = [] of Int32
-    k = @scan.seg_head[v]
-    while k >= 0
-      b = @block_at[@scan.seg_lo[k] // 2]
-      last = @block_at[@scan.seg_hi[k] // 2]
-      while b <= last
-        if @scan.fn.blocks[b].insts.size > 0 && inside?(b, h)
-          spans << @scan.block_first[b] << (@scan.seg_hi[k] < @scan.block_last[b] ? @scan.seg_hi[k] : @scan.block_last[b])
+  # The reads of the slot that register `r` would save, by how often they run: those it is free at, each counted where no
+  # scratch register has the value already.
+  def saved_by(r : Int32) : Int64
+    row = @scan.busy[r]
+    saved = 0_i64
+    j = 0
+    while j < @blocks.size
+      b = @blocks[j]
+      factor = @scan.block_factor[b]
+      cached = false
+      e = @first[j]
+      while e < @first[j + 1]
+        what = @what[e]
+        p = @scan.block_first[b] + 2 * @at[e]
+        if what & split_reads != 0
+          saved = saved + factor if !cached && !taken_at?(row, p) && readable?(what, taken_at?(row, p + 1))
+          cached = true
         end
-        b = b + 1
+        cached = false if what & (split_calls | split_asm) != 0
+        cached = true if what & split_writes != 0
+        e = e + 1
       end
-      k = @scan.seg_next[k]
+      j = j + 1
     end
-    spans
+    saved
   end
 
-  # The instructions of the spans that clobber registers while the value is live after them: calls and asm statements.
-  def clobberers_in(v : Int32, spans : Array(Int32)) : Array(Int32)
-    found = [] of Int32
-    k = 0
-    while k < spans.size
-      i = spans[k] // 2
-      while 2 * i + 1 < spans[k + 1] || (2 * i + 1 == spans[k + 1] && spans[k + 1] == @scan.block_last[@block_at[i]])
-        found << i if instruction(i).clobbers.size > 0
-        i = i + 1
-      end
-      k = k + 2
+  def members(h : Int32) : Array(Int32)
+    if known = @members[h]
+      return known
     end
+    found = [] of Int32
+    b = 0
+    while b < @scan.fn.blocks.size
+      found << b if inside?(b, h)
+      b = b + 1
+    end
+    @members[h] = found
     found
   end
 
-  def instruction(i : Int32) : MInst
-    b = @block_at[i]
-    @scan.fn.blocks[b].insts[i - @scan.block_first[b] // 2]
-  end
-
-  # The position after the last one of the span the register is taken at: the value is in the register from there on.
-  def resume(r : Int32, s : Int32, e : Int32) : Int32
-    row = @scan.busy[r]
-    return s if row.empty?
-    p = e
-    while p >= s
-      word = row[p >> 6].unsafe_shl(63 - (p & 63))
-      if word == 0_u64
-        p = (p & ~63) - 1
-        next
+  # The blocks of loop `h` the value is live in or named in, and what in each matters to it. Whether any of them reads it.
+  def gather(v : Int32, h : Int32) : Bool
+    @readers[v].each { |i| @named[@block_at[i]] = v }
+    @writers[v].each { |b| @named[b] = v }
+    @blocks.clear
+    @from.clear
+    @to.clear
+    @first.clear
+    @at.clear
+    @what.clear
+    read = false
+    members(h).each do |b|
+      live_in = bit?(@scan.live_in[b], v)
+      live_out = bit?(@scan.live_out[b], v)
+      next unless live_in || live_out || @named[b] == v
+      insts = @scan.fn.blocks[b].insts
+      # Where the value is not live into the block, it is from the first instruction that names it on, and to the last one
+      # where it is not live out.
+      low = 0
+      high = insts.size - 1
+      unless live_in
+        while low < insts.size && !names?(insts[low], v)
+          low = low + 1
+        end
       end
-      return p + 1 if (word >> 63) != 0_u64 # loop-register-free
-      p = p - 1
+      unless live_out
+        while high >= 0 && !names?(insts[high], v)
+          high = high - 1
+        end
+      end
+      @local[b] = @blocks.size
+      @blocks << b
+      @from << @scan.block_first[b] + 2 * low
+      @to << (live_out ? @scan.block_last[b] : @scan.block_first[b] + 2 * high + 1)
+      @first << @at.size
+      i = low
+      while i <= high
+        what = matters(insts[i], v)
+        if what != 0
+          @at << i
+          @what << what
+          read = true if what & split_reads != 0
+        end
+        i = i + 1
+      end
     end
-    s
+    @first << @at.size
+    read
   end
 
-  # The position of the first instruction of the block that may leave it: what a successor finds in a register is there by then.
-  def first_branch(b : Int32) : Int32
-    insts = @scan.fn.blocks[b].insts
-    i = 0
-    while i < insts.size && !terminator?(@scan.fn.isa, insts[i])
-      i = i + 1
-    end
-    @scan.block_first[b] + 2 * i
+  def names?(inst : MInst, v : Int32) : Bool
+    inst.uses.any? { |op| op.kind == OperandKind::Virtual && op.reg == v } ||
+      inst.defs.any? { |op| op.kind == OperandKind::Virtual && op.reg == v }
   end
 
-  # What keeping the value in the register costs beside the load ahead of the loop: a load after each instruction that clobbers
-  # it and after each stretch another value has it for, and the slot reads in such a stretch. `limit` when it cannot be, or
-  # costs as much. The end of the block ahead of the loop asks nothing more: all that is live there is live at the header.
-  def upkeep(v : Int32, r : Int32, spans : Array(Int32), clobberers : Array(Int32), limit : Int64) : Int64
+  def matters(inst : MInst, v : Int32) : Int32
+    isa = @scan.fn.isa
+    what = 0
+    what = what | split_reads if inst.uses.any? { |op| op.kind == OperandKind::Virtual && op.reg == v }
+    what = what | split_writes if inst.defs.any? { |op| op.kind == OperandKind::Virtual && op.reg == v }
+    what = what | split_clobbers if inst.clobbers.size > 0
+    what = what | split_asm unless inst.asm.nil?
+    what = what | split_calls if inst.call
+    what = what | split_exits if terminator?(isa, inst)
+    what = what | split_distinct if what != 0 && distinct_inputs_and_defs?(isa, inst)
+    what
+  end
+
+  def taken_at?(row : Array(UInt64), p : Int32) : Bool
+    !row.empty? && bit?(row, p)
+  end
+
+  def taken?(row : Array(UInt64), s : Int32, e : Int32) : Bool
+    !row.empty? && s <= e && @scan.span_taken?(row, s, e)
+  end
+
+  # Whether the value can be kept in register `r` through the loop, and then @gain and @cost of it. `write` does it.
+  # A block that cannot be reached with the value in the register from every side (the register is another's where it is left
+  # for it) is entered without, and asks again with that.
+  def walk(v : Int32, h : Int32, r : Int32, write : Bool) : Bool
+    @banned.clear
+    j = 0
+    while j < @blocks.size
+      @banned << false
+      j = j + 1
+    end
+    rounds = 0
+    while true
+      @gain = 0_i64
+      @cost = 0_i64
+      @failed = false
+      needs(h, r)
+      merge_loads(h, r)
+      pass(v, h, r, false) unless @failed
+      break unless @failed
+      rounds = rounds + 1
+      return false if rounds == 6 # loop-rounds
+    end
+    pass(v, h, r, true) if write
+    true
+  end
+
+  # Where a need is not worth carrying back: to a block many others lose the value into, which reads it back once for all of
+  # them rather than each of them at its end; and into a loop of its own that loses the register on the way round, where it
+  # would be read back on every turn for a reader behind the loop.
+  def merge_loads(h : Int32, r : Int32) : Nil
     factors = @scan.block_factor
-    cost = 0_i64
-    k = 0
-    while k < spans.size
-      from = resume(r, spans[k], spans[k + 1])
-      if from > spans[k]
-        b = @block_at[spans[k] // 2]
-        return limit if spans[k + 1] == @scan.block_last[b] && (from > spans[k + 1] || from > first_branch(b)) # loop-register-at-end
-        cost = cost + factors[b]
-        @readers[v].each { |i| cost = cost + factors[b] if @block_at[i] == b && 2 * i < from }
-        return limit if cost >= limit
+    @dirty.clear
+    j = 0
+    while j < @blocks.size
+      unless @passes[j] || @gives[j]
+        l = innermost(@blocks[j])
+        while l >= 0 && l != h
+          @dirty << l unless @dirty.includes?(l)
+          l = @nest.owner[l]
+        end
       end
-      k = k + 2
+      j = j + 1
     end
-    clobberers.each { |i| cost = cost + factors[@block_at[i]] if member?(instruction(i).clobbers, r) }
-    cost < limit ? cost : limit
+    j = 0
+    while j < @blocks.size
+      b = @blocks[j]
+      if @need_in[j] && b != h
+        from = @preds[b]
+        cost = 0_i64
+        left = false
+        k = 0
+        while k < from.size
+          q = @local[from[k]]
+          left = true if leaves_dirty?(from[k], b, h)
+          k = k + 1
+          cost = cost + factors[@blocks[q]] if q >= 0 && !@passes[q] && !@gives[q]
+        end
+        ban(j) if cost > factors[b] || left # loop-merged-load
+      end
+      j = j + 1
+    end
+    nil
+  end
+
+  # Whether going from `from` to `to` leaves a loop inside `h` that loses the register.
+  def leaves_dirty?(from : Int32, to : Int32, h : Int32) : Bool
+    return false if @dirty.empty?
+    l = innermost(from)
+    while l >= 0 && l != h
+      return true if @dirty.includes?(l) && !inside?(to, l)
+      l = @nest.owner[l]
+    end
+    false
+  end
+
+  def pass(v : Int32, h : Int32, r : Int32, write : Bool) : Nil
+    at_header = @local[h]
+    if at_header >= 0 && @need_in[at_header]
+      entry = preheader(h)
+      if entry < 0
+        ban(at_header)
+      else
+        # A value another has the register for is live into the header, which then does not need this one where it starts.
+        @cost = @cost + @scan.block_factor[entry]
+        @scan.loop_loads << LoopLoad.new(v, r, entry, entry_index(entry)) if write # loop-entry-load
+      end
+    end
+    j = 0
+    while j < @blocks.size
+      walk_block(v, j, r, write)
+      j = j + 1
+    end
+    nil
+  end
+
+  def ban(j : Int32) : Nil
+    @banned[j] = true
+    @failed = true
+    nil
+  end
+
+  # What register `r` asks of each block: @need_in, and @passes, which blocks keep the value from where they start to where
+  # they are left. A block needs it where it starts when it reads it there before anything takes the register, or keeps it
+  # on to one that does.
+  def needs(h : Int32, r : Int32) : Nil
+    n = @blocks.size
+    @need_in.clear
+    @passes.clear
+    @gives.clear
+    @waiting.clear
+    j = 0
+    while j < n
+      summarise(j, r)
+      j = j + 1
+    end
+    while @waiting.size > 0
+      j = @waiting.pop
+      from = @preds[@blocks[j]]
+      k = 0
+      while k < from.size
+        q = @local[from[k]]
+        k = k + 1
+        if q >= 0 && @passes[q] && !@need_in[q] && !@banned[q]
+          @need_in[q] = true
+          @waiting << q
+        end
+      end
+    end
+    nil
+  end
+
+  # One block's part of needs.
+  def summarise(j : Int32, r : Int32) : Nil
+    row = @scan.busy[r]
+    b = @blocks[j]
+    # Whether the register is lost somewhere in the block, and whether it has the value at the end whatever it had at the start.
+    lost = false
+    gives = false
+    reads = false
+    written = false
+    position = @from[j]
+    e = @first[j]
+    while e < @first[j + 1]
+      what = @what[e]
+      p = @scan.block_first[b] + 2 * @at[e]
+      held_at_read = taken_at?(row, p)
+      held_at_write = taken_at?(row, p + 1)
+      if taken?(row, position, p - 1) || held_at_read
+        lost = true
+        gives = false
+      end
+      read = false
+      if what & split_reads != 0
+        read = !held_at_read && readable?(what, held_at_write)
+        reads = true if read && !lost && !written
+        lost = true unless read
+        gives = read
+      end
+      if held_at_read || clobbers?(b, e, r)
+        lost = true
+        gives = false
+      end
+      if what & split_writes != 0
+        written = true
+        gives = written_through?(what, read, held_at_write)
+      elsif held_at_write
+        lost = true
+        gives = false
+      end
+      position = p + 2
+      e = e + 1
+    end
+    if taken?(row, position, @to[j])
+      lost = true
+      gives = false
+    end
+    reads = false if @banned[j]
+    @need_in << reads
+    @passes << (!lost && !written)
+    @gives << gives
+    @waiting << j if reads
+    nil
+  end
+
+  # Whether a read may take the register the value is kept in, free of the others where the read is.
+  def readable?(what : Int32, held_at_write : Bool) : Bool
+    what & split_asm == 0 && !(what & split_distinct != 0 && held_at_write)
+  end
+
+  # Whether a result goes to the register. One that is also an operand does only where the operand came from it.
+  def written_through?(what : Int32, read : Bool, held_at_write : Bool) : Bool
+    return false if held_at_write || what & (split_calls | split_asm) != 0
+    what & split_reads == 0 || read # loop-write-through
+  end
+
+  def clobbers?(b : Int32, e : Int32, r : Int32) : Bool
+    what = @what[e]
+    return true if what & split_asm != 0
+    what & split_clobbers != 0 && member?(@scan.fn.blocks[b].insts[@at[e]].clobbers, r)
+  end
+
+  # Whether the loop's block `t` needs the value in the register where it starts.
+  def wanted_by?(t : Int32) : Bool
+    q = @local[t]
+    q >= 0 && @need_in[q]
+  end
+
+  # Whether a block this branch goes to needs the value.
+  def wanted_beyond?(b : Int32, inst : MInst) : Bool
+    isa = @scan.fn.isa
+    return wanted_by?(inst.target) if inst.target >= 0 && block_branch?(isa, inst)
+    if inst.table >= 0 && table_branch?(isa, inst)
+      return @scan.fn.jump_tables[inst.table].targets.any? { |t| wanted_by?(t) }
+    end
+    return false unless is_role?(isa, inst, Role::IndirectBranch)
+    @scan.succs[b].any? { |t| wanted_by?(t) }
+  end
+
+  # The blocks this branch goes to are entered without the value.
+  def ban_beyond(b : Int32, inst : MInst) : Nil
+    isa = @scan.fn.isa
+    targets = @scan.succs[b]
+    if inst.target >= 0 && block_branch?(isa, inst)
+      ban(@local[inst.target]) if wanted_by?(inst.target)
+    elsif inst.table >= 0 && table_branch?(isa, inst)
+      @scan.fn.jump_tables[inst.table].targets.each { |t| ban(@local[t]) if wanted_by?(t) }
+    else
+      targets.each { |t| ban(@local[t]) if wanted_by?(t) }
+    end
+    nil
+  end
+
+  def walk_block(v : Int32, j : Int32, r : Int32, write : Bool) : Nil
+    row = @scan.busy[r]
+    b = @blocks[j]
+    insts = @scan.fn.blocks[b].insts
+    factor = @scan.block_factor[b]
+    valid = @need_in[j]
+    # Whether a scratch register has the value here without the loop's register: a read behind another asks nothing of the slot.
+    cached = false
+    position = @from[j]
+    e = @first[j]
+    while e < @first[j + 1]
+      i = @at[e]
+      what = @what[e]
+      p = @scan.block_first[b] + 2 * i
+      valid = false if valid && taken?(row, position, p - 1) # loop-register-between
+      held_at_read = taken_at?(row, p)
+      held_at_write = taken_at?(row, p + 1)
+      if !valid && what & split_exits != 0 && wanted_beyond?(b, insts[i]) # loop-load-at-exit
+        if held_at_read
+          ban_beyond(b, insts[i])
+        else
+          @cost = @cost + factor
+          @scan.loop_loads << LoopLoad.new(v, r, b, i) if write
+          valid = true
+        end
+      end
+      read = false
+      if what & split_reads != 0
+        if !held_at_read && readable?(what, held_at_write)
+          unless valid
+            @cost = @cost + factor
+            @scan.loop_loads << LoopLoad.new(v, r, b, i) if write # loop-reload-before-read
+            valid = true
+          end
+          read = true
+          @gain = @gain + factor unless cached
+          read_from(insts[i], v, r) if write
+        else
+          valid = false
+        end
+        cached = true
+      end
+      valid = false if held_at_read || clobbers?(b, e, r) # loop-register-lost
+      cached = false if what & (split_calls | split_asm) != 0
+      if what & split_writes != 0
+        if written_through?(what, read, held_at_write)
+          write_to(insts[i], v, r) if write
+          valid = true
+        else
+          valid = false # loop-write-past
+        end
+        cached = true
+      elsif held_at_write
+        valid = false
+      end
+      position = p + 2
+      e = e + 1
+    end
+    valid = false if valid && taken?(row, position, @to[j])
+    return nil if valid || !falls_through?(@scan.fn.isa, insts) || b + 1 >= @scan.fn.blocks.size || !wanted_by?(b + 1)
+    if taken_at?(row, insts.empty? ? @scan.block_first[b] : @scan.block_last[b])
+      ban(@local[b + 1])
+    else
+      @cost = @cost + factor
+      @scan.loop_loads << LoopLoad.new(v, r, b, insts.size) if write # loop-load-at-end
+    end
+    nil
+  end
+
+  def read_from(inst : MInst, v : Int32, r : Int32) : Nil
+    k = 0
+    while k < inst.uses.size
+      op = inst.uses[k]
+      inst.uses[k] = Operand.new(OperandKind::Virtual, v, (r + 1).to_i64) if op.kind == OperandKind::Virtual && op.reg == v
+      k = k + 1
+    end
+    nil
+  end
+
+  def write_to(inst : MInst, v : Int32, r : Int32) : Nil
+    k = 0
+    while k < inst.defs.size
+      op = inst.defs[k]
+      inst.defs[k] = Operand.new(OperandKind::Virtual, v, (r + 1).to_i64) if op.kind == OperandKind::Virtual && op.reg == v
+      k = k + 1
+    end
+    nil
   end
 
   # Where the load goes in the block ahead of the loop: before its branch, if it has one.
@@ -2748,29 +3220,18 @@ class LoopReloads
     falls_through?(@scan.fn.isa, insts) ? insts.size : insts.size - 1
   end
 
-  def commit(v : Int32, h : Int32, entry : Int32, r : Int32, spans : Array(Int32), clobberers : Array(Int32)) : Nil
-    @scan.callee_used[r] = true if member?(@scan.callee_pool, r)
-    @scan.loop_loads << LoopLoad.new(v, r, entry, entry_index(entry))
-    @scan.take_span(r, @scan.block_first[entry] + 2 * entry_index(entry), @scan.block_last[entry])
-    home = Operand.new(OperandKind::Physical, r)
-    k = 0
-    while k < spans.size
-      b = @block_at[spans[k] // 2]
-      start = @scan.block_first[b] // 2
-      from = resume(r, spans[k], spans[k + 1])
-      i = (from + 1) // 2                                                                             # the first instruction that reads the register
-      @scan.loop_loads << LoopLoad.new(v, r, b, i - start) if from > spans[k] && from <= spans[k + 1] # loop-reload-after-use
-      clobberers.each do |c|
-        next unless @block_at[c] == b && c >= i && member?(instruction(c).clobbers, r) # loop-reload-after-call
-        @scan.loop_loads << LoopLoad.new(v, r, b, c - start + 1)
-      end
-      while 2 * i <= spans[k + 1]
-        inst = instruction(i)
-        inst.uses.each_with_index { |op, n| inst.uses[n] = home if op.kind == OperandKind::Virtual && op.reg == v }
-        i = i + 1
-      end
-      @scan.take_span(r, from, spans[k + 1])
-      k = k + 2
+  # The register is the value's wherever the value is in the loop, and from the load ahead of it.
+  def reserve(h : Int32, r : Int32) : Nil
+    @scan.use_in_loops(r)
+    j = 0
+    while j < @blocks.size
+      @scan.take_span(r, @from[j], @to[j])
+      j = j + 1
+    end
+    at_header = @local[h]
+    if at_header >= 0 && @need_in[at_header]
+      entry = preheader(h)
+      @scan.take_span(r, @scan.block_first[entry] + 2 * entry_index(entry), @scan.block_last[entry])
     end
     nil
   end
@@ -3175,6 +3636,30 @@ def set_aside(fn : MFunction, scan : LinearScan) : LinearScan
   scan
 end
 
+# A value without a register that one instruction makes of a number, and nothing else writes, is made again where it is read
+# rather than kept in the frame: no store where it was made, and no load. Asked behind the assignment, which has given such a
+# value a register where one was worth it.
+def mark_numbers(fn : MFunction, scan : LinearScan) : Nil
+  writes = int_row(fn.vreg_count, 0)
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.defs.each { |op| writes[op.reg] = writes[op.reg] + 1 if op.kind == OperandKind::Virtual }
+    end
+  end
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless integer_literal?(fn.isa, inst) && inst.defs.size == 1 && inst.uses.empty? && inst.asm.nil?
+      op = inst.defs[0]
+      next unless op.kind == OperandKind::Virtual && writes[op.reg] == 1 && scan.homes[op.reg] < 0 && fn.vreg_classes[op.reg] == RegClass::Gpr && !fn.vreg_wide[op.reg] # number-written-once
+      # It is made again in all 64 bits, which is what a narrower instruction made of it only if it is small and not negative.
+      next unless inst.size == 64 || (inst.imm >= 0_i64 && inst.imm <= 2147483647_i64) # number-whole
+      next unless fn.isa == isa_amd64 || literal_cost(fn.isa, inst.imm) == 1
+      fn.vreg_remat[op.reg] = inst.imm
+      fn.vreg_rematerializable[op.reg] = true
+    end
+  end
+end
+
 pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
   round = coalesce_copies_solved(fn, carry_liveness)
   solved = round[1]
@@ -3203,6 +3688,7 @@ pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
   scan.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?
   scan.assign_homes
   scan = set_aside(fn, scan)
+  mark_numbers(fn, scan) unless fn.debug_in_place?
   scan.run
   scan.insert_call_saves
   rewrite_spills(fn)

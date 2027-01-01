@@ -710,6 +710,11 @@ prove_mutation "an address does not count" "$REPO/src/compiler/lower/run_effects
   -- asks_receipts "an address" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an object's hash does not count" "$REPO/src/compiler/lower/run_effects.iyi" \
+  'primitive == "object_id" && hashing?(low) # address-hashed' 'false # address-hashed' \
+  -- asks_receipts "an object's hash" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a hash's seed does not count" "$REPO/src/compiler/lower/run_effects.iyi" \
   '(placing ? nil : @@hashes[id]?)' 'nil' \
   -- asks_receipts "a hash of a table" || status=1

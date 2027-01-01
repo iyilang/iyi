@@ -64,6 +64,8 @@ prints a prelude type's.
 | `std/http`, `std/router`, `std/fileserver`, `std/cookie`, `std/sse`, `std/websocket` | web servers and clients |
 | `std/socket`, `std/udp`, `std/dns`, `std/secure_dns`, `std/netip`, `std/http_proxy` | sockets and names |
 | `std/smtp`, `std/mail`, `std/mime`, `std/hpack`, `std/capsule` | mail and protocol pieces |
+| `std/http3`, `std/http3_session`, `std/http3_frame`, `std/qpack`, `std/alt_svc`, `std/alt_svc_client` | HTTP/3, and how a client finds it |
+| `std/quic`, `std/quic_core`, `std/quic_stream`, `std/quic_packet`, `std/quic_params`, `std/quic_recovery`, `std/quic_endpoint` | QUIC |
 
 ## Cryptography and TLS
 

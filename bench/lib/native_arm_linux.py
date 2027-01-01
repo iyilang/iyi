@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODES = {"default": [], "release": ["--release"]}
@@ -97,11 +98,20 @@ def run(command, directory, limit, env=None):
 
 
 def run_program(command, own, limit, root):
-    """Runs a program in a directory of its own, which holds its temporary files too: two of one exercise name theirs alike."""
+    """Runs a program in a directory of its own, which holds its temporary files too: two of one exercise name theirs alike.
+    std/file_utils also keeps files on a second device, so it gets a directory of its own there."""
     os.makedirs(own, exist_ok=True)
-    status, *said = run(command, own, limit, dict(os.environ, TMPDIR=own))
+    env = dict(os.environ, TMPDIR=own)
+    other = tempfile.mkdtemp(dir="/dev/shm") if os.path.isdir("/dev/shm") else None
+    if other:
+        env["FILE_UTILS_OTHER_DEVICE"] = other
+    status, *said = run(command, own, limit, env)
     shutil.rmtree(own, ignore_errors=True)
-    return status, *(some.decode(errors="replace").replace(own, "OWN").replace(root, "ROOT") for some in said)
+    texts = (some.decode(errors="replace").replace(own, "OWN").replace(root, "ROOT") for some in said)
+    if not other:
+        return status, *texts
+    shutil.rmtree(other, ignore_errors=True)
+    return status, *(text.replace(other, "SHM") for text in texts)
 
 
 def aside(said):

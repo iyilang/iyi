@@ -105,3 +105,14 @@ def run(n, f, h, p, s) : Nil
 end
 
 run(LibX.abs(-7), LibX.atof("0.25"), LibX.malloc(16), LibX.calloc(2, 4), LibX.spot(nil, 16))
+
+# Beside another alternative, what is written out takes no typedef of it either.
+def held(x : Pointer(Int32) | Char) : String
+  "written"
+end
+
+def held(x) : String
+  "any"
+end
+
+puts held(LibX.calloc(1, 4))

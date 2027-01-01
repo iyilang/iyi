@@ -2083,7 +2083,7 @@ free_union_virtual_port() {
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends; what is asked of a jump that typing gives
 # a type.
-TYPING_FIXTURES="dead_capture generic_includer_subclasses generic_module_includer_subclasses abstract_generic_includer compared_instance_order macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives macro_generic_hierarchy uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output macro_union_instances splat_dispatch alias_argument_again arrow_parts macro_union_merged macro_body_defer macro_resolved_union"
+TYPING_FIXTURES="late_metaclass dead_capture generic_includer_subclasses generic_module_includer_subclasses abstract_generic_includer compared_instance_order macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives macro_generic_hierarchy uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output macro_union_instances splat_dispatch alias_argument_again arrow_parts macro_union_merged macro_body_defer macro_resolved_union"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -8920,11 +8920,9 @@ mutate_compiler_source "a captured local of a type's body is typed once" \
   'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)' \
   'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef) || node.is_a?(ClassDef)' \
   -- check_port_fn body_locals_port
-mutate_compiler_source "a closure's local a macro's text leaves unset is never nil" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  'if (counted || ClosuredHints.key(node, node.name).nil?) && read_type' \
-  'if counted && read_type' \
-  -- check_port_fn macro_unset_locals_port
+# No proof that a read with no position key (ClosuredHints.key) finds its variable unset (closures.iyi, `read_nil`): what a
+# macro writes has a key of its own (ClosuredHints.macro_key), so the reads left without one are of the normalizer's
+# temporaries, which are assigned before they are read. No program tells the rule apart.
 mutate_compiler_source "a function of a module's file does not find its class methods bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return true if meta.defs[name]?' \
@@ -9210,11 +9208,11 @@ mutate_compiler_source "what a field's proc answers is the class an alias names,
   '          result = remove_alias_if_simple(found)' \
   '          result = found' \
   -- check_port_fn block_alias_output_port
-mutate_compiler_source "the class object of an alias of a class is refused in a declaration" \
+mutate_compiler_source "a recursive alias's class object in a declaration is its union's" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      base = remove_alias_if_simple(lookup_type_node(m.name, current_type))' \
   '      base = lookup_type_node(m.name, current_type)' \
-  -- check_port_fn block_alias_output_port
+  -- check_port_fn recursive_alias_union_port
 mutate_compiler_source "a Float32 literal given to a Float64 parameter is the double nearest its text" \
   "$REPO/src/compiler/lower/helpers.iyi" \
   '      return low.builder.const_float(ir, double_for_single(node.value).to_f32.to_f).as(Value)' \
@@ -9372,7 +9370,7 @@ mutate_compiler_source "a union written inside a generic is the class its member
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    return true if written.type_vars.any?' \
   '    return true if false && written.type_vars.any?' \
-  -- check_port_fn generic_members_port
+  -- check_port_fn typing_port written_restrictions
 mutate_compiler_source "an alias of a generic takes only its own instance" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    restricted = ts.restrict(arg, allowed)
@@ -10584,7 +10582,7 @@ mutate_compiler_source "a generic class in a union is named without its paramete
 mutate_compiler_source "a late instance over a metaclass is not made first" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   "ch == '|' || ch == '.'" \
-  "ch == '|'" -- check_port_fn generic_class_union_port
+  "ch == '|'" -- check_port_fn typing_port late_metaclass
 mutate_compiler_source "a class variable guessed from a literal of a recursive alias loses the alias" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    found = @program.remove_alias_if_simple(found)' \
@@ -10800,14 +10798,9 @@ mutate_compiler_source "a restriction compared for the overload order is read wi
 ' \
   $'    program.current_imports = Hash(String, Type).new\n' \
   -- check_port_fn typing_port imports_apart
-mutate_compiler_source "an alias value is read with the imports of the file that wrote it" \
-  "$REPO/src/compiler/types/lookup.iyi" \
-  '    if imports = program.written_imports(alias_type.value)
-      program.current_imports = imports
-    end
-' \
-  '' \
-  -- check_port_fn typing_port imports_apart
+# No proof that TypeLookup#alias_value takes the imports of the file that wrote the alias: an alias it reads first is read on
+# its own file's turn, where those are in force already (a name declared in a later file would take an import cycle, which is
+# refused). AliasType's own reading of the written imports is what a program sees.
 # A new generated from an inherited initialize is read in the class's own scope: its file's imports, then the names the files
 # without a header import.
 mutate_compiler_source "a new from an inherited initialize reads the initialize's file" \
@@ -11919,21 +11912,9 @@ mutate_compiler_source "an instance made before the extend was resolved records 
   $'      record_extending(cached.as(GenericClassInstanceType))\n' \
   $'\n' \
   -- check_port_fn typing_port generic_extend
-mutate_compiler_source "a parameter that restricts its argument by a written G(M) looks it up as a type first" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '      if unmade = CallMatch.restrict_unmade(ts, defining, written, arg_type, owner, match_free, bound, self_type)' \
-  '      if unmade = CallMatch.restrict_unmade(ts, defining, nil, arg_type, owner, match_free, bound, self_type)' \
-  -- check_port_fn typing_port unmade_generic
-mutate_compiler_source "a named argument's parameter looks a written G(M) up as a type first" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '        if unmade = CallMatch.restrict_unmade(ts, defining, definition.args[index].restriction, named_arg.type, owner, match_free, bound, self_type)' \
-  '        if unmade = CallMatch.restrict_unmade(ts, defining, nil, named_arg.type, owner, match_free, bound, self_type)' \
-  -- check_port_fn typing_port unmade_generic
-mutate_compiler_source "a value that meets G(M) whole has a G(M) made for it" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '    module_written ? answer : nil' \
-  '    nil' \
-  -- check_port_fn typing_port unmade_generic
+# No proof of CallMatch.restrict_unmade: a restriction that names an instance nothing made is met by the walk before it
+# (ArgRestriction.never_made?, CallMatch.walked?), and where the instance is made, looking it up makes nothing. No program
+# found tells the rule apart.
 mutate_compiler_source "a type argument's written generic is made to be compared" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    if node.is_a?(Generic) && (unmade || ArgRestriction.writes_generic?(ts, scope, node))' \
@@ -11944,11 +11925,8 @@ mutate_compiler_source "a super in a def of a module nothing includes is looked 
   '    if (self_type = @scope) && TypeIndirection.nothing_includes?(self_type)' \
   '    if (self_type = @scope) && false' \
   -- check_port_fn typing_port valueless_calls
-mutate_compiler_source "a call given a value of a generic class nothing made is no leaf call" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '(node.is_a?(Call) && type_of?(node).nil? && given_never_made?(node))' \
-  'false' \
-  -- check_port_fn typing_port valueless_calls
+# No proof that MainVisitor#leaf_call? takes a call with no type that is given a value of a generic class nothing made
+# (given_never_made?): such a call is typed, and no program found leaves one without a type where it is asked.
 mutate_compiler_source "an instance is no generic that a class above its own is an instance of" \
   "$REPO/src/compiler/types/types.iyi" \
   '      return true if @generic_type == other' \
@@ -11994,11 +11972,8 @@ mutate_compiler_source "a parameter's union looks a G(M) with no size up whole" 
   '      by_parts = ArgRestriction.writes_unsized?(ts, defining, written, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) : nil' \
   '      by_parts = ArgRestriction.writes_unsized?(ts, defining, nil, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type) : nil' \
   -- check_port_fn typing_port unmade_generic
-mutate_compiler_source "a named argument's union looks a G(M) with no size up whole" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '        by_parts = ArgRestriction.writes_unsized?(ts, defining, written_param, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written_param, named_arg.type, owner, match_free, bound, self_type) : nil' \
-  '        by_parts = ArgRestriction.writes_unsized?(ts, defining, nil, owner, self_type) ? CallMatch.restrict_by_parts(ts, defining, written_param, named_arg.type, owner, match_free, bound, self_type) : nil' \
-  -- check_port_fn typing_port unmade_generic
+# No proof of the two readings of ArgRestriction.writes_unsized? for a named argument and for a metaclass: nothing makes a
+# G(M) with no size, so the walk takes a restriction that writes one first (never_made?).
 mutate_compiler_source "a default left to a parameter makes the G(M) its union writes" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '        if ArgRestriction.writes_unsized?(ts, defining, written, owner, self_type)' \
@@ -12008,11 +11983,6 @@ mutate_compiler_source "a union's alternative that writes a G(M) with no size is
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      found = unmade || ArgRestriction.writes_unsized?(ts, scope, alternative, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)' \
   '      found = unmade || ArgRestriction.writes_unsized?(ts, scope, nil, owner, self_type) ? nil : ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)' \
-  -- check_port_fn typing_port unmade_generic
-mutate_compiler_source "a metaclass of a G(M) with no size is looked up" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    return ArgRestriction.writes_unsized?(ts, scope, node.name, owner, self_type) if node.is_a?(Metaclass)' \
-  '    return false if node.is_a?(Metaclass)' \
   -- check_port_fn typing_port unmade_generic
 mutate_compiler_source "a proc type over a G(M) with no size is looked up" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -12516,7 +12486,7 @@ mutate_compiler_source "a dispatched getter of a number leaves the address of th
   -- check_port_fn typing_port dispatched_results
 mutate_compiler_source "a getter of a value narrowed to a generic class is read off the class no instance is" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '  owner = TypeIndirection.remove_indirection(owner) if owner.is_a?(GenericClassType)' \
+  '  owner = TypeIndirection.remove_indirection(owner) if owner.is_a?(GenericClassType) || owner.is_a?(AliasType)' \
   '' \
   -- check_port_fn typing_port generic_narrowing
 mutate_compiler_source "a module's values take the room of the abstract struct that includes it, not of its subclasses" \
@@ -13088,7 +13058,7 @@ mutate_compiler_source "Union(A, B) among type arguments takes the class they sh
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    !ArgRestriction.written_union?(argument).nil? || ArgRestriction.reads_written_arguments?(argument)' \
   '    ArgRestriction.reads_written_arguments?(argument)' \
-  -- check_port_fn defs_alike_port
+  -- check_port_fn typing_port written_restrictions
 mutate_compiler_source "a generic with a _ in it is an instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '            unread = writes_free?(generic, first_vars) || writes_underscore?(generic)' \

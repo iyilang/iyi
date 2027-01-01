@@ -1400,8 +1400,11 @@ pub class DeclaredSettle
   property closured : Bool = false
   # The list is a whole body that may close over a variable it assigns again (ClosuredCandidates).
   property in_place : Bool = false
-  # MainVisitor#loop_hints where the list started, for one that may settle closured reads (MainVisitor#closured_lists).
-  property hints : Hash(UInt64, LocalTable)? = nil
+  # Whether the list may settle closured reads (MainVisitor#closured_lists).
+  property hinted : Bool = false
+  # For a list that may find its closed-over variables only once typed (in_place), the size of MainVisitor#hint_undo
+  # where the list started; -1 for any other.
+  property hints_mark : Int32 = -1
   # For such a list, the size of SemanticProgram#traces before each statement of the pass.
   getter statement_traces : Array(Int32) = [] of Int32
   # SemanticProgram#nesting where the list stands.
@@ -2133,6 +2136,10 @@ pub class MainVisitor < TypeNodeHost
   # the entry it learned (nested blocks that each widen a captured name would be typed twice at every level otherwise,
   # twice to the power of the depth). Cleared when the outermost one is done.
   property loop_hints : Hash(UInt64, LocalTable) = Hash(UInt64, LocalTable).new
+  # What each write of loop_hints found there, while a list that may put them back is open (DeclaredSettle#hints_mark):
+  # a copy of the whole table for every such list was work in the square of the loops and blocks of a file.
+  @hint_undo : Array(Tuple(UInt64, LocalTable?)) = [] of Tuple(UInt64, LocalTable?)
+  @hint_marks : Int32 = 0
   property loop_hint_depth : Int32 = 0
   # The statement lists typed in passes for closured reads that are open here, and ClosuredHints#read_log's size where the
   # outermost of them started. Their passes keep the loops' hints as an enclosing loop's do: hosted types a statement once,
@@ -7539,7 +7546,11 @@ pub class MainVisitor < TypeNodeHost
             started.in_place = in_place_from >= 0
             started.closured_mark = ClosuredHints.active.read_log.size
             if closured_from >= 0 || in_place_from >= 0
-              started.hints = @loop_hints.dup
+              started.hinted = true
+              if in_place_from >= 0
+                started.hints_mark = @hint_undo.size
+                @hint_marks = @hint_marks + 1
+              end
               @closured_list_mark = started.closured_mark if @closured_lists == 0
               @closured_lists = @closured_lists + 1
             end
@@ -7609,9 +7620,7 @@ pub class MainVisitor < TypeNodeHost
           pass.closured = true
           closured_widened = true
           # The pass knew of no closed-over variable: what its loops learned can be narrower than any hosted type.
-          if started_hints = pass.hints
-            @loop_hints = started_hints.dup
-          end
+          restore_loop_hints(pass.hints_mark)
           in_place_found = true
         end
         # Hosted types a statement once, with what its locals hold when it is reached, and reports what fails there;
@@ -7665,8 +7674,12 @@ pub class MainVisitor < TypeNodeHost
         # The last pass took none that is stale: what the ones before it took is typed anew.
         @speculation.stale_hits = pass.stale_before if @speculation.stale_hits == pass.stale_mark
         @speculation.fresh = pass.fresh_before
-        if pass.hints
+        if pass.hinted
           @closured_lists = @closured_lists - 1
+          if pass.hints_mark >= 0
+            @hint_marks = @hint_marks - 1
+            @hint_undo.clear if @hint_marks == 0
+          end
           @loop_hints.clear if @closured_lists == 0 && @loop_hint_depth == 0
         end
         @settle_depth = @settle_depth - 1
@@ -9139,11 +9152,29 @@ pub class MainVisitor < TypeNodeHost
   # less than it holds by then, in the body or before it, is typed again with the list, and hosted's variable held the wider
   # type already: nothing of this pass is kept for the next.
   def close_loop_hint(id : UInt64, settled : LocalTable) : Nil
+    note_loop_hint(id)
     @loop_hints[id] = settled unless @closured_lists > 0 && ClosuredHints.active.widened_since?(@closured_list_mark)
     @loop_hint_depth -= 1
     @program.nesting = @program.nesting - 1
     @loop_hints.clear if @loop_hint_depth == 0 && @closured_lists == 0
     nil
+  end
+
+  # Called before loop_hints is written under *id*.
+  private def note_loop_hint(id : UInt64) : Nil
+    @hint_undo << {id, @loop_hints[id]?} if @hint_marks > 0
+  end
+
+  # Puts loop_hints back as it was where hint_undo was *mark* long.
+  private def restore_loop_hints(mark : Int32) : Nil
+    while @hint_undo.size > mark
+      id, before = @hint_undo.pop
+      if before
+        @loop_hints[id] = before
+      else
+        @loop_hints.delete(id)
+      end
+    end
   end
 
   # Takes back what the `break`s of the block being typed left past the marks: their flows and their values.
@@ -9683,7 +9714,10 @@ pub class MainVisitor < TypeNodeHost
 
     close_loop_hint(node.object_id, head_vars)
     @turn_reads.clear if @loop_hint_depth == 0
-    @loop_hints.delete(node.object_id) if kept_unfalsy
+    if kept_unfalsy
+      note_loop_hint(node.object_id)
+      @loop_hints.delete(node.object_id)
+    end
     @kept_unfalsy = outer_kept_unfalsy || kept_unfalsy
     @break_types = old_break_types
     @next_types = old_next_types

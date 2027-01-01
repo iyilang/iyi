@@ -274,8 +274,12 @@ pub class TypeIntersect
       if module_like?(inc)
         add_including_types(inc, all, visited)
       else
-        vt = TypeQueries.virtual_type(inc)
-        all << vt unless includes_type?(all, vt)
+        # An abstract instance of a generic that includes a plain module is no member, what is below it is (hosted
+        # add_to_including_types of a generic). A generic module's instance is included by the instances too.
+        unless mod.is_a?(ModuleType) && inc.is_a?(GenericClassInstanceType) && inc.abstract? && generic_includes?(inc, mod)
+          vt = TypeQueries.virtual_type(inc)
+          all << vt unless includes_type?(all, vt)
+        end
         add_classes_below_the_generic(mod, inc, all)
       end
     end
@@ -283,19 +287,25 @@ pub class TypeIntersect
   end
 
   # A module a generic class includes is included by the generic itself in hosted, so its values are those of every
-  # class below the generic too: `class E < G(Int32)` is one. Only the instances are recorded here.
+  # class below the generic too: `class E < G(Int32)` is one. Only the instances are recorded here. An instance of a
+  # generic module is such a module where the class writes its arguments (`include C(Int32)`); written with the class's
+  # own parameter (`include C(T)`), each instance includes its own.
   private def self.add_classes_below_the_generic(mod : Type, inc : Type, all : Array(Type)) : Nil
-    return nil unless mod.is_a?(ModuleType) && inc.is_a?(GenericClassInstanceType)
-    generic = inc.as(GenericClassInstanceType).generic_type.as(GenericClassType)
-    return nil unless generic.parents.any? { |parent| parent.object_id == mod.object_id }
+    return nil unless inc.is_a?(GenericClassInstanceType) && generic_includes?(inc, mod)
     members = [] of Type
-    add_generic_class_including_types(generic, members)
+    add_generic_class_including_types(inc.as(GenericClassInstanceType).generic_type.as(GenericClassType), members)
     members.each do |member|
-      next if TypeQueries.unbound?(member) || member.is_a?(GenericClassType)
+      next if TypeQueries.unbound?(member) || member.is_a?(GenericClassType) || (member.is_a?(GenericClassInstanceType) && member.abstract?)
       vt = TypeQueries.virtual_type(member)
       all << vt unless includes_type?(all, vt)
     end
     nil
+  end
+
+  # Whether the generic of *inc* writes the include of *mod*, as the generic hosted records as the includer.
+  private def self.generic_includes?(inc : GenericClassInstanceType, mod : Type) : Bool
+    return false unless mod.is_a?(ModuleType) || mod.is_a?(GenericModuleInstanceType)
+    inc.generic_type.as(GenericClassType).parents.any? { |parent| parent.object_id == mod.object_id }
   end
 
   # Hosted GenericClassType#including_types (types.cr 2317-2328): the generic's instances, then each subclass, a

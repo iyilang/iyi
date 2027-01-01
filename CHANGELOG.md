@@ -178,7 +178,20 @@ repaired (see Fixed).
   as in 0.22.0.** With `class Held(T)` including `Shown` and
   `class Below < Held(Int32)`, a value typed as `Shown` left `Below` out of its
   types until one was passed as `Shown`: `pick(x : Held(T)) forall T` took a
-  `Held(Char)` that 0.22.0 gives to `pick(x)`.
+  `Held(Char)` that 0.22.0 gives to `pick(x)`. The same for a generic module the
+  class includes with its arguments written, `include Shown(Int32)`.
+
+- **An abstract generic class that includes a module gives the module no
+  value of its own, as in 0.22.0.** `abstract class Held(T)` with
+  `include Shown` left `Held(Int32)` among the types of a value typed as
+  `Shown` after `is_a?`: `typeof` named it, and `pick(x : Held(T)) forall T`
+  could take a value 0.22.0 gives to `pick(x)`.
+
+- **`forall T` given a value of a class hierarchy picks as 0.22.0 does when an
+  overload writes an instance of the generic.** `def h(x : Box(Array(Int32)))`
+  beside `def h(x : Nil)` makes that instance where the two are declared, before
+  `class IntBox < Box(Int32)` below them: `pick(x : Box(T)) forall T` binds `T`
+  from the first of the two, and the other order ran another overload.
 
 - **A recursive alias named in a union inside its own value builds, as in
   0.22.0.** `alias Tree = Int32 | Array(Tree?)`, and the same in a `Hash`, a

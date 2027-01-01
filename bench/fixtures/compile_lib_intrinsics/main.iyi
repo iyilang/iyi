@@ -25,6 +25,12 @@ lib LibIntrinsics
   fun sadd_over = "llvm.sadd.with.overflow.i32"(a : Int32, b : Int32) : {Int32, Bool}
   fun umul_over = "llvm.umul.with.overflow.i64"(a : UInt64, b : UInt64) : {UInt64, Bool}
   fun ssub_over = "llvm.ssub.with.overflow.i8"(a : Int8, b : Int8) : {Int8, Bool}
+  fun likely = "llvm.expect.i64"(value : Int64, expected : Int64) : Int64
+  fun likelier = "llvm.expect.with.probability.i32"(value : Int32, expected : Int32, probability : Float64) : Int32
+  fun lrint = "llvm.lrint.i64.f64"(x : Float64) : Int64
+  fun llrint = "llvm.llrint.i64.f32"(x : Float32) : Int64
+  fun copy = "llvm.memcpy.inline.p0.p0.i64"(to : Void*, from : Void*, size : UInt64, volatile : Bool)
+  fun fill = "llvm.memset.inline.p0.i64"(to : Void*, byte : UInt8, size : UInt64, volatile : Bool)
 end
 
 def zero(n : Int32 = 0) : Int32
@@ -57,3 +63,13 @@ puts LibIntrinsics.sadd_over(signed[3], signed[4]), LibIntrinsics.sadd_over(sign
 large = [4294967296_u64, 3_u64]
 puts LibIntrinsics.umul_over(large[0], large[0]), LibIntrinsics.umul_over(large[1], large[1])
 puts LibIntrinsics.ssub_over(-128_i8, 1_i8), LibIntrinsics.ssub_over(3_i8, 1_i8)
+puts LibIntrinsics.likely(7_i64, 0_i64), LibIntrinsics.likelier(signed[0], 1, 0.9)
+halves = [2.5, 3.5, -2.5, -0.4]
+halves.each { |half| puts LibIntrinsics.lrint(half) }
+puts LibIntrinsics.llrint([1.5_f32][0])
+from = 0x0102030405060708_u64
+to = 0_u64
+LibIntrinsics.copy(pointerof(to).as(Void*), pointerof(from).as(Void*), 8_u64, false)
+puts to
+LibIntrinsics.fill(pointerof(to).as(Void*), 1_u8, 8_u64, false)
+puts to

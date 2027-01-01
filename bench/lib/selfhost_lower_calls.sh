@@ -230,7 +230,7 @@ calls_fixture_comparison() {
 intrinsic_refusal_checks() {
   local driver="$1" pair name expected
   for pair in \
-    "unknown|the lib fun vzeroall binds llvm.x86.avx.vzeroall, which is not an intrinsic this compiler knows: bind a C function that does the same" \
+    "unknown|the lib fun vzeroall binds the LLVM intrinsic llvm.x86.avx.vzeroall, which this compiler does not lower" \
     "varargs|the lib fun ceil binds the LLVM intrinsic llvm.ceil.f64 with variadic arguments" \
     "argument|the lib fun ceil declares the LLVM intrinsic llvm.ceil.f64 as double (float), and the intrinsic is double (double)" \
     "result|the lib fun ceil declares the LLVM intrinsic llvm.ceil.f64 as float (double), and the intrinsic is double (double)" \

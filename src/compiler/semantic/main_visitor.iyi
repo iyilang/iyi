@@ -73,6 +73,8 @@ import compiler/foundation/error_text::{ErrorEdit, ErrorText, ExactOperation}
 import compiler/semantic/error_sites::{CallFrame, ErrorSites}
 import compiler/semantic/new::{define_new_methods, expand_new_default_arguments}
 import compiler/semantic/lib_call::{LibCall, LibCallArgument, LibCallTarget}
+import compiler/ir/lib_intrinsics::{lib_intrinsic_refusal}
+import compiler/ir/types::{TypeTable}
 
 # A constant written as an operator call is one the lowering refuses (the hosted MathInterpreter may inline it), so
 # the comparison is in a def and the constant is its result.
@@ -2155,6 +2157,7 @@ pub class MainVisitor < TypeNodeHost
   property lib_call_targets : NodeMap(LibCallTarget)
   # The call of a lib's fun that types a pointer to it (`->LibC.free`, hosted ProcPointer#call): it is never made.
   property proc_pointer_calls : NodeMap(Call)
+  @intrinsic_types : TypeTable? = nil
   # The expanded tree of each literal the hosted pass keeps (node.expanded).
   # Lowering reads this map the same way it reads lib_call_targets. The typed
   # dump prints nothing from it.
@@ -15567,7 +15570,28 @@ pub class MainVisitor < TypeNodeHost
     end
     target = LibCall.recalculate(lib_type, @program, type_node_system(@program), node.name, args, self)
     note_c_call(node, target)
+    refuse_unlowered_intrinsic(node, target)
     record_lib_call(node, target)
+  end
+
+  # An `llvm.*` name the program's target has no lowering for (ir/lib_intrinsics.iyi) is refused at the call, in live code
+  # alone: `iyi check` says what `iyi build` would.
+  def refuse_unlowered_intrinsic(node : Call, target : LibCallTarget) : Nil
+    return unless target.error.nil? && !target.untyped_args
+    return unless found = target.lib_fun
+    real = found.real_name
+    return unless real.starts_with?("llvm.")
+    flags = @program.normalizer
+    architecture = flags.has_flag?("x86_64") ? "x86_64" : (flags.has_flag?("aarch64") ? "aarch64" : (flags.has_flag?("wasm32") ? "wasm32" : ""))
+    return if architecture.empty?
+    if reason = lib_intrinsic_refusal(intrinsic_types, real, architecture)
+      cleanup_refuse(node, "the lib fun #{found.name} binds the LLVM intrinsic #{real}, which #{reason}")
+    end
+  end
+
+  # The types an intrinsic's name is read with.
+  private def intrinsic_types : TypeTable
+    @intrinsic_types ||= TypeTable.new
   end
 
   # Hosted lib.cr:29 (`Program#iyi_calls_c?`): a call that checks, of a lib fun whose machine code is C's (not a

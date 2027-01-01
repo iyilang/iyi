@@ -1,0 +1,10 @@
+# Another processor's instruction is refused at its call (built for wasm32).
+@[Unsafe("binds LLVM's intrinsics to call them")]
+module main
+
+lib LibProcessor
+  fun pause = "llvm.x86.sse2.pause"
+end
+
+LibProcessor.pause
+puts 1

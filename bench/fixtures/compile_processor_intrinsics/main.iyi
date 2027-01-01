@@ -1,0 +1,74 @@
+# The instructions of the processor a lib binds: each program prints the same on x86-64 and arm64.
+@[Unsafe("binds LLVM's intrinsics to call them")]
+module main
+import std/int
+
+lib LibProcessor
+  {% if flag?(:x86_64) %}
+    fun pause = "llvm.x86.sse2.pause"
+    fun lfence = "llvm.x86.sse2.lfence"
+    fun mfence = "llvm.x86.sse2.mfence"
+    fun sfence = "llvm.x86.sse.sfence"
+    fun clflush = "llvm.x86.sse2.clflush"(at : Void*)
+    fun rdtsc = "llvm.x86.rdtsc" : UInt64
+    fun rdtscp = "llvm.x86.rdtscp" : {UInt64, UInt32}
+    fun xgetbv = "llvm.x86.xgetbv"(register : UInt32) : UInt64
+  {% else %}
+    fun hint = "llvm.aarch64.hint"(which : Int32)
+    fun isb = "llvm.aarch64.isb"(option : Int32)
+    fun dmb = "llvm.aarch64.dmb"(option : Int32)
+    fun dsb = "llvm.aarch64.dsb"(option : Int32)
+    fun clrex = "llvm.aarch64.clrex"
+  {% end %}
+  fun counter = "llvm.readcyclecounter" : UInt64
+  fun save = "llvm.stacksave.p0" : Void*
+  fun restore = "llvm.stackrestore.p0"(to : Void*)
+end
+
+def relax : Nil
+  {% if flag?(:x86_64) %}
+    LibProcessor.pause
+    LibProcessor.lfence
+    LibProcessor.mfence
+    LibProcessor.sfence
+  {% else %}
+    LibProcessor.hint(0)
+    LibProcessor.hint(1)
+    LibProcessor.isb(15)
+    LibProcessor.dmb(11)
+    LibProcessor.dsb(11)
+    LibProcessor.clrex
+  {% end %}
+end
+
+# A stack pointer read and given back, as around an allocation on the stack.
+def framed(n : Int32) : Int32
+  top = LibProcessor.save
+  sum = n + 1
+  LibProcessor.restore(top)
+  top.address > 0_u64 ? sum : 0
+end
+
+total = 0
+1000.times do |i|
+  relax
+  total = framed(total)
+end
+puts total
+
+start = LibProcessor.counter
+1000.times { relax }
+puts LibProcessor.counter > start
+
+{% if flag?(:x86_64) %}
+  word = 41
+  LibProcessor.clflush(pointerof(word).as(Void*))
+  puts word + 1
+  first = LibProcessor.rdtsc
+  pair = LibProcessor.rdtscp
+  puts pair[0] > first, LibProcessor.rdtsc > pair[0]
+  # x87's state is always saved.
+  puts LibProcessor.xgetbv(0_u32) & 1_u64
+{% else %}
+  puts 42, true, true, 1
+{% end %}

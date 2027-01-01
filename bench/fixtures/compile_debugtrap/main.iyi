@@ -1,0 +1,12 @@
+# `llvm.debugtrap` stops the program for a debugger (SIGTRAP), as a breakpoint does, and is no `llvm.trap`.
+@[Unsafe("binds LLVM's intrinsics to call them")]
+module main
+
+lib LibTrap
+  fun debugtrap = "llvm.debugtrap"
+end
+
+puts "before"
+STDOUT.flush
+LibTrap.debugtrap
+puts "after"

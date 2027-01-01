@@ -1,76 +1,32 @@
 module compiler/lower/lib_intrinsics
 
 # The LLVM intrinsics a lib may bind (`fun larger = "llvm.smax.i32"(a : Int32, b : Int32) : Int32`) that the IR has no
-# instruction for: each is written as the instructions it stands for, or as the call of the C function LLVM makes of it.
+# instruction for: each is written as the instructions it stands for, as the call of the C function LLVM makes of it, or
+# as the `asm` of the processor's instruction. Which names are taken is ir/lib_intrinsics.iyi.
 
-import compiler/ir/inst::{Block, CallConv, Inst, IntPredicate, Op, RealPredicate}
+import compiler/ir/inst::{AsmDialect, Block, CallConv, Inst, IntPredicate, Op, RealPredicate}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/lib_intrinsics::{lib_intrinsic_signature, named_intrinsic}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
 
-# What the name of an intrinsic says: `smax` at the type i32 for `llvm.smax.i32`.
-class NamedIntrinsic
-  getter family : String
-  getter type : IrType
-
-  def initialize(@family : String, @type : IrType)
-  end
-end
-
-# The family and the type a name spells, nil where the type is none this compiler computes with.
-def named_intrinsic(low : Lowerer, name : String) : NamedIntrinsic?
-  parts = name.split('.')
-  return nil if parts.size < 3
-  # `llvm.ldexp.f64.i32`, `llvm.lround.i64.f64`: the last part is the second type.
-  parts.pop if parts.size == 4 && parts[1] == "ldexp" && parts[3] == "i32"
-  spelled = parts[parts.size - 1]
-  bits = spelled[1, spelled.size - 1].to_i?
-  return nil if bits.nil?
-  types = low.module.types
-  type = nil.as(IrType?)
-  if spelled.starts_with?("i") && (bits == 8 || bits == 16 || bits == 32 || bits == 64 || bits == 128)
-    type = types.int(bits)
-  elsif spelled.starts_with?("f") && (bits == 32 || bits == 64)
-    type = types.float(bits)
-  end
-  return nil if type.nil?
-  NamedIntrinsic.new(parts[1, parts.size - 2].join("."), type)
-end
-
-# The result and the parameters LLVM gives the family, nil for a family that is not here.
-def lib_intrinsic_signature(low : Lowerer, named : NamedIntrinsic) : {IrType, Array(IrType)}?
-  t = named.type
-  types = low.module.types
-  if t.int?
-    case named.family
-    when "smax", "smin", "umax", "umin", "sadd.sat", "uadd.sat", "ssub.sat", "usub.sat" then {t, [t, t]}
-    when "abs"                                                                          then {t, [t, types.int1]}
-    when "bitreverse"                                                                   then {t, [t]}
-    else                                                                                     nil
-    end
-  else
-    case named.family
-    when "fmuladd"                          then {t, [t, t, t]}
-    when "minimum", "maximum"               then {t, [t, t]}
-    when "canonicalize", "tan", "nearbyint" then {t, [t]}
-    when "ldexp"                            then {t, [t, types.int32]}
-    else                                         nil
-    end
-  end
-end
-
 # The call of the intrinsic *name* on *values*, nil for one that is not here. A String is why the lib's declaration is not
 # the intrinsic's.
-pub def lib_intrinsic(low : Lowerer, name : String, params : Array(IrType), values : Array(Value), result : IrType) : Inst | String | Nil
+pub def lib_intrinsic(low : Lowerer, name : String, params : Array(IrType), values : Array(Value), result : IrType) : Value | String | Nil
+  types = low.module.types
   # Says only that a loop without an effect is meant to be there.
-  return low.builder.intrinsic(IntrinsicId::Donothing, [] of IrType, [] of Value) if name == "llvm.sideeffect" && params.empty? && result == low.module.types.void
-  named = named_intrinsic(low, name)
+  return low.builder.intrinsic(IntrinsicId::Donothing, [] of IrType, [] of Value) if name == "llvm.sideeffect" && params.empty? && result == types.void
+  if name == "llvm.ubsantrap"
+    return "void (i8)" unless params == [types.int8] of IrType && result == types.void
+    return low.builder.intrinsic(IntrinsicId::Trap, [] of IrType, [] of Value)
+  end
+  named = named_intrinsic(types, name)
   return prefetch(low, name, params, result) if named.nil?
-  signature = lib_intrinsic_signature(low, named)
+  signature = lib_intrinsic_signature(types, named)
   return nil if signature.nil?
   unless params == signature[1] && result == signature[0]
-    return "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})"
+    return shown_signature(signature[0], signature[1])
   end
   b = low.builder
   x = values[0]
@@ -81,6 +37,10 @@ pub def lib_intrinsic(low : Lowerer, name : String, params : Array(IrType), valu
   when "umin"       then larger(low, IntPredicate::ULT, x, values[1])
   when "abs"        then b.select(b.icmp(IntPredicate::SLT, x, b.const_int(x.type, 0)), b.sub(b.const_int(x.type, 0), x), x)
   when "bitreverse" then reversed_bits(low, x)
+    # Only says which value is likely.
+  when "expect", "expect.with.probability" then x
+  when "lround", "llround"                 then rounded_integer(low, IntrinsicId::Round, x, result)
+  when "lrint", "llrint"                   then rounded_integer(low, IntrinsicId::Rint, x, result)
   when "fmuladd"
     # One instruction on arm64, rounded once, as LLVM makes it there; two on the x86-64 baseline.
     if low.module.target.architecture == "aarch64"
@@ -91,11 +51,125 @@ pub def lib_intrinsic(low : Lowerer, name : String, params : Array(IrType), valu
   when "minimum"      then ordered_extreme(low, x, values[1], false)
   when "maximum"      then ordered_extreme(low, x, values[1], true)
   when "canonicalize" then b.fmul(x, b.const_float(x.type, 1.0))
-  when "tan", "ldexp", "nearbyint"
+  when "tan", "ldexp", "nearbyint", "exp10", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh"
     c_math_call(low, named.family, params, values, result)
   else
     saturated(low, named.family, x, values[1])
   end
+end
+
+def shown_signature(result : IrType, params : Array(IrType)) : String
+  "#{result} (#{params.map { |t| t.to_s }.join(", ")})"
+end
+
+# `llvm.lrint` and `llvm.lround`: *x* rounded, as an integer. Outside the integer's range the answer is the processor's,
+# as with LLVM's instruction; wasm's conversion would stop the program there, so it stops at the bounds.
+def rounded_integer(low : Lowerer, mode : IntrinsicId, x : Value, result : IrType) : Inst
+  b = low.builder
+  rounded = b.intrinsic(mode, [x.type] of IrType, [x] of Value)
+  return b.intrinsic(IntrinsicId::FPToSISat, [result, x.type] of IrType, [rounded] of Value) if low.module.target.architecture == "wasm32"
+  b.fp_to_si(rounded, result)
+end
+
+# The intrinsics that are one instruction of a processor, written as the `asm` that has it, which both back ends
+# assemble; nil for another name, and for the targets where the IR's own intrinsic does it. A String is why the lib's
+# declaration is not the intrinsic's. The result of `llvm.x86.rdtscp` is the pair as a struct.
+pub def processor_intrinsic(low : Lowerer, name : String, params : Array(IrType), values : Array(Value), result : IrType) : Value | String | Nil
+  types = low.module.types
+  target = low.module.target.architecture
+  none = [] of IrType
+  address = [types.ptr(0)] of IrType
+  number = [types.int32] of IrType
+  x86 = target == "x86_64"
+  case name
+  when "llvm.x86.sse2.pause"  then fenced(low, "pause", none, params, result)
+  when "llvm.x86.sse2.lfence" then fenced(low, "lfence", none, params, result)
+  when "llvm.x86.sse2.mfence" then fenced(low, "mfence", none, params, result)
+  when "llvm.x86.sse.sfence"  then fenced(low, "sfence", none, params, result)
+  when "llvm.aarch64.clrex"   then fenced(low, "clrex", none, params, result)
+  when "llvm.aarch64.hint"    then numbered(low, "hint", 127_i64, params, values, result)
+  when "llvm.aarch64.isb"     then numbered(low, "isb", 15_i64, params, values, result)
+  when "llvm.aarch64.dmb"     then numbered(low, "dmb", 15_i64, params, values, result)
+  when "llvm.aarch64.dsb"     then numbered(low, "dsb", 15_i64, params, values, result)
+  when "llvm.x86.sse2.clflush"
+    return shown_signature(types.void, address) unless params == address && result == types.void
+    written_asm(low, "clflush ($0)", "r,~{memory}", types.void, params, values)
+  when "llvm.x86.rdtsc"
+    return shown_signature(types.int64, none) unless params.empty? && result == types.int64
+    time_stamp(low)
+  when "llvm.x86.rdtscp"
+    wanted = types.struct_of([types.int64, types.int32])
+    return shown_signature(wanted, none) unless params.empty? && result == wanted
+    parts = written_asm(low, "rdtscp", "={ax},={dx},={cx}", types.struct_of([types.int32, types.int32, types.int32]), params, values)
+    pair = low.builder.insert_value(low.builder.const_zero(wanted), joined_words(low, parts), 0)
+    low.builder.insert_value(pair, low.builder.extract_value(parts, 2), 1)
+  when "llvm.x86.xgetbv"
+    return shown_signature(types.int64, number) unless params == number && result == types.int64
+    joined_words(low, written_asm(low, "xgetbv", "={ax},={dx},{cx}", types.struct_of([types.int32, types.int32]), params, values))
+  when "llvm.readcyclecounter"
+    return shown_signature(types.int64, none) unless params.empty? && result == types.int64
+    return time_stamp(low) if x86
+    return low.builder.const_int(types.int64, 0) if target == "wasm32"
+    # The counter a program may read: the cycle counter traps outside the kernel.
+    written_asm(low, "mrs $0, cntvct_el0", "=r", types.int64, params, values)
+  when "llvm.debugtrap"
+    return nil if target == "wasm32"
+    return shown_signature(types.void, none) unless params.empty? && result == types.void
+    written_asm(low, x86 ? "int3" : "brk #61440", "", types.void, params, values)
+  when "llvm.stacksave", "llvm.stacksave.p0"
+    return nil if target == "wasm32"
+    return shown_signature(types.ptr(0), none) unless params.empty? && result == types.ptr(0)
+    written_asm(low, x86 ? "movq %rsp, $0" : "mov $0, sp", "=r", types.ptr(0), params, values)
+  when "llvm.stackrestore", "llvm.stackrestore.p0"
+    return nil if target == "wasm32"
+    return shown_signature(types.void, address) unless params == address && result == types.void
+    # The stack pointer does not move inside a function's body here, so it already is what `stacksave` read.
+    low.builder.intrinsic(IntrinsicId::Donothing, [] of IrType, [] of Value)
+  when "llvm.wasm.memory.size.i32"
+    return shown_signature(types.int32, number) unless params == number && result == types.int32
+    # Growing by no page answers the pages there are.
+    low.builder.intrinsic(IntrinsicId::WasmMemoryGrowI32, [] of IrType, [values[0], low.builder.const_int(types.int32, 0)] of Value)
+  else
+    nil
+  end
+end
+
+# An `asm` statement of the intrinsic: never removed, repeated or moved.
+def written_asm(low : Lowerer, template : String, constraints : String, result : IrType, params : Array(IrType), values : Array(Value)) : Inst
+  fn_type = low.module.types.func(params, result)
+  callee = low.builder.inline_asm(fn_type, template, constraints, true, false, AsmDialect::Att, false)
+  low.builder.call(fn_type, callee, values)
+end
+
+# An instruction of no operand that memory is neither read nor written across.
+def fenced(low : Lowerer, template : String, wanted : Array(IrType), params : Array(IrType), result : IrType) : Inst | String
+  void = low.module.types.void
+  return shown_signature(void, wanted) unless params == wanted && result == void
+  written_asm(low, template, "~{memory}", void, params, [] of Value)
+end
+
+# An arm64 instruction whose operand is part of it, so a number known here.
+def numbered(low : Lowerer, mnemonic : String, most : Int64, params : Array(IrType), values : Array(Value), result : IrType) : Inst | String
+  types = low.module.types
+  number = [types.int32] of IrType
+  return shown_signature(types.void, number) unless params == number && result == types.void
+  value = values[0]
+  unless value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt && value.as(Inst).aux_int >= 0_i64 && value.as(Inst).aux_int <= most
+    return "void (i32) with a number from 0 to #{most} written at the call"
+  end
+  written_asm(low, "#{mnemonic} ##{value.as(Inst).aux_int}", "~{memory}", types.void, [] of IrType, [] of Value)
+end
+
+# The two 32-bit words an instruction leaves, the low one first, as one 64-bit number.
+def joined_words(low : Lowerer, parts : Value) : Inst
+  b = low.builder
+  int = low.module.types.int64
+  high = b.shl(b.zext(b.extract_value(parts, 1), int), b.const_int(int, 32))
+  b.binop(Op::Or, high, b.zext(b.extract_value(parts, 0), int))
+end
+
+def time_stamp(low : Lowerer) : Inst
+  joined_words(low, written_asm(low, "rdtsc", "={ax},={dx}", low.module.types.struct_of([low.module.types.int32, low.module.types.int32]), [] of IrType, [] of Value))
 end
 
 # A hint to the processor's cache: nothing depends on it, and the arguments are evaluated as for any call.

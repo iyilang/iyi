@@ -1,0 +1,9 @@
+# An intrinsic this compiler does not lower is refused at its call.
+@[Unsafe("binds LLVM's intrinsics to call them")]
+module main
+
+lib LibBits
+  fun crc = "llvm.x86.sse42.crc32.32.8"(crc : UInt32, byte : UInt8) : UInt32
+end
+
+puts LibBits.crc(0_u32, 7_u8)

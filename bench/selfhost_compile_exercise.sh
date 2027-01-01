@@ -1124,6 +1124,48 @@ imported_class_var_port() {
 lib_intrinsics_port() {
   prelude_port lib_intrinsics "$REPO/bench/fixtures/compile_lib_intrinsics" main.iyi
 }
+# The intrinsics that are instructions of the processor, and the ones of the stack pointer.
+processor_intrinsics_port() {
+  prelude_port processor_intrinsics "$REPO/bench/fixtures/compile_processor_intrinsics" main.iyi
+}
+# `llvm.debugtrap` ends the program as the shipped build of it does, behind the same output.
+debugtrap_port() {
+  local cwd="$REPO/bench/fixtures/compile_debugtrap" shipped=0 port=0
+  rm -f "$WORK/cr_debugtrap$EXE" "$WORK/iyi_debugtrap$EXE"
+  (cd "$cwd" && "$IYI" build -o "$WORK_NATIVE/cr_debugtrap$EXE" main.iyi) > "$WORK/cr_debugtrap.log" 2>&1 || {
+    set_why "the shipped compiler does not build debugtrap: $(tail -n 5 "$WORK/cr_debugtrap.log")"
+    return 1
+  }
+  (cd "$cwd" && "$COMPILE" main.iyi -o "$WORK_NATIVE/iyi_debugtrap$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_debugtrap.log" 2>&1 || {
+    set_why "debugtrap is refused: $(port_message "$WORK/iyi_debugtrap.log")"
+    return 1
+  }
+  { "$WORK/cr_debugtrap$EXE" > "$WORK/out_cr_debugtrap.txt"; } 2> /dev/null || shipped=$?
+  { "$WORK/iyi_debugtrap$EXE" > "$WORK/out_iyi_debugtrap.txt"; } 2> /dev/null || port=$?
+  [ "$shipped" -ne 0 ] && [ "$port" -eq "$shipped" ] && cmp -s "$WORK/out_iyi_debugtrap.txt" "$WORK/out_cr_debugtrap.txt" && return 0
+  set_why "debugtrap ends with $port, the shipped build of it with $shipped"
+  return 1
+}
+# A name that is not lowered, written only where it is never called.
+intrinsic_dead_port() {
+  prelude_port intrinsic_dead "$REPO/bench/fixtures/compile_intrinsic_dead" main.iyi
+}
+# intrinsic_refused TAG DIR TARGET TEXT: the port refuses DIR's program for TARGET, in the analysis, which `iyi check`
+# runs, with TEXT in the message.
+intrinsic_refused() {
+  local tag=$1 cwd=$2 target=$3 text=$4 rc=0
+  rm -f "$WORK/iyi_$tag$EXE"
+  (cd "$cwd" && "$COMPILE" main.iyi -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$target" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/iyi_$tag$EXE" ] && grep -Fq -- "$text" "$WORK/iyi_$tag.log" && ! grep -Fq -- "lower: the lib fun" "$WORK/iyi_$tag.log" && return 0
+  set_why "$tag for $target ends with $rc: $(port_message "$WORK/iyi_$tag.log")"
+  return 1
+}
+intrinsic_refused_port() {
+  intrinsic_refused intrinsic_unlowered "$REPO/bench/fixtures/compile_intrinsic_unlowered_refused" "$PORT_TARGET" \
+      'the lib fun crc binds the LLVM intrinsic llvm.x86.sse42.crc32.32.8, which this compiler does not lower: write the instructions with `asm`' \
+    && intrinsic_refused intrinsic_processor "$REPO/bench/fixtures/compile_intrinsic_processor_refused" wasm32-wasi \
+      'the lib fun pause binds the LLVM intrinsic llvm.x86.sse2.pause, which is an instruction of x86_64, and this program is built for wasm32'
+}
 # An object given to C, as an argument or as a struct's field, is what its `to_unsafe` returns.
 c_conversion_port() {
   prelude_port c_conversion "$REPO/bench/fixtures/compile_c_conversion" main.iyi
@@ -3845,11 +3887,28 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped lib_intrinsics "$REPO/bench/fixtures/compile_lib_intrinsics" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_intrinsics.txt")" = "$(printf '1024.0\n0.125\n1.0\n10.0\n-1.0\n2.0\n-0.0\n0.0\nfalse\nfalse\n4611967493404098560\n2\n55\n70\n128\n128\n2147483648\n510274632\n7\n-2147483648\n3\n-7\n4000000000\n3\n2147483647\n-2147483648\n4\n255\n-32768\n0\n{-2147483648, true}\n{4, false}\n{0, true}\n{9, false}\n{127, true}\n{2, false}')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_intrinsics.txt")" = "$(printf '1024.0\n0.125\n1.0\n10.0\n-1.0\n2.0\n-0.0\n0.0\nfalse\nfalse\n4611967493404098560\n2\n55\n70\n128\n128\n2147483648\n510274632\n7\n-2147483648\n3\n-7\n4000000000\n3\n2147483647\n-2147483648\n4\n255\n-32768\n0\n{-2147483648, true}\n{4, false}\n{0, true}\n{9, false}\n{127, true}\n{2, false}\n7\n-7\n2\n4\n-2\n0\n2\n72623859790382856\n72340172838076673')" ] \
    && lib_intrinsics_port; then
   echo "  compile_lib_intrinsics: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_intrinsics.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_lib_intrinsics diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped processor_intrinsics "$REPO/bench/fixtures/compile_processor_intrinsics" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_processor_intrinsics.txt")" = "$(printf '1000\ntrue\n42\ntrue\ntrue\n1')" ] \
+   && processor_intrinsics_port && debugtrap_port; then
+  echo "  compile_processor_intrinsics: identical stdout ($(tr -d '\r' < "$WORK/out_cr_processor_intrinsics.txt" | tr '\n' ' ')), debugtrap ends as the shipped build"
+else
+  echo "  FAIL: compile_processor_intrinsics diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped intrinsic_dead "$REPO/bench/fixtures/compile_intrinsic_dead" main.iyi \
+   && intrinsic_dead_port && intrinsic_refused_port; then
+  echo "  compile_intrinsic_refused: a name that is not lowered is refused where it can be called"
+else
+  echo "  FAIL: compile_intrinsic_refused: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8320,6 +8379,26 @@ mutate_compiler_source "the pair an overflow intrinsic gives is not stored into 
   $'    store_aligned(low, low.builder.extract_value(pair, i), field)\n' \
   '' \
   -- check_port_fn lib_intrinsics_port
+mutate_compiler_source "what llvm.expect answers is the value said to be likely" \
+  "$REPO/src/compiler/lower/lib_intrinsics.iyi" \
+  '  when "expect", "expect.with.probability" then x' \
+  '  when "expect", "expect.with.probability" then values[1]' \
+  -- check_port_fn lib_intrinsics_port
+mutate_compiler_source "llvm.stacksave reads no stack pointer" \
+  "$REPO/src/compiler/lower/lib_intrinsics.iyi" \
+  '    written_asm(low, x86 ? "movq %rsp, $0" : "mov $0, sp", "=r", types.ptr(0), params, values)' \
+  '    low.builder.const_null(types.ptr(0))' \
+  -- check_port_fn processor_intrinsics_port
+mutate_compiler_source "a name that is not lowered is refused in a branch that never runs" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      cleanup_refuse(node, "the lib fun #{found.name} binds' \
+  '      refuse_live(node, "the lib fun #{found.name} binds' \
+  -- check_port_fn intrinsic_dead_port
+mutate_compiler_source "the analysis takes any llvm name, and check says nothing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    refuse_unlowered_intrinsic(node, target)\n' \
+  '' \
+  -- check_port_fn intrinsic_refused_port
 mutate_compiler_source "an object given to a C struct's field is stored as it is" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   '    if converted = low.analysed.expansions[target.body]?' \

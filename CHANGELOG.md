@@ -62,6 +62,11 @@ repaired (see Fixed).
 - **A `@[ThreadLocal]` variable may hold no object**, which the collector would
   have missed.
 - **`ldflags:` runs no command.** `pkg_config:` asks for a library's flags.
+- **An `llvm.` name in a `lib` is lowered by this compiler or refused** by
+  `iyi check`, which names `asm`: 0.22.0 handed any name to LLVM. Pause, the
+  fences, `rdtsc`, `readcyclecounter`, the arm64 hints and barriers, `expect`,
+  `lrint`, the stack pointer's save and the rest the guide lists are lowered
+  (#483).
 - **Answers that changed:** collections of two element types compare element by
   element; `Float#infinite?` is true or false; a symbol prints as `:name`; a
   loop method answers nil where its `break` is not taken; NaN sorts after every

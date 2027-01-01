@@ -353,6 +353,33 @@ end
 puts LibM.cbrt(27.0)
 ```
 
+### An `llvm.` function in a `lib`
+
+0.22.0 handed any such name to LLVM. `iyi` writes these itself:
+
+- everywhere: the overflow operations, counting and reversing bits, byte swaps,
+  `fshl` and `fshr`, `abs`, `smax` and its kind, saturating `add` and `sub`,
+  `memcpy`, `memmove` and `memset`, the mathematics, `lrint` and `lround`,
+  `expect`, `assume`, `prefetch`, `trap`, `debugtrap`, `ubsantrap`,
+  `readcyclecounter`, `stacksave` and `stackrestore`;
+- on x86-64: `pause`, the three fences, `clflush`, `rdtsc`, `rdtscp`, `xgetbv`;
+- on arm64: `hint`, `isb`, `dmb`, `dsb`, `clrex`.
+
+Any other is refused, also by `iyi check`: write the instruction with `asm`, or
+bind a C function that does the same.
+
+<!-- old: 2147483647 | new: refused: which this compiler does not lower -->
+```iyi
+@[Unsafe("binds an LLVM intrinsic")]
+module bits
+
+lib LibBits
+  fun shl_sat = "llvm.sshl.sat.i32"(value : Int32, by : Int32) : Int32
+end
+
+puts LibBits.shl_sat(1000000, 20)
+```
+
 ### Rarely met
 
 | What | What to write |

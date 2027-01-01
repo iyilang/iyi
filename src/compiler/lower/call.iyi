@@ -60,7 +60,8 @@ import compiler/lower/closure::{allocate_closure}
 import compiler/lower/context::{Lowerer, LowerContext, LowerVar, LowerVars, MarkEvent, MarkRecord, MarkStep, MarkWindow}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type_id_value, upcast, downcast, pointer_of_value, type_id_of_value, mixed_type_id_of_pointer, match_type_id}
-import compiler/lower/lib_intrinsics::{c_math_call, c_math_function?, integer_power, lib_intrinsic, swapped_halves}
+import compiler/ir/lib_intrinsics::{lib_intrinsic_refusal, without_inline}
+import compiler/lower/lib_intrinsics::{c_math_call, c_math_function?, integer_power, lib_intrinsic, processor_intrinsic, swapped_halves}
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, metaclass_class_owner, target_def_fun, visit_node}
@@ -2268,29 +2269,37 @@ def codegen_lib_intrinsic(low : Lowerer, lib_fun : LibFun, params : Array(IrType
   if lib_fun.varargs?
     refuse_port("lower: the lib fun #{lib_fun.name} binds the LLVM intrinsic #{real} with variadic arguments, which no intrinsic takes")
   end
+  # The analysis refused these at the call already (`iyi check`).
+  if real.starts_with?("llvm.") && (reason = lib_intrinsic_refusal(low.module.types, real, low.module.target.architecture))
+    refuse_port("lower: the lib fun #{lib_fun.name} binds the LLVM intrinsic #{real}, which #{reason}")
+  end
   result = low.typer.llvm_return_type(ret)
-  found = intrinsic_match(real, low.module.types)
+  tuple = ret.is_a?(TupleInstanceType)
+  shape = tuple ? low.module.types.struct_of(ret.as(TupleInstanceType).tuple_types.map { |member| low.typer.llvm_type(member) }) : result
+  instruction = processor_intrinsic(low, real, params, values, shape)
+  refuse_intrinsic_signature(lib_fun, params, shape, instruction) if instruction.is_a?(String)
+  if instruction.is_a?(Value)
+    return tuple ? stored_pair(low, instruction.as(Value), ret.as(TupleInstanceType)) : instruction.as(Value)
+  end
+  found = intrinsic_match(without_inline(real), low.module.types)
   if found.nil?
     made = lib_intrinsic(low, real, params, values, result)
     refuse_intrinsic_signature(lib_fun, params, result, made) if made.is_a?(String)
-    return made.as(Value) if made.is_a?(Inst)
+    return made.as(Value) if made.is_a?(Value)
     refuse_port("lower: the lib fun #{lib_fun.name} binds #{real}, which is not an intrinsic this compiler knows: bind a C function that does the same, or write it in iyi")
   end
   match = found.as(IntrinsicMatch)
   signature = intrinsic_signature(match.id, match.overload, low.module.types)
-  if ret.is_a?(TupleInstanceType) && signature[0].struct?
-    return overflow_tuple(low, lib_fun, match, signature, params, values, ret)
+  if tuple && signature[0].struct?
+    unless params == signature[1] && shape.fields == signature[0].fields
+      refuse_intrinsic_signature(lib_fun, params, low.typer.llvm_type(ret), "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})")
+    end
+    # An operation that tells whether it overflowed (`fun sadd = "llvm.sadd.with.overflow.i32"(a : Int32, b : Int32) :
+    # {Int32, Bool}`).
+    return stored_pair(low, low.builder.intrinsic(match.id, match.overload, values), ret.as(TupleInstanceType))
   end
   unless params == signature[1] && result == signature[0]
     refuse_intrinsic_signature(lib_fun, params, result, "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})")
-  end
-  unless low.module.target.architecture.starts_with?("wasm")
-    case match.id
-    when IntrinsicId::Readcyclecounter
-      refuse_port("lower: the lib fun #{lib_fun.name} binds the LLVM intrinsic #{real}, which this compiler makes no instruction for: read the clock instead, `Time.monotonic` of std/time")
-    when IntrinsicId::Frameaddress, IntrinsicId::Returnaddress
-      refuse_port("lower: the lib fun #{lib_fun.name} binds the LLVM intrinsic #{real}, which this compiler makes no instruction for: `pointerof` of a local tells where the frame is, and __DIR__, __FILE__ and __LINE__ as a parameter's default tell who calls")
-    end
   end
   # An arm64 processor multiplies and adds in one instruction.
   unless match.id == IntrinsicId::Fma && low.module.target.architecture == "aarch64"
@@ -2307,19 +2316,13 @@ def refuse_intrinsic_signature(lib_fun : LibFun, params : Array(IrType), result 
   refuse_port("lower: the lib fun #{lib_fun.name} declares the LLVM intrinsic #{lib_fun.real_name} as #{declared}, and the intrinsic is #{wanted} (ir/intrinsics.iyi intrinsic_signature)")
 end
 
-# An operation that tells whether it overflowed (`fun sadd = "llvm.sadd.with.overflow.i32"(a : Int32, b : Int32) :
-# {Int32, Bool}`): the pair LLVM gives is no tuple of the program's, so its two members are stored into one (hosted
+# The two values an intrinsic gives are no tuple of the program's, so its members are stored into one (hosted
 # llvm_intrinsic_return_type, fun.cr).
-def overflow_tuple(low : Lowerer, lib_fun : LibFun, match : IntrinsicMatch, signature : {IrType, Array(IrType)}, params : Array(IrType), values : Array(Value), ret : TupleInstanceType) : Value
-  members = ret.tuple_types.map { |member| low.typer.llvm_type(member) }
-  unless params == signature[1] && members == signature[0].fields
-    refuse_intrinsic_signature(lib_fun, params, low.typer.llvm_type(ret), "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})")
-  end
-  pair = low.builder.intrinsic(match.id, match.overload, values)
+def stored_pair(low : Lowerer, pair : Value, ret : TupleInstanceType) : Value
   tuple_ir = low.typer.llvm_type(ret)
   slot = low.alloca(tuple_ir, "")
   zero = low.builder.const_int(low.module.types.int32, 0)
-  members.each_index do |i|
+  ret.tuple_types.each_index do |i|
     field = low.builder.inbounds_gep(tuple_ir, slot, [zero, low.builder.const_int(low.module.types.int32, i)] of Value)
     store_aligned(low, low.builder.extract_value(pair, i), field)
   end

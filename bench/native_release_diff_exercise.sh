@@ -77,7 +77,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -679,6 +679,9 @@ mutation 'isel: any compare after a 128-bit add is answered with its carry' "$IS
 mutation 'isel: whether a 128-bit add did not wrap is answered with its carry' "$ISEL" \
   '      if test.op == Op::ICmp && test.aux_int == IntPredicate::ULT.value.to_i64 && test.args[0] == sum && (test.args[1] == sum.args[0] || test.args[1] == sum.args[1]) && !@deferred.has_key?(test) # wide-carry-flag' \
   '      if test.op == Op::ICmp && (test.aux_int == IntPredicate::ULT.value.to_i64 || test.aux_int == IntPredicate::UGE.value.to_i64) && test.args[0] == sum && (test.args[1] == sum.args[0] || test.args[1] == sum.args[1]) && !@deferred.has_key?(test) # wide-carry-flag' release carry_words
+mutation 'simplify: a difference with the number on its left is turned round' src/compiler/ir/opt/simplify.iyi \
+  '      value = number_last(inst) if !value && (inst.op == Op::Add || inst.op == Op::Mul || inst.op == Op::And || inst.op == Op::Or || inst.op == Op::Xor)' \
+  '      value = number_last(inst) if !value && (inst.op == Op::Add || inst.op == Op::Sub || inst.op == Op::Mul || inst.op == Op::And || inst.op == Op::Or || inst.op == Op::Xor)' release turned_numbers
 mutation 'peephole: a compare is dropped where two ways meet' "$PEEP" \
   '      from[s] = from[s] == -1 ? b : -2 if s >= 0 && s < n' \
   '      from[s] = b if s >= 0 && s < n' release word_forms

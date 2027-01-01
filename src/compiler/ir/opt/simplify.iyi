@@ -308,6 +308,15 @@ class Simplifier
     !indeterminate?(value) && !pointer_derived?(value)
   end
 
+  # A sum, a product or a bit operation with the number on its left is the same with it on its right, which is where the other rules
+  # and the back end look for it: `256 + i` is an index with a displacement, as `i + 256` is.
+  def number_last(inst : Inst) : Value?
+    return nil if int_value(inst.args[0]).nil? || !int_value(inst.args[1]).nil?
+    turned = new_inst(inst.op, inst.type, [inst.args[1], inst.args[0]] of Value, inst.aux_int)
+    insert_before(inst, turned)
+    turned
+  end
+
   # A compare with the number on its left asks the same with it on its right, which is where the other rules and the back end look for
   # it. The compare made in its place is simplified in turn.
   def number_first(inst : Inst) : Value?
@@ -930,6 +939,7 @@ class Simplifier
       value = float_identity(inst) if !value && (inst.op == Op::FAdd || inst.op == Op::FSub || inst.op == Op::FMul || inst.op == Op::FDiv)
       value = doubled_float(inst) if !value && inst.op == Op::FMul
       value = inverted_divisor(inst) if !value && inst.op == Op::FDiv
+      value = number_last(inst) if !value && (inst.op == Op::Add || inst.op == Op::Mul || inst.op == Op::And || inst.op == Op::Or || inst.op == Op::Xor)
       replace(inst, value) if value
     when Op::FPExt, Op::FPTrunc, Op::SIToFP, Op::UIToFP
       if value = fold_float_cast(@builder, inst.op, inst.args[0], inst.type)

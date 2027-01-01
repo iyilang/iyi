@@ -105,6 +105,10 @@ repaired (see Fixed).
   carry of a 128-bit sum is read off the addition that makes it, and a number
   shifted down by a word is known to have an empty upper half: `std/big`'s
   checks take 1.03 times 0.22.0's instructions, where they took 1.33 times.
+- **`--release` indexes `table[256 + i]` without working the sum out first.** A
+  number written on the left of a sum, a product or a bit operation is used as
+  one written on the right is: `std/password`'s checks take a fifth fewer
+  instructions.
 - **JSON numbers of 16 to 18 digits are read without a copy of their text.** A
   double written in full has seventeen: reading such a document with
   `PullParser` or `from_json` takes a fifth fewer instructions, and nothing is

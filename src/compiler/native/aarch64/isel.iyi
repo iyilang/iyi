@@ -37,6 +37,7 @@ import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_c
 import compiler/native/held_addresses::{HeldAddresses}
 import compiler/ir/opt/effects::{leaves_base?}
 import compiler/ir/opt/fold::{high_word_zero?}
+import compiler/ir/opt/pack::{counted_lanes}
 import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic, signed_magic}
 import compiler/native/aarch64/peephole::{fold_peepholes}
 
@@ -2393,7 +2394,16 @@ class Isel
       return if users && users.all? { |user| (user.op == Op::Shl || user.op == Op::LShr || user.op == Op::AShr) && user.args[1] == i }
       t = i.args[0].type
       lane = (t.bits // 8).to_i64 << 16
-      bind_result(i, [packed((t.float? ? 0x4E000400_i64 : 0x4E000C00_i64) | lane, first_leaf(i.args[0]))])
+      if i.aux_int == 0_i64
+        bind_result(i, [packed((t.float? ? 0x4E000400_i64 : 0x4E000C00_i64) | lane, first_leaf(i.args[0]))])
+        return
+      end
+      # Lane k further on by k steps (ir/opt/pack.iyi): the two halves of the steps by zip1, and the value added to them.
+      low = move_bits_to_fp(const_gpr(counted_lanes(i.aux_int, t.bits, 0)), 64)
+      high = move_bits_to_fp(const_gpr(counted_lanes(i.aux_int, t.bits, 64 // t.bits)), 64)
+      made = packed(0x4EC03800_i64, low, high) # packed-counting-halves
+      made = packed(packed_word(Op::Add, t.bits), made, packed(0x4E000C00_i64 | lane, first_leaf(i.args[0]))) unless integer_constant(i.args[0]) == 0_i64
+      bind_result(i, [made])
       return
     end
     a = first_leaf(i.args[0])

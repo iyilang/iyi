@@ -179,6 +179,11 @@ repaired (see Fixed).
   is read by the addition (or the bit operation) itself, and the low byte of a
   value that is used again is taken in one move: `std/password`'s checks take a
   further 8% fewer instructions.
+- **`--release` fills 16 bytes at a time what a loop computes from its counter**
+  (`b[i] = ((i * 31 + 7) & 0xFF).to_u8`), and takes the checks out of such loops,
+  and of counted loops with a product by a constant, in programs that run tasks
+  on threads too: `std/http2`'s checks take 1.04 times 0.22.0's instructions,
+  where they took 1.58 times.
 - **JSON numbers of 16 to 18 digits are read without a copy of their text.** A
   double written in full has seventeen: reading such a document with
   `PullParser` or `from_json` takes a fifth fewer instructions, and nothing is

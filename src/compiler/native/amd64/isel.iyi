@@ -40,6 +40,7 @@ import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/held_addresses::{HeldAddresses}
 import compiler/ir/opt/fold::{value_bound, not_negative?, high_word_zero?}
+import compiler/ir/opt/pack::{counted_lanes}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
@@ -2892,7 +2893,7 @@ class X64Isel
       # A shift's count is the instruction's own.
       users = @users[i]?
       return if users && users.all? { |user| (user.op == Op::Shl || user.op == Op::LShr || user.op == Op::AShr) && user.args[1] == i }
-      bind_result(i, [splat(i.args[0])])
+      bind_result(i, [i.aux_int == 0_i64 ? splat(i.args[0]) : counting_splat(i.args[0], i.aux_int)])
       return
     end
     a = first_leaf(i.args[0])
@@ -2954,6 +2955,24 @@ class X64Isel
     held = packed(0x60_i64, held, held) if t.bits == 8
     held = packed(0x61_i64, held, held) if t.bits <= 16
     packed_shuffle(held, 0_i64)
+  end
+
+  # A value in every lane, and lane k further on by k steps (ir/opt/pack.iyi): the two halves of the steps, and the value added.
+  def counting_splat(v : Value, step : Int64) : Int32
+    bits = v.type.bits
+    halves = [0, 64 // bits].map do |from|
+      held = @mf.new_wide_vreg
+      m = xop(XOp::MovToF)
+      m.fp = true
+      m.size = 64
+      m.defs << vop(held)
+      m.uses << vop(const_gpr(counted_lanes(step, bits, from)))
+      emit(m)
+      held
+    end
+    made = packed(0x6C_i64, halves[0], halves[1]) # packed-counting-halves
+    return made if int_const(v) == 0_i64
+    packed(packed_code(Op::Add, v.type), made, splat(v)) # packed-counting-from
   end
 
   # Lanes of `from` bits, those at the low end, as lanes of `to` bits: each lies `to // from` times in its new one, and is shifted down.

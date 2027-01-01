@@ -79,7 +79,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args loop_shapes literal_runs"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers masked_copies low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args loop_shapes literal_runs"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -700,6 +700,9 @@ mutation 'isel: whether a 128-bit add did not wrap is answered with its carry' "
 mutation 'simplify: a difference with the number on its left is turned round' src/compiler/ir/opt/simplify.iyi \
   '      value = number_last(inst) if !value && (inst.op == Op::Add || inst.op == Op::Mul || inst.op == Op::And || inst.op == Op::Or || inst.op == Op::Xor)' \
   '      value = number_last(inst) if !value && (inst.op == Op::Add || inst.op == Op::Sub || inst.op == Op::Mul || inst.op == Op::And || inst.op == Op::Or || inst.op == Op::Xor)' release turned_numbers
+mutation 'peephole: the low half of a value that is still read is taken as its low byte' "$PEEP" \
+  '            m.imm = sum.imm == 255_i64 ? 8_i64 : 16_i64' \
+  '            m.imm = 8_i64' release masked_copies
 mutation 'peephole: a compare is dropped where two ways meet' "$PEEP" \
   '      from[s] = from[s] == -1 ? b : -2 if s >= 0 && s < n' \
   '      from[s] = b if s >= 0 && s < n' release word_forms

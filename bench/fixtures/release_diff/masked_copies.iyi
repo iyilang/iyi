@@ -1,0 +1,47 @@
+@[Unsafe("words read through addresses, as std/password adds two of Blowfish's boxes")]
+module masked_copies
+
+import std/int
+
+# The low byte or half of a value that is still read, which is one move with zeros above it; and a sum or a bit operation
+# of two words in memory, one of which the operation reads itself.
+
+@[NoInline]
+def parts(x : UInt64, y : UInt32, z : Int64) : UInt64
+  a = x & 255_u64
+  b = x & 65535_u64
+  c = y & 255_u32
+  d = y & 65535_u32
+  e = z & 255_i64
+  f = z & 65535_i64
+  a &* 3_u64 &+ b &* 5_u64 &+ c.to_u64 &* 7_u64 &+ d.to_u64 &* 11_u64 &+ e.unsafe_to_u64 &* 13_u64 &+ f.unsafe_to_u64 &* 17_u64 &+ x &* 19_u64 &+ y.to_u64 &* 23_u64 &+ z.unsafe_to_u64
+end
+
+@[NoInline]
+def pairs(s : Pointer(UInt32), i : Int32, j : Int32, k : Int32) : UInt32
+  a = s[i]
+  b = s[j]
+  c = a &+ b
+  d = s[k]
+  e = s[i]
+  f = e ^ d
+  g = s[j]
+  h = s[k]
+  l = (h | g) & c
+  m = s[k]
+  n = s[i]
+  o = n &+ m
+  (c &* 31_u32 &+ f) &* 31_u32 &+ l &* 31_u32 &+ o &+ m
+end
+
+table = [] of UInt32
+256.times { |k| table << (k.unsafe_to_u32 &* 2654435761_u32 &+ 40503_u32) }
+h = 0_u64
+t = 0_u32
+3000.times do |k|
+  x = k.to_u64 &* 11400714819323198485_u64
+  h = h &* 1000003_u64 &+ parts(x, k.unsafe_to_u32 &* 2246822519_u32, x.unsafe_to_i64)
+  t = t &* 31_u32 &+ pairs(table.to_unsafe, k & 255, (k &* 7) & 255, (k &* 13) & 255)
+end
+puts h
+puts t

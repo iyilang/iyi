@@ -3867,6 +3867,16 @@ prove_mutation 'SK18: a thread-local address is carried past a turn of a loop' s
   '            true                                                                                  # load-late-thread' \
   -- mutation_check SK18 sink load_late_keep || fail 'SK18 was not caught'
 mutation_result SK18
+prove_mutation 'SK19: the first operand'"'"'s load takes the place of the one read from memory' src/compiler/ir/opt/sink.iyi \
+  'at = at - 1 if second_in_place?(user, load, insts[at - 1], uses) # late-second' \
+  '# late-second' \
+  -- mutation_check SK19 sink second_load || fail 'SK19 was not caught'
+mutation_result SK19
+prove_mutation 'SK20: a word updated where it stands is read ahead of the other operand' src/compiler/ir/opt/sink.iyi \
+  'store.op == Op::Store && store.args[1] == load.args[0] # late-back' \
+  'false # late-back' \
+  -- mutation_check SK20 sink second_load || fail 'SK20 was not caught'
+mutation_result SK20
 prove_mutation 'SK14: a load read besides the phi is joined' src/compiler/ir/opt/sink.iyi \
   ' && @uses.use_count(load) == 1 # join-alone' \
   ' # join-alone' \

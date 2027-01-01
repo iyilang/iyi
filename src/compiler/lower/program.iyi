@@ -72,6 +72,7 @@ import compiler/native/wasm/link::{WasmLinkOptions}
 import compiler/native/wasm/object::{WasmObject}
 import compiler/native/wasm/program::{wasm_start}
 import compiler/backend/native::{NativeBackend}
+import std/digest::{XXH64}
 import std/file
 import std/slice::{Bytes}
 
@@ -403,7 +404,7 @@ end
 # the program's own code calls (SemanticProgram#iyi_libc_thread_call) and `iyi_funs` names its top-level `fun`s with a
 # body: iyi code, which the link never takes for C. `link_flags` are the command line's `--link-flags`.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
-pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil, iyi_funs : Array(String) = [] of String, link_flags : String = "", static_link : Bool = false, library_paths : Array(String) = [] of String, cache_root : String? = nil, kept : String? = nil) : String?
+pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil, iyi_funs : Array(String) = [] of String, link_flags : String = "", static_link : Bool = false, library_paths : Array(String) = [] of String, cache_root : String? = nil, kept : String? = nil, memo : OutputMemo? = nil) : String?
   ask = link_ask(mod, annotations, link_flags, static_link, library_paths)
   return ask if ask.is_a?(String)
   ask.kept = kept
@@ -415,10 +416,59 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   result = link_native_objects(mod, objects, identifier, ask)
   return result.as(String) if result.is_a?(String)
   image = result.as(LinkedImage)
-  refusal = write_image(String.new(image.executable), image.companions, output)
+  executable = String.new(image.executable)
+  refusal = write_image(executable, image.companions, output)
   return refusal if refusal
   place_dlls(annotations.compact_map { |ann| ann.dll }, output, library_paths) if mod.target.msvc? && !static_link
+  memo.keep(executable, image.companions) if memo && !ask.external # memo-own-link
   nil
+end
+
+# What the last build of an output made it of (`key`) and what it wrote: a build of the same writes the same files again and
+# runs no pass, no back end and no linker (Compiler#output_memo). Only the compiler's own linker's are remembered, which
+# reads the objects and nothing else.
+pub class OutputMemo
+  HEAD = "iyi-whole 1 "
+
+  def initialize(@path : String, @key : String)
+  end
+
+  # Writes the last build's executable and what stands beside it again, when it was made of what this one is and they are
+  # still the bytes it wrote; false when this build is to make them.
+  def reuse(output : String) : Bool
+    text = File.read?(@path)
+    return false unless text.is_a?(String)
+    lines = text.lines
+    return false if lines.size < 3 || lines[0] != HEAD + @key || lines[lines.size - 1] != "end"
+    executable = ""
+    companions = Hash(String, Bytes).new
+    (1...lines.size - 1).each do |k|
+      suffix, _, digest = lines[k].partition(' ')
+      name = BuildInputs.unhex(suffix)
+      return false if name.nil?
+      content = File.read?(name.empty? ? output : companion_name(output, name))
+      return false unless content.is_a?(String) && XXH64.hexdigest(content) == digest # memo-file-unchanged
+      if name.empty?
+        executable = content
+      else
+        companions[name] = Bytes.of(content)
+      end
+    end
+    return false if executable.empty?
+    write_image(executable, companions, output).nil?
+  end
+
+  # Remembers what was written. What cannot be written is not: the next build compiles.
+  def keep(executable : String, companions : Hash(String, Bytes)) : Nil
+    text = String::Builder.new
+    text << HEAD << @key << '\n' << ' ' << XXH64.hexdigest(executable) << '\n'
+    companions.each do |suffix, bytes|
+      text << BuildInputs.hex(suffix) << ' ' << XXH64.hexdigest(String.new(bytes)) << '\n'
+    end
+    text << "end\n"
+    File.write?(@path, text.to_s)
+    nil
+  end
 end
 
 # The link phase of a wasm32 program (native/link/wasi_link.iyi): its objects become one module. *tasks*: whether the host

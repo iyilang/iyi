@@ -126,6 +126,12 @@ repaired (see Fixed).
   copies of one check fail in one place, and a long literal of numbers is copied
   from a constant. On Windows kilim's `bench/core` is 15% smaller and iyi-metric
   20% smaller than without these.
+- **A `--release` build after an edit that changes no code takes a third to
+  two thirds less.** An unused constant, or any edit that leaves the lowered
+  program as it was, writes the last build's executable again instead of
+  optimizing, generating and linking it: iyi-web's hello 6.8 to 2.5 s, a
+  program of `std/json` 1.16 to 0.43 s. The bytes are a full build's; `--force`
+  compiles. A program another linker links is always compiled.
 - **A `--release` build runs the last part of the optimizer on the code
   generator's threads** (#476, @jwaldrip). The passes after escape analysis run
   on a copy of each function where its code is made, and a rebuild takes an

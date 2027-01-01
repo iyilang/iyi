@@ -1594,6 +1594,7 @@ pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifie
     return "#{why}, and only a linker of #{mod.target.original_triple} links that: --cross-compile writes the object and the command that links it there"
   end
   own = elf || pe_program?(mod) ? objects[1, 2] : objects
+  ask.external = true
   pe_program?(mod) ? link_with_msvc(own, ask, why, identifier) : link_with_cc(own, ask, why, identifier)
 end
 

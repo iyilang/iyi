@@ -37,6 +37,8 @@ pub class LinkAsk
   # it ends up, `output`. Nil prints none.
   property kept : String? = nil
   property output : String = ""
+  # Set by the link when a linker of the platform's did it: what that reads besides the objects is not known.
+  property external : Bool = false
 
   def initialize
   end

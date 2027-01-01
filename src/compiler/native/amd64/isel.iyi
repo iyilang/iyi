@@ -632,6 +632,7 @@ class X64Isel
     m = xop(XOp::Jcc)
     m.cond = cc
     m.target = target
+    m.terminator = true
     emit(m)
   end
 

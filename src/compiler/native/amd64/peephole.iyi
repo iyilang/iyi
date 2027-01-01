@@ -17,7 +17,8 @@ import compiler/ir/rows::{bool_row, int_row, word_row}
 # block begins knowing no copy.
 #
 # A value is dead when no later instruction reads its register before another writes it, in this block or along any
-# path out of it. A call, a return and an indirect jump are taken to read every register, which is more than they do
+# path out of it. A branch may stand ahead of more of its block (a check's way to its trap, a chain of tests): what its
+# target reads is live at the branch, whatever the block writes behind it. A call, a return and an indirect jump are taken to read every register, which is more than they do
 # and keeps the argument and result registers they name only in the target's convention alive.
 
 # The use operands of an instruction that may be read through another register, as a mask of their positions.
@@ -143,6 +144,12 @@ def writes_of(inst : MInst) : UInt64
   mask
 end
 
+# The registers read where a branch goes: a jump through a register reads them all already (reads_of).
+def target_reads(inst : MInst, rows : Array(UInt64)) : UInt64
+  op = amd64_op(inst.opcode)
+  (op == XOp::Jcc || op == XOp::Jmp) && inst.target >= 0 ? rows[inst.target] : 0_u64 # read-at-target
+end
+
 # Whether this function's registers may be followed: no exception funclets, no naked body, no operand that is not
 # a register or a frame slot.
 def followable?(fn : MFunction) : Bool
@@ -154,25 +161,35 @@ def followable?(fn : MFunction) : Bool
 end
 
 # Each block's live-in registers, by the usual backward fixed point. A block's instructions are walked once, for what it
-# reads before it writes and what it writes: its row is a function of what is live after it.
+# reads before it writes, what it writes, and what it has written ahead of each of its branches: its row is a function of
+# what is live after it and where its branches go.
 def live_in_rows(fn : MFunction, succs : Array(Array(Int32))) : Array(UInt64)
   n = fn.blocks.size
   rows = word_row(n)
   reads = word_row(n)
   kept = word_row(n)
+  # For each branch of block b, from @first[b] up to @first[b + 1]: where it goes and the registers not written ahead of it.
+  first = int_row(n + 1, 0)
+  targets = [] of Int32
+  unwritten = [] of UInt64
   fn.blocks.each_with_index do |block, b|
     needed = 0_u64
     through = ~0_u64
-    k = block.insts.size - 1
-    while k >= 0
+    k = 0
+    while k < block.insts.size
       inst = block.insts[k]
-      past = ~writes_of(inst)
-      needed = (needed & past) | reads_of(inst, amd64_op(inst.opcode))
-      through = through & past
-      k = k - 1
+      op = amd64_op(inst.opcode)
+      if (op == XOp::Jcc || op == XOp::Jmp) && inst.target >= 0
+        targets << inst.target
+        unwritten << through
+      end
+      needed = needed | (reads_of(inst, op) & through)
+      through = through & ~writes_of(inst)
+      k = k + 1
     end
     reads[b] = needed
     kept[b] = through
+    first[b + 1] = targets.size
   end
   changed = true
   while changed
@@ -182,6 +199,11 @@ def live_in_rows(fn : MFunction, succs : Array(Array(Int32))) : Array(UInt64)
       live = 0_u64
       succs[b].each { |s| live = live | rows[s] }
       live = (live & kept[b]) | reads[b]
+      e = first[b]
+      while e < first[b + 1]
+        live = live | (rows[targets[e]] & unwritten[e]) # read-at-target-through
+        e = e + 1
+      end
       if live != rows[b]
         rows[b] = live
         changed = true
@@ -307,7 +329,7 @@ pub def peephole_function(fn : MFunction) : Int32
         dropped << k
         removed = removed + 1
       else
-        live = (live & ~writes) | reads_of(inst, op)
+        live = (live & ~writes) | reads_of(inst, op) | target_reads(inst, rows)
       end
       k = k - 1
     end
@@ -578,8 +600,9 @@ def live_after_each(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) 
   succs.each { |s| live = live | rows[s] }
   k = insts.size - 1
   while k >= 0
-    after[k] = live
     inst = insts[k]
+    live = live | target_reads(inst, rows)
+    after[k] = live
     live = (live & ~writes_of(inst)) | reads_of(inst, amd64_op(inst.opcode))
     k = k - 1
   end
@@ -784,7 +807,7 @@ def fold_addresses(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) :
     if (lop == XOp::LeaIdx || (lop == XOp::Lea && lea.sym < 0)) && lea.asm.nil? && lea.defs[0].kind == OperandKind::Physical && lea.uses.all? { |u| u.kind == OperandKind::Physical }
       after = live_after_each(block, succs, rows) if after.nil?
       gone = bool_row(insts.size) if gone.nil?
-      last = last_through(insts, after, k)
+      last = last_through(insts, after, rows, k)
       if last > k
         r = lea.defs[0].reg
         j = k + 1
@@ -805,7 +828,7 @@ end
 
 # The last reader of the address instruction k makes, when it and every one before it has a form that reads the address' own
 # registers, or -1. None behind a call: over it the address may be all that holds an object (ir/opt/effects.iyi, `leaves_base?`).
-def last_through(insts : Array(MInst), after : Array(UInt64), k : Int32) : Int32
+def last_through(insts : Array(MInst), after : Array(UInt64), rows : Array(UInt64), k : Int32) : Int32
   lea = insts[k]
   lop = amd64_op(lea.opcode)
   r = bit_of(lea.defs[0].reg)
@@ -815,7 +838,8 @@ def last_through(insts : Array(MInst), after : Array(UInt64), k : Int32) : Int32
   j = k + 1
   while j < insts.size && j <= k + ADDRESS_REACH
     inst = insts[j]
-    return -1 if inst.call # address-over-call
+    return -1 if inst.call                               # address-over-call
+    return -1 if (target_reads(inst, rows) & r) != 0_u64 # address-over-branch
     if (reads_of(inst, amd64_op(inst.opcode)) & r) != 0_u64
       return -1 if changed || through_address(lea, lop, inst).nil? # address-parts-kept
       return j if (after[j] & r) == 0_u64

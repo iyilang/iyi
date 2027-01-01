@@ -635,8 +635,8 @@ mutation 'isel: an address made of a number is named by the number of its base' 
   '    held = @held.held?(p) || @held.made_ahead?(p, p.args[0])' \
   '    held = false' release held_numbers held_steps
 mutation 'peephole: an address is folded back into its loads behind a call' "$PEEP" \
-  '    return -1 if inst.call # address-over-call' \
-  '    nil # address-over-call' release held_kinds
+  '    return -1 if inst.call                               # address-over-call' \
+  '    nil                                                  # address-over-call' release held_kinds
 
 # Words read in part, joined and put together again.
 # Where a pass runs, the product is gone ahead of the back end: -O0 and --debug builds keep it.

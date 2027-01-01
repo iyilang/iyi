@@ -1985,6 +1985,26 @@ else
   cat "$WORK/remat_home.pristine.log"
   fail "rematerialized home fixture"
 fi
+# What a branch's target reads is kept by the clean-up behind allocation, though its block writes the register again.
+check_peephole_branch() {
+  local ignored=$1 exe="$WORK/peephole-branch-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/peephole_branch.iyi")" >"$WORK/peephole-branch.log" 2>&1; then
+    cat "$WORK/peephole-branch.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "peephole_branch: one=1 across=1 moved=1 address=1" ]; then
+    echo "a value only a branch's target reads was dropped or moved, its block writing the register behind the branch: $line"
+    return 1
+  fi
+  echo "peephole: a value read where a branch goes stays, in its block, in one ahead of it, behind a copy and as an address"
+}
+if check_peephole_branch "$DRV" >"$WORK/peephole_branch.pristine.log" 2>&1; then
+  cat "$WORK/peephole_branch.pristine.log"
+else
+  cat "$WORK/peephole_branch.pristine.log"
+  fail "peephole branch fixture"
+fi
 # Asm inputs in callee-saved registers the constraints name, on AArch64, System V and Win64, under both allocators: no
 # value's home is a register an instruction names, and the frame saves every callee-saved register the function writes.
 check_named_regs() {
@@ -2568,6 +2588,22 @@ prove_mutation "rematerialization: a spilled constant is rebuilt with the wrong 
   src/compiler/native/regalloc_linear.iyi check_mir_constants \
   '  m = new_literal(fn.isa, fn.vreg_remat[v])' \
   '  m = new_literal(fn.isa, fn.vreg_remat[v] + 1_i64)'
+prove_mutation "peephole: what a branch reads is not live in the block ahead of it" \
+  src/compiler/native/amd64/peephole.iyi check_peephole_branch \
+  '        live = live | (rows[targets[e]] & unwritten[e]) # read-at-target-through' \
+  '        nil # read-at-target-through'
+prove_mutation "peephole: what a branch reads is dropped in its own block" \
+  src/compiler/native/amd64/peephole.iyi check_peephole_branch \
+  '        live = (live & ~writes) | reads_of(inst, op) | target_reads(inst, rows)' \
+  '        live = (live & ~writes) | reads_of(inst, op)'
+prove_mutation "peephole: a result is moved out of the register a branch reads it from" \
+  src/compiler/native/amd64/peephole.iyi check_peephole_branch \
+  '    live = live | target_reads(inst, rows)' \
+  '    nil'
+prove_mutation "peephole: an address is folded past a branch that reads it" \
+  src/compiler/native/amd64/peephole.iyi check_peephole_branch \
+  '    return -1 if (target_reads(inst, rows) & r) != 0_u64 # address-over-branch' \
+  '    nil # address-over-branch'
 prove_mutation "spill scratch: one register fewer than the largest instruction needs" \
   src/compiler/native/regalloc_linear.iyi check_mir_constants \
   '  largest # spill-scratch-count' \

@@ -1,0 +1,17 @@
+# A macro writes a subclass whose body is one `{% if %}` site: the site is still unexpanded in the body the typer walks, and
+# the class variable assignment it expands to is the body's own, refused as a plain statement is.
+macro make
+  class Q < P
+    \{% if true %}
+      @@n += 1
+    \{% end %}
+  end
+end
+
+class P
+  @@n = 0
+end
+
+make
+
+puts 1

@@ -1,8 +1,8 @@
 # Installing iyi
 
-The released version is 0.22.0. Current source is 0.23.0-rc1, a candidate:
-once it is tagged, `IYI_VERSION=0.23.0-rc1` in front of `sh` installs it, and
-the installers stay on 0.22.0 until 0.23.0 is out. [README.md](README.md#install) has the two-line install; this file is
+The released version is 0.22.0. 0.23.0 is tried as a candidate, by name:
+`IYI_VERSION=0.23.0-rc2` in front of `sh` installs the second one once it is
+tagged, and the installers stay on 0.22.0 until 0.23.0 is out. [README.md](README.md#install) has the two-line install; this file is
 what those lines check, how to do the same by hand, and what a compiler and a
 program built by it depend on.
 

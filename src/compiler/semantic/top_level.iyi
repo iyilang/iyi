@@ -5237,6 +5237,7 @@ pub class MacroTypeKeys
     facts.is_annotation_type = mine.made_type.is_a?(AnnotationType)
     facts.annotation_of = ->(other : UInt64) : Array(Annotation)? { mine.macro_annotations(@@described[other.to_i32 - 1]) }
     facts.implements = ->(other : UInt64) : Bool? { mine.macro_implements?(@@described[other.to_i32 - 1]) }
+    facts.union_of = ->(members : Array(ASTNode)) : ASTNode? { MacroTypeLinks.resolved_union(members) }
     facts
   end
 end
@@ -5280,6 +5281,55 @@ pub class MacroTypeLinks
       MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
     end
     node
+  end
+
+  # What `resolve` gives for a written union (hosted Program#union_of): the members as each resolved, Nil first and the
+  # others by name; one Nil goes last unless the union is two members and the other is a proc, or a reference type that is
+  # no hierarchy. Nil where a member is no type the program made.
+  def self.resolved_union(members : Array(ASTNode)) : ASTNode?
+    held = [] of {MacroMemberNode, Type, String}
+    flat = [] of Type
+    members.each do |member|
+      return nil unless member.is_a?(TypeNode) && (facts = member.facts) && facts.type_key != 0_u64
+      type = MacroTypeKeys.made_type(facts.type_key)
+      return nil if type.nil?
+      shape = MacroMemberNode.new(member.name, member.type_args, member.sized, facts, member.member_facts)
+      order = type.nil_type? ? "" : (facts.hierarchy ? "#{type}+" : type.to_s)
+      held << {shape, type, order}
+      (type.is_a?(UnionType) ? type.union_types : [type] of Type).each do |one|
+        plain = one.devirtualize
+        flat << plain unless flat.any? { |was| was.object_id == plain.object_id }
+      end
+    end
+    held = held.sorted_by { |member| member[2] }
+    if held[0][2].empty?
+      beside = held.size == 2 ? held[1] : nil
+      unless beside && (beside[0].name.starts_with?("Proc(") || (!beside[0].facts.hierarchy && reference_union_member?(beside[1])))
+        held << held.delete_at(0)
+      end
+    end
+    program = flat[0].program
+    node = written_union(UnionType.new(program, flat), program)
+    facts = node.facts.as(MacroTypeFacts)
+    facts.union_members = held.map { |member| member[0] }
+    facts.members_repeat = true
+    # Printed with the first Nil last, whatever the order.
+    names = held.map { |member| member[0].name }
+    if at = held.index { |member| member[2].empty? }
+      names << names.delete_at(at)
+    end
+    renamed = TypeNode.new("(#{names.join(" | ")})")
+    facts.bare_name = renamed.name
+    renamed.facts = facts
+    facts.instance_of = -> : ASTNode? { renamed }
+    renamed
+  end
+
+  # Whether one pointer holds a value of *type*, a member of a union (hosted Type#reference_like?): a union is one where
+  # each of its members is.
+  private def self.reference_union_member?(type : Type) : Bool
+    return type.union_types.all? { |one| reference_union_member?(one.devirtualize) } if type.is_a?(UnionType)
+    type.nil_type? || (!type.is_a?(MetaclassType) && type.macro_class? && !type.struct?)
   end
 
   # The type arguments of an instance (hosted TypeNode.type_vars, methods.cr:2602-2632); nil where one is a number.

@@ -922,6 +922,15 @@ pub class GenericModuleInstanceMetaclassType < MetaclassType
     "metaclass"
   end
 
+  # What a macro reads of it: hosted's has `Object.class` above it, and is a class of no superclass.
+  def macro_superclass : Type?
+    nil
+  end
+
+  def macro_ancestry : Array(Type)
+    [@program.object_type.metaclass] of Type
+  end
+
   # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
   # (types.cr:3390-3407); this one holds the generic's metaclass instead, so its comparisons are refused.
   def macro_answerable? : Bool

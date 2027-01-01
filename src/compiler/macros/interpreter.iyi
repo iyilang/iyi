@@ -1556,8 +1556,9 @@ pub class MacroInterpreter
       # The type a written type names, for a macro that reads the types it was given.
       if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && written_type?(receiver)
         @asked_program = true
-        return NilLiteral.new if cl.name == "resolve?" && !resolves?(receiver)
-        return resolve_written_type(receiver)
+        # Ahead of the typing of a def's body there is no program to look a name up in: the site is left to it.
+        return NilLiteral.new if cl.name == "resolve?" && !(@path_lookup.nil? && @macro_def) && !resolves?(receiver)
+        return receiver.is_a?(Union) ? resolved_union(receiver) : resolve_written_type(receiver)
       end
       if (cl.name == "sort_by" || cl.name == "sort") && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
         return sort_by_call(receiver, cl)
@@ -1847,6 +1848,23 @@ pub class MacroInterpreter
     end
   end
 
+  # Hosted `resolve` of a written union: the union of what each member resolves to, which is not the type the same text
+  # names where a type is written.
+  private def resolved_union(union : Union) : ASTNode
+    members = [] of ASTNode
+    union.types.each do |type|
+      members << (type.is_a?(Union) ? resolved_union(type) : resolve_written_type(type))
+      return Nop.new if halted?
+    end
+    first = members[0]
+    # `(A -> B)` is a union of the one member, which is no union.
+    return first if members.size == 1
+    if first.is_a?(TypeNode) && (facts = first.facts) && (made = facts.union_of) && (node = made.call(members))
+      return node
+    end
+    resolve_written_type(union)
+  end
+
   # The type a written type names. The macro has failed when it names none.
   def resolve_written_type(node : ASTNode) : ASTNode
     case node
@@ -1855,6 +1873,10 @@ pub class MacroInterpreter
     when Metaclass
       instance = typed(resolve_written_type(node.name))
       return instance if halted?
+      # Hosted's lookup of the class of a class (`X.class.class` written) is `Object.class`, whatever X is.
+      if node.name.is_a?(Metaclass) || (instance.is_a?(TypeNode) && instance.name.ends_with?(".class"))
+        return resolve_written_type(Metaclass.new(Path.global("Object")).at(node))
+      end
       return MacroMethods.interpret_method(@flags, instance, "class", [] of ASTNode, nil, nil) || evaluate(node)
     when ProcNotation
       return evaluate(written_proc(node))

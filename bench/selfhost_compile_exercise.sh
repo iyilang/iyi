@@ -2059,7 +2059,7 @@ free_union_virtual_port() {
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends; what is asked of a jump that typing gives
 # a type.
-TYPING_FIXTURES="dead_capture generic_includer_subclasses macro_listings macro_written_merge macro_alias_union generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives macro_generic_hierarchy uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output macro_union_instances splat_dispatch alias_argument_again arrow_parts macro_union_merged macro_body_defer"
+TYPING_FIXTURES="dead_capture generic_includer_subclasses macro_listings macro_written_merge macro_alias_union generic_variance macro_resolved_union generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives macro_generic_hierarchy uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads unmade_instances alias_redefinitions loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names splat_restriction splat_union_names alias_metaclass_again dead_jump dead_flow_reads unmade_generic valueless_calls proc_block_output macro_union_instances splat_dispatch alias_argument_again arrow_parts macro_union_merged macro_body_defer"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -10377,7 +10377,7 @@ mutate_compiler_source "a macro resolves a written path to its type" \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro's resolve? of a name that is no type is nil" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '        return NilLiteral.new if cl.name == "resolve?" && !resolves?(receiver)
+  '        return NilLiteral.new if cl.name == "resolve?" && !(@path_lookup.nil? && @macro_def) && !resolves?(receiver)
 ' \
   '' \
   -- check_port_fn macro_resolve_type_port
@@ -11346,6 +11346,71 @@ mutate_compiler_source "a hierarchy's class object is abstract as its class is" 
     facts.abstract = false' \
   '' \
   -- check_port_fn typing_port macro_generic_hierarchy
+mutate_compiler_source "a macro's resolve of a union is put together as a written type is" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        return receiver.is_a?(Union) ? resolved_union(receiver) : resolve_written_type(receiver)' \
+  '        return resolve_written_type(receiver)' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "a resolved union of one member is a union" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    return first if members.size == 1' \
+  '' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "a union inside a resolved union is merged" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      members << (type.is_a?(Union) ? resolved_union(type) : resolve_written_type(type))' \
+  '      members << resolve_written_type(type)' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "a member a resolved union holds twice is taken for instances not told apart" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '            if !known.members_repeat && members.map' \
+  '            if members.map' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "a resolved union's members keep the written order" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    held = held.sorted_by { |member| member[2] }' \
+  '' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "a resolved union lists Nil first beside a hierarchy" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '!beside[0].facts.hierarchy && reference_union_member?(beside[1])' \
+  'reference_union_member?(beside[1])' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "a resolved union lists Nil last beside a reference type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '!beside[0].facts.hierarchy && reference_union_member?(beside[1])' \
+  'false' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "a union member holds no one pointer in a resolved union" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return type.union_types.all? { |one| reference_union_member?(one.devirtualize) } if type.is_a?(UnionType)' \
+  '' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "a def's body asks resolve? before there is a program to look the name up in" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '!(@path_lookup.nil? && @macro_def) && !resolves?(receiver)' \
+  '!resolves?(receiver)' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "the class of a class written as a type is Class" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      if node.name.is_a?(Metaclass) || (instance.is_a?(TypeNode) && instance.name.ends_with?(".class"))' \
+  '      if false' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "the class of a generic module's instance has a superclass" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '  # What a macro reads of it: hosted'\''s has `Object.class` above it, and is a class of no superclass.
+  def macro_superclass : Type?
+    nil
+  end' \
+  '' \
+  -- check_port_fn typing_port macro_resolved_union
+mutate_compiler_source "the class of a generic module's instance stands under its generic's" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '  def macro_ancestry : Array(Type)
+    [@program.object_type.metaclass] of Type
+  end' \
+  '' \
+  -- check_port_fn typing_port macro_resolved_union
 mutate_compiler_source "an alias of one generic instance is read as a union's member is" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '          return written.is_a?(Generic) ? resolve_written_type(written) : typed(resolve_written_type(written))' \

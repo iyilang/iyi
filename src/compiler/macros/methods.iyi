@@ -823,7 +823,7 @@ pub class MacroMethods
             return ArrayLiteral.new([tn] of ASTNode)
           end
           if union == true && (members = known.union_members)
-            if members.map { |member| member.name }.uniq.size < members.size
+            if !known.members_repeat && members.map { |member| member.name }.uniq.size < members.size
               return refuse("TypeNode#union_types on #{tn.name}: the port does not tell these generic instances apart")
             end
             nodes = [] of ASTNode

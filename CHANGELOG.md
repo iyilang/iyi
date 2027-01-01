@@ -120,6 +120,13 @@ repaired (see Fixed).
   `instance_sizeof`. `f(x : Fn?)` of `alias Fn = Proc(Fn?, Nil)` was refused as
   "to be (Proc | Nil), not (Proc | Nil)", and a missing method did not name the
   alias. `a[0].responds_to?(:size)` answered true where 0.22.0 answers false.
+- **A macro's `resolve` of a union is what each member resolves to, as in
+  0.22.0.** `parse_type("T?").resolve.union_types` answered without the
+  subclasses of `T` and in another order, and a member that is itself a union
+  (`T | String` with `T` a union) was flattened; `Int32 | Int32` was merged. In a
+  def's body `parse_type(...).resolve?` could be `nil` for a type that is there,
+  `X.class.class` written as a type is `Object.class`, and the class of a generic
+  module's instance has no superclass. All without a word.
 - **A macro reads a generic's instance as 0.22.0 does where the generic has a
   class below it, or is abstract.** Written as a type (an alias of a union, a
   type argument, a variable's declaration) it is a hierarchy, neither a class nor

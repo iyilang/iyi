@@ -14,7 +14,7 @@ module compiler/lower/layouts
 
 import compiler/foundation/errors::{raise}
 import compiler/ir/types::{IrType}
-import compiler/semantic/top_level::{Type, NilType, NonGenericClassType, AliasType, TypeDefType, UnionType, ClassType, MetaTypeVar, MetaclassType, LibType}
+import compiler/semantic/top_level::{Type, NilType, GenericClassType, NonGenericClassType, AliasType, TypeDefType, UnionType, ClassType, MetaTypeVar, MetaclassType, LibType}
 import compiler/types/types::{PointerInstanceType, ProcInstanceType, NilableProcType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, GenericClassInstanceType, VirtualType, VirtualMetaclassType, TypeQueries}
 import compiler/semantic/top_level::{TypeMeasure, VoidType, EnumType}
 import compiler/lower/typer::{LowerTyper, primitive_kind, reference_union?}
@@ -93,6 +93,16 @@ pub def has_inner_pointers?(type : Type) : Bool
   if type.is_a?(NonGenericClassType)
     return true unless type.struct?
     return instance_vars_have_inner_pointers?(type.as(ClassType).all_instance_vars)
+  end
+  # Hosted InstanceVarContainer: a generic struct a macro asks about (`Pointer`, `Tuple`, `GS`) is searched by its
+  # instance variables.
+  if type.is_a?(GenericClassType) && type.struct?
+    # A variable typed by a parameter has no type here and counts, as hosted's TypeParameterType does.
+    type.as(ClassType).all_instance_vars.each_value do |ivar|
+      vt = ivar.var_type
+      return true if vt.nil? || has_inner_pointers?(vt.as(Type))
+    end
+    return false
   end
   if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).reference_storage?
     # Hosted `Type#has_inner_pointers?` (types.cr, ReferenceStorageType): the storage holds what an instance of T holds.

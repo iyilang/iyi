@@ -2264,6 +2264,10 @@ macro_named_tuple_index_port() {
 macro_annotation_kinds_port() {
   prelude_port macro_annotation_kinds "$REPO/bench/fixtures/compile_macro_annotation_kinds" main.iyi
 }
+# A macro reads a `*T` generic's arguments as one Tuple in a method, and a generic struct's pointers from its variables.
+macro_generic_queries_port() {
+  prelude_port macro_generic_queries "$REPO/bench/fixtures/compile_macro_generic_queries" main.iyi
+}
 # The metaclass of a union, written in a restriction or looked up through a bound free variable.
 union_metaclass_port() {
   prelude_port union_metaclass "$REPO/bench/fixtures/compile_union_metaclass" main.iyi
@@ -4649,6 +4653,15 @@ if prelude_shipped macro_annotation_kinds "$REPO/bench/fixtures/compile_macro_an
   echo "  compile_macro_annotation_kinds: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_annotation_kinds.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a def's, a parameter's or an instance variable's annotations diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_generic_queries "$REPO/bench/fixtures/compile_macro_generic_queries" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_generic_queries.txt" | tr '\n' ' ')" = '[Tuple(Int32, String)] 1 false false false false false true ' ] \
+   && macro_generic_queries_port; then
+  echo "  compile_macro_generic_queries: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_generic_queries.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a macro's type arguments or inner pointers of a generic diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -10293,6 +10306,20 @@ mutate_compiler_source "a node the program has not seen has no annotations" \
   '    carried.each { |written| kinds << written.type_key unless kinds.includes?(written.type_key) }
 ' \
   -- check_port_fn macro_annotation_kinds_port
+mutate_compiler_source "a written instance's splat is placed by its generic" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        facts.type_var_members = written_type_members(base, declared.is_a?(TypeNode) ? declared.name : "", g.type_vars)
+' \
+  '        facts.type_var_members = written_type_members(base, found ? found.name : "", g.type_vars)
+' \
+  -- check_port_fn macro_generic_queries_port
+mutate_compiler_source "a generic struct a macro asks about is searched by its variables" \
+  "$REPO/src/compiler/lower/layouts.iyi" \
+  '  if type.is_a?(GenericClassType) && type.struct?
+' \
+  '  if false && type.is_a?(GenericClassType) && type.struct?
+' \
+  -- check_port_fn macro_generic_queries_port
 mutate_compiler_source "a macro reads the metaclass of a union" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass

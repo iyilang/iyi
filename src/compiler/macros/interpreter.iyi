@@ -2147,7 +2147,9 @@ pub class MacroInterpreter
       if g.named_args
         facts.type_var_members = [MacroMemberNode.new(node.name, node.type_args, node.sized, facts, node.member_facts)]
       elsif facts.type_var_members.nil?
-        facts.type_var_members = written_type_members(base, found ? found.name : "", g.type_vars)
+        # Where its `*T` stands is the generic's to say: a made instance's name holds the arguments.
+        declared = MacroAnswers.builtin_type?(base) ? found : evaluate(g.name)
+        facts.type_var_members = written_type_members(base, declared.is_a?(TypeNode) ? declared.name : "", g.type_vars)
       end
     end
     node

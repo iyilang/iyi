@@ -1,0 +1,9 @@
+module app/written
+
+import app/reader::{read, below}
+import app/posted::{Post}
+import app/animals::{Animal, dog}
+
+dog
+read(Post.new)
+below(Animal)

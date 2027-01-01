@@ -1800,8 +1800,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # the lookup leaves T undefined, so the expansion is an error instead of the
 # tuple literal the hosted interpreter prints.
 prove_mutation "a free type parameter is not bound" "$INTERP" \
-  "return resolve_free_binding(bound)" \
-  "return TypeNode.new(\"unbound\")" \
+  "node = resolve_free_binding(bound)" \
+  "node = TypeNode.new(\"unbound\")" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

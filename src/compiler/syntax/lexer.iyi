@@ -622,7 +622,7 @@ pub class Lexer
       mark = marks[@mark_index]
       @mark_index = @mark_index + 1
       # An origin names lines (LocMark.line_origins); it moves no place.
-      next if mark.kind == LocMark::ORIGIN
+      next if mark.kind == LocMark::ORIGIN || mark.kind == LocMark::NAMED
       if mark.kind == LocMark::PUSH
         unless @stacked
           @stacked = true
@@ -666,6 +666,18 @@ pub class Lexer
     else
       sync_token_place
     end
+  end
+
+  # Whether a mark says that the path whose first name starts at byte *start* was named by the compiler (LocMark::NAMED).
+  def named_path_at?(start : Int32) : Bool
+    marks = @location_marks
+    return false if marks.nil?
+    index = @mark_index - 1
+    while index >= 0 && marks[index].pos >= start
+      return true if marks[index].pos == start && marks[index].kind == LocMark::NAMED
+      index = index - 1
+    end
+    false
   end
 
   # The line the current one was written on, when it is a line of an inline macro's text (0 for a place in a file).

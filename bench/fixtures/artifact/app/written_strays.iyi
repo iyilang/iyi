@@ -1,0 +1,6 @@
+module app/written_strays
+
+# Describes app/strays for written_refused.iyi, which the artifacts alone refuse.
+import app/strays
+
+puts 1

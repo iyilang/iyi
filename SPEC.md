@@ -45,7 +45,7 @@ The compilation model, stated only as far as Part II needs it.
 
 | Rule | Premise |
 |---|---|
-| R-1 | A module is the unit of compilation. `import` forms a DAG. Compiling a module reads only its dependencies' **export metadata**, never their bodies. |
+| R-1 | A module is the unit of compilation. `import` forms a DAG. Compiling a module reads only its dependencies' **export metadata**, never their bodies. A macro writes a type it read from a signature with `as_written` (II.11). |
 | R-2 | Everything a module exports (`pub`) carries full parameter and return types. Non-exported code infers. |
 | R-2b | One keyword loads a module and names what it brings into scope, written by the consumer. `import X` loads `X` and leaves its names qualified (`X::f`); `import X::{a, b}` also brings `a` and `b` into unqualified scope; `import X::*` brings every exported name. `pub import X` re-exports the module, never names. |
 | R-2c | **Definition-site typing.** A def whose parameters and return are all written is typed at its definition, caller or no caller — R-2's declared types stand in for the missing call. A trait-restricted parameter is typed too: the bound is written, and a bound is enough — the compiler synthesizes one witness type per simple trait, implements its abstract requirements as stubs, and types the body against exactly the bound, so a generic body cannot quietly use what it did not declare (the half duck-typed generics never check and Rust checks always). `pub` is not the condition: a module's unmarked function, a type's `private def`, a type the module never marked `pub`, and a method an `impl` block gives a type are typed at their definition too, since the probe is the definition asking about itself and R-2's wall is for callers. A script's top-level defs, class methods, an abstract class's methods and parameters (through its virtual type, as a caller's value arrives), a parameter with a default, an external name, a splat (one element) and a named-only parameter are all in reach. Each def is typed on its own, so every one that does not type is reported, not the first. Out of reach and stated: supertrait/generic/associated-type traits, block-taking and unannotated defs, operator-named defs, defs of a mixin `module` (whose `self` is the includer's), defs of a generic type and `forall` defs (no one type to probe with), an abstract class's class methods (`self` there is a subclass), a double splat, a parameter typed by a module, a metaclass or one of the library's abstract roots (`Int`, `Number`, `Value`), defs a macro writes, `.cr` sources. *(Added with the agentic waves: a build, `check`, and the LSP may not disagree about what "clean" means. Mechanism: `semantic/definition_typing.cr`, probes from resolved signatures under `if false`, anchored at the def. First catch: this spec's own gate fixture — a signature edited to `Int64` over a body still returning `Int32`.)* |
@@ -2241,6 +2241,64 @@ does not depend on what it was measured against.
   And Crystal caches the compiled `run` script, so without a fresh
   `IYI_CACHE_DIR` every build after the first reports `macro_run` as free.
   The 8 s cost was visible only as an outlier in the spread.
+
+### II.11 Macros × names: **BUILT**
+
+A macro in a method reads what another file wrote: the types in a signature, a
+default value, an annotation's arguments. Written back with `{{ }}`, a name is
+looked up in the macro's own file, where it may be nothing, be refused (R-1),
+or be another type of that name.
+
+`T.as_written(node)` answers *node* with each name in it standing for what it
+names where T's author wrote it: looked up from T, with the imports of that
+file, and refused as it would be there. A private type and a name that file
+imported can both be written so.
+
+```
+pub def describe(obj : T) : Nil forall T
+  {% for m in T.methods %}
+    {% for a in m.args %}
+      reg.add(Tag({{ T.as_written(a.restriction) }}).new)
+    {% end %}
+  {% end %}
+end
+```
+
+It takes what was read from T (a restriction, a return type, a default value,
+an annotation's argument) and a type that `ancestors`, `superclass`,
+`includers`, `subclasses` or `all_subclasses` gave.
+
+**R-1 is unchanged.** T is a type the code was given and did not name: a type
+parameter, `@type`, and what one of those declares (its relatives, `type_vars`,
+`union_types`, `class`, `instance`, and what `T.as_written(...).resolve`
+names). A type argument is written at a call, where the wall reads it. A type
+the macro names, by a path, by `constant` or by `parse_type`, is asked nothing,
+and its relatives are not relatives `as_written` takes: a library that could
+ask a type it names would write whatever that type's signatures name, `self`
+among them, with no import. A name the macro writes, parses or builds from text
+is its own file's, and a module that file does not import is refused. What
+passes the wall is the answer itself; its text, its `resolve` and its `id` do
+not.
+
+A subclass is the one name a library has no other way to write, and listing
+subclasses reaches types no signature of the class names. So what `subclasses`
+or `all_subclasses` gave, and what is read from those, is written only when it
+is `pub` or declared in the module of the class listed; another one is refused,
+by name, until it is `pub`. The subclasses of `Object`, `Reference`, `Value`,
+`Struct` and `Enum` are the whole program's types, and none of them is written.
+
+It is for a method's body. What a macro writes in a type or a file is a
+declaration, which an artifact carries as text, so its names are its file's. A
+method's body is expanded where its instance is typed, and gives the same
+answer from source and from a `.iyimod`.
+
+A default value may hold literals, types, constants and calls made on them. A
+bare call, a local and a block are read only where they are written, and are
+refused.
+
+Ask the type the node was read from, and `T.superclass.as_written(...)` for a
+superclass's method: asked of another type in the same file, a nested type of
+the same short name wins.
 
 ---
 

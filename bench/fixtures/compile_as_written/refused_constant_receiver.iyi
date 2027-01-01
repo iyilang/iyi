@@ -1,0 +1,5 @@
+import gate::{constant_receiver}
+import users::{User}
+import posts
+
+constant_receiver(User.new)

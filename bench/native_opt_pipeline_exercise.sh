@@ -75,7 +75,7 @@ RELEASE_PHASES='parse declarations bodies lower verify opt'
 export IYI_PATH="$REPO/src"
 export IYI_CACHE_DIR="$WORK/cache"
 unset IYI_OPTS IYI_NATIVE_REGALLOC IYI_VERIFY_PASSES IYI_TIME_PASSES IYI_GC_GROWTH IYI_COMPILER_THREADS
-mkdir -p "$WORK/bin" "$WORK/ir" "$WORK/mutant" "$WORK/runs" "$WORK/samples/plain" "$WORK/samples/release" "$WORK/growth/exe"
+mkdir -p "$WORK/bin" "$WORK/ir" "$WORK/mutant" "$WORK/runs" "$WORK/samples/plain" "$WORK/samples/release" "$WORK/samples/threaded" "$WORK/growth/exe"
 
 failures=0
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
@@ -524,6 +524,18 @@ for fixture in tier release; do
   fi
 done
 [ "$failures" -ne "$threads_failures" ] || echo '  stage one on 1 and on 8 threads: the plain and the release executable it builds with IYI_COMPILER_THREADS unset'
+# A function with exception funclets (Windows) is not a thread's to make; the constants its tail pools are the module's all
+# the same (native/driver NativeStream#adopt_globals).
+funclet_failures="$failures"
+mkdir -p "$WORK/funclet/serial" "$WORK/funclet/threaded"
+if ! IYI_VERIFY_PASSES=1 "$STAGE1" build --release --cross-compile --target x86_64-windows-msvc -o "$WORK/funclet/serial/probe" "$FIX/funclet.iyi" >"$WORK/funclet/serial.log" 2>&1 ||
+   ! "$STAGE1" build --release --cross-compile --target x86_64-windows-msvc -o "$WORK/funclet/threaded/probe" "$FIX/funclet.iyi" >"$WORK/funclet/threaded.log" 2>&1; then
+  cat "$WORK"/funclet/*.log
+  fail 'funclet: stage one did not cross-compile it at --release'
+elif ! cmp -s "$WORK"/funclet/serial/probe* "$WORK"/funclet/threaded/probe*; then
+  fail 'funclet: the object made on the threads differs from the one made on the module'
+fi
+[ "$failures" -ne "$funclet_failures" ] || echo '  funclet: the windows object made on the threads is the one made on the module'
 
 echo '== 4. every sample: the plain and the release build agree'
 # The comparison is shown to tell two runs apart by each thing it reads, on shell scripts run as a sample is.
@@ -572,6 +584,19 @@ for sample in samples/iyi/*.iyi; do
     else
       built=$((built + 1))
     fi
+    # The release tier's tail on the back end's threads, with nothing kept and then over what that build kept, writes what
+    # the whole tier on the module wrote.
+    threaded="$WORK/samples/threaded/$name"
+    rm -rf "$WORK/tail-cache"
+    for threads in 1 8; do
+      rm -f "$threaded"
+      if ! IYI_CACHE_DIR="$WORK/tail-cache" IYI_COMPILER_THREADS="$threads" "$STAGE1" build --release -o "$threaded" "$sample" >"$threaded.log" 2>&1; then
+        fail "$sample: the release build did not build on $threads threads"
+        head -5 "$threaded.log"
+      elif ! cmp -s "$threaded" "$release"; then
+        fail "$sample: the release build on $threads threads differs from the IYI_VERIFY_PASSES=1 one"
+      fi
+    done
   elif [ "$plain_rc" -eq 1 ] && [ "$release_rc" -eq 1 ] && [ ! -e "$plain" ] && [ ! -e "$release" ]; then
     plain_line="$(first_line "$plain.log")"
     release_line="$(first_line "$release.log")"
@@ -757,6 +782,37 @@ prove_mutation 'the ceiling stays at 4 GiB' "$GROWTH_SRC" \
 prove_mutation 'the ceiling passes the control group limit by' "$GROWTH_SRC" \
   '    memory = limit > 0_u64 && limit < physical ? limit : physical' \
   '    memory = physical' -- check_ceiling_changed || fail 'mutation: the ceiling passes the control group limit by'
+
+# check_tail_apart <source> [flags]: the mutant's release build on the threads against its own on the module.
+check_tail_apart() {
+  local source="$1"
+  shift
+  hosted_build "$WORK/mutant/iyi" stage1.iyi "$WORK/mutant/stage1.build.log" || { cat "$WORK/mutant/stage1.build.log"; return 2; }
+  rm -rf "$WORK/mutant/tail-cache" "$WORK/mutant/serial" "$WORK/mutant/threaded"
+  mkdir -p "$WORK/mutant/serial" "$WORK/mutant/threaded"
+  IYI_CACHE_DIR="$WORK/mutant/tail-cache" IYI_VERIFY_PASSES=1 "$WORK/mutant/iyi" build --release "$@" -o "$WORK/mutant/serial/probe" "$source" >"$WORK/mutant/serial.log" 2>&1 ||
+    { echo 'INVALID: the mutant did not build on the module'; cat "$WORK/mutant/serial.log"; return 2; }
+  rm -rf "$WORK/mutant/tail-cache"
+  if ! IYI_CACHE_DIR="$WORK/mutant/tail-cache" "$WORK/mutant/iyi" build --release "$@" -o "$WORK/mutant/threaded/probe" "$source" >"$WORK/mutant/threaded.log" 2>&1; then
+    echo "decisive: the release build on the threads failed: $(first_line "$WORK/mutant/threaded.log")"
+    return 1
+  fi
+  cmp -s "$WORK"/mutant/serial/probe* "$WORK"/mutant/threaded/probe* && return 0
+  echo 'decisive: the release build on the threads differs from the one on the module'
+  return 1
+}
+prove_mutation 'the release tier keeps what its code no longer reaches' "$COMPILER_SRC" \
+  'made.sweeps = release if made' \
+  'made.sweeps = false if made' -- check_tail_apart samples/iyi/basics.iyi || fail 'mutation: the release tier keeps what its code no longer reaches'
+prove_mutation 'a thread runs again what the head left settled' "$REPO/src/compiler/ir/function.iyi" \
+  '    made.settled = @settled # copied-settled' \
+  '    made.settled = 0_u64' -- check_tail_apart bench/selfhost_macro_uninitialized_exercise.iyi || fail 'mutation: a thread runs again what the head left settled'
+prove_mutation 'a thread forgets which functions may jump' "$REPO/src/compiler/ir/function.iyi" \
+  '    made.jump_free = @jump_free # copied-jumps' \
+  '    made.jump_free = false' -- check_tail_apart "$FIX/tailjump.iyi" || fail 'mutation: a thread forgets which functions may jump'
+prove_mutation 'a function no thread made leaves its constants out' "$REPO/src/compiler/native/driver.iyi" \
+  '      @views[0].take_globals.each { |g| @module.adopt_global(g) }' \
+  '      @views[0].take_globals' -- check_tail_apart "$FIX/funclet.iyi" --cross-compile --target x86_64-windows-msvc || fail 'mutation: a function no thread made leaves its constants out'
 
 echo '== 6. the release tier compiles the compiler'
 ROOT_MIN_GB="${SELFHOST_PIPELINE_ROOT_MIN_GB:-12}"

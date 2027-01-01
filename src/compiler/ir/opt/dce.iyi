@@ -6,7 +6,7 @@ import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{Numbering, ValueSet}
 import compiler/ir/rows::{cut}
-import compiler/ir/opt/analysis::{local_value?}
+import compiler/ir/numbers::{local_value?}
 import compiler/ir/opt/effects::{has_side_effects?}
 
 pub def run_dce(mod : Module, fn : Function) : Bool

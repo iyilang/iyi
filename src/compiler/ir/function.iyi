@@ -63,6 +63,13 @@ pub class Function < Value
   getter blocks : Array(Block)
   # The optimizer passes known to change nothing in the function as it stands, a bit each (ir/opt/pipeline.iyi).
   property settled : UInt64
+  # Whether every return of the function is a bit test, noted before the release tier's tail, whose threads read no other
+  # function's body (ir/opt/pipeline.iyi TailFacts); nil where no one noted it.
+  property bit_tests : Bool? = nil
+  # Noted with `bit_tests` (ir/opt/tailrec.iyi `note_jumps`): the cycle of calls this function is on, 0 for none, and
+  # whether its frame is free to be given up by a call of another on it.
+  property jump_group : Int32 = 0
+  property jump_free : Bool = false
   # What numbers its values and blocks for a pass (ir/numbering.iyi).
   getter numbers : Numbers
 
@@ -152,6 +159,9 @@ pub class Function < Value
     made.section = @section
     made.alignment = @alignment
     made.subprogram = @subprogram
+    made.settled = @settled # copied-settled
+    made.jump_group = @jump_group
+    made.jump_free = @jump_free # copied-jumps
     made.take_body(@params, copies)
     made
   end

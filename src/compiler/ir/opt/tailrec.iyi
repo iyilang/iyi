@@ -42,17 +42,36 @@ end
 # which gives the frame up first. The cycle then takes one frame at any depth, as LLVM's sibling calls make it in the hosted
 # compiler's --release. A call outside a cycle stays a call: it costs one frame once, and a stack trace names it.
 pub def run_tailjumps(mod : Module) : Bool
-  graph : CallGraph? = nil
+  note_jumps(mod)
   changed = false
+  mod.functions.each { |fn| changed = true if run_tailjump(mod, fn) }
+  changed
+end
+
+# What `run_tailjump` reads of other functions, noted on each before any is rewritten: the cycle of calls it is on, and
+# whether a frame of one on a cycle is free to give up, which asks what the functions it calls do with its addresses. The
+# passes of the release tier's tail, which run in between, give no address of a frame away.
+pub def note_jumps(mod : Module) : Nil
+  graph : CallGraph? = nil
   mod.functions.each do |fn|
+    fn.jump_group = 0
+    fn.jump_free = false
     next if fn.declaration? || !calls_defined?(fn)
     graph = CallGraph.new(mod) if graph.nil?
     calls = graph.as(CallGraph)
     next unless calls.recursive?(fn) && calls_cycle?(fn, calls)
-    next if needs_its_frame?(fn) || has_asm?(fn) || memory_parameters?(fn.param_attrs)
-    changed = true if read_slots_straight(mod, fn)
-    changed = true if TailRec.new(mod, fn).jump(calls)
+    fn.jump_group = calls.component_of(fn) + 1
+    fn.jump_free = TailRec.new(mod, fn).frame_is_free? # tailjump-frame-escape
   end
+  nil
+end
+
+# The jumps of one function, by what `note_jumps` noted: it reads no body but this one's.
+pub def run_tailjump(mod : Module, fn : Function) : Bool
+  return false unless fn.jump_free
+  return false if needs_its_frame?(fn) || has_asm?(fn) || memory_parameters?(fn.param_attrs)
+  changed = read_slots_straight(mod, fn)
+  changed = true if TailRec.new(mod, fn).jump
   changed
 end
 
@@ -89,7 +108,7 @@ def memory_parameters?(attrs : Array(Array(Attribute))) : Bool
 end
 
 # How a narrow result's register is filled, as the attributes promise it.
-def extension(attrs : Array(Attribute)) : Int32
+pub def extension(attrs : Array(Attribute)) : Int32
   return 1 if attrs.any? { |a| a.name == "zeroext" }
   attrs.any? { |a| a.name == "signext" } ? 2 : 0
 end
@@ -480,12 +499,12 @@ class TailRec
   end
 
   # Marks the calls of the cycle whose result is returned as it came, and puts the return right behind each.
-  def jump(graph : CallGraph) : Bool
+  def jump : Bool
     sites = [] of Site
     @fn.blocks.each do |block|
       k = 0
       while k < block.insts.size
-        if jumps?(block.insts[k], graph)
+        if jumps?(block.insts[k])
           if site = site_at(block, k)
             sites << site if site.op == Op::Call && site.result.nil? && site.call.type == @fn.function_type.return_type # tailjump-as-it-came
           end
@@ -493,7 +512,7 @@ class TailRec
         k += 1
       end
     end
-    return false if sites.empty? || !frame_is_free? # tailjump-frame-escape
+    return false if sites.empty?
     slots = frame_addresses(@fn)
     builder = Builder.new(@mod)
     made = false
@@ -510,11 +529,11 @@ class TailRec
     true
   end
 
-  private def jumps?(inst : Inst, graph : CallGraph) : Bool
+  private def jumps?(inst : Inst) : Bool
     return false unless inst.op == Op::Call && inst.args[0].is_a?(Function) && inst.aux.is_a?(CallAux)
     to = inst.args[0].as(Function)
     aux = inst.aux.as(CallAux)
-    return false if aux.tail || to.declaration? || !graph.same_component?(@fn, to)                               # tailjump-same-cycle
+    return false if aux.tail || to.jump_group != @fn.jump_group                                                  # tailjump-same-cycle
     return false unless to.cc == @fn.cc && aux.cc == to.cc && aux.fn_type == to.fn_type && !aux.fn_type.varargs? # tailjump-same-convention
     return false if memory_parameters?(aux.param_attrs)
     extension(to.ret_attrs) == extension(@fn.ret_attrs)

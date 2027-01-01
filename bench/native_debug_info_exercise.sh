@@ -196,7 +196,7 @@ case "$HOST_ID" in
     ;;
   darwin-arm64)
     prove_mutation 'a slot is measured from another register' "$NATIVE/driver.iyi" \
-      '  above = frame.frame_size' '  above = frame.frame_size - 8_i64' -- mutant_tells || status=1
+      '  above = frame.record_pushed > 0_i64 ? 0_i64 : frame.frame_size' '  above = frame.record_pushed > 0_i64 ? -8_i64 : frame.frame_size - 8_i64' -- mutant_tells || status=1
     prove_mutation 'lldb finds no unit by an address' "$NATIVE/obj/dwarf_info.iyi" \
       '    add_span(starts[first], finish - starts[first]) if addresses' '    nil' -- mutant_tells || status=1
     ;;

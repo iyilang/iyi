@@ -1,0 +1,10 @@
+# A Windows function with a `defer` has exception funclets, which no thread of the back end makes the code of
+# (native/driver NativeStream#adopt_globals): the float constants its tail pools are the module's before its symbols are.
+# Built for x86_64-pc-windows-msvc with --cross-compile and compared, never run.
+def scaled(x : Float64) : Float64
+  defer puts "done"
+  puts x
+  x * 1.2345678 + 7.654321
+end
+
+puts scaled(Program.args.size.to_f64 + 2.0)

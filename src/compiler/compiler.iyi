@@ -66,7 +66,7 @@ import compiler/lower/proc::{relative_filename}
 
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
-import compiler/ir/opt/pipeline::{OptTier, PassId, PassOptions, apart?, tier_passes, run_passes}
+import compiler/ir/opt/pipeline::{OptTier, PassId, PassOptions, TailFacts, apart?, tier_passes, release_head, release_tail, run_passes}
 import compiler/ir/printer::{print}
 import std/dir::{Dir}
 import std/file
@@ -918,12 +918,27 @@ pub class Compiler
   end
 
   # Compiles the whole module for the native phase before it is verified, where code is kept or *passes* are to run and none was
-  # compiled beside the lowering: what the last build has is not verified, optimized or compiled again.
-  def compile_kept(mod : Module, passes : Array(PassId)) : Nil
+  # compiled beside the lowering: what the last build has is not verified, optimized or compiled again. *facts*: *passes* are
+  # the release tier's tail. A release build is compiled so in any case, to leave out what its code no longer reaches.
+  def compile_kept(mod : Module, passes : Array(PassId), facts : TailFacts? = nil) : Nil
     return if @emit_ir || !@streamed.nil?
     cache = code_cache
-    @streamed = NativeStream.whole(mod, cache, passes) if cache || !passes.empty?
+    release = tier == OptTier::Release
+    if cache || !passes.empty? || release
+      made = NativeStream.whole(mod, cache, passes, facts)
+      made.sweeps = release if made
+      @streamed = made
+    end
     nil
+  end
+
+  # Whether the release tier's tail runs on the back end's threads, each function where its code is made; its head runs on the
+  # module. What prints the module or asks what each pass did runs the whole tier on it, and so does a build for a debugger,
+  # whose variables a thread's copy does not carry.
+  def tail_apart?(mod : Module) : Bool
+    return false if @emit_ir || wasm32? || @config.debug_info || tier != OptTier::Release || !NativeStream.takes?(mod)
+    options = PassOptions.from_env
+    !options.verify_each && !options.time_passes
   end
 
   # The optimizer tier of the build. The default one is for the back end's threads, so wasm32, whose back end takes the module
@@ -984,11 +999,16 @@ pub class Compiler
       typed_start("opt")
       mod.globals_open = apart?(tier) # the same code as beside the lowering
       options = PassOptions.from_env
-      if refusal = run_passes(mod, passes, options)
+      apart = tail_apart?(mod)
+      if refusal = run_passes(mod, apart ? release_head : passes, options)
         typed_refuse("opt", reached, refusal)
         return nil
       end
-      compile_kept(mod, [] of PassId)
+      if apart
+        compile_kept(mod, release_tail, TailFacts.of(mod))
+      else
+        compile_kept(mod, [] of PassId)
+      end
       optimized = @streamed
       opt_errors = verify(mod, optimized ? optimized.errors : nil)
       unless opt_errors.empty?

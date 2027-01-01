@@ -1,7 +1,16 @@
 module compiler/ir/numbers
 
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Block}
+import compiler/ir/inst::{Block, Inst, Op, AsmAux}
+
+# Whether a value is one a single function has: a parameter or an instruction, and no constant, address of a global or
+# function, or inline asm, which several functions may have for an operand.
+pub def local_value?(v : Value) : Bool
+  return true if v.is_a?(Param)
+  return false unless v.is_a?(Inst)
+  # The constants and the addresses of globals and functions are the first of the operations.
+  v.as(Inst).op.value > Op::FunctionAddr.value && !v.as(Inst).aux.is_a?(AsmAux)
+end
 
 # What a pass keeps for the function it is at beside the numbers (ir/opt/analysis.iyi, KeptTables).
 pub abstract class WorkTables
@@ -19,6 +28,26 @@ pub class Numbers
   getter no_flags : Array(Bool) = [] of Bool
   @value_next : Int32 = 1
   @block_next : Int32 = 1
+  # A thread's numbers, for copies it works on beside others (Module#aside): a value the function does not alone have is
+  # never written in, for another thread's function may have it too, and its number is kept here.
+  @others : Hash(Value, Int32)? = nil
+
+  def initialize(aside : Bool = false)
+    @others = Hash(Value, Int32).new if aside
+  end
+
+  # The number *value* was given last, one before the range when it has none in it.
+  def number_of(value : Value) : Int32
+    others = @others
+    return value.number if others.nil? || local_value?(value)
+    others[value]? || 0
+  end
+
+  # Lets go of the numbers kept aside, which no table of a later function reads.
+  def forget_aside : Nil
+    @others = Hash(Value, Int32).new if @others
+    nil
+  end
 
   # Begins a new range with these parameters, and with these blocks and their instructions, in order.
   def start(params : Array(Param), blocks : Array(Block)) : Nil
@@ -53,10 +82,15 @@ pub class Numbers
 
   # The place of a value in a table made when the range began at `base`, given now when it has none.
   def place(value : Value, base : Int32) : Int32
-    number = value.number
+    number = number_of(value)
     if number < base
       number = @value_next
-      value.number = number
+      others = @others
+      if others && !local_value?(value)
+        others[value] = number
+      else
+        value.number = number
+      end
       @value_next = number + 1
     end
     number - base

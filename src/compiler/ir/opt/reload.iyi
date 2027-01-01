@@ -7,7 +7,8 @@ import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{ValueInts}
 import compiler/ir/rows::{bit_row, low_bit}
-import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables, local_value?}
+import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
+import compiler/ir/numbers::{local_value?}
 import compiler/ir/opt/callgraph::{cold_blocks}
 import compiler/ir/opt/cse::{gep_delta, memory_class, flag_derived?}
 import compiler/ir/opt/effects::{opaque?, writes_memory?, function_returns_twice?}

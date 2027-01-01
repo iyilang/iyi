@@ -1,0 +1,16 @@
+# Two functions that call each other last: the release tier's tail makes each call a jump (ir/opt/tailrec.iyi), on the back
+# end's threads as on the module, where a thread's copy says which functions may jump. The depth is one no stack of frames
+# would hold.
+@[NoInline]
+def ping(n : Int64, sum : Int64) : Int64
+  return sum if n == 0
+  pong(n - 1, sum &+ n)
+end
+
+@[NoInline]
+def pong(n : Int64, sum : Int64) : Int64
+  return sum if n == 0
+  ping(n - 1, sum ^ n)
+end
+
+puts ping(10_000_000_i64 + Program.args.size.to_i64, 0_i64)

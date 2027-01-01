@@ -159,13 +159,25 @@ def entry_call?(inst : Inst, entries : Array(Function)) : Bool
   !callee.attrs.any? { |attr| attr.name == "noinline" }
 end
 
-pub def run_entry(mod : Module, fn : Function) : Bool
-  return false if fn.declaration? || allocating_entry?(fn)
+# The module's allocating entries that have bodies.
+pub def allocating_entries(mod : Module) : Array(Function)
   entries = [] of Function
   {"__iyi_new", "__iyi_malloc64", "__iyi_malloc_atomic64"}.each do |name|
     found = mod.function?(name)
     entries << found if found && !found.declaration?
   end
+  entries
+end
+
+pub def run_entry(mod : Module, fn : Function) : Bool
+  entries = allocating_entries(mod)
+  follow_entries(mod, fn, entries, entries)
+end
+
+# The pass with *entries* followed as *bodies* has each: the release tier's tail runs on copies beside one another and follows
+# the entries as they were before any of it.
+pub def follow_entries(mod : Module, fn : Function, entries : Array(Function), bodies : Array(Function)) : Bool
+  return false if fn.declaration? || allocating_entry?(fn)
   return false if entries.empty?
   builder = Builder.new(mod)
   results = Hash(Value, Value).new
@@ -174,7 +186,7 @@ pub def run_entry(mod : Module, fn : Function) : Bool
     rebuilt = Array(Inst).new(block.insts.size + 2)
     block.insts.each do |inst|
       if entry_call?(inst, entries)
-        entry = EntryCall.new(mod, builder, inst, inst.args[0].as(Function))
+        entry = EntryCall.new(mod, builder, inst, bodies[entries.index(inst.args[0].as(Function)).as(Int32)])
         if entry.follow
           entry.left.each { |copy| rebuilt << copy }
           results[inst] = entry.result.as(Value)

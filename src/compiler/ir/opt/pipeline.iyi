@@ -14,7 +14,7 @@ import compiler/ir/opt/sroa::{run_sroa}
 import compiler/ir/opt/deadfn::{run_deadfn, run_fixed_params}
 import compiler/ir/opt/cse::{run_cse, marking_contained?}
 import compiler/ir/opt/prove::{run_prove, run_divide}
-import compiler/ir/opt/ifconv::{run_ifconv}
+import compiler/ir/opt/ifconv::{run_ifconv, returns_bit_tests?}
 import compiler/ir/opt/licm::{run_licm}
 import compiler/ir/opt/bounds::{run_bounds}
 import compiler/ir/opt/pack::{run_pack}
@@ -23,11 +23,11 @@ import compiler/ir/opt/reduce::{run_reduce}
 import compiler/ir/opt/pool::{run_pool}
 import compiler/ir/opt/unroll::{run_unroll}
 import compiler/ir/opt/reload::{run_reload}
-import compiler/ir/opt/tailrec::{run_tailrec, run_tailjumps}
+import compiler/ir/opt/tailrec::{run_tailrec, run_tailjumps, run_tailjump, note_jumps}
 import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
 import compiler/ir/opt/rejoin::{run_rejoin}
-import compiler/ir/opt/entry::{run_entry}
+import compiler/ir/opt/entry::{run_entry, follow_entries, allocating_entries}
 import compiler/ir/opt/layout::{run_layout}
 import compiler/ir/opt/thread::{run_thread}
 import compiler/ir/opt/stack_share::{run_stack_share}
@@ -170,22 +170,123 @@ end
 pub def tier_passes(tier : OptTier) : Array(PassId)
   return [] of PassId if tier == OptTier::None
   if tier == OptTier::Release
-    return [PassId::FixedParams, PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
-            PassId::TailRec, # a function's calls of itself are loops before it is taken in anywhere, itself included
-            PassId::Inline,
-            PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
-            PassId::TailRec, # what two functions call of each other is one's own call once the other is taken in
-            PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
-            PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
-            PassId::Unroll, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
-            PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
-            PassId::Reload,
-            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
-            PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
-            PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Reduce, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Pool, PassId::Layout, PassId::StackShare, PassId::DeadFn,
-            PassId::TailJump] # what returns a call's result as it is, once nothing more is put behind a call
+    passes = release_head
+    release_tail.each { |id| passes << id }
+    passes << PassId::DeadFn
+    return passes
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
+end
+
+# The release tier in two parts. The head runs on the module, a group of passes at a time: it inlines, takes the functions no one
+# calls out and moves what does not escape onto the stack, each of which reads other functions.
+pub def release_head : Array(PassId)
+  [PassId::FixedParams, PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
+   PassId::TailRec, # a function's calls of itself are loops before it is taken in anywhere, itself included
+   PassId::Inline,
+   PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
+   PassId::TailRec, # what two functions call of each other is one's own call once the other is taken in
+   PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
+   PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
+   PassId::Unroll, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
+   PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce]
+end
+
+# The tail reads one function, TailFacts and what TailFacts notes on the functions, so the back end runs it on its threads, each function where its code is made
+# (native/driver NativeStream). The serial path runs it the same way, a function at a time, and ends with a DeadFn.
+pub def release_tail : Array(PassId)
+  [PassId::Reload,
+   PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
+   PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
+   PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Reduce, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Pool, PassId::Layout, PassId::StackShare,
+   PassId::TailJump] # what returns a call's result as it is, once nothing more is put behind a call
+end
+
+# What the release tier's tail reads of the module beside the function it is at, read once behind the head. The threads run the
+# tail on copies, in modules with none of the program's functions, while the functions beside are rewritten, so nothing here is
+# read later from a function the tail changes. With what it notes on each function (`bit_tests`, `jump_group`, `jump_free`)
+# this is all of it.
+pub class TailFacts
+  # Whether the marking flag's address stays in the functions that name it (ir/opt/cse.iyi).
+  getter contained : Bool
+  getter partitioned : Bool
+  # The allocating entries, as the module has them, and each as the tail leaves it before Entry: what Entry follows.
+  getter entries : Array(Function)
+  getter bodies : Array(Function)
+  # The write barrier's functions, where the module has them.
+  getter barrier : Array(Function)
+
+  def initialize(@contained : Bool, @partitioned : Bool, @entries : Array(Function), @bodies : Array(Function), @barrier : Array(Function))
+  end
+
+  def self.of(mod : Module) : TailFacts
+    mod.functions.each { |fn| fn.bit_tests = returns_bit_tests?(fn) }
+    note_jumps(mod)
+    barrier = [] of Function
+    {"__iyi_write_barrier_begin", "__iyi_write_barrier"}.each do |name|
+      if found = mod.function?(name)
+        barrier << found
+      end
+    end
+    # An entry with a personality is not followed: the code cache reads no such body (native/code_cache), so it could not tell
+    # that it changed.
+    entries = allocating_entries(mod).reject { |entry| !entry.personality.nil? } # entry-personality
+    facts = TailFacts.new(marking_contained?(mod), partitioned_heap?(mod), entries, [] of Function, barrier)
+    before = [] of PassId
+    release_tail.each do |id|
+      break if id == PassId::Entry
+      before << id
+    end
+    facts.entries.each do |entry|
+      body = entry.copied(mod.numbers)
+      run_tail(mod, body, before, facts) # entry-snapshot
+      facts.bodies << body
+    end
+    facts
+  end
+end
+
+# One pass of the release tier's tail, which reads nothing of the module but its types, its layout and *facts*. It names them
+# itself: what these reach is all that threads may meet in.
+def run_tail_pass(mod : Module, fn : Function, id : PassId, facts : TailFacts) : Bool
+  case id
+  when PassId::CfgSimplify then run_cfg_simplify(mod, fn)
+  when PassId::Simplify    then run_simplify(mod, fn)
+  when PassId::Dce         then run_dce(mod, fn)
+  when PassId::Reload      then run_reload(mod, fn, facts.contained)
+  when PassId::Prove       then run_prove(mod, fn)
+  when PassId::Switch      then run_switch(mod, fn)
+  when PassId::Idiom       then run_idiom(mod, fn)
+  when PassId::Rejoin      then run_rejoin(fn)
+  when PassId::IfConv      then run_ifconv(mod, fn)
+  when PassId::Licm        then run_licm(mod, fn)
+  when PassId::Cse         then run_cse(mod, fn, facts.contained)
+  when PassId::Divide      then run_divide(mod, fn)
+  when PassId::Bounds      then run_bounds(mod, fn)
+  when PassId::Barrier     then run_barrier_checked(mod, fn, facts.partitioned)
+  when PassId::Thread      then run_thread(mod, fn)
+  when PassId::Reduce      then run_reduce(mod, fn)
+  when PassId::Entry       then follow_entries(mod, fn, facts.entries, facts.bodies)
+  when PassId::Pack        then run_pack(mod, fn)
+  when PassId::Sink        then run_sink(mod, fn)
+  when PassId::Pool        then run_pool(mod, fn)
+  when PassId::Layout      then run_layout(mod, fn)
+  when PassId::StackShare  then run_stack_share(mod, fn)
+  when PassId::TailJump    then run_tailjump(mod, fn)
+  else
+    raise "BUG: #{pass_name(id)} is not in the tail"
+  end
+end
+
+# The tail's *passes* on one function, as `run_passes` runs them on one.
+pub def run_tail(mod : Module, fn : Function, passes : Array(PassId), facts : TailFacts) : Nil
+  passes.each do |id|
+    local = local_pass?(id, facts.contained)
+    next if local && fn.settled & (1_u64 << id.value) != 0_u64
+    note_pass(fn, id, local, run_tail_pass(mod, fn, id, facts))
+  end
+  KeptTables.forget(fn)
+  mod.numbers.forget_aside
 end
 
 # Whether every pass of the tier reads one function and nothing beside it: the back end then runs the tier on its threads, each
@@ -210,6 +311,7 @@ pub def run_apart(mod : Module, fn : Function, passes : Array(PassId)) : Nil
     note_pass(fn, id, true, changed)
   end
   KeptTables.forget(fn)
+  mod.numbers.forget_aside
 end
 
 pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
@@ -370,17 +472,59 @@ class PassTimings
   end
 end
 
+# The tail of the release tier, from *from* to the last pass, on each function of the module in turn.
+def run_tail_on(mod : Module, passes : Array(PassId), from : Int32, verify_each : Bool, timings : PassTimings?) : String?
+  facts = TailFacts.of(mod)
+  mod.functions.each do |fn|
+    next if fn.declaration?
+    pace_collector
+    k = from
+    while k < passes.size - 1
+      id = passes[k]
+      local = local_pass?(id, facts.contained)
+      unless local && fn.settled & (1_u64 << id.value) != 0_u64
+        started = timings ? Time.monotonic : nil
+        changed = run_tail_pass(mod, fn, id, facts)
+        note_pass(fn, id, local, changed)
+        if (clock = timings) && (at = started)
+          clock.add(k, (Time.monotonic - at).total_nanoseconds.to_i64, changed)
+        end
+        if changed && verify_each
+          errors = verify_function(mod, fn)
+          unless errors.empty?
+            if clock = timings
+              clock.report(passes)
+            end
+            return "#{pass_name(id)}: @#{fn.name}: #{errors[0]}"
+          end
+        end
+      end
+      k = k + 1
+    end
+    KeptTables.forget(fn)
+  end
+  nil
+end
+
 pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) : String?
   # Inline and its cleanup run bottom-up per function. The later proof,
   # loop and layout phases each begin only after the preceding module phase.
   timings = options.time_passes ? PassTimings.new(passes.size) : nil
   uses_s9 = false
   passes.each { |id| uses_s9 = true if id == PassId::Escape || id == PassId::Barrier || id == PassId::BarrierStack }
-  release = uses_s9 && passes == tier_passes(OptTier::Release)
+  # The release tier's tail runs a function at a time, as the back end's threads run it (`run_tail`).
+  whole = uses_s9 && passes == tier_passes(OptTier::Release)
+  release = whole || (uses_s9 && passes == release_head)
   partitioned = uses_s9 ? partitioned_heap?(mod) : false
   KeptTables.start(mod.numbers, options.verify_each)
   begin_at = 0
   while begin_at < passes.size
+    if whole && begin_at == release_head.size
+      if refusal = run_tail_on(mod, passes, begin_at, options.verify_each, timings)
+        return refusal
+      end
+      begin_at = passes.size - 1 # the last DeadFn
+    end
     if module_pass?(passes[begin_at])
       if clock = timings
         started = Time.monotonic

@@ -1,6 +1,10 @@
 # Floor for bench/selfhost_semantic_inline_macros_exercise.sh: the agreeing declaration
 # records each file must keep, and <file>@<host> rows for a file a host measures differently
 # (its platform arms are other code). A count may only rise; a row above what its file now holds, every declaration agreeing, is written down to the file and noted (file shrank). Raise with SEMINL_RAISE=1.
+bench/fixtures/native_isel_fold/leaf.iyi 5
+bench/fixtures/native_opt_pipeline/funclet.iyi 1
+bench/fixtures/native_opt_pipeline/tailjump.iyi 2
+bench/native_code_cache_exercise.iyi 32
 samples/iyi/basics.iyi 2
 samples/iyi/calc.iyi 0
 samples/iyi/collections.iyi 11
@@ -101,7 +105,7 @@ src/compiler/command/tool_commands.iyi 7
 src/compiler/command/unreachable.iyi 34
 src/compiler/command/using_rewrite.iyi 32
 # file shrank: the file holds 130 declarations and every one agrees; this row was 132 while the file held more
-src/compiler/compiler.iyi 167
+src/compiler/compiler.iyi 168
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/call_marks.iyi 7
 src/compiler/foundation/compile_stop.iyi 7
@@ -126,42 +130,42 @@ src/compiler/foundation/text_scan.iyi 8
 src/compiler/foundation/working_dir.iyi 16
 src/compiler/ir/builder.iyi 130
 src/compiler/ir/debug.iyi 86
-src/compiler/ir/function.iyi 115
+src/compiler/ir/function.iyi 121
 src/compiler/ir/inst.iyi 252
 src/compiler/ir/intrinsics.iyi 75
 src/compiler/ir/layout.iyi 39
-src/compiler/ir/module.iyi 45
+src/compiler/ir/module.iyi 51
 # file shrank: the file holds 47 declarations and every one agrees; this row was 56 while the file held more
 src/compiler/ir/numbering.iyi 47
-src/compiler/ir/numbers.iyi 15
-# file shrank: the file holds 63 declarations and every one agrees; this row was 76 while the file held more
-src/compiler/ir/opt/analysis.iyi 111
+src/compiler/ir/numbers.iyi 20
+# file shrank: the file holds 110 declarations and every one agrees; this row was 111 while the file held more
+src/compiler/ir/opt/analysis.iyi 110
 src/compiler/ir/opt/barrier.iyi 79
 src/compiler/ir/opt/between.iyi 14
 src/compiler/ir/opt/bounds.iyi 122
 src/compiler/ir/opt/bytes.iyi 28
-src/compiler/ir/opt/callgraph.iyi 13
+src/compiler/ir/opt/callgraph.iyi 14
 src/compiler/ir/opt/cfg_simplify.iyi 56
 src/compiler/ir/opt/copies.iyi 7
 src/compiler/ir/opt/cse.iyi 108
 src/compiler/ir/opt/dce.iyi 2
-src/compiler/ir/opt/deadfn.iyi 10
+src/compiler/ir/opt/deadfn.iyi 11
 src/compiler/ir/opt/debug_copy.iyi 7
 # file shrank: the file holds 23 declarations and every one agrees; this row was 24 while the file held more
 src/compiler/ir/opt/edit.iyi 23
 src/compiler/ir/opt/effects.iyi 21
-src/compiler/ir/opt/entry.iyi 17
+src/compiler/ir/opt/entry.iyi 19
 src/compiler/ir/opt/escape.iyi 110
 src/compiler/ir/opt/fills.iyi 15
 src/compiler/ir/opt/fold.iyi 20
 src/compiler/ir/opt/idiom.iyi 34
-src/compiler/ir/opt/ifconv.iyi 33
+src/compiler/ir/opt/ifconv.iyi 34
 src/compiler/ir/opt/inline.iyi 49
 src/compiler/ir/opt/layout.iyi 23
 src/compiler/ir/opt/licm.iyi 39
 src/compiler/ir/opt/mem2reg.iyi 31
 src/compiler/ir/opt/pack.iyi 60
-src/compiler/ir/opt/pipeline.iyi 64
+src/compiler/ir/opt/pipeline.iyi 78
 src/compiler/ir/opt/pool.iyi 6
 src/compiler/ir/opt/prove.iyi 94
 src/compiler/ir/opt/reduce.iyi 25
@@ -172,13 +176,13 @@ src/compiler/ir/opt/sink.iyi 49
 src/compiler/ir/opt/sroa.iyi 81
 src/compiler/ir/opt/stack_share.iyi 51
 src/compiler/ir/opt/switch.iyi 28
-src/compiler/ir/opt/tailrec.iyi 67
+src/compiler/ir/opt/tailrec.iyi 69
 src/compiler/ir/opt/thread.iyi 24
 src/compiler/ir/opt/unroll.iyi 27
 src/compiler/ir/parser.iyi 142
 src/compiler/ir/printer.iyi 50
 src/compiler/ir/rows.iyi 17
-src/compiler/ir/types.iyi 94
+src/compiler/ir/types.iyi 96
 src/compiler/ir/values.iyi 37
 src/compiler/ir/verifier.iyi 65
 src/compiler/llvm.iyi 0
@@ -306,7 +310,7 @@ src/compiler/native/aarch64/asm_general.iyi 20
 src/compiler/native/aarch64/asm_operand.iyi 69
 src/compiler/native/aarch64/asm_vector.iyi 35
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
-src/compiler/native/aarch64/encode.iyi 52
+src/compiler/native/aarch64/encode.iyi 53
 src/compiler/native/aarch64/fold.iyi 15
 src/compiler/native/aarch64/isel.iyi 231
 src/compiler/native/aarch64/narrow.iyi 12
@@ -329,14 +333,14 @@ src/compiler/native/amd64/win64_eh.iyi 54
 src/compiler/native/asm/constraints.iyi 33
 src/compiler/native/asm/inventory.iyi 76
 src/compiler/native/asm/rows.iyi 9
-src/compiler/native/code_cache.iyi 109
+src/compiler/native/code_cache.iyi 111
 src/compiler/native/const_expr.iyi 11
 src/compiler/native/dead_registers.iyi 23
 src/compiler/native/debug_places.iyi 17
-src/compiler/native/driver.iyi 109
+src/compiler/native/driver.iyi 122
 src/compiler/native/emit.iyi 41
 # file shrank: the file holds 20 declarations and every one agrees; this row was 22 while the file held more
-src/compiler/native/frame.iyi 20
+src/compiler/native/frame.iyi 22
 src/compiler/native/function_values.iyi 24
 src/compiler/native/held_addresses.iyi 12
 src/compiler/native/jump_table.iyi 12
@@ -359,7 +363,7 @@ src/compiler/native/link/wasi_link.iyi 12
 src/compiler/native/lower.iyi 48
 src/compiler/native/mir.iyi 367
 src/compiler/native/mir.iyi@darwin 398
-src/compiler/native/mir.iyi@linux 398
+src/compiler/native/mir.iyi@linux 400
 src/compiler/native/mir.iyi@windows 398
 src/compiler/native/mir_clean.iyi 6
 src/compiler/native/mir_const.iyi 7

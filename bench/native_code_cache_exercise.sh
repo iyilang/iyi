@@ -78,6 +78,11 @@ tiers() {
   driver "$1" tiers "$(native_path "$FIX/base.ir")" "$(native_path "$WORK/packs")"
 }
 shared() { driver "$1" shared "$(native_path "$FIX/base.ir")"; }
+tails() {
+  rm -rf "$WORK/packs"
+  mkdir -p "$WORK/packs"
+  driver "$1" tail "$(native_path "$FIX/base.ir")" "$(native_path "$WORK/packs")"
+}
 
 # The digest under another allocator is another one; without the variable it is the one it was.
 switches() {
@@ -191,6 +196,7 @@ shared "$DRV" || fail "what stands in two places is not told"
 switches "$DRV" || fail "a switch of the back end is not told"
 optimized "$DRV" || fail "a change is not told when the default tier runs"
 tiers "$DRV" || fail "the tiers share code, or a pass changed what was handed over"
+tails "$DRV" || fail "what the release tier's tail reads of the module is not told"
 
 echo "== 3. the same object over what was kept"
 objects "$DRV" || fail "the object depends on the cache"
@@ -336,6 +342,28 @@ left_out "that a struct had no body yet" '    whole = !given.opaque?
 left_out "that a function called has got its body" '    @awaited.all? { |fn| fn.declaration? }' '    true' shared
 proof "the code of another tier is taken" "$DRIVER" '    @passes.each { |id| kind = kind + " " + pass_name(id) } # digest-passes
 ' '' -- caught_by tiers
+left_out "whether a function called returns a bit test" 'flag(callee.bit_tests == true) |' 'flag(false) |' tails
+left_out "whether a function called returns twice" ' | flag(twice).unsafe_shl(1_u64)) # digest-callee' ') # digest-callee' tails
+left_out "what the head left settled" '    word(fn.settled) # digest-settled
+' '' tails
+left_out "what a load of an immutable global folds to" '      folded_value(value) if @tail
+' '' tails
+left_out "whether a global the tail names is defined" ' | flag(value.nil?).unsafe_shl(1_u64)) # digest-folded' ') # digest-folded' tails
+left_out "a loop's mark on a block" '      word(flag(block.loop_id != 0)) if @tail # digest-loop
+' '' tails
+left_out "whether the tail may put jumps into a function" '    word(flag(fn.jump_free)) if @tail # digest-jumps
+' '' tails
+left_out "whether a function called is on the cycle" 'word(jumps ? 1_u64 + extension(callee.ret_attrs).to_u64 : 0_u64) # digest-callee-jumps' 'word(0_u64) # digest-callee-jumps' tails
+left_out "how a function of the cycle fills its result" '1_u64 + extension(callee.ret_attrs).to_u64' '1_u64' tails
+proof "an entry with a personality is followed" src/compiler/ir/opt/pipeline.iyi 'allocating_entries(mod).reject { |entry| !entry.personality.nil? } # entry-personality' 'allocating_entries(mod)' -- caught_by tails
+proof "reading a constant's operands writes in it" src/compiler/ir/inst.iyi '@args = words if @op.value > Op::ConstZero.value # leaf-args' '@args = words' -- caught_by tails
+proof "a helper the selector alone calls is swept" "$DRIVER" '        reach_implicit(live, work) # implicit-helpers
+' '' -- caught_by tails
+proof "the tail's digests leave out the module's facts" "$DRIVER" '  seed = " contained=#{facts.contained} partitioned=#{facts.partitioned}" # seed-module' '  seed = ""' -- caught_by tails
+proof "the tail's digests leave out the barrier's functions" "$DRIVER" '  facts.barrier.each { |fn| seed = seed + " #{fn.name}:#{fn.fn_type.key}:#{fn.declaration?}" }
+' '' -- caught_by tails
+proof "the tail's digests leave out the followed entries" "$DRIVER" '    seed = seed + (probe.read(body) ? " #{body.name}:#{probe.high}.#{probe.low}" : " #{body.name}") # seed-entries
+' '' -- caught_by tails
 proof "the passes run on the function the lowering made" "$DRIVER" '    made = fn.copied(view.numbers)' '    made = fn' -- caught_by tiers
 proof "a pass reads a global whose value may still change" src/compiler/ir/opt/simplify.iyi '@mod.globals_open || ' '' -- caught_by optimized
 proof "a kept source place is the build's before" "$CACHE" '    places.times { mf.locs << digest.locs[from.int] }' '    places.times { mf.locs << DebugLoc.new(0, from.int, 1) }' -- caught_by objects

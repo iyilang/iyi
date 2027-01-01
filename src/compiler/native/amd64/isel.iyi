@@ -886,12 +886,14 @@ class X64Isel
       end
       plan = planned.as(EhPlan)
       @plan = plan
+      keep_frame_record # funclets find the parent's frame through rbp
       k = 0
       while k < @fn.blocks.size
         @mf.blocks[k].funclet = plan.color[k]
         k = k + 1
       end
     end
+    keep_frame_record if win64? && @fn.attrs.any? { |a| a.name == "frame-pointer" && a.string_value == "all" } # frame-pointer-asked
     @fn.params.each do |p|
       bind(p, fresh_leaves(p.type))
     end

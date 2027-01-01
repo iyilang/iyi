@@ -5,7 +5,8 @@ module compiler/native/obj/codeview_symbols
 # Microsoft's linker fills that in and each place is a relocation.
 #
 # A variable lives in a slot of the frame, which rbp finds everywhere behind the prologue: in the function's own code, in the
-# exception funclets, which are run in frames of their own, and in the frames under a stop, where the unwinder gives it.
+# exception funclets, which are run in frames of their own, and in the frames under a stop, where the unwinder gives it. A
+# function with no frame record finds its slots from rsp instead, which the unwinder gives for a frame under a stop too.
 
 import compiler/native/emit::{SectionWriter}
 import compiler/native/obj/codeview_types::{CodeViewTypes, codeview_length, codeview_name}
@@ -16,6 +17,7 @@ import std/file::{File}
 # The most code one place of a variable is told for: its length has 16 bits.
 LONGEST_RANGE = 0xf000_i64
 RBP           =    334_i64
+RSP           =    335_i64
 # The most inlined functions one record lists: its length has 16 bits too.
 MOST_CALLEES = 0x3000
 
@@ -88,7 +90,8 @@ pub class CodeViewSymbols
       w.put_le(0_i64, 4)
       w.put_le(0_i64, 4)
       w.put_le(0_i64, 2)
-      w.put_le((2_i64 << 14) | (2_i64 << 16), 4) # rbp for the locals and for the arguments
+      base = frame.on_sp ? 1_i64 : 2_i64         # 1 is rsp, 2 is rbp
+      w.put_le((base << 14) | (base << 16), 4) # the register of the locals and of the arguments
     end
     children = Array(Array(Int32)).new(body.scopes.size) { [] of Int32 }
     body.scopes.each_with_index { |parent, k| children[parent] << k if parent >= 0 }
@@ -277,7 +280,7 @@ pub class CodeViewSymbols
       runs.each do |run|
         start = run.from.to_i64 > from ? run.from.to_i64 : from
         finish = run.to.to_i64 < to ? run.to.to_i64 : to
-        run.register < 0 ? slot_places(f, run.place, variable.indirect, start, finish) : register_places(f, run.register, variable.indirect, start, finish)
+        run.register < 0 ? slot_places(f, frame.on_sp, run.place, variable.indirect, start, finish) : register_places(f, run.register, variable.indirect, start, finish)
       end
       return
     end
@@ -285,16 +288,16 @@ pub class CodeViewSymbols
     (frame.framed || [] of {Int32, Int32}).each do |start, finish|
       start = from.to_i32 if start.to_i64 < from
       finish = to.to_i32 if finish.to_i64 > to
-      slot_places(f, place, variable.indirect, start.to_i64, finish.to_i64)
+      slot_places(f, frame.on_sp, place, variable.indirect, start.to_i64, finish.to_i64)
     end
   end
 
-  # The slot *place* from rbp, which holds the variable or its address.
-  private def slot_places(f : PdbFunction, place : Int64, indirect : Bool, from : Int64, to : Int64) : Nil
+  # The slot *place* from rbp, or from rsp *on_sp*, which holds the variable or its address.
+  private def slot_places(f : PdbFunction, on_sp : Bool, place : Int64, indirect : Bool, from : Int64, to : Int64) : Nil
     while from < to
       size = to - from > LONGEST_RANGE ? LONGEST_RANGE : to - from
       record(indirect ? 0x1177_i64 : 0x1145_i64) do |w| # S_DEFRANGE_REGISTER_REL_INDIR, S_DEFRANGE_REGISTER_REL
-        w.put_le(RBP, 2)
+        w.put_le(on_sp ? RSP : RBP, 2)
         w.put_le(0_i64, 2)
         w.put_le(place, 4)
         w.put_le(0_i64, 4) if indirect # from the address held there

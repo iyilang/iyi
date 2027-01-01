@@ -141,6 +141,12 @@ repaired (see Fixed).
 - **Reversing and translating ASCII text is faster:** `String#reverse` copies an
   ASCII byte without looking back for the character it ends, and `tr` with two
   ASCII sets reads each byte through a table of bytes.
+- **A Windows x86-64 function keeps no frame record** (@jwaldrip), as a System V
+  one has not, unless it has exception funclets, reads an argument from the
+  stack or asks for `"frame-pointer"="all"`: no `push rbp`, `lea rbp` or
+  `pop rbp`, and rbp holds values. Its unwind data describes it without them and
+  CodeView finds its variables from rsp. iyi-metric's Threadring takes about 6%
+  less time on Windows.
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.

@@ -177,7 +177,9 @@ pub class DebugFrame
   getter line : Int32
   # By DebugBody#variables, the distance from the frame's base to the slot, NOWHERE for one with none. The base is the
   # frame's CFA on x86_64, on Windows rbp, and the frame pointer on aarch64.
+  # A Windows function with no frame record has its places from the final stack pointer (on_sp).
   getter places : Array(Int64)
+  property on_sp : Bool = false
   # Of optimized code, by the same, the runs of code a variable with no place of its own has one in.
   property runs : Array(Array(DebugRun)) = [] of Array(DebugRun)
   # The code in which places are told of by the base: where it is a register that holds this function's, and where the slots

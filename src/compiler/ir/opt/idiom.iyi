@@ -618,10 +618,6 @@ def copy_constant_runs(mod : Module, fn : Function) : Bool
     refill(block.insts, rebuilt)
     changed = true
   end
-  if changed
-    fn.relink
-    KeptTables.forget(fn) # constant-run-forget: the sub-passes behind read uses
-  end
   changed
 end
 

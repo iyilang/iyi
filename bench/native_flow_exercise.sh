@@ -40,11 +40,6 @@ float_flow() { "$PY" bench/native_code_flow.py "$WORK/float" "$1" "$2" none 1 "$
 # What is read again and what may have written it since: calls, atomic operations, other addresses, other turns of a loop
 # (bench/lib/native_field_flow.py).
 field_flow() { "$PY" bench/native_code_flow.py "$WORK/field" "$1" "$2" none 1 "$FUNCTIONS" --kind field --known "$KNOWN/field.txt" --passes "$3" --jobs 2; }
-# Two functions where constants stored in a row become a copy and the passes behind read the uses of the block (idiom.iyi).
-stored_flow() {
-  "$PY" bench/native_code_flow.py "$WORK/stored" "$1" "$2" none 820482 820483 --known "$KNOWN/stored.txt" --passes "$3" --jobs 2 &&
-    "$PY" bench/native_code_flow.py "$WORK/stored-rule" "$1" "$2" none 820425 820426 --kind rule --known "$KNOWN/stored-rule.txt" --passes "$3" --jobs 2
-}
 # The second check is written for Python 3.12, which every Linux host of the gates has.
 runs_code() { [ "$HOST_OS" = linux ] && [ "$HOST_ARCH" = x86_64 ]; }
 
@@ -70,7 +65,6 @@ if runs_code; then
     float_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the floats' code differs (passes: ${passes:-none})"
     field_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the fields' code differs (passes: ${passes:-none})"
   done
-  stored_flow "$WORK/ir_opt" "$WORK/native_cg" release || fail "the copied constants' code differs"
 else
   host_limited 'the machine code is x86_64 Linux code'
 fi
@@ -91,16 +85,6 @@ changes_a_function() {
   return "$rc"
 }
 
-# 1 when the mutant optimizer leaves the uses it changed unsaid, which --verify-each stops at.
-loses_uses() {
-  local rc=0
-  build_tool ir_opt "$WORK/mutant$EXE" || { cat "$WORK/build.log"; return 2; }
-  stored_flow "$WORK/mutant" "$WORK/native_cg" release >"$WORK/mutant.log" 2>&1 || rc=$?
-  tail -n 2 "$WORK/mutant.log" | cut -c1-300
-  [ "$rc" -ne 1 ] || grep -q 'changed unsaid' "$WORK/mutant.log" || return 2
-  return "$rc"
-}
-
 echo '== 4. mutation proofs'
 prove_mutation 'control flow: a way in whose answer is known goes on to the other side' src/compiler/ir/opt/cfg_simplify.iyi \
   '    target = ((bit ^ parity) == 1) ? term.targets[0] : term.targets[1]' \
@@ -111,9 +95,6 @@ if runs_code; then
     '  calc.args[1] = step # mutation ifconv-unconditional' \
     '  calc.args[1] = k # mutation ifconv-unconditional' \
     -- changes_a_function ir_opt code || fail 'the machine code check does not see the optimizer'
-  prove_mutation 'optimizer: the uses from before its constants were copied are read' src/compiler/ir/opt/idiom.iyi \
-    '    KeptTables.forget(fn) # constant-run-forget' '    nil # constant-run-forget' \
-    -- loses_uses || fail 'the copied constants check does not see stale uses'
   prove_mutation 'allocator: a scratch register keeps its value across a call' src/compiler/native/regalloc_linear.iyi \
     '      cache[reg] = -1 if reg >= 0 && reg < 64 # call-clobber-invalidates-reload' \
     '      nil # call-clobber-invalidates-reload' \

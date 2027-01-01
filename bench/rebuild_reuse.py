@@ -51,12 +51,12 @@ cache:
      the build makes the directory again and compiles every object;
   8. the reach verdicts at the cache's root, in a cache of their own: the
      fixture's made older than as many others as the rotation keeps
-     (`CacheDir::REACH_KEPT`, 400), and the fixture built again: it reads
+     (`CacheDir::REACH_KEPT`, 440), and the fixture built again: it reads
      them, proving nothing again, and its rotation keeps them and removes
      the oldest others; then 5,000 stale verdicts more, the fixture's the
      oldest of all, and the fixture built while another build's rotation
      removes them: both builds link, the fixture prints what it should,
-     and after one more build 400 verdicts are left, the fixture's among
+     and after one more build 440 verdicts are left, the fixture's among
      them with the bytes it first stored. And no more std modules hold a
      `@[SafeReach]` claim than `CacheDir::REACH_MODULES` counts;
   9. a runner's leftovers, in a cache of their own: two programs left two

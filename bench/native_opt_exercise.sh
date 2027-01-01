@@ -1661,6 +1661,11 @@ prove_mutation 'SF3: the branches to a second trap stay where they were' src/com
   '        # share-failure-block' \
   -- mutation_check SF3 layout shared_failure || fail 'SF3 was not caught'
 mutation_result SF3
+prove_mutation 'SF4: traps written at two lines are one, and a trace names the first for both' src/compiler/ir/opt/layout.iyi \
+  '  return false if a.op == Op::Call && !same_place?(a.loc, b.loc) # share-failure-place' \
+  '  # share-failure-place' \
+  -- mutation_check SF4 layout shared_failure_keep || fail 'SF4 was not caught'
+mutation_result SF4
 prove_mutation 'LB9: an index that is not below zero is counted from the end' src/compiler/ir/opt/bounds.iyi \
   '      return value(inst.args[2]) if known # bounds-from-the-end' \
   '      return value(inst.args[1]) if known # bounds-from-the-end' \

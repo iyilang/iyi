@@ -1,7 +1,7 @@
 module compiler/ir/opt/layout
 
 import compiler/ir/function::{Function}
-import compiler/ir/inst::{Block, Inst, IntrinsicAux, Op, IntPredicate, CallAux, GepAux}
+import compiler/ir/inst::{Block, Inst, IntrinsicAux, Op, IntPredicate, CallAux, GepAux, DebugLoc}
 import compiler/ir/values::{Value}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/module::{Module}
@@ -508,10 +508,10 @@ class BlockLayout
   end
 end
 
-# Two blocks that end in a trap and do the same in front of it are one: every branch goes to the first. A checked
-# operation made a call and a trap of its own, and a copy of a callee one more for each index it asks, where LLVM
-# merges them. What a panic says is in the call's arguments, which are the same, and no line is read from where the
-# call stands. A function with an invoke is left as it is, where the same call may lie in a funclet and belong to it.
+# Two blocks that end in a trap and do the same in front of it are one: every branch goes to the first. Copies of one
+# check, as a callee taken in twice or a loop written out leaves them, made a call and a trap each. The calls are to be
+# written at one place: what a panic says is in their arguments, and the line a trace names is the call's own. A
+# function with an invoke is left as it is, where the same call may lie in a funclet and belong to it.
 def share_failure_blocks(fn : Function) : Bool
   kept = [] of Block
   instead = Hash(Block, Block).new
@@ -555,6 +555,7 @@ end
 def same_inst?(a : Inst, b : Inst, left : Block, right : Block) : Bool
   return false unless a.op == b.op && a.type == b.type && a.aux_int == b.aux_int && a.arg_count == b.arg_count
   return false unless same_aux?(a, b)
+  return false if a.op == Op::Call && !same_place?(a.loc, b.loc) # share-failure-place
   k = 0
   while k < a.arg_count
     return false unless same_operand?(a.args[k], b.args[k], left, right) # share-failure-operands
@@ -575,6 +576,14 @@ def same_operand?(a : Value, b : Value, left : Block, right : Block) : Bool
   when Op::ConstNull, Op::ConstExpr then same_inst?(a.as(Inst), b.as(Inst), left, right)
   else                                   false
   end
+end
+
+# Where a call was written, which is what a trace of the panic it raises says: of the copies of one check alone.
+def same_place?(a : DebugLoc?, b : DebugLoc?) : Bool
+  return a.nil? && b.nil? if a.nil? || b.nil?
+  x = a.as(DebugLoc)
+  y = b.as(DebugLoc)
+  x.file == y.file && x.line == y.line && x.column == y.column && x.scope == y.scope
 end
 
 def plain_call?(aux : CallAux) : Bool

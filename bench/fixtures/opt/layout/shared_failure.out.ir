@@ -23,7 +23,7 @@ third:
   call void (ptr, i32) @raise_at(ptr %p, i32 7)
   unreachable
 first:
-  call void () @raise_overflow()
+  call void () @raise_overflow() !loc(0, 5, 9)
   unreachable
 }
 

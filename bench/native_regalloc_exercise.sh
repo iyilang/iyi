@@ -1017,6 +1017,29 @@ else
   cat "$WORK/cold_cross.pristine.log"
 fi
 
+# A floating sum a loop writes and carries past calls lives in a caller-saved register on amd64, its slot written once
+# behind the sum and read behind each call (write_through); the other load is the step the loop only reads. In its slot it
+# was read at every turn behind the store of the turn before. aarch64 has callee-saved floating registers and takes one.
+check_loop_float_cross() {
+  local ignored=$1 exe="$WORK/loop-float-cross-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/loop_float_cross.iyi")" >"$WORK/loop-float-cross.log" 2>&1; then
+    cat "$WORK/loop-float-cross.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "aarch64 0 0 0 amd64 0 1 5" ]; then
+    echo "a sum a loop carries past calls was left in its slot, or a turn read another value than the last sum: $line"
+    return 1
+  fi
+  echo "loop floats: a sum carried past calls keeps a caller-saved register on amd64, its slot written behind it and read behind each call"
+}
+if ! check_loop_float_cross "$DRV" >"$WORK/loop_float_cross.pristine.log" 2>&1; then
+  cat "$WORK/loop_float_cross.pristine.log"
+  fail "loop floating crossing fixture"
+else
+  cat "$WORK/loop_float_cross.pristine.log"
+fi
+
 # Random functions, allocated and walked: every read finds in its register the write its value holds.
 check_allocation_walk() {
   local ignored=$1 exe="$WORK/allocation-walk-$RANDOM$EXE" line
@@ -2030,6 +2053,16 @@ fi
 
 
 echo "== 6. mutation proofs"
+prove_mutation "write-through: leave a carried float in its slot" \
+  src/compiler/native/regalloc_linear.iyi check_loop_float_cross \
+  '    write_through
+    keep_in_loops' \
+  '    write_through if false
+    keep_in_loops'
+prove_mutation "write-through: no store behind a write" \
+  src/compiler/native/regalloc_linear.iyi check_loop_float_cross \
+  'if op.kind == OperandKind::Virtual && @through[op.reg] # through-store' \
+  'if false && op.kind == OperandKind::Virtual && @through[op.reg] # through-store'
 prove_mutation "liveness: retain merged source columns" \
   src/compiler/native/regalloc_linear.iyi check_liveness_mutant \
   '      bit_set(stale, v) # liveness-clear-merged-source' \

@@ -1,0 +1,306 @@
+# Lists tests without running them, and follows their typed calls when asked for a definition.
+module compiler/command/test_list
+
+import compiler/command/analysis::{Analysis}
+import compiler/command/driver::{CompilerOptions}
+import compiler/command/imports::{SourceImports}
+import compiler/command/path_filter::{PathFilter}
+import compiler/command/unreachable::{UnreachableTool}
+import compiler/loader::{IyiPath}
+import compiler/lower/program::{TypedProgram}
+import compiler/mod/installer::{Installer}
+import compiler/semantic/top_level::{FileModule, MacroTypeLinks, MetaclassType, ModuleType, NamedType, SemanticProgram, Type}
+import compiler/syntax/ast::{Def}
+import std/dir::{Dir}
+import std/file::{File}
+import std/json::{JSON}
+import std/levenshtein
+import std/text
+
+pub class TestList
+  def self.run(files : Array(String), name : String?, as_json : Bool, skipped : Int32, flags : Array(String), config_path : String?) : Int32
+    return print_list(files, nil, as_json, skipped, [] of String) unless name
+
+    written = without_arguments(name)
+    asked = by_type(written)
+    # `--affected` selected no test: there is nothing to read, so nothing that could say whether NAME is a definition.
+    return print_list(files, asked, as_json, skipped, [] of String) if files.empty?
+
+    definitions = Set(String).new
+    reached = Hash(String, Set(String)).new
+    broken = [] of String
+    roots = Analysis.search_path(config_path).entries
+    candidates = files.select { |file| may_reach?(file, written, roots) }
+    candidates = files if candidates.empty?
+    candidates.each do |file|
+      options = CompilerOptions.new
+      options.filenames = [File.expand_path(file)]
+      options.prelude = "iyi/prelude"
+      options.no_codegen = true
+      options.n_threads = 1
+      flags.each do |flag|
+        if flag.starts_with?("-D")
+          options.flags << flag[2, flag.size - 2]
+        elsif flag == "--release"
+          options.flags << "release"
+        end
+      end
+      compiler = Analysis.compiler(options, "test-list", config_path)
+      if compiler.is_a?(String)
+        STDERR.puts "#{file} does not type-check, so it is listed: #{compiler}"
+        broken << file
+        next
+      end
+      source = File.read?(options.filenames[0])
+      root = File.dirname(options.filenames[0])
+      if source.is_a?(String)
+        root = IyiPath.header_root_of(options.filenames[0], source) || root
+        compiler.loader.answer_from(root, Installer.table_for(root))
+      end
+      compiler.compile(options.filenames[0])
+      if refusal = compiler.refusal
+        if text = compiler.error_text
+          if last = text.strip.split('\n').last?
+            refusal = last.starts_with?("Error: ") ? last[7, last.size - 7] : last
+          end
+        end
+        STDERR.puts "#{file} does not type-check, so it is listed: #{refusal}"
+        broken << file
+        next
+      end
+      typed = compiler.analysed
+      if typed.nil?
+        broken << file
+        next
+      end
+      collect_labels(typed.prog, typed.prog, root, roots, definitions, Set(UInt64).new)
+      walker = UnreachableTool.new(typed, PathFilter.new([] of String, [] of String, [] of String))
+      targets = [] of Tuple(Def, Type?)
+      walker.targets = targets
+      walker.walk
+      reached[file] = reached_labels(typed, targets, root, roots)
+    end
+    matches = definitions.to_a.select { |label| names?(label, written) || names?(label, asked) }.sorted
+    if matches.empty?
+      # The type a def ran on can be one that did not write it: an inherited or a trait's def, asked for as
+      # `Circle#describe`.
+      ran = Set(String).new
+      reached.each_value { |labels| labels.each { |label| ran.add(label) } }
+      matches = ran.to_a.select { |label| names?(label, written) || names?(label, asked) }.sorted
+    end
+    if matches.empty? && broken.empty?
+      known = definitions.to_a.sorted
+      short = Hash(String, String).new
+      known.each { |label| short[label.split("::").last] = label }
+      suggestion = Levenshtein.find(asked, known)
+      if suggestion.nil?
+        if key = Levenshtein.find(asked, short.keys.sorted)
+          suggestion = short[key]?
+        end
+      end
+      detail = suggestion ? ". Did you mean '#{suggestion}'?" : ""
+      STDERR.puts "Error: no definition is named '#{asked}'#{detail}"
+      return 1
+    end
+    if matches.size > 1
+      STDERR.puts "Error: '#{asked}' names #{matches.size} definitions: #{matches.join(", ")}. Say which"
+      return 1
+    end
+    listed = files.select do |file|
+      if broken.includes?(file)
+        true
+      elsif found = reached[file]?
+        matches.any? { |label| found.includes?(label) }
+      else
+        false
+      end
+    end
+    print_list(listed, matches.first? || asked, as_json, skipped, broken)
+  end
+
+  # Whether *file*'s program could define what *name* asks for, read from the text of its import closure, so a test
+  # that cannot is not type-checked. A module path names its file; a type is spelled where it is defined.
+  private def self.may_reach?(file : String, name : String, roots : Array(String)) : Bool
+    if separator = name.index('#') || name.index('.')
+      owner = name[0, separator]
+    elsif split = name.rindex("::")
+      owner = name[0, split]
+    else
+      return true
+    end
+    # A module is a type named by its path, `app/greeter` being `App::Greeter`, which no importer has to spell. Every
+    # program compiles the prelude's.
+    path = folded(owner)
+    return true if path.starts_with?("iyi/")
+    word = owner.split("::").last
+    return true if word.empty?
+    closure = SourceImports.closure(file, roots)
+    return true unless closure
+    module_file = "/#{path}.iyi"
+    closure.each do |imported|
+      return true if folded(imported).ends_with?(module_file)
+      text = File.read?(imported)
+      return true unless text.is_a?(String)
+      return true if text.includes?(word)
+    end
+    roots.each do |root|
+      Dir.glob(File.join(root, "iyi", "*.iyi")).each do |source|
+        text = File.read?(source)
+        return true unless text.is_a?(String)
+        return true if text.includes?(word)
+      end
+    end
+    false
+  end
+
+  # A module's path and its type's name spelled one way: `app/http_client`, `App::HttpClient` and, on Windows,
+  # `app\http_client`.
+  private def self.folded(text : String) : String
+    text.gsub("::", "/").gsub("\\", "/").gsub("_", "").downcase
+  end
+
+  # A type's name with its arguments left off, as a label has it.
+  private def self.bare_type(type : String) : String
+    return type unless type.includes?("(")
+    depth = 0
+    String.build do |bare|
+      type.each_char do |char|
+        depth += 1 if char == '('
+        bare << char if depth == 0
+        depth -= 1 if char == ')'
+      end
+    end
+  end
+
+  # *name* as a label spells it: `Box(Int32)#show` is `Box#show`.
+  private def self.without_arguments(name : String) : String
+    if at = name.index('#') || name.index('.')
+      "#{bare_type(name[0, at])}#{name[at, name.bytesize - at]}"
+    else
+      name
+    end
+  end
+
+  # `Type#method` for an instance's, `Type.method` for the type's own, `module/path::name` for a module's, as hosted
+  # labels them (test_list.cr reach_label).
+  private def self.label(definition : Def, owner : Type, root : String, roots : Array(String)) : String
+    owner = owner.devirtualize
+    if owner.is_a?(SemanticProgram) || owner.is_a?(FileModule)
+      location = definition.location
+      return definition.name unless location
+      return "#{module_path(location.filename, root, roots)}::#{definition.name}"
+    end
+    metaclass = false
+    if owner.is_a?(MetaclassType)
+      owner = owner.instance_type
+      metaclass = true
+    end
+    # A module of functions (`extend self`) is called on itself.
+    metaclass = true if !metaclass && extends_self?(owner)
+    "#{bare_type(owner.to_s)}#{metaclass ? "." : "#"}#{definition.name}"
+  end
+
+  private def self.extends_self?(type : Type) : Bool
+    return false unless type.is_a?(ModuleType) && type.module?
+    ancestors = [] of Type
+    MacroTypeLinks.collect_ancestors(type.metaclass, ancestors)
+    ancestors.any? { |ancestor| ancestor.object_id == type.object_id }
+  end
+
+  private def self.module_path(path : String, root : String, roots : Array(String)) : String
+    full = File.expand_path(path).gsub("\\", "/")
+    relative = File.basename(full)
+    ([root] + roots).each do |base|
+      prefix = File.expand_path(base).gsub("\\", "/") + "/"
+      if full.starts_with?(prefix)
+        relative = full[prefix.bytesize, full.bytesize - prefix.bytesize]
+        break
+      end
+    end
+    relative.ends_with?(".iyi") ? relative[0, relative.bytesize - 4] : relative
+  end
+
+  private def self.collect_labels(program : SemanticProgram, type : Type, root : String, roots : Array(String), into : Set(String), seen : Set(UInt64)) : Nil
+    return if seen.includes?(type.object_id)
+    seen.add(type.object_id)
+    if type.is_a?(ModuleType)
+      type.defs.each_value do |overloads|
+        overloads.each do |definition|
+          # The `new` typing adds and the `initialize` it writes are no one's: a test that runs one is found by
+          # what it reaches.
+          next if program.typing_new?(definition) || program.generated_initialize?(definition)
+          into.add(label(definition, type, root, roots))
+        end
+      end
+    end
+    type.types.each_value { |inner| collect_labels(program, inner, root, roots, into, seen) } if type.is_a?(NamedType)
+    if type.is_a?(ModuleType) && !type.is_a?(MetaclassType)
+      collect_labels(program, type.metaclass, root, roots, into, seen)
+    end
+  end
+
+  # What each reached def counts for: the type it ran on, the one it was added to and the one that wrote it.
+  private def self.reached_labels(typed : TypedProgram, targets : Array(Tuple(Def, Type?)), root : String, roots : Array(String)) : Set(String)
+    receivers = Hash(UInt64, Array(Type)).new
+    typed.visitor.typed_instances.each do |instance|
+      if receiver = instance.self_type
+        list = receivers[instance.definition.object_id]? || [] of Type
+        list << receiver
+        receivers[instance.definition.object_id] = list
+      end
+    end
+    labels = Set(String).new
+    targets.each do |target|
+      definition = target[0]
+      owners = [] of Type
+      if receiver = target[1]
+        owners << receiver
+      elsif known = receivers[definition.object_id]?
+        owners.concat(known)
+      end
+      if added = typed.prog.def_owner(definition)
+        owners << added
+      end
+      if writer = typed.prog.written_owner(definition)
+        owners << writer
+      end
+      owners.each { |owner| labels.add(label(definition, owner, root, roots)) }
+    end
+    labels
+  end
+
+  # `shapes/geo::perimeter` is `Shapes::Geo.perimeter`, `shapes/geo::Circle#area` is `Shapes::Geo::Circle#area`, and
+  # `greeter::fn` is `Greeter.fn`. A type's name starts with a capital.
+  private def self.by_type(name : String) : String
+    parts = name.partition("::")
+    path = parts[0]
+    after = parts[2]
+    return name if parts[1].empty? || path.empty? || path[0, 1] != path[0, 1].downcase
+    scope = path.split('/').map { |part| part.split('_').map { |word| word.capitalize }.join }.join("::")
+    after.includes?("#") || after.includes?(".") ? "#{scope}::#{after}" : "#{scope}.#{after}"
+  end
+
+  private def self.names?(label : String, name : String) : Bool
+    return true if label == name
+    if name.includes?("#") || name.includes?(".") || name.includes?("::")
+      return label.ends_with?("::#{name}")
+    end
+    label.ends_with?("##{name}") || label.ends_with?(".#{name}") || label.ends_with?("::#{name}")
+  end
+
+  private def self.print_list(files : Array(String), name : String?, as_json : Bool, skipped : Int32, broken : Array(String)) : Int32
+    unless as_json
+      files.each { |file| STDOUT.puts file }
+      return 0
+    end
+    text = "{"
+    text += "\"reaching\":#{JSON.to_json(name)}," if name
+    text += "\"tests\":[" + files.map do |file|
+      item = "{\"file\":#{JSON.to_json(file)}"
+      item += ",\"type_checks\":false" if broken.includes?(file)
+      item + "}"
+    end.join(",") + "],\"skipped\":#{skipped}}"
+    STDOUT.puts text
+    0
+  end
+end

@@ -76,6 +76,9 @@ repaired (see Fixed).
 - **`iyi guide`**, the language guide in the binary, and `iyi guide skill` for
   coding agents.
 - **`iyi test --cached`** runs what changed, and `--explain` says why.
+- **`iyi test --list`** prints the tests a run would run, and `--reaching NAME`
+  only those whose program reaches a definition (#444, @jwaldrip). The MCP
+  `test` tool takes `reaching`.
 - **Property tests and allocation budgets**, `std/property` and `std/budget`.
 - **`iyi lsp`** in one process: references, renames and calls through a whole
   workspace while hover and completion go on.

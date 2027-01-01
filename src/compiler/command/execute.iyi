@@ -218,6 +218,9 @@ pub class CommandExecutor
     asked.only = result.test_run
     asked.timeout = result.test_timeout
     asked.json = options["json"]? == "true"
+    asked.list = options["list"]? == "true"
+    asked.reaching = options["reaching"]?
+    asked.config_path = config_path
     asked.verbose = options["verbose"]? == "true"
     asked.parallel = (options["parallel"]? || "").to_i? || TestRunner.default_parallel
     if affected = options["affected"]?

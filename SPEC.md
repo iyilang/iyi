@@ -9076,6 +9076,21 @@ build. `iyi test` adds the flag to a test that imports `std/budget`, directly
 or through a project module. Allocations of other tasks running while the
 block runs are counted too.
 
+#### Which tests reach a definition: **BUILT — `iyi test --list --reaching`, both compilers**
+
+`iyi test --list` prints the tests a run would run and runs none.
+`--reaching NAME` keeps only those whose program reaches NAME, written
+`Type#method`, `Type.method` or `module/path::name`, a type's arguments left
+off; a bare method name serves when one definition has it, and a name several
+have lists them. With no test selected (`--affected`), the list is empty. Tests
+whose import closure cannot hold NAME are left out unread; each other one is
+type-checked and the calls its program reaches walked (the receipt runner's
+walk), with nothing compiled. A call counts whether the back end inlines it
+or not, and a def counts for the type it ran on and the one that wrote it.
+Code after a call that never returns is counted too, so a listed test may not
+run NAME; one that runs it is not left out. A test that does not type-check
+is listed, and `--json` says so. The MCP `test` tool takes `reaching`.
+
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 
 "Zero external dependencies" is two questions that have been asked as one. They

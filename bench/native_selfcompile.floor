@@ -58,6 +58,7 @@ src/compiler/command/source_tools.iyi verify
 src/compiler/command/surface.iyi verify
 src/compiler/command/surface_build.iyi verify
 src/compiler/command/table.iyi verify
+src/compiler/command/test_list.iyi verify
 src/compiler/command/test_runner.iyi verify
 src/compiler/command/tool_commands.iyi verify
 src/compiler/command/unreachable.iyi verify

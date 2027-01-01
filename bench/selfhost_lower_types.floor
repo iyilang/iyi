@@ -52,6 +52,7 @@ src/compiler/command/source_tools.iyi 3
 src/compiler/command/surface.iyi 5
 src/compiler/command/surface_build.iyi 3
 src/compiler/command/table.iyi 4
+src/compiler/command/test_list.iyi 2
 src/compiler/command/test_runner.iyi 6
 src/compiler/command/tool_commands.iyi 2
 src/compiler/command/unreachable.iyi 3

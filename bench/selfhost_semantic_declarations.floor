@@ -313,7 +313,7 @@ src/compiler/native/aarch64/narrow.iyi 12
 src/compiler/native/aarch64/opcodes.iyi 7
 src/compiler/native/aarch64/peephole.iyi 3
 src/compiler/native/aarch64/regs.iyi 37
-src/compiler/native/alloc_check.iyi 33
+src/compiler/native/alloc_check.iyi 35
 src/compiler/native/amd64/abi.iyi 45
 src/compiler/native/amd64/asm.iyi 125
 src/compiler/native/amd64/asm_table.iyi 38
@@ -322,7 +322,7 @@ src/compiler/native/amd64/encode_fn.iyi 43
 # file shrank: the file holds 187 declarations and every one agrees; this row was 188 while the file held more
 src/compiler/native/amd64/isel.iyi 358
 src/compiler/native/amd64/opcodes.iyi 147
-src/compiler/native/amd64/peephole.iyi 57
+src/compiler/native/amd64/peephole.iyi 58
 src/compiler/native/amd64/regs.iyi 40
 # file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more
 src/compiler/native/amd64/win64.iyi 24
@@ -374,7 +374,7 @@ src/compiler/native/obj/pdb.iyi 41
 src/compiler/native/obj/pdb_info.iyi 36
 src/compiler/native/regalloc.iyi 6
 # file shrank: the file holds 78 declarations and every one agrees; this row was 80 while the file held more
-src/compiler/native/regalloc_linear.iyi 211
+src/compiler/native/regalloc_linear.iyi 257
 src/compiler/native/rows.iyi 11
 src/compiler/native/rt/builtins_text.iyi 5
 src/compiler/native/rt/helpers_wasm32_text.iyi 5

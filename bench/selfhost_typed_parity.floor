@@ -308,7 +308,7 @@ src/compiler/native/aarch64/narrow.iyi 15
 src/compiler/native/aarch64/opcodes.iyi 10
 src/compiler/native/aarch64/peephole.iyi 6
 src/compiler/native/aarch64/regs.iyi 36
-src/compiler/native/alloc_check.iyi 45
+src/compiler/native/alloc_check.iyi 48
 src/compiler/native/amd64/abi.iyi 58
 src/compiler/native/amd64/asm.iyi 132
 src/compiler/native/amd64/asm_table.iyi 39
@@ -317,7 +317,7 @@ src/compiler/native/amd64/encode_fn.iyi 57
 # file shrank: the file holds 218 nodes and every one matches; this row was 219 while the file held more
 src/compiler/native/amd64/isel.iyi 353
 src/compiler/native/amd64/opcodes.iyi 31
-src/compiler/native/amd64/peephole.iyi 71
+src/compiler/native/amd64/peephole.iyi 72
 src/compiler/native/amd64/regs.iyi 39
 # file shrank: the file holds 36 nodes and every one matches; this row was 37 while the file held more
 src/compiler/native/amd64/win64.iyi 42
@@ -370,7 +370,7 @@ src/compiler/native/obj/object.iyi 134
 src/compiler/native/obj/pdb.iyi 51
 src/compiler/native/obj/pdb_info.iyi 49
 src/compiler/native/regalloc.iyi 18
-src/compiler/native/regalloc_linear.iyi 216
+src/compiler/native/regalloc_linear.iyi 262
 src/compiler/native/rows.iyi 13
 src/compiler/native/rt/builtins_text.iyi 4
 # file shrank: the file holds 4 nodes and every one matches; this row was 5 while the file held more

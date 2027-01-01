@@ -92,7 +92,7 @@ import std/hpack::{HeaderField}
 import std/quic::{QuicError}
 import std/quic_endpoint::{QuicConnection, QuicStream, QuicServer, QuicClient}
 import std/quic_core::{QuicBell}
-import std/socket::{IyiSocket, Resolver, SocketError}
+import std/socket::{IPAddress, IyiSocket, Resolver, SocketError}
 import std/dns::{DnsError}
 import std/tls::{TlsConfig, TlsServerConfig, TlsFrozenServerConfig}
 import std/slice::{Bytes}
@@ -1224,6 +1224,10 @@ pub class Http3Client
   # Counters and peer settings recorded for this connection.
   getter stats : Http3Stats
 
+  # How long `connect` first waits for a handshake at an address that is not
+  # the last one.
+  FIRST_WAIT_MS = 1500
+
   # Wraps an HTTP/3 *connection* as a client sending *authority* and recording
   # counters in *stats*.
   def initialize(@connection : H3Connection, @authority : String, @stats : Http3Stats)
@@ -1240,6 +1244,9 @@ pub class Http3Client
   #
   # *host* is resolved by *resolver*, or by `Resolver.system` when it is
   # `nil`; the addresses are tried in `IyiSocket.attempt_order`, one at a time.
+  # Each but the last gets `FIRST_WAIT_MS` first, since a silent address says
+  # nothing over UDP, and those cut short are tried again with
+  # `quic.handshake_timeout_ms` once every address has had its turn.
   # *host* should be an unbracketed host name or IP literal. When *authority* is
   # given, it becomes `:authority` on every request on the connection verbatim,
   # while the dial address, SNI and certificate verification remain on *host*;
@@ -1304,18 +1311,45 @@ pub class Http3Client
     chosen = port == 443 ? named : "#{named}:#{port}"
     chosen = authority if authority
     last = QuicError.new("HTTP/3 connect to #{host}: no address to try")
-    IyiSocket.attempt_order(addresses).each do |address|
-      started = false
-      result = QuicClient.connect(address.to_s, port, host, copied, quic) do |transport|
-        started = true
-        stats = Http3Stats.new
-        connection = H3Connection.new(transport, false, settings, stats)
-        connection.run_client(Http3Client.new(connection, chosen, stats), block)
+    # UDP reports no refused port, so an address with nothing listening is
+    # silent until the handshake timeout: `localhost` against an IPv4 server
+    # waited all of it on `::1`. Every address but the last gets
+    # FIRST_WAIT_MS first; those cut short are tried again in full.
+    order = IyiSocket.attempt_order(addresses)
+    short = quic.dup
+    short.handshake_timeout_ms = FIRST_WAIT_MS if quic.handshake_timeout_ms > FIRST_WAIT_MS
+    again = [] of IPAddress
+    # The error of an address that answered says more than a later silence.
+    answered = nil.as(QuicError?)
+    round = 0
+    while round < 2
+      index = 0
+      while index < order.size
+        address = order[index]
+        limits = round == 0 && index + 1 < order.size ? short : quic
+        started = false
+        began = Time.monotonic.total_milliseconds.to_i64
+        result = QuicClient.connect(address.to_s, port, host, copied, limits) do |transport|
+          started = true
+          stats = Http3Stats.new
+          connection = H3Connection.new(transport, false, settings, stats)
+          connection.run_client(Http3Client.new(connection, chosen, stats), block)
+        end
+        return result if started || result.is_a?(Cancelled) || result.is_a?(QuicCloseInfo)
+        last = result
+        # 50 ms of slack: a timeout is counted in the handshake's own
+        # milliseconds and can end a little short of this clock's.
+        if Time.monotonic.total_milliseconds.to_i64 - began + 50_i64 < limits.handshake_timeout_ms.to_i64
+          answered = result if result.is_a?(QuicError)
+        elsif limits.handshake_timeout_ms < quic.handshake_timeout_ms
+          again << address
+        end
+        index += 1
       end
-      return result if started || result.is_a?(Cancelled) || result.is_a?(QuicCloseInfo)
-      last = result
+      order = again
+      round += 1
     end
-    last
+    answered || last
   end
 
   # Sends one HTTP/3 *method* request for *target* with optional *headers* and

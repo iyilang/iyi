@@ -347,7 +347,10 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   datagrams, priorities and 0-RTT are not implemented; CONNECT is answered
   501. The exercises run the client against the server in one process. A
   second driver runs curl `--http3-only` and `aioquic` against the server,
-  and the client against an `aioquic` server.
+  and the client against an `aioquic` server. UDP says nothing of an address
+  where nothing listens, so of a name's addresses each but the last gets
+  1.5 s before the others have their turn. A connection keeps about 1.5 KB
+  of the server's memory for each request it has served, until it closes.
 
 - **A QUIC endpoint over UDP.** `std/quic_endpoint` adds `QuicServer` and
   `QuicClient`, which carry `std/quic_core` connections over UDP sockets and

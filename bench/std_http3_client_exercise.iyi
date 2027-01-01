@@ -90,7 +90,7 @@ def construction(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qu
   check(server.stats.connections == before, "F22 refused authority opened a connection")
   group do |g|
     g.spawn(unit: :same) do
-      served = server.serve(connections: 2) do |request|
+      served = server.serve(connections: 3) do |request|
         Response.new(200, "#{request.header("host")}|#{request.header("content-length") || "none"}|#{request.body}")
       end
       check(!served.is_a?(Cancelled), "construction server cancelled")
@@ -139,12 +139,22 @@ def construction(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qu
       nil
     end
     check(connected.is_a?(QuicCloseInfo), "F22 first connection failed: #{connected}")
+    # `localhost` is `::1` and `127.0.0.1`, and nothing listens on `::1`: over
+    # UDP that is silence, which must not cost the whole handshake timeout.
+    began = now_ms
     uppercase = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic, "LOCALHOST:44444") do |client|
+      check(now_ms - began < 4000_i64, "F22 a silent address held the connection for #{now_ms - began} ms")
       result = client.get("/upper")
       check(result.is_a?(Response) && result.body == "LOCALHOST:44444|none|", "F22 uppercase authority failed: #{result}")
       nil
     end
     check(uppercase.is_a?(QuicCloseInfo), "F22 uppercase connection failed: #{uppercase}")
+    # A certificate nobody trusts: the answer of the address that has a server
+    # is the error, not the silence of the one tried again after it.
+    distrusting = TlsConfig.new
+    distrusting.roots = [] of Certificate
+    refused = Http3Client.connect("localhost", server.local_port, distrusting, Http3Settings.new, quic, "localhost:44444") { |client| nil }
+    check(refused.is_a?(QuicError) && refused.code != 1_u64, "F22 an untrusted certificate was answered with #{refused}")
     puts "F22: uppercase LOCALHOST:44444 accepted on the wire: PASS"
     0
   end

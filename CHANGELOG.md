@@ -118,7 +118,7 @@ repaired (see Fixed).
   `if a && b` on two `Float64?` or other nilable values built the answer on the
   stack, and both values with it; now the tag is read of whichever side was
   taken. Sorting kilim's `Table` by a column of
-  numbers takes 8 to 13% less on x86-64.
+  numbers takes 8 to 13% less on x86-64 (#485, @jwaldrip).
 - **`iyi test` answers a test from its last pass** while nothing it was built
   from has changed (#471, @jwaldrip). A plain run does what `--cached` did,
   `--json` and the named cases included. A test that reads the clock, files or
@@ -136,7 +136,7 @@ repaired (see Fixed).
   Windows the code those sites take is 73% smaller in kilim's `bench/core` and
   63% smaller in iyi-metric.
   A program carries the class names a failed `.as` can print, those its source
-  types allow, and no longer every type's.
+  types allow, and no longer every type's (#486, @jwaldrip).
 - **A `--release` build runs the last part of the optimizer on the code
   generator's threads** (#476, @jwaldrip). The passes after escape analysis run
   on a copy of each function where its code is made, and a rebuild takes an
@@ -144,17 +144,17 @@ repaired (see Fixed).
 - **An arm64 function with a small frame makes it in one step** (#477,
   @jwaldrip): the pair that saves the frame record moves the stack pointer down
   for the slots too.
-- **Reversing and translating ASCII text is faster:** `String#reverse` copies an
+- **Reversing and translating ASCII text is faster** (#485, @jwaldrip): `String#reverse` copies an
   ASCII byte without looking back for the character it ends, and `tr` with two
   ASCII sets reads each byte through a table of bytes.
-- **A Windows x86-64 function keeps no frame record** (@jwaldrip), as a System V
+- **A Windows x86-64 function keeps no frame record** (#485, @jwaldrip), as a System V
   one has not, unless it has exception funclets, reads an argument from the
   stack or asks for `"frame-pointer"="all"`: no `push rbp`, `lea rbp` or
   `pop rbp`, and rbp holds values. Its unwind data describes it without them and
   CodeView finds its variables from rsp. iyi-metric's Threadring takes about 6%
   less time on Windows.
 - **Smaller code on x86-64.** A register is zeroed with `xor` wherever nothing
-  reads the flags afterwards, and only a register that may have held an address is
+  reads the flags afterwards (#486, @jwaldrip), and only a register that may have held an address is
   emptied when its value dies. On Windows iyi-metric's code is 31 KB smaller (5%)
   and kilim's `bench/core` 61 KB smaller (5%). An address a fixed distance into a
   global, as a string literal's bytes are, is one instruction, for another 12 KB
@@ -203,7 +203,8 @@ repaired (see Fixed).
 - **A `--release` program allocates a small object with fewer instructions.** An
   instance of at most 128 bytes with a pointer field and no header goes to an
   allocation entry of its own, its size class worked out while the program is
-  compiled, and a chunk taken back off a list is cleared two words at a time.
+  compiled, and a chunk taken back off a list is cleared two words at a time
+  (#485, @jwaldrip).
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.

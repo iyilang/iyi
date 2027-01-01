@@ -300,24 +300,24 @@ import std/slice::{Bytes}
 import std/socket::{IyiSocket, SocketError}
 
 class WatchedSocket < IyiSocket
-  @@reads = 0
-  @@writes = 0
+  @@reads = Atomic(Int32).new(0)
+  @@writes = Atomic(Int32).new(0)
 
   def self.reads : Int32
-    @@reads
+    @@reads.get
   end
 
   def self.writes : Int32
-    @@writes
+    @@writes.get
   end
 
   def read(buffer : Bytes) : Int32 | Cancelled | SocketError
-    @@reads = @@reads + 1
+    @@reads.add(1)
     super
   end
 
   def write(bytes : Bytes) : Int32 | Cancelled | SocketError
-    @@writes = @@writes + 1
+    @@writes.add(1)
     super
   end
 end

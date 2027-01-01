@@ -5043,7 +5043,7 @@ if prelude_shipped root_names "$RN_DIR" main.iyi \
    && refusal_shipped root_global "$RN_DIR" global_refused.iyi prelude && grep -q "undefined method 'pick' for top-level" "$WORK/msg_cr_root_global.txt" \
    && refusal_shipped root_cast "$RN_DIR" cast_refused.iyi prelude && grep -q "undefined method 'wide'" "$WORK/msg_cr_root_cast.txt" \
    && root_names_port; then
-  echo "  compile_root_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_root_names.txt" | tr '\n' ' ')) and the same refusals of a name two imports take, of a `::` call at the top level and of a number cast for the module around a call"
+  echo "  compile_root_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_root_names.txt" | tr '\n' ' ')) and the same refusals of a name two imports take, of a \`::\` call at the top level and of a number cast for the module around a call"
 else
   echo "  FAIL: a call by a name the scopes around it share diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_root_names.log" 2>/dev/null

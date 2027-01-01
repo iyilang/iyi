@@ -553,6 +553,63 @@ class BarrierPass
     new_inst(Op::CondBr, @mod.types.void, [condition] of Value, 0_i64, nil, [yes, no] of Block)
   end
 
+  # `begin`, one pointer stored and its one-word shade, with nothing between them but addresses, as a single call of
+  # *store_fn*; any other instruction of the block stays where it is.
+  def outline(store_fn : Function) : Bool
+    changed = false
+    @fn.blocks.each do |block|
+      insts = [] of Inst
+      i = 0
+      found = false
+      while i < block.insts.size
+        inst = block.insts[i]
+        j = i + 1
+        store = nil.as(Inst?)
+        if direct_call?(inst, @begin_fn, 0)
+          while j < block.insts.size
+            next_inst = block.insts[j]
+            if next_inst.op == Op::Store && store.nil? && next_inst.args.size == 2 && ordinary?(next_inst)
+              store = next_inst
+            elsif next_inst.op != Op::Gep && next_inst.op != Op::BitCast
+              break
+            end
+            j = j + 1
+          end
+        end
+        if store && j < block.insts.size && one_word_shade?(block.insts[j], store)
+          k = i + 1
+          while k < j
+            insts << block.insts[k] unless block.insts[k] == store # mutation BC1: the store moves into the call
+            k = k + 1
+          end
+          call = new_inst(Op::Call, @mod.types.void, [store_fn, store.args[1], store.args[0]] of Value, 0_i64, store_fn.call_aux)
+          call.loc = block.insts[j].loc
+          insts << call
+          i = j + 1
+          found = true
+        else
+          insts << inst
+          i = i + 1
+        end
+      end
+      if found
+        refill(block.insts, insts)
+        changed = true
+      end
+    end
+    @fn.relink if changed
+    changed
+  end
+
+  def one_word_shade?(shade : Inst, store : Inst) : Bool
+    return false unless direct_call?(shade, @shade_fn, 2) && int_value(shade.args[2]) == 1_i64 # mutation BC2: one word
+    value = store.args[0]
+    return false unless value.type.pointer? && value.type.address_space == 0
+    slot = address(store.args[1])
+    shaded = address(shade.args[1])
+    !slot.nil? && !shaded.nil? && slot.base == shaded.base && slot.offset == shaded.offset # mutation BC3: at the slot stored to
+  end
+
   def discard_sequence(seq : BarrierSequence, replacements : Hash(Inst, Inst), erased : Hash(Inst, Bool), removed : Hash(Block, Bool)) : Nil
     replacements[seq.head.terminator] = branch(seq.join)
     replacements[seq.tail.terminator] = branch(seq.done)
@@ -686,6 +743,20 @@ def run_barrier_mode(mod : Module, fn : Function, stack_only : Bool, partitioned
   return false unless shade_type.param_types[1].int? && shade_type.param_types[1].bits == 64
   return false unless barrier_head?(fn)
   BarrierPass.new(mod, fn, begin_fn, shade_fn).run(stack_only)
+end
+
+# The slow arm of a barrier round one pointer store as one call of `__iyi_write_barrier_store`, which brackets, stores
+# and shades as the three it replaces did. Run once no pass reads the store.
+pub def run_barrier_call(mod : Module, fn : Function, partitioned : Bool) : Bool
+  return false if partitioned || fn.declaration? || mod.layout.pointer_bytes != 8
+  store_fn = mod.get_function?("__iyi_write_barrier_store")
+  begin_fn = mod.get_function?("__iyi_write_barrier_begin")
+  shade_fn = mod.get_function?("__iyi_write_barrier")
+  return false unless store_fn && begin_fn && shade_fn && fn != store_fn && !store_fn.declaration?
+  signature = store_fn.fn_type
+  return false unless signature.return_type.void? && signature.param_types.size == 2 && !signature.varargs?
+  return false unless signature.param_types.all? { |type| type.pointer? && type.address_space == 0 }
+  BarrierPass.new(mod, fn, begin_fn, shade_fn).outline(store_fn)
 end
 
 pub def run_stack_barrier_checked(mod : Module, fn : Function, partitioned : Bool) : Bool

@@ -174,7 +174,7 @@ end
 pub def runtime_entry?(f : Function) : Bool
   case f.name
   when "__iyi_new", "__iyi_malloc64", "__iyi_malloc_atomic64", "__iyi_realloc64",
-       "__iyi_write_barrier_begin", "__iyi_write_barrier"
+       "__iyi_write_barrier_begin", "__iyi_write_barrier", "__iyi_write_barrier_store"
     true
   else
     false

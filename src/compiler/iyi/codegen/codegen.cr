@@ -19,6 +19,8 @@ module Iyi
   # a byte codegen defines and the marker sets.
   WRITE_BARRIER_BEGIN_NAME = "__iyi_write_barrier_begin"
   WRITE_BARRIER_NAME       = "__iyi_write_barrier"
+  # Only iyi's own back end calls it (src/compiler/ir/opt/barrier.iyi).
+  WRITE_BARRIER_STORE_NAME = "__iyi_write_barrier_store"
   MARKING_NAME             = "__iyi_marking"
   # iyi: the slow half of a loop's back-edge check (SPEC.md III.4.13, part
   # 9), which the prelude defines and a program with a worker pool calls
@@ -720,7 +722,7 @@ module Iyi
         when @codegen.malloc_name, @codegen.malloc_atomic_name, @codegen.realloc_name, @codegen.raise_name,
              @codegen.personality_name, @codegen.get_exception_name, @codegen.raise_overflow_name,
              @codegen.raise_cast_failed_name, @codegen.raise_closure_to_c_name, @codegen.once_init_name, @codegen.once_name,
-             WRITE_BARRIER_BEGIN_NAME, WRITE_BARRIER_NAME, PREEMPT_NAME
+             WRITE_BARRIER_BEGIN_NAME, WRITE_BARRIER_NAME, WRITE_BARRIER_STORE_NAME, PREEMPT_NAME
           @codegen.accept node
         end
 

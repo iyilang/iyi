@@ -33,7 +33,7 @@ import compiler/ir/opt/layout::{run_layout}
 import compiler/ir/opt/thread::{run_thread}
 import compiler/ir/opt/stack_share::{run_stack_share}
 import compiler/ir/opt/escape::{run_escape, EscapeInfo, partitioned_heap?}
-import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked}
+import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked, run_barrier_call}
 import std/time::{Time}
 import compiler/collector_growth::{pace_collector}
 
@@ -71,6 +71,7 @@ pub enum PassId
   Reload
   TailRec
   TailJump
+  BarrierCall
 end
 
 pub enum OptTier
@@ -126,6 +127,7 @@ pub def pass_name(id : PassId) : String
   when PassId::Reload       then "reload"
   when PassId::TailRec      then "tailrec"
   when PassId::TailJump     then "tailjump"
+  when PassId::BarrierCall  then "barrier-call"
   else
     raise "BUG: unknown IR pass"
   end
@@ -166,6 +168,7 @@ pub def pass_named(name : String) : PassId?
   when "reload"        then PassId::Reload
   when "tailrec"       then PassId::TailRec
   when "tailjump"      then PassId::TailJump
+  when "barrier-call"  then PassId::BarrierCall
   else
     nil
   end
@@ -202,7 +205,7 @@ pub def release_tail : Array(PassId)
   [PassId::Reload,
    PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
    PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
-   PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Reduce, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Pool, PassId::Layout, PassId::StackShare,
+   PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Reduce, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Pool, PassId::BarrierCall, PassId::Layout, PassId::StackShare,
    PassId::TailJump] # what returns a call's result as it is, once nothing more is put behind a call
 end
 
@@ -227,7 +230,7 @@ pub class TailFacts
     mod.functions.each { |fn| fn.bit_tests = returns_bit_tests?(fn) }
     note_jumps(mod)
     barrier = [] of Function
-    {"__iyi_write_barrier_begin", "__iyi_write_barrier"}.each do |name|
+    {"__iyi_write_barrier_begin", "__iyi_write_barrier", "__iyi_write_barrier_store"}.each do |name|
       if found = mod.function?(name)
         barrier << found
       end
@@ -274,6 +277,7 @@ def run_tail_pass(mod : Module, fn : Function, id : PassId, facts : TailFacts) :
   when PassId::Pack        then run_pack(mod, fn)
   when PassId::Sink        then run_sink(mod, fn)
   when PassId::Pool        then run_pool(mod, fn)
+  when PassId::BarrierCall then run_barrier_call(mod, fn, facts.partitioned)
   when PassId::Layout      then run_layout(mod, fn)
   when PassId::StackShare  then run_stack_share(mod, fn)
   when PassId::TailJump    then run_tailjump(mod, fn)
@@ -357,6 +361,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Reload       then run_reload(mod, fn, marking_contained?(mod))
   when PassId::TailRec      then run_tailrec(mod, fn)
   when PassId::TailJump     then run_tailjumps(mod)
+  when PassId::BarrierCall  then run_barrier_call(mod, fn, partitioned_heap?(mod))
   else
     raise "BUG: unknown IR pass"
   end
@@ -378,6 +383,8 @@ def run_scheduled_pass(mod : Module, fn : Function, id : PassId, graph : CallGra
     run_barrier_checked(mod, fn, partitioned)
   when PassId::BarrierStack
     run_stack_barrier_checked(mod, fn, partitioned)
+  when PassId::BarrierCall
+    run_barrier_call(mod, fn, partitioned)
   else
     run_function_pass(mod, fn, id)
   end

@@ -1,0 +1,103 @@
+# `resolve` of a union a macro reads is what each member resolves to, put side by side: nothing is merged, flattened or
+# made unique, as it is where the same text is a type. The members are listed Nil first, then by name, and one Nil goes
+# last unless it is beside one reference type that is no hierarchy, or a proc. `T?` and `T | String` of a macro's
+# `parse_type` are such unions, and `union_types` of a type that is no union is the type.
+class Low
+end
+
+class Lower < Low
+end
+
+class Leaf
+end
+
+abstract class Ab
+end
+
+class Ab1 < Ab
+end
+
+class Lf
+end
+
+module GM(T)
+end
+
+class Holds
+  include GM(Int32)
+end
+
+alias ALL = Lower | Low
+alias Alone = Lf.class
+
+macro each_of(text)
+  {% for m in parse_type(text).resolve.union_types %}
+    puts {{ "  #{m} #{m.class?} #{m.union?} #{m.subclasses}" }}
+  {% end %}
+end
+
+macro shown(text)
+  puts {{ parse_type(text).resolve.stringify }}
+  puts {{ parse_type(text).resolve.union_types.stringify }}
+  puts {{ [parse_type(text).resolve.union?, parse_type(text).resolve.nilable?, parse_type(text).resolve <= Reference].stringify }}
+  each_of({{ text }})
+end
+
+def written(a : Lower | Low, b : Low | Low, c : Nil | Int32 | Int32, d : (Lower | Low) | String, e : ALL | Int32, f : Leaf? | Int32, g : (Int32 -> String) | Nil)
+  {% for arg in @def.args %}
+    puts {{ arg.restriction.resolve.stringify }}
+    puts {{ arg.restriction.resolve.union_types.stringify }}
+  {% end %}
+end
+
+def parsed
+  shown("Low | Nil")
+  shown("Nil | Leaf")
+  shown("Ab | Nil")
+  shown("Nil | Nil")
+  shown("(Leaf | Low) | Nil")
+  shown("(Int32 | Low) | Nil")
+  shown("ALL | Nil")
+  shown("(Int32 -> String) | Nil")
+  shown("(Leaf | Leaf) | Nil")
+  puts {{ parse_type("Low").resolve?.stringify }}
+  puts {{ parse_type("Missing | Low").resolve?.stringify }}
+end
+
+# A type parameter keeps what it is bound to: a hierarchy stays one, and a union stays a member of the union.
+def bound(x : T) forall T
+  puts {{ T.union_types.stringify }}
+  {% for text in ["T?", "T | String", "T | T", "T | Nil | Int32"] %}
+    puts {{ parse_type(text).resolve.stringify }}
+    puts {{ parse_type(text).resolve.union_types.stringify }}
+    {% for m in parse_type(text).resolve.union_types %}
+      puts {{ "  #{m} #{m.class?} #{m.union?} #{m.subclasses}" }}
+    {% end %}
+  {% end %}
+end
+
+# The class of a class is `Object.class` to hosted where it is written as a type, and `Class` where a macro asks for it.
+def classes
+  {% for written in ["Lf.class.class", "Ab.class.class", "Alone.class"] %}
+    {% type = parse_type(written).resolve %}
+    puts {{ [type.stringify, type.abstract?, type.superclass.stringify].stringify }}
+  {% end %}
+  puts {{ [parse_type("Lf").resolve.class.class.stringify, parse_type("Lf").resolve.class.class.abstract?].stringify }}
+end
+
+# The class of a generic module's instance stands under `Object.class` and has no superclass.
+def module_class
+  puts {{ parse_type("GM(Int32).class").resolve.superclass.stringify }}
+  puts {{ parse_type("GM(Int32).class").resolve.ancestors.stringify }}
+end
+
+written(Low.new, Low.new, nil, "a", 1, 1, nil)
+parsed
+bound(Leaf.new)
+bound(Low.new)
+bound(1 == 1 ? Low.new : Lower.new)
+bound(Ab1.new.as(Ab))
+bound(1.as(Int32 | Char))
+bound(Low.new.as(Low | Nil))
+classes
+module_class

@@ -116,6 +116,11 @@ pub class MacroTypeFacts
   # (type_lookup.cr): a class with subclasses as its hierarchy, a union with those of one hierarchy merged. The node it
   # is asked of, itself where nothing differs; nil where the port cannot tell yet.
   property typed_of : Proc(ASTNode, ASTNode?)? = nil
+  # Hosted `resolve` of a written union is Program#union_of of what each member resolves to: nothing flattened, merged
+  # or made unique. Given the members resolved; nil where one is no type the program made.
+  property union_of : Proc(Array(ASTNode), ASTNode?)? = nil
+  # A union `resolve` made holds a type as often as it was written.
+  property members_repeat : Bool = false
   # Whether the node stands for `A+`: hosted's `==` in a macro takes it for `A`, and the elements of a collection and its
   # keys do not (TypeNode's equality is its type's).
   property hierarchy : Bool = false

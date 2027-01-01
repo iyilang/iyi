@@ -106,6 +106,10 @@ repaired (see Fixed).
   `b >= 48_u8 && b <= 57_u8` has 48 taken from it without a second test.
   Reading JSON with `PullParser` takes as many instructions as with 0.22.0,
   where it took 8% more.
+- **`--release` checks a value read from a new block once.** The size asked of
+  `Pointer(T).malloc` was taken for an address, and nothing read from the block
+  could be folded: a checked conversion of it stayed two comparisons joined.
+  `String#tr`, which reads such a table for every byte, is a fifth faster.
 - **JSON numbers of 16 to 18 digits are read without a copy of their text.** A
   double written in full has seventeen: reading such a document with
   `PullParser` or `from_json` takes a fifth fewer instructions, and nothing is

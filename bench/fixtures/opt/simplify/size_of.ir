@@ -1,0 +1,19 @@
+; iyi-ir 1
+source_filename = "size_of"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; A size is a place counted from null, no address: what a block of that size holds folds as any number does.
+declare ptr @take(i64)
+
+define internal i1 @sized_block(i64 %i) {
+entry:
+  %size = mul i64 ptrtoint (ptr getelementptr (i32, ptr null, i32 1) to i64), 256
+  %table = call ptr (i64) @take(i64 %size)
+  %at = getelementptr i32, ptr %table, i64 %i
+  %x = load i32, ptr %at, align 4
+  %a = icmp slt i32 %x, 0
+  %b = icmp sgt i32 %x, 255
+  %out = or i1 %a, %b
+  ret i1 %out
+}

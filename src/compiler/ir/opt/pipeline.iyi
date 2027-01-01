@@ -188,13 +188,15 @@ pub def release_head : Array(PassId)
    PassId::TailRec, # what two functions call of each other is one's own call once the other is taken in
    PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
    PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
+   PassId::Unroll, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
    PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce]
 end
 
 # The tail reads one function, TailFacts and what TailFacts notes on the functions, so the back end runs it on its threads, each function where its code is made
 # (native/driver NativeStream). The serial path runs it the same way, a function at a time, and ends with a DeadFn.
 pub def release_tail : Array(PassId)
-  [PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
+  [PassId::Reload,
+   PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
    PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
    PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Reduce, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Pool, PassId::Layout, PassId::StackShare,
    PassId::TailJump] # what returns a call's result as it is, once nothing more is put behind a call
@@ -251,6 +253,7 @@ def run_tail_pass(mod : Module, fn : Function, id : PassId, facts : TailFacts) :
   when PassId::CfgSimplify then run_cfg_simplify(mod, fn)
   when PassId::Simplify    then run_simplify(mod, fn)
   when PassId::Dce         then run_dce(mod, fn)
+  when PassId::Reload      then run_reload(mod, fn, facts.contained)
   when PassId::Prove       then run_prove(mod, fn)
   when PassId::Switch      then run_switch(mod, fn)
   when PassId::Idiom       then run_idiom(mod, fn)

@@ -598,7 +598,9 @@ pub class NativePiece < ParallelPiece
     made.blocks = [] of MBlock unless made.debug_homes # the encoded bytes are all the loop reads
     @encoded[at] = encoded
     @mfs[at] = made
-    keep(digest, made, encoded) if digest
+    # A function the passes made a constant for is not kept, whether its code still reads it or not: the module takes the
+    # constants in the order of the functions that made them, and kept code makes none.
+    keep(digest, made, encoded) if digest && !@pooled[at] # kept-pooled
     nil
   end
 end

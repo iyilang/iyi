@@ -511,7 +511,9 @@ end
 # Two blocks that end in a trap and do the same in front of it are one: every branch goes to the first. Copies of one
 # check, as a callee taken in twice or a loop written out leaves them, made a call and a trap each. The calls are to be
 # written at one place: what a panic says is in their arguments, and the line a trace names is the call's own. A
-# function with an invoke is left as it is, where the same call may lie in a funclet and belong to it.
+# function with an invoke is left as it is, where the same call may lie in a funclet and belong to it. Which scope a
+# call is in decides nothing, as only `--debug` tells of scopes and it changes no code: a shared call is told of in the
+# scope around all of its copies.
 def share_failure_blocks(fn : Function) : Bool
   kept = [] of Block
   instead = Hash(Block, Block).new
@@ -521,6 +523,7 @@ def share_failure_blocks(fn : Function) : Bool
     like = kept.find { |other| same_work?(other, block) }
     if like
       instead[block] = like
+      widen_scopes(fn, like, block)
     else
       kept << block
     end
@@ -583,7 +586,30 @@ def same_place?(a : DebugLoc?, b : DebugLoc?) : Bool
   return a.nil? && b.nil? if a.nil? || b.nil?
   x = a.as(DebugLoc)
   y = b.as(DebugLoc)
-  x.file == y.file && x.line == y.line && x.column == y.column && x.scope == y.scope
+  x.file == y.file && x.line == y.line && x.column == y.column
+end
+
+# The calls of *kept* are *gone*'s too: each is told of in the innermost scope that holds both. A scope's number is
+# above that of the scope it lies in.
+def widen_scopes(fn : Function, kept : Block, gone : Block) : Nil
+  body = fn.debug
+  return unless body
+  kept.insts.each_with_index do |inst, k|
+    next unless inst.op == Op::Call
+    own = inst.loc
+    other = gone.insts[k].loc
+    next unless own && other && own.scope != other.scope
+    a = own.scope
+    b = other.scope
+    while a != b
+      if a > b
+        a = body.scopes[a]
+      else
+        b = body.scopes[b]
+      end
+    end
+    inst.loc = DebugLoc.new(own.file, own.line, own.column, a)
+  end
 end
 
 def plain_call?(aux : CallAux) : Bool

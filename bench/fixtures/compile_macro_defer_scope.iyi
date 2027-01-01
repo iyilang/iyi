@@ -1,0 +1,46 @@
+# A `defer` that a macro call inside a site, or inside another expansion, writes covers that list alone, not what
+# follows the site; one the site writes covers the list the site stands in.
+macro closing(name)
+  defer puts("closed #{ {{name}} }")
+end
+
+macro pair
+  closing("pair")
+  puts 7
+end
+
+puts 0
+{% for x in [1] %}
+  closing("for")
+{% end %}
+puts 1
+{% if true %}
+  closing("if")
+  puts 2
+{% end %}
+{% begin %}
+  {% if true %}
+    closing("begin")
+  {% end %}
+  puts 3
+{% end %}
+pair
+puts 4
+
+class Shelf
+  {% if true %}
+    closing("class site")
+  {% end %}
+  pair
+  puts 5
+end
+
+module Rack
+  {% begin %}
+    closing("module site")
+    puts 6
+  {% end %}
+  puts 8
+end
+
+puts 9

@@ -1,0 +1,6 @@
+# A macro's `Union(...)` is looked up as a type, and a bare generic is no member of one.
+class Crate(T)
+end
+
+{% puts Union(Crate, Int32) %}
+puts 1

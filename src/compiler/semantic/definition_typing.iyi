@@ -1,6 +1,7 @@
 module compiler/semantic/definition_typing
 
 import compiler/foundation/location::{Location}
+import compiler/semantic/error_sites::{raise_at}
 import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Expressions, Generic, If, Metaclass, NamedArgument, Nop, NumberLiteral, Path, ProcNotation, Self, Splat, TypeDeclaration, UninitializedVar, Union, Var}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
@@ -125,6 +126,12 @@ class DefinitionProbeRunner
     lookup_scope = scope.as(ModuleType)
     @serial += 1
     serial = @serial
+    # Hosted's probe writes the receiver's, the parameters' and the return's types by their names and meets the import
+    # wall there (SPEC.md R-1). Only in a unit two files declare does a def's file not reach its own unit's, or what
+    # the other file imported: `def get : Int32` in the file read second is refused.
+    unit = @program.unit_around(lookup_scope)
+    walled = !unit.nil? && unit.iyi_unit_shared
+    meet_wall(location, lookup_scope) if walled
     # The probe's variables, each with its type's printed name.
     held = [] of Tuple(String, String)
     arguments = [] of ASTNode
@@ -137,6 +144,7 @@ class DefinitionProbeRunner
       return nil if virtual_self_probe?(lookup_scope, written)
       resolved = resolve(lookup_scope, written)
       return nil unless resolved
+      meet_wall(location, resolved) if walled
       text : String? = nil
       if resolved.is_a?(TraitType) && !resolved.is_a?(GenericTraitType)
         text = witness_for(resolved.as(TraitType))
@@ -176,6 +184,7 @@ class DefinitionProbeRunner
     if written = definition.return_type
       return nil if virtual_self_probe?(lookup_scope, written)
       returned = resolve(lookup_scope, written)
+      meet_wall(location, returned) if walled && returned
     end
     checked : ASTNode = call
     if returned && instantiable?(returned) && nameable?(returned) && !returned.nil_type?
@@ -194,6 +203,24 @@ class DefinitionProbeRunner
     probe.accept(DefinitionProbeStamper.new(location))
     probe.iyi_definition_probe = true
     @probes << probe
+    nil
+  end
+
+  # Refuses, at the def's *location*, a type of a unit module that the def's file does not reach.
+  private def meet_wall(location : Location, written : Type) : Nil
+    type = written.devirtualize
+    if type.is_a?(UnionType)
+      type.as(UnionType).union_types.each { |member| meet_wall(location, member) }
+    elsif type.is_a?(GenericClassInstanceType)
+      meet_wall(location, type.as(GenericClassInstanceType).generic_type)
+      type.as(GenericClassInstanceType).type_vars.each_value { |var| meet_wall(location, var) }
+    elsif unit = @program.unit_around(type)
+      path = Path.new(unit.to_s.split("::"), true)
+      path.at(location)
+      if message = @program.import_wall_error?(path, unit, @program, true)
+        raise_at(path, message)
+      end
+    end
     nil
   end
 

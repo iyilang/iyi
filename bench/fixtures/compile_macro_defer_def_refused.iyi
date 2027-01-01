@@ -1,0 +1,15 @@
+# A `defer` a macro writes covers the rest of the body it stands in, so the `def` after it is written inside an
+# expression.
+macro closing
+  defer puts("bye")
+end
+
+class Store
+  closing
+
+  def self.size : Int32
+    1
+  end
+end
+
+puts Store.size

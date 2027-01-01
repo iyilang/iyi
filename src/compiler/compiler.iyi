@@ -15,7 +15,7 @@ import compiler/foundation/location::{MacroTexts}
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
-import compiler/syntax/ast::{AnnotationDef, AssocTypeDecl, CStructOrUnionDef, Defer, Extend, Include, InstanceVar, MacroLiteral, MacroVar, MacroVerbatim, TraitDef, UninitializedVar, Var}
+import compiler/syntax/ast::{AnnotationDef, AssocTypeDecl, CStructOrUnionDef, Defer, Extend, Include, InstanceVar, MacroLiteral, MacroVar, MacroVerbatim, TraitDef, UninitializedVar, Var, call_leaves_defer?}
 import compiler/semantic/top_level::{Deprecated, LinkAnnotationRecord, MacroTypeKeys, OperandWatch, SemanticProgram, TopLevelVisitor, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
@@ -1431,7 +1431,7 @@ pub class Compiler
 
   # Flatten unit-level expression groups without entering a declaration's scope.
   def self.unit_tops(node : ASTNode, tops : Array(ASTNode)) : Nil
-    if node.is_a?(Expressions) && node.code_of.nil?
+    if node.is_a?(Expressions) && node.code_of.nil? && !node.defer_scope
       node.as(Expressions).expressions.each { |child| Compiler.unit_tops(child, tops) }
     elsif !node.is_a?(Nop)
       tops << node
@@ -1481,6 +1481,12 @@ pub class Compiler
         parts = Compiler.module_parts(ModuleDef.new(md.name, Expressions.new(child.expressions)), flags, host_flags, sites)
         declarations.concat(parts[0])
         runtime << Expressions.of_file(parts[1], file) unless parts[1].empty?
+        next
+      end
+      if child.is_a?(Expressions) && child.defer_scope
+        parts = Compiler.module_parts(ModuleDef.new(md.name, Expressions.new(child.expressions)), flags, host_flags, sites)
+        declarations.concat(parts[0])
+        runtime << Expressions.of_defer_scope(parts[1]) unless parts[1].empty?
         next
       end
       # A `require` written below a header's first code loads nothing (a file already loaded) or is refused by name
@@ -1543,6 +1549,14 @@ pub class Compiler
         annotations << child
         next
       end
+      if child.is_a?(Expressions) && child.defer_scope
+        scoped = [] of ASTNode
+        declarations.concat(annotations)
+        Compiler.split_class_body(Expressions.new(child.expressions), declarations, scoped, flags, host_flags, sites)
+        runtime << Expressions.of_defer_scope(scoped) unless scoped.empty?
+        annotations.clear
+        next
+      end
       if Compiler.runs_in_class_body?(child)
         runtime.concat(annotations)
         runtime << child
@@ -1576,6 +1590,11 @@ pub class Compiler
     body << expansion.as(ASTNode)
     Compiler.split_class_body(Expressions.from(body), declarations, runtime, flags, host_flags, sites)
     return nil if runtime.empty?
+    # A `defer` the expansion does not write itself, one a call in it writes, covers the expansion alone.
+    written = expansion.is_a?(Expressions) && expansion.as(Expressions).expressions.any? { |piece| piece.is_a?(Defer) }
+    if !written && runtime.any? { |piece| piece.is_a?(Defer) || call_leaves_defer?(piece) }
+      runtime = [Expressions.of_defer_scope(runtime)] of ASTNode
+    end
     {declarations, runtime}
   end
 
@@ -1603,6 +1622,7 @@ pub class Compiler
     children = [] of ASTNode
     Compiler.unit_tops(body, children)
     children.any? do |child|
+      next type_body_runs?(Expressions.new(child.expressions)) if child.is_a?(Expressions) && child.defer_scope
       expanded = child.is_a?(Call) ? child.as(Call).expanded : nil
       expanded ? type_body_runs?(expanded) : !child.is_a?(Annotation) && runs_in_class_body?(child)
     end
@@ -1722,7 +1742,13 @@ pub class Compiler
   ) : Nil
     shared_host = host_flags || MacroTargetFlags.host([] of String)
     target_flags = flags || shared_host
-    if node.is_a?(Expressions)
+    if node.is_a?(Expressions) && node.defer_scope
+      scoped = [] of ASTNode
+      node.as(Expressions).expressions.each do |e|
+        extract_declarations(e, classes, funs, defs, libs, scoped, target_flags, shared_host, marks)
+      end
+      top_level << Expressions.of_defer_scope(scoped) unless scoped.empty?
+    elsif node.is_a?(Expressions)
       node.as(Expressions).expressions.each do |e|
         extract_declarations(e, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
       end

@@ -1,0 +1,7 @@
+module shop/coin2
+
+pub class Coin
+  def v : Int32
+    2
+  end
+end

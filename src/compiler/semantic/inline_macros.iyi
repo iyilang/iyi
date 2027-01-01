@@ -2,6 +2,7 @@ module compiler/semantic/inline_macros
 
 import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Assign, Block, ClassDef, ClassVar, Def, Expressions, FunDef, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, MultiAssign, NodeMap, Nop, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
+import compiler/syntax/ast::{Defer, call_leaves_defer?}
 import compiler/collector_growth::{CollectorGrowth}
 import compiler/parse_ahead::{AheadFile, AheadSite, ParseAhead, SITE_SHARE}
 import compiler/syntax/parser::{Parser}
@@ -602,7 +603,19 @@ pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filenam
       out << Nop.new.at(n)
       next
     end
+    normalizer.site_pieces[n.object_id] = {n, inner} unless declarations.nil?
+    at = out.size
     out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations, in_def, macro_def))
+    # A `defer` a call among the pieces writes covers them, not what follows the site; one the site writes covers
+    # the list the site stands in (hosted main_visitor.cr iyi_expanded_with_defers).
+    if !declarations.nil? && !inner.any? { |piece| piece.is_a?(Defer) } && inner.any? { |piece| call_leaves_defer?(piece) }
+      scoped = [] of ASTNode
+      while out.size > at
+        taken = out.pop
+        scoped.unshift(taken)
+      end
+      out << Expressions.of_defer_scope(scoped)
+    end
   end
   out
 end

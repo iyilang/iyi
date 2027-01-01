@@ -5268,6 +5268,51 @@ refusal_parity "a return type that is a union holding Object" bench/fixtures/com
 refusal_parity "next in a proc literal" bench/fixtures/compile_next_proc_refused.iyi --prelude=empty
 # A call with an argument that never returns is untyped for hosted, a string interpolation holding such a part is a String (T20Batch).
 refusal_parity "a block ending with a call that has an argument that never returns" bench/fixtures/compile_noreturn_block_refused.iyi
+# Programs the shipped compiler refuses that the port built: an argument no built-in generic holds, also in an alias; the
+# same from the `new` an alias of the program's generic calls; a macro that resolves one; a declaration a macro's `defer`
+# covers; a name two files of one unit import from two modules, and what the unit's second file does not reach.
+for unstored in new pointer_alias proc_ivar; do
+  refusal_parity "an argument that cannot be stored ($unstored)" "bench/fixtures/compile_unstored_${unstored}_refused.iyi"
+done
+refusal_parity "a bare generic in a macro's union" bench/fixtures/compile_macro_union_generic_refused.iyi
+refusal_parity "a macro's Pointer of an abstract root" bench/fixtures/compile_macro_pointer_refused.iyi
+refusal_parity "a def after a macro's defer" bench/fixtures/compile_macro_defer_def_refused.iyi
+refusal_parity "a def after a macro site's defer" bench/fixtures/compile_macro_defer_site_refused.iyi
+macro_defer_after_port() {
+  prelude_port macro_defer_after "$REPO/bench/fixtures" compile_macro_defer_after_ok.iyi
+}
+if prelude_shipped macro_defer_after "$REPO/bench/fixtures" compile_macro_defer_after_ok.iyi && macro_defer_after_port; then
+  echo "  compile_macro_defer_after_ok: identical stdout"
+else
+  echo "  FAIL: what a macro's defer does not cover is refused or differs: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+macro_defer_scope_port() {
+  prelude_port macro_defer_scope "$REPO/bench/fixtures" compile_macro_defer_scope.iyi
+}
+if prelude_shipped macro_defer_scope "$REPO/bench/fixtures" compile_macro_defer_scope.iyi && macro_defer_scope_port; then
+  echo "  compile_macro_defer_scope: identical stdout"
+else
+  echo "  FAIL: where a macro call's defer runs differs: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+TF_DIR="$REPO/bench/fixtures/compile_unit_two_files_refused"
+TFP_DIR="$REPO/bench/fixtures/compile_unit_two_files_param_refused"
+unit_two_files_port() {
+  refusal_port two_files "$TF_DIR" main.iyi prelude && refusal_port two_files_wall "$TF_DIR" wall.iyi prelude \
+    && refusal_port two_files_param "$TFP_DIR" main.iyi prelude
+}
+if refusal_shipped two_files "$TF_DIR" main.iyi prelude && refusal_shipped two_files_wall "$TF_DIR" wall.iyi prelude \
+   && refusal_shipped two_files_param "$TFP_DIR" main.iyi prelude && unit_two_files_port; then
+  echo "  compile_unit_two_files: refused with the shipped compiler's messages"
+  refusals=$((refusals + 3))
+else
+  echo "  FAIL: two files of one unit diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 refusal_parity "a call holding an interpolation with a part that never returns is typed" bench/fixtures/compile_noreturn_interp_refused.iyi
 refusal_parity "a method of NoReturn.class" bench/fixtures/compile_noreturn_class_refused.iyi
 refusal_parity "an initializer of another type, joined to the declared nilable" bench/fixtures/compile_ivar_union_refused.iyi --prelude=empty
@@ -5804,6 +5849,21 @@ check_refusal() {
     compile_union_object_alias_refused.iyi | compile_union_object_ivar_refused.iyi | compile_union_object_return_refused.iyi)
       expected="can't use Object in unions yet, use a more specific type"
       ;;
+    compile_unstored_new_refused.iyi)
+      expected="can't use Float as generic type argument yet, use a more specific type"
+      ;;
+    compile_unstored_pointer_alias_refused.iyi | compile_macro_pointer_refused.iyi)
+      expected="can't use Float as a generic type argument yet, use a more specific type"
+      ;;
+    compile_unstored_proc_ivar_refused.iyi)
+      expected="can't use Float as proc argument yet, use a more specific type"
+      ;;
+    compile_macro_union_generic_refused.iyi)
+      expected="can't use Crate(T) as a generic type argument yet, use a more specific type"
+      ;;
+    compile_macro_defer_def_refused.iyi | compile_macro_defer_site_refused.iyi)
+      expected="can't declare def dynamically"
+      ;;
     compile_union_generic_alias_refused.iyi)
       expected="can't use Pointer(T) in unions yet, use a more specific type"
       ;;
@@ -6210,13 +6270,13 @@ mutate_compiler_source "a written union takes a member that cannot be stored" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_alias_refused.iyi"
 mutate_compiler_source "a declared type's union is resolved without its members checked" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
-  '        if false && (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  '        if (refusing = @merge_hook) && (message = refusing.unstored_refusal(t.as(Type), "in unions"))' \
+  '        if false && (refusing = @merge_hook) && (message = refusing.unstored_refusal(t.as(Type), "in unions"))' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_local_refused.iyi"
 mutate_compiler_source "a generic with no arguments in a union is named without its type variables" \
   "$REPO/src/compiler/types/type_system.iyi" \
-  '    "can'"'"'t use #{lookup.shown(type)} in unions yet, use a more specific type"' \
-  '    "can'"'"'t use #{type.full_name} in unions yet, use a more specific type"' \
+  '    "can'"'"'t use #{lookup.shown(type)} #{where} yet, use a more specific type"' \
+  '    "can'"'"'t use #{type.full_name} #{where} yet, use a more specific type"' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_generic_alias_refused.iyi"
 
 # What a macro writes into a def is no declaration: an instance variable only it assigns is refused, whether the macro
@@ -10332,6 +10392,94 @@ mutate_compiler_source "an old package spelling is warned about" \
   '      if report = nil.as(String?)
 ' \
   -- check_port_fn moved_package_port
+mutate_compiler_source "a generated new allocates a generic of any argument" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.generic_receiver && (refusal = unstored_allocation)' \
+  '    if false && (refusal = unstored_allocation)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_unstored_new_refused.iyi" --prelude
+mutate_compiler_source "an alias holds a Pointer of any type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return unless name == "Pointer" || name == "Tuple" || name == "Proc"' \
+  '    return unless name == "Tuple"' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_unstored_pointer_alias_refused.iyi" --prelude
+mutate_compiler_source "an instance variable holds a proc type of any argument" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        return hook.resolve_node(node, current_type) if args.any? { |m| !hook.unstored_refusal(m, "as proc argument").nil? }' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_unstored_proc_ivar_refused.iyi" --prelude
+mutate_compiler_source "a macro's union takes a bare generic" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      written_type_node(g)
+' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_union_generic_refused.iyi" --prelude
+mutate_compiler_source "a macro resolves a built-in generic of any argument" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        refuse_macro_arguments(written, scope)
+' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_pointer_refused.iyi" --prelude
+mutate_compiler_source "a macro's defer covers no declaration" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    refuse_declarations_under_defer(has_inline ? written : node.expressions)
+' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_defer_def_refused.iyi" --prelude
+mutate_compiler_source "a macro site's defer covers nothing" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '    normalizer.site_pieces[n.object_id] = {n, inner} unless declarations.nil?
+' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_defer_site_refused.iyi" --prelude
+mutate_compiler_source "a defer covers the list a site's pieces joined" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'has_inline ? written : node.expressions' \
+  'node.expressions' \
+  -- check_port_fn macro_defer_after_port
+mutate_compiler_source "a defer a call in a macro site writes covers what follows the site" \
+  "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  '      out << Expressions.of_defer_scope(scoped)' \
+  '      out.concat(scoped)' \
+  -- check_port_fn macro_defer_scope_port
+mutate_compiler_source "a pre-expanded call's expansion is one a defer reaches past" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @macro_frames << MacroFrame.new(list, index, tree) if fresh' \
+  '    @macro_frames << MacroFrame.new(list, index, tree)' \
+  -- check_port_fn macro_defer_scope_port
+mutate_compiler_source "a class body's expansion takes a nested call's defer to the body's end" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      runtime = [Expressions.of_defer_scope(runtime)] of ASTNode
+' \
+  '' \
+  -- check_port_fn macro_defer_scope_port
+mutate_compiler_source "a site's own list is flattened into the program's" \
+  "$REPO/src/compiler/compiler.iyi" \
+  ' && !node.defer_scope' \
+  '' \
+  -- check_port_fn macro_defer_scope_port
+mutate_compiler_source "a hook's expansion covers what follows it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' && !@program.hook_statements.includes?(exp.object_id)' \
+  '' \
+  -- check_port_fn macro_defer_after_port
+mutate_compiler_source "a unit's two files are asked for their own imports alone" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      unit_imported_type?(scope, name)
+' \
+  '' \
+  -- check_port_fn unit_two_files_port
+mutate_compiler_source "a definition probe of a unit of two files meets no wall at its receiver" \
+  "$REPO/src/compiler/semantic/definition_typing.iyi" \
+  '    meet_wall(location, lookup_scope) if walled
+' \
+  '' \
+  -- check_port_fn unit_two_files_port
+mutate_compiler_source "a definition probe of a unit of two files meets no wall at its parameters" \
+  "$REPO/src/compiler/semantic/definition_typing.iyi" \
+  '      meet_wall(location, resolved) if walled
+' \
+  '' \
+  -- check_port_fn unit_two_files_port
 mutate_compiler_source "a call with a named leaf call argument is untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      leaf_arg = named.any? { |arg| type_of?(arg.value).nil? && leaf_call_below?(arg.value) }
@@ -10999,8 +11147,8 @@ mutate_compiler_source "a cast to a type no variable holds is not refused" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_object_refused.iyi"
 mutate_compiler_source "a cast to a union with Object is not refused" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
-  '        if false && (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))' \
+  '        if (refusing = @merge_hook) && (message = refusing.unstored_refusal(t.as(Type), "in unions"))' \
+  '        if false && (refusing = @merge_hook) && (message = refusing.unstored_refusal(t.as(Type), "in unions"))' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ivar_cast_union_refused.iyi"
 
 mutate_compiler_source "a bare trait with an associated type is stored, in a union and in an array" \

@@ -39,6 +39,9 @@ pub class NormalizerProgram
   property iyi_prelude : Bool
   # The hook expansions waiting for the statement that set them off to end (HookNodes).
   getter hook_nodes : HookNodes = HookNodes.new
+  # The pieces of each macro site the declarations pass expanded, as the site wrote them (splice_inline_sites), with the
+  # site: the splice drops it from the tree, and the key is its address, which a later node must not get.
+  getter site_pieces : Hash(UInt64, Tuple(ASTNode, Array(ASTNode))) = Hash(UInt64, Tuple(ASTNode, Array(ASTNode))).new
   # How many macro expansions deep the declarations pass is visiting (hosted VirtualFile#depth).
   property expansion_depth : Int32 = 0
   # The target and defines of the program being analysed, shared by every

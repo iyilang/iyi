@@ -395,7 +395,7 @@ macro_value_at_floor() {
   [ "$matched" -ge 9 ]
 }
 body_prove prove_mutation "a value-position macro expansion is not typed" "$MAIN_VISITOR" \
-  "    accept_expansion(node, expanded)
+  "    accept_expansion(node, expanded, !@current_def.nil? || nested_expansion(node).nil?)
     if et = child_type(expanded)
       set_type(node, et)
     end

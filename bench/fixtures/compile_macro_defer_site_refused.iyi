@@ -1,0 +1,12 @@
+# A `defer` a macro site writes covers the rest of the body the site stands in.
+class Store
+  {% if true %}
+    defer puts("bye")
+  {% end %}
+
+  def self.size : Int32
+    1
+  end
+end
+
+puts Store.size

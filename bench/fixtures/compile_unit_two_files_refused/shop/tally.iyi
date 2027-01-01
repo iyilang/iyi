@@ -1,0 +1,10 @@
+# In the package `.../shop`, `module shop/tally` and `module tally` are both `Shop::Tally`.
+module shop/tally
+
+import shop/coin::{Coin}
+
+pub class Sum
+  def get : Int32
+    Coin.new.v
+  end
+end

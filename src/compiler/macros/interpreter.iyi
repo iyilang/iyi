@@ -2092,6 +2092,8 @@ pub class MacroInterpreter
       args << type_arg_text(tv, base, args.size >= first && args.size <= last)
     end
     if base == "Union"
+      # Refuses an argument no union holds, as hosted's lookup of the written generic does.
+      written_type_node(g)
       # `Union(B, C)` and `AB?` are looked up as types (hosted), which merges a hierarchy's classes into the class above
       # them; `B | C` written as an expression is not merged.
       if union = written_union_node(g.type_vars)

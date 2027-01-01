@@ -3274,7 +3274,9 @@ pub class MainVisitor < TypeNodeHost
   # that statement, and a macro it expands to in turn does too: when the expansion writes a `defer`, it takes the
   # statement's place with the rest of the list in it, so the `defer` covers what one written there covers
   # (hosted main_visitor.cr expand_macro, iyi_splice_macro_defers).
-  def accept_expansion(node : ASTNode, tree : ASTNode) : Nil
+  # *fresh* says the main pass expanded it here: only such an expansion is one a `defer` inside it reaches past
+  # (hosted's frames); one the declarations pass made covers its own list.
+  def accept_expansion(node : ASTNode, tree : ASTNode, fresh : Bool) : Nil
     list = @statement_list
     statement = @statement_node
     if list.nil? || statement.nil? || statement.object_id != node.object_id
@@ -3282,7 +3284,7 @@ pub class MainVisitor < TypeNodeHost
       return nil
     end
     unless tree.is_a?(Expressions)
-      @statement_node = tree
+      @statement_node = tree if fresh
       tree.accept(self)
       return nil
     end
@@ -3294,7 +3296,7 @@ pub class MainVisitor < TypeNodeHost
       tree.expressions = Normalizer.new(@program.normalizer).apply_defers(tree.expressions)
     end
     depth = @macro_frames.size
-    @macro_frames << MacroFrame.new(list, index, tree)
+    @macro_frames << MacroFrame.new(list, index, tree) if fresh
     tree.accept(self)
     @macro_frames.truncate(0, depth)
     nil
@@ -3351,7 +3353,7 @@ pub class MainVisitor < TypeNodeHost
       @expansions[node] = expanded
     end
     scan_body_expansion(node, expanded)
-    accept_expansion(node, expanded)
+    accept_expansion(node, expanded, !@current_def.nil? || nested_expansion(node).nil?)
     if et = child_type(expanded)
       set_type(node, et)
     end
@@ -3376,7 +3378,7 @@ pub class MainVisitor < TypeNodeHost
       @expansions[node] = expanded
     end
     scan_body_expansion(node, expanded)
-    accept_expansion(node, expanded)
+    accept_expansion(node, expanded, !@current_def.nil? || nested_expansion(node).nil?)
     if et = child_type(expanded)
       set_type(node, et)
     end
@@ -3407,7 +3409,7 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     scan_body_expansion(node, expanded)
-    accept_expansion(node, expanded)
+    accept_expansion(node, expanded, !@current_def.nil? || nested_expansion(node).nil?)
     if et = child_type(expanded)
       set_type(node, et)
     end
@@ -4540,7 +4542,7 @@ pub class MainVisitor < TypeNodeHost
 
   def expand_macro(node : Call) : Bool
     if exp = node.expanded
-      accept_expansion(node, exp)
+      accept_expansion(node, exp, !@current_def.nil?)
       if et = child_type(exp)
         set_type(node, et)
       end
@@ -4650,7 +4652,7 @@ pub class MainVisitor < TypeNodeHost
     node.expanded = expanded_ast
     MacroTrace.note(node, a_macro.as(Macro))
     InlineMacroLedger.note_def_expansion(expanded_ast) unless @current_def.nil?
-    accept_expansion(node, expanded_ast)
+    accept_expansion(node, expanded_ast, true)
     if et = child_type(expanded_ast)
       set_type(node, et)
     end
@@ -16869,8 +16871,30 @@ pub class MainVisitor < TypeNodeHost
     result
   end
 
+  # Hosted types the generic a generated `new` allocates, `Box(T).allocate` (new.cr:153-163), as any written generic, and
+  # an argument no variable holds is refused there (bindings.cr Generic#update): `alias U = Array(Float)` then `U.new`,
+  # though the instance was named without a check. A splat's members are not asked.
+  private def unstored_allocation : String?
+    scope = @scope
+    return nil unless scope.is_a?(MetaclassType)
+    instance = scope.as(MetaclassType).instance_type
+    return nil unless instance.is_a?(GenericClassInstanceType)
+    generic = instance.as(GenericClassInstanceType)
+    base = generic.generic_type.as(GenericClassType)
+    base.type_vars.each_with_index do |name, index|
+      next if index == base.splat_index
+      held = generic.type_vars[name].devirtualize
+      lookup = TypeLookup.new(type_node_system(@program).instances)
+      return "can't use #{lookup.shown(held)} as generic type argument yet, use a more specific type" unless lookup.can_be_stored?(held)
+    end
+    nil
+  end
+
   def visit_call(node : Call) : Bool
     @call_arguments.delete(node)
+    if node.generic_receiver && (refusal = unstored_allocation)
+      return refuse(node, refusal)
+    end
     if block = node.block
       @jump_block_calls[block] = node
     end

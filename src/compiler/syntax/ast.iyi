@@ -964,6 +964,13 @@ pub def string_literal_text(value : String) : String
   io.to_s
 end
 
+# Whether *node* is a macro call whose expansion lists a `defer` (hosted iyi_expanded_with_defers).
+pub def call_leaves_defer?(node : ASTNode) : Bool
+  return false unless node.is_a?(Call)
+  expansion = node.as(Call).expanded
+  expansion.is_a?(Expressions) && expansion.as(Expressions).expressions.any? { |piece| piece.is_a?(Defer) }
+end
+
 private def hex_digits(io : String::Builder, value : Int32, count : Int32) : Nil
   digits = "0123456789ABCDEF"
   shift = (count - 1) * 4
@@ -2271,8 +2278,16 @@ pub class Expressions < ASTNode
   getter code_of : String? = nil
   # Nothing in the list declares a local with a value, and no macro is written in it (semantic PlainLists): a clone has it too.
   property plain : Bool = false
+  # A macro site's pieces kept as a list of their own: a `defer` a call among them writes covers them alone.
+  property defer_scope : Bool = false
 
   def initialize(@expressions : Array(ASTNode) = [] of ASTNode, @keyword : Keyword = Keyword::None)
+  end
+
+  def self.of_defer_scope(nodes : Array(ASTNode)) : Expressions
+    list = Expressions.new(nodes)
+    list.defer_scope = true
+    list
   end
 
   def self.of_file(nodes : Array(ASTNode), file : String) : Expressions
@@ -2331,6 +2346,7 @@ pub class Expressions < ASTNode
       copy.code_of = file
     end
     copy.plain = @plain
+    copy.defer_scope = @defer_scope
     copy
   end
 

@@ -1,0 +1,56 @@
+# What a macro's `defer` does not cover: a constant after it, a class reopened, a hook's expansion, and what follows a
+# macro site whose call writes it.
+macro closing
+  defer puts("bye")
+end
+
+module Hooked
+  macro included
+    closing
+  end
+
+  macro extended
+    closing
+  end
+end
+
+class Store
+  include Hooked
+  extend Hooked
+
+  macro method_added(m)
+    closing
+  end
+
+  def size : Int32
+    1
+  end
+
+  def self.two : Int32
+    2
+  end
+end
+
+class Shelf
+  closing
+  ROWS = 3
+  puts ROWS
+end
+
+class Shelf
+  def self.rows : Int32
+    ROWS
+  end
+end
+
+class Cabinet
+  {% if true %}
+    closing
+  {% end %}
+
+  def self.drawers : Int32
+    4
+  end
+end
+
+puts Store.new.size + Store.two + Shelf.rows + Cabinet.drawers

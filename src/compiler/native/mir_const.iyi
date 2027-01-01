@@ -93,6 +93,8 @@ end
 pub def hoist_constants(fn : MFunction) : Int32
   return 0 unless hoists_literals?(fn.isa)
   wide_only = fn.isa == isa_amd64
+  # Most x86-64 functions build no such number, and have no loops to be looked for.
+  return 0 if wide_only && !fn.blocks.any? { |block| block.insts.any? { |inst| integer_literal?(fn.isa, inst) && wide_number?(inst.imm) } }
   n = fn.blocks.size
   succs = [] of Array(Int32)
   b = 0

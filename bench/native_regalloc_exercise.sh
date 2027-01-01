@@ -2740,8 +2740,8 @@ prove_mutation "hoisting: a constant used only as an argument copy is hoisted an
   ' && true'
 prove_mutation "hoisting: an x86-64 number an instruction holds is moved too" \
   src/compiler/native/mir_const.iyi check_mir_constants \
-  '      single = false if single && wide_only && !wide_number?(inst.imm)' \
-  '      nil'
+  '  value < -2147483648_i64 || value > 4294967295_i64' \
+  '  true'
 prove_mutation "hoisting: x86-64's wide numbers stay in their loops" \
   src/compiler/native/target.iyi check_mir_constants \
   '  isa == isa_aarch64 || isa == isa_amd64' \

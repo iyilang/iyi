@@ -1,0 +1,43 @@
+# The annotations of a def, a parameter and an instance variable come by annotation type, in the order each type first
+# appears (hosted Annotatable#all_annotations), a class's as well. A def handed to a macro is not processed yet: its
+# parameters have none.
+annotation Tag
+end
+
+annotation Note
+end
+
+@[Tag(7)]
+@[Note(8)]
+@[Tag(9)]
+class Marked
+  @[Tag(1)]
+  @[Note(2)]
+  @[Tag(3)]
+  @value : Int32 = 1
+
+  @[Tag(1)]
+  @[Note(2)]
+  @[Tag(3)]
+  def marked(@[Tag(4)] @[Note(5)] @[Tag(6)] x : Int32) : Nil
+  end
+
+  def report : Nil
+    {% begin %}
+      {% marked = @type.methods.find { |m| m.name == "marked" } %}
+      puts {{ marked.annotations.stringify }}
+      puts {{ marked.args[0].annotations.stringify }}
+      puts {{ marked.args[0].annotations(Tag).stringify }}
+    {% end %}
+    puts {{ @type.instance_vars[0].annotations.stringify }}
+    puts {{ @type.annotations.stringify }}
+  end
+end
+
+macro written(d)
+  puts {{ d.args[0].annotations.stringify }}
+end
+
+Marked.new.report
+written(def unused(@[Tag] x)
+end)

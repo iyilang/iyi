@@ -2260,6 +2260,14 @@ virtual_self_single_port() {
 macro_named_tuple_index_port() {
   prelude_port macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_named_tuple_index" main.iyi
 }
+# Annotations of a def, a parameter and an instance variable come by annotation type.
+macro_annotation_kinds_port() {
+  prelude_port macro_annotation_kinds "$REPO/bench/fixtures/compile_macro_annotation_kinds" main.iyi
+}
+# A macro reads a `*T` generic's arguments as one Tuple in a method, and a generic struct's pointers from its variables.
+macro_generic_queries_port() {
+  prelude_port macro_generic_queries "$REPO/bench/fixtures/compile_macro_generic_queries" main.iyi
+}
 # The metaclass of a union, written in a restriction or looked up through a bound free variable.
 union_metaclass_port() {
   prelude_port union_metaclass "$REPO/bench/fixtures/compile_union_metaclass" main.iyi
@@ -4631,11 +4639,29 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped macro_named_tuple_index "$REPO/bench/fixtures/compile_macro_named_tuple_index" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt")" = "$(printf 'a:Int32 b:(String | Nil) nil false\nx:Array(Int64) nil true\nplain')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt")" = "$(printf 'a:Int32 b:(String | Nil) nil false\nx:Array(Int64) nil true\nplain\nb c:Int32 e?:Char b:Bool nil false\nNamedTuple("b c": Int32, "e?": Char, d: Bool)\n[b c, e?]\nb c=Int32\nq"t=Char')" ] \
    && macro_named_tuple_index_port; then
   echo "  compile_macro_named_tuple_index: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_named_tuple_index.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a macro's `T[name]` of a named tuple diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_annotation_kinds "$REPO/bench/fixtures/compile_macro_annotation_kinds" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_annotation_kinds.txt" | tr '\n' ' ')" = '[@[Tag(1)], @[Tag(3)], @[Note(2)]] [@[Tag(4)], @[Tag(6)], @[Note(5)]] [@[Tag(4)], @[Tag(6)]] [@[Tag(1)], @[Tag(3)], @[Note(2)]] [@[Tag(7)], @[Tag(9)], @[Note(8)]] [] ' ] \
+   && macro_annotation_kinds_port; then
+  echo "  compile_macro_annotation_kinds: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_annotation_kinds.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a def's, a parameter's or an instance variable's annotations diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_generic_queries "$REPO/bench/fixtures/compile_macro_generic_queries" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_generic_queries.txt" | tr '\n' ' ')" = '[Tuple(Int32, String)] 1 false false false false false true ' ] \
+   && macro_generic_queries_port; then
+  echo "  compile_macro_generic_queries: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_generic_queries.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a macro's type arguments or inner pointers of a generic diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -10322,6 +10348,48 @@ mutate_compiler_source "TypeNode#[] of a named tuple finds the entry by its name
   '            return tuple_member(tn, i) if held != key
 ' \
   -- check_port_fn macro_named_tuple_index_port
+mutate_compiler_source "a named tuple type a macro writes quotes a key that is no plain name" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        args << "#{quote_for_named_argument(a.name)}: #{type_arg_text(a.value, base)}"
+' \
+  '        args << "#{a.name}: #{type_arg_text(a.value, base)}"
+' \
+  -- check_port_fn macro_named_tuple_index_port
+mutate_compiler_source "a quoted key of a named tuple type is read without its quotes" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    literal.is_a?(StringLiteral) ? literal.as(StringLiteral).value : nil
+' \
+  '    literal.is_a?(StringLiteral) ? written : nil
+' \
+  -- check_port_fn macro_named_tuple_index_port
+mutate_compiler_source "annotations come by annotation type" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    kinds.each { |kind| carried.each { |written| ordered << written if written.type_key == kind } }
+' \
+  '    carried.each { |written| ordered << written unless written.type_key == 0_u64 }
+' \
+  -- check_port_fn macro_annotation_kinds_port
+mutate_compiler_source "a node the program has not seen has no annotations" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    carried.each { |written| kinds << written.type_key unless written.type_key == 0_u64 || kinds.includes?(written.type_key) }
+' \
+  '    carried.each { |written| kinds << written.type_key unless kinds.includes?(written.type_key) }
+' \
+  -- check_port_fn macro_annotation_kinds_port
+mutate_compiler_source "a written instance's splat is placed by its generic" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        facts.type_var_members = written_type_members(base, declared.is_a?(TypeNode) ? declared.name : "", g.type_vars)
+' \
+  '        facts.type_var_members = written_type_members(base, found ? found.name : "", g.type_vars)
+' \
+  -- check_port_fn macro_generic_queries_port
+mutate_compiler_source "a generic struct a macro asks about is searched by its variables" \
+  "$REPO/src/compiler/lower/layouts.iyi" \
+  '  if type.is_a?(GenericClassType) && type.struct?
+' \
+  '  if false && type.is_a?(GenericClassType) && type.struct?
+' \
+  -- check_port_fn macro_generic_queries_port
 mutate_compiler_source "a macro reads the metaclass of a union" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass

@@ -14,3 +14,10 @@ r = Reader.new
 puts r.read(NamedTuple(a: Int32, b: String?))
 puts r.read(NamedTuple(x: Array(Int64)))
 puts r.read(Int32)
+
+# A key that is no plain name is written quoted, in the type a macro prints as well, and read back without the quotes.
+puts r.read(NamedTuple("b c": Int32, "e?": Char, b: Bool))
+puts {{ NamedTuple("b c": Int32, "e?": Char, d: Bool).stringify }}
+puts {{ NamedTuple("b c": Int32, "e?": Char).keys.stringify }}
+{% for name, type in NamedTuple("b c": Int32, "q\"t": Char) %}puts({{ "#{name}=#{type}" }})
+{% end %}

@@ -1,0 +1,25 @@
+# In a method, the type arguments a macro reads of a written instance of a `*T` generic are one Tuple, and a generic struct
+# asked whether it holds pointers answers by its variables.
+class Rows(*T)
+end
+
+struct Plain(T)
+  @v : Int32 = 0
+end
+
+struct Held(T)
+  @v : T?
+end
+
+Rows(Int32, String).new
+
+def report : Nil
+  {% begin %}
+    puts {{ Rows(Int32, String).type_vars.stringify }}
+    puts {{ "#{Rows(Int32, String).type_vars.size}" }}
+    puts {{ "#{Tuple.has_inner_pointers?} #{NamedTuple.has_inner_pointers?} #{Proc.has_inner_pointers?} #{Pointer.has_inner_pointers?}" }}
+    puts {{ "#{Plain.has_inner_pointers?} #{Held.has_inner_pointers?}" }}
+  {% end %}
+end
+
+report

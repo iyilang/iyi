@@ -17,8 +17,10 @@ module compiler/native/amd64/opcodes
 # physical operands, which the allocator reserves from the move in to the move out.
 #
 # Flags. Mov, MovF, MovToF, MovFromF, MovImm, Lea and its forms (LeaIdx too), every load and store (LoadIdx and StoreIdx too), Movsx, Movzx, Setcc and Cmov
-# leave the flags alone; the encoder never writes a zero as `xor`. So a compare may be separated from the Setcc,
-# Cmov or Jcc that reads it by copies, by constants and by the allocator's spill moves, and by nothing else.
+# leave the flags alone; the encoder never writes a MovImm as `xor`. So a compare may be separated from the Setcc,
+# Cmov or Jcc that reads it by copies, by constants and by the allocator's spill moves, and by nothing else. ZeroReg
+# is the one zero that is an `xor`: it writes the flags, and it is made last (amd64/peephole.iyi, xor_zeros), from
+# the moves of zero that no reader of the flags lies behind.
 
 import compiler/native/mir::{MInst, OperandKind, Role}
 import compiler/native/amd64/regs::{cc_invert}
@@ -265,6 +267,8 @@ pub enum XOp
   ClearF
   # jmp sym: a call that leaves the function, behind the epilogue
   TailJmp
+  # gpr <- 0, as `xor r32, r32`: writes the flags (amd64/peephole.iyi, xor_zeros)
+  ZeroReg
 end
 
 pub def packed_plain : Int64
@@ -425,6 +429,34 @@ pub def register_alu_digit(op : XOp) : Int32
   when XOp::Cmp then 7
   else
     -1
+  end
+end
+
+# Where what an instruction writes can take an object's address from: nowhere, its operands, or anywhere.
+pub enum AddressFrom
+  Nowhere
+  Operands
+  Anywhere
+end
+
+# An address is 64 bits wide: a narrower load, an extension, a 32-bit operation (it clears the high half) and a
+# constant make none. What is not named here may make one (compiler/native/dead_registers.iyi).
+pub def amd64_address_from(inst : MInst) : AddressFrom
+  case amd64_op(inst.opcode)
+  when XOp::MovImm, XOp::Setcc, XOp::Movsx, XOp::Movzx, XOp::CvtF2I
+    AddressFrom::Nowhere
+  when XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadFrame, XOp::LoadTpOff
+    !inst.fp && inst.size < 64 ? AddressFrom::Nowhere : AddressFrom::Anywhere
+  when XOp::OpMem, XOp::OpMemIdx, XOp::OpMemSym, XOp::OpMemTpOff, XOp::FrameAlu
+    !inst.fp && inst.size == 32 ? AddressFrom::Nowhere : AddressFrom::Anywhere
+  when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::Cmov, XOp::Lea, XOp::LeaIdx
+    AddressFrom::Operands
+  when XOp::Add, XOp::Sub, XOp::And, XOp::Or, XOp::Xor, XOp::Imul, XOp::Adc, XOp::Sbb, XOp::AddImm, XOp::SubImm, XOp::AndImm, XOp::OrImm, XOp::XorImm, XOp::CarryImm,
+       XOp::ImulImm, XOp::Neg, XOp::Not, XOp::Shl, XOp::Shr, XOp::Sar, XOp::ShlImm, XOp::ShrImm, XOp::SarImm, XOp::Shld, XOp::Shrd, XOp::ShldImm, XOp::ShrdImm,
+       XOp::RolImm, XOp::Bswap
+    inst.size == 32 ? AddressFrom::Nowhere : AddressFrom::Operands # narrow-makes-no-address
+  else
+    AddressFrom::Anywhere
   end
 end
 

@@ -29,9 +29,9 @@ import compiler/native/target::{isa_aarch64, op_name, register_name, condition_s
 import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
-import compiler/native/amd64/peephole::{peephole_function, drop_repeated_tests, drop_unread_halves}
+import compiler/native/amd64/peephole::{peephole_function, drop_repeated_tests, drop_unread_halves, xor_zeros}
 import compiler/native/frame::{lay_out}
-import compiler/native/dead_registers::{empty_dead_registers}
+import compiler/native/dead_registers::{empty_dead_registers, root_values}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
 import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, zero_initializer?, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
@@ -266,6 +266,7 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   narrow(mf) if mf.isa == isa_aarch64 && !mf.debug_in_place?
   hoist_constants(mf) unless mf.debug_in_place?
   drop_unread_halves(mf) if mf.wide
+  roots = root_values(mf)
   allocate(mf)
   peephole_function(mf) if mf.isa == isa_amd64 && !mf.debug_in_place?
   if mf.naked
@@ -274,7 +275,7 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
     end
     return mf
   end
-  empty_dead_registers(mf)
+  empty_dead_registers(mf, roots)
   if desc.object_format == ObjFormat::Coff
     laid = win64_lay_out(mf, syms["__chkstk"]) # win64-frame
     return laid if laid
@@ -283,6 +284,8 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   end
   elide_fallthrough(mf)
   drop_repeated_tests(mf) if mf.isa == isa_amd64
+  # Last: a prologue and an epilogue write the flags, and a dropped compare leaves a block reading its predecessor's.
+  xor_zeros(mf) if mf.isa == isa_amd64 && !mf.debug_in_place?
   mf
 end
 

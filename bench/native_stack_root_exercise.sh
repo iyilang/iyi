@@ -17,7 +17,8 @@
 #
 # The other way round, a register must not hold what is no longer wanted: bench/fixtures/dead_register.iyi reads trees for the
 # last time and collects. The native backend empties a callee-saved register where the value in it dies
-# (compiler/native/dead_registers.iyi); the broken copy does not. The program is built by the native compiler alone: the hosted
+# (compiler/native/dead_registers.iyi); the broken copy does not, and neither does one that takes no register to hold an
+# address, since x86_64 empties those alone. The program is built by the native compiler alone: the hosted
 # compiler keeps one of the trees.
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
@@ -111,8 +112,13 @@ dead_free_rebuilt() { # the same with a native compiler built from the sources a
 dead_free "$WORK/port$EXE" || { echo 'FAIL: a native program marked a dead tree'; exit 1; }
 echo '  --release: a tree nothing reads again is not marked'
 prove_mutation 'a dead register keeps its value' "$REPO/src/compiler/native/driver.iyi" \
-  '  empty_dead_registers(mf)
+  '  empty_dead_registers(mf, roots)
 ' '' -- dead_free_rebuilt || exit 1
+case "$HOST_ID" in *x86_64) # on arm64 every register is taken to hold one
+  prove_mutation 'no register is taken to hold an address' "$REPO/src/compiler/native/dead_registers.iyi" \
+    '(v >= roots.values.size || roots.values[v]) # home-of-an-address' 'v >= roots.values.size # home-of-an-address' \
+    -- dead_free_rebuilt || exit 1 ;;
+esac
 
 if [ "$HOST_ID" = linux-x86_64 ]; then
   disassembler=$(command -v "${LLVM_OBJDUMP:-llvm-objdump}" || command -v objdump) || { echo 'FAIL: no llvm-objdump and no objdump'; exit 1; }

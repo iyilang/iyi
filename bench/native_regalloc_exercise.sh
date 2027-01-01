@@ -1623,7 +1623,8 @@ remat: body_movimm=1 imm_ok=true const_slot=-1 wide_slot=true frame_slots=8 entr
 homes: 0 1 2 3 4 5 6 7 8 12 13 14 15 19
 asm: 9 10 11 12 13 14 15
 arg: hoisted=0 body_movimm=1
-scratch: initial=-1 pinned=7 limited=2 x86_hoisted=0'
+scratch: initial=-1 pinned=7 limited=2 x86_hoisted=0
+x86: hoisted=1 entry_movimm=2 body_movimm=0 shared=true remat=true'
   if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/mir_constants.iyi")" >"$WORK/mir_constants.build.log" 2>&1; then
     cat "$WORK/mir_constants.build.log"
     return 2
@@ -2737,10 +2738,18 @@ prove_mutation "hoisting: a constant used only as an argument copy is hoisted an
   src/compiler/native/mir_const.iyi check_mir_constants \
   ' && other_use[inst.defs[0].reg]' \
   ' && true'
-prove_mutation "hoisting: do not run the AArch64-only literal pass for x86-64" \
+prove_mutation "hoisting: an x86-64 number an instruction holds is moved too" \
   src/compiler/native/mir_const.iyi check_mir_constants \
-  '  return 0 unless hoists_literals?(fn.isa)' \
-  '  return 0 if false'
+  '      single = false if single && wide_only && !wide_number?(inst.imm)' \
+  '      nil'
+prove_mutation "hoisting: x86-64's wide numbers stay in their loops" \
+  src/compiler/native/target.iyi check_mir_constants \
+  '  isa == isa_aarch64 || isa == isa_amd64' \
+  '  isa == isa_aarch64'
+prove_mutation "hoisting: a wide number read twice in one block is built twice" \
+  src/compiler/native/mir_const.iyi check_mir_constants \
+  '          mark_remat(fn, first.as(Int32), inst.imm) if target[b] < 0' \
+  '          acc << inst if target[b] < 0'
 echo "mutation totals: $mutation_caught/$mutation_total detected"
 echo "a mutation that changes nothing is refused by the proof helper:"
 [ ! -e "$NATIVE_SIGNATURE_FAILURE_FILE" ] || fail "a native executable failed signature verification"

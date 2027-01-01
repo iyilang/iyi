@@ -219,3 +219,44 @@ xback = MInst.new(XOp::Jmp.value.to_i32)
 xback.target = 1
 xloop.insts << xback
 puts "scratch: initial=#{initial_count} pinned=#{spill_scratch_count(pinned_fn)} limited=#{spill_scratch_count(limited_fn)} x86_hoisted=#{hoist_constants(limited_fn)}"
+
+# Part 6: x86-64 moves only a number of more than 32 bits. A block outside every loop builds it once for its two
+# reads, and the loop's own build of it goes to the preheader; each is marked to be built again where it finds no register.
+def x86_literal(fn : MFunction, block : MBlock, imm : Int64) : Int32
+  v = fn.new_vreg(RegClass::Gpr)
+  m = MInst.new(XOp::MovImm.value.to_i32)
+  m.defs << Operand.new(OperandKind::Virtual, v)
+  m.imm = imm
+  block.insts << m
+  use = MInst.new(XOp::Add.value.to_i32)
+  use.uses << Operand.new(OperandKind::Virtual, v)
+  block.insts << use
+  v
+end
+
+def x86_jump(block : MBlock, target : Int32) : Nil
+  m = MInst.new(XOp::Jmp.value.to_i32)
+  m.target = target
+  block.insts << m
+end
+
+bits = 6148914691236517205_i64
+x86 = MFunction.new("wide")
+x86.isa = isa_amd64
+top = MBlock.new(0, "entry")
+turn = MBlock.new(1, "loop")
+x86.blocks << top
+x86.blocks << turn
+first = x86_literal(x86, top, bits)
+x86_literal(x86, top, bits)
+x86_jump(top, 1)
+x86_literal(x86, turn, bits)
+x86_jump(turn, 1)
+wide_hoisted = hoist_constants(x86)
+built = 0
+top.insts.each { |inst| built = built + 1 if inst.opcode == XOp::MovImm.value.to_i32 }
+again = 0
+turn.insts.each { |inst| again = again + 1 if inst.opcode == XOp::MovImm.value.to_i32 }
+reads = [] of Int32
+top.insts.each { |inst| reads << inst.uses[0].reg if inst.opcode == XOp::Add.value.to_i32 }
+puts "x86: hoisted=#{wide_hoisted} entry_movimm=#{built} body_movimm=#{again} shared=#{reads[0] == reads[1]} remat=#{x86.vreg_rematerializable[first]}"

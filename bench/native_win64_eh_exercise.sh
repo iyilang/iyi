@@ -510,8 +510,8 @@ prove_mutation "funclet frame: a cleanup funclet's rbp is 8 bytes above its pare
   '    parent.imm = fl.catch ? eh.parent_rbp : eh.parent_rbp + 8_i64 # funclet-parent-rbp' \
   check_tables any
 prove_mutation "catchret: a catch funclet's continuation address is 4 bytes past its block, on a catch-all handler (tables)" "$ENCODE" \
-  '      delta = block_offsets[f.target] - (f.at + 4_i64)' \
-  '      delta = block_offsets[f.target] - (f.at + 4_i64) + (f.at >= 2_i64 && @bytes[(f.at - 1_i64).to_i32] == 0x05_u8 && @bytes[(f.at - 2_i64).to_i32] == 0x8D_u8 ? 4_i64 : 0_i64)' \
+  '      delta = @offsets[f.target] - (f.at + f.size.to_i64)' \
+  '      delta = @offsets[f.target] - (f.at + f.size.to_i64) + (f.at >= 2_i64 && @bytes[(f.at - 1_i64).to_i32] == 0x05_u8 && @bytes[(f.at - 2_i64).to_i32] == 0x8D_u8 ? 4_i64 : 0_i64)' \
   check_continuation any
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
 [ "$mutation_total" -eq 32 ] || fail "the mutation inventory is not 32"

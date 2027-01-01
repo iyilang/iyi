@@ -1162,7 +1162,7 @@ def carry_wanted?(insts : Array(MInst), k : Int32) : Bool
 end
 
 # Whether an instruction reads the flags, and whether it may write them.
-def reads_flags?(op : XOp, inst : MInst) : Bool
+pub def reads_flags?(op : XOp, inst : MInst) : Bool
   # The memory forms of adc and sbb.
   return true if (inst.cond == 2 || inst.cond == 3) && (op == XOp::FrameUpdate || op == XOp::FrameAlu || op == XOp::MemAlu || op == XOp::OpMem || op == XOp::OpMemIdx || op == XOp::OpMemSym || op == XOp::OpMemTpOff) # flags-read-in-memory
   op == XOp::Jcc || op == XOp::Setcc || op == XOp::Cmov || op == XOp::Adc || op == XOp::Sbb || op == XOp::CarryImm

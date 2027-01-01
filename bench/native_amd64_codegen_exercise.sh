@@ -1317,12 +1317,8 @@ prove_mutation "division: the remainder is read from rax" "$ISEL" \
   '    move(vop(r), phys(rax), false) # remainder-from-rdx' \
   check_arith
 prove_mutation "flags: a zero is written as xor between a compare and the setcc that reads it" "$ENCODE" \
-  '    if value >= 0_i64 && value <= 4294967295_i64
-      put(mov_reg_imm(32, rd, value))' \
-  '    if value == 0_i64
-      put(alu(6, 32, rd, rd))
-    elsif value >= 0_i64 && value <= 4294967295_i64
-      put(mov_reg_imm(32, rd, value))' \
+  '    if value == 0_i64 && @flags_free' \
+  '    if value == 0_i64' \
   check_hazards
 prove_mutation "widths: a zero extension from 32 bits is a 64-bit move, which keeps the upper half" "$ENCODE" \
   '        put(mov(32, reg(inst.uses[0]), reg(inst.defs[0]))) # zero-extend-32' \

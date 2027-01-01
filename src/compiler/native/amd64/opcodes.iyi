@@ -17,8 +17,9 @@ module compiler/native/amd64/opcodes
 # physical operands, which the allocator reserves from the move in to the move out.
 #
 # Flags. Mov, MovF, MovToF, MovFromF, MovImm, Lea and its forms (LeaIdx too), every load and store (LoadIdx and StoreIdx too), Movsx, Movzx, Setcc and Cmov
-# leave the flags alone; the encoder never writes a zero as `xor`. So a compare may be separated from the Setcc,
-# Cmov or Jcc that reads it by copies, by constants and by the allocator's spill moves, and by nothing else.
+# leave the flags alone; the encoder writes a zero as `xor` only where nothing reads them behind it (encode_fn
+# `flags_unread`). So a compare may be separated from the Setcc, Cmov or Jcc that reads it by copies, by constants
+# and by the allocator's spill moves, and by nothing else.
 
 import compiler/native/mir::{MInst, OperandKind, Role}
 import compiler/native/amd64/regs::{cc_invert}

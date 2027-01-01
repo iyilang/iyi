@@ -169,6 +169,20 @@ f = s.next_chunk(8)
 check(!!(f && f[0] == 8_u64 && f[1] == [9_u8, 10_u8, 11_u8] && f[2]), "retransmission skips late ACK and carries FIN")
 s.on_acked(8_u64, 3_u64, true)
 check(s.done? && s.next_chunk(8).nil?, "finished after data and FIN ACK")
+
+# The write drops the acknowledged prefix from storage; what is lost and what
+# was never sent keep their places.
+kept = SendBuffer.new(8)
+check(kept.write([1_u8, 2_u8, 3_u8, 4_u8, 5_u8, 6_u8, 7_u8, 8_u8]) == 8, "full buffer")
+sent = kept.next_chunk(7)
+check(!!(sent && sent[1].size == 7), "all but the last byte sent")
+kept.on_lost(6_u64, 1_u64, false)
+kept.on_acked(0_u64, 5_u64, false)
+check(kept.write([9_u8, 10_u8]) == 2, "write over the acknowledged prefix")
+again = kept.next_chunk(8)
+check(!!(again && again[0] == 6_u64 && again[1] == [7_u8]), "lost byte after the prefix was dropped")
+rest = kept.next_chunk(8)
+check(!!(rest && rest[0] == 7_u64 && rest[1] == [8_u8, 9_u8, 10_u8]), "unsent bytes after the prefix was dropped")
 empty = SendBuffer.new
 check(empty.finish.nil?, "empty finish")
 only_fin = empty.next_chunk(0)

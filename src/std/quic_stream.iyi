@@ -57,6 +57,13 @@ pub class SendBuffer
   @states : Array(UInt8)
   @base : UInt64
   @head : Int32
+  # Bytes are sent in order, so the never-sent ones are `@unsent` onwards.
+  @unsent : Int32
+  # How many bytes are lost and not sent again, all of them at `@lost_from`
+  # or later. A scan of the whole buffer for each packet made a transfer
+  # quadratic in the window.
+  @lost : Int32
+  @lost_from : Int32
   @finishing : Bool
   @fin_sent : Bool
   @fin_lost : Bool
@@ -72,6 +79,9 @@ pub class SendBuffer
     @states = [] of UInt8
     @base = 0_u64
     @head = 0
+    @unsent = 0
+    @lost = 0
+    @lost_from = 0
     @finishing = false
     @fin_sent = false
     @fin_lost = false
@@ -92,11 +102,15 @@ pub class SendBuffer
     remaining = VarInt::MAX - (@base + @bytes.size.to_u64)
     count = remaining.to_i32 if remaining < count.to_u64
     return 0 if count <= 0
-    if @head > 0
-      size = @bytes.size - @head
+    # Only once the acknowledged prefix is the larger part, so that small
+    # writes do not copy the whole buffer each time.
+    size = @bytes.size - @head
+    if @head > 0 && @head >= size
       @bytes = Array(UInt8).new(size) { |i| @bytes[@head + i] }
       @states = Array(UInt8).new(size) { |i| @states[@head + i] }
       @base = @base + @head.to_u64
+      @unsent = @unsent - @head
+      @lost_from = @lost_from > @head ? @lost_from - @head : 0
       @head = 0
     end
     i = 0
@@ -134,24 +148,20 @@ pub class SendBuffer
     start = -1
     wanted = 2_u8
     if max > 0
-      i = @head
-      while i < @states.size && @base + i.to_u64 < limit
-        if @states[i] == 2_u8
-          start = i
-          break
-        end
-        i = i + 1
-      end
-      if start < 0
-        wanted = 0_u8
-        i = @head
+      if @lost > 0
+        i = @lost_from > @head ? @lost_from : @head
         while i < @states.size && @base + i.to_u64 < limit
-          if @states[i] == 0_u8
+          if @states[i] == 2_u8
             start = i
             break
           end
           i = i + 1
         end
+        @lost_from = i
+      end
+      if start < 0 && @unsent < @states.size && @base + @unsent.to_u64 < limit
+        wanted = 0_u8
+        start = @unsent
       end
     end
     if start >= 0
@@ -161,6 +171,12 @@ pub class SendBuffer
         bytes << @bytes[i]
         @states[i] = 1_u8
         i = i + 1
+      end
+      if wanted == 0_u8
+        @unsent = i
+      else
+        @lost = @lost - bytes.size
+        @lost_from = i
       end
       fin = @finishing && i == @bytes.size && !@fin_acked && (!@fin_sent || @fin_lost)
       if fin
@@ -197,6 +213,7 @@ pub class SendBuffer
     stop = last < @base + @bytes.size.to_u64 ? last : @base + @bytes.size.to_u64
     while start < stop
       i = (start - @base).to_i32
+      @lost = @lost - 1 if @states[i] == 2_u8
       @states[i] = 3_u8 if @states[i] == 1_u8 || @states[i] == 2_u8
       start = start + 1_u64
     end
@@ -222,7 +239,11 @@ pub class SendBuffer
     stop = last < @base + @bytes.size.to_u64 ? last : @base + @bytes.size.to_u64
     while start < stop
       i = (start - @base).to_i32
-      @states[i] = 2_u8 if @states[i] == 1_u8
+      if @states[i] == 1_u8
+        @states[i] = 2_u8
+        @lost = @lost + 1
+        @lost_from = i if i < @lost_from
+      end
       start = start + 1_u64
     end
     if fin && @fin_sent && !@fin_acked && last == @base + @bytes.size.to_u64
@@ -245,6 +266,9 @@ pub class SendBuffer
     @bytes.clear
     @states.clear
     @head = 0
+    @unsent = 0
+    @lost = 0
+    @lost_from = 0
     @finishing = true
     @abandoned = true
   end
@@ -256,6 +280,9 @@ pub class SendBuffer
     @bytes = [] of UInt8
     @states = [] of UInt8
     @head = 0
+    @unsent = 0
+    @lost = 0
+    @lost_from = 0
   end
 
   {% if flag?(:iyi_quic_open_count) %}

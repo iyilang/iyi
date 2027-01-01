@@ -13,6 +13,7 @@ lib LibIntrinsics
   fun ctlz128 = "llvm.ctlz.i128"(x : UInt128, zero_is_poison : Bool) : UInt128
   fun cttz128 = "llvm.cttz.i128"(x : UInt128, zero_is_poison : Bool) : UInt128
   fun reverse32 = "llvm.bitreverse.i32"(x : UInt32) : UInt32
+  fun reverse64 = "llvm.bitreverse.i64"(x : UInt64) : UInt64
   fun abs32 = "llvm.abs.i32"(x : Int32, min_is_poison : Bool) : Int32
   fun smax32 = "llvm.smax.i32"(a : Int32, b : Int32) : Int32
   fun smin32 = "llvm.smin.i32"(a : Int32, b : Int32) : Int32
@@ -53,6 +54,8 @@ none = [wide, 0_u128][1]
 puts LibIntrinsics.ctlz128(none, false), LibIntrinsics.cttz128(none, false)
 small = [1_u32, 0x12345678_u32, 4000000000_u32, 3_u32, 4_u32]
 puts LibIntrinsics.reverse32(small[0]), LibIntrinsics.reverse32(small[1])
+words = [1_u64, 0x0123456789abcdef_u64]
+puts LibIntrinsics.reverse64(words[0]), LibIntrinsics.reverse64(words[1])
 signed = [-7, 3, -2147483648, 2147483647, 1, -1]
 puts LibIntrinsics.abs32(signed[0], false), LibIntrinsics.abs32(signed[2], false)
 puts LibIntrinsics.smax32(signed[0], signed[1]), LibIntrinsics.smin32(signed[0], signed[1])

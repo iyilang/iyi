@@ -4,6 +4,8 @@ module compiler/native/mir_const
 # preheader of the outermost enclosing loop that has one, so a loop reads its constants instead of rebuilding them on
 # every iteration. Equal immediates in one preheader share the first vreg. Each hoisted vreg is marked rematerializable
 # with its immediate (MFunction#vreg_remat), so the allocator gives a spilled one a MovImm at each use, not a frame slot.
+# On x86-64 an instruction holds an immediate of 32 bits, and only a wider number, which needs a register of its own, is
+# moved; and a block outside every loop builds each such number once and reads it again.
 #
 # Soundness. A block is the preheader of a loop when the loop's header is not the entry block, has exactly one
 # predecessor outside the loop, and that predecessor leads only to the header: it ends in an unconditional branch or
@@ -12,7 +14,7 @@ module compiler/native/mir_const
 # a vreg with exactly one definition moves, so its value is the same wherever it is read.
 
 import compiler/native/mir::{MFunction, MInst, Operand, OperandKind, RegClass, Role}
-import compiler/native/target::{is_role?, terminator?, integer_literal?, hoists_literals?, literal_cost}
+import compiler/native/target::{is_role?, terminator?, integer_literal?, hoists_literals?, literal_cost, isa_amd64}
 import compiler/native/regalloc_linear::{block_loop_nest, block_successors, LoopNest}
 
 def flags_of(n : Int32) : Array(Bool)
@@ -51,6 +53,13 @@ def dominates?(nest : LoopNest, a : Int32, b : Int32) : Bool
   nest.dom_first[a] <= nest.dom_first[b] && nest.dom_first[b] <= nest.dom_last[a]
 end
 
+# The allocator may build v's number again at a use instead of keeping it, where one instruction does.
+def mark_remat(fn : MFunction, v : Int32, imm : Int64) : Nil
+  return if fn.isa != isa_amd64 && literal_cost(fn.isa, imm) != 1
+  fn.vreg_remat[v] = imm
+  fn.vreg_rematerializable[v] = true
+end
+
 # How constants may be placed in block p as the preheader of the loop headed by h: 0 when p is not a preheader,
 # 1 when they go at the end of p (it falls through), 2 when they go before p's final unconditional branch.
 def preheader_kind(fn : MFunction, succs : Array(Array(Int32)), nest : LoopNest, p : Int32, h : Int32) : Int32
@@ -73,10 +82,19 @@ def preheader_kind(fn : MFunction, succs : Array(Array(Int32)), nest : LoopNest,
   1
 end
 
+# Whether a number does not fit an x86-64 instruction's immediate, nor a move of 32 bits: a register has to be built for
+# it by a ten-byte move.
+def wide_number?(value : Int64) : Bool
+  value < -2147483648_i64 || value > 4294967295_i64
+end
+
 # Moves the loop-invariant MovImm instructions of fn to their preheaders and returns how many constants were hoisted
-# (deduplicated constants count once). A function without a natural loop is unchanged.
+# (deduplicated constants count once). A function without a natural loop has none.
 pub def hoist_constants(fn : MFunction) : Int32
   return 0 unless hoists_literals?(fn.isa)
+  wide_only = fn.isa == isa_amd64
+  # Most x86-64 functions build no such number, and have no loops to be looked for.
+  return 0 if wide_only && !fn.blocks.any? { |block| block.insts.any? { |inst| integer_literal?(fn.isa, inst) && wide_number?(inst.imm) } }
   n = fn.blocks.size
   succs = [] of Array(Int32)
   b = 0
@@ -177,21 +195,26 @@ pub def hoist_constants(fn : MFunction) : Int32
   while b < n
     acc = [] of MInst
     fn.blocks[b].insts.each do |inst|
-      single = target[b] >= 0 && integer_literal?(fn.isa, inst) && inst.defs.size == 1 && inst.uses.empty? && inst.asm.nil?
+      single = (target[b] >= 0 || wide_only) && integer_literal?(fn.isa, inst) && inst.defs.size == 1 && inst.uses.empty? && inst.asm.nil?
+      single = false if single && wide_only && !wide_number?(inst.imm)
       gpr_def = single && inst.defs[0].kind == OperandKind::Virtual && fn.vreg_classes[inst.defs[0].reg] == RegClass::Gpr
       if gpr_def && defs[inst.defs[0].reg] == 1 && other_use[inst.defs[0].reg]
         v = inst.defs[0].reg
-        key = "#{target[b]}:#{inst.imm}:#{fn.vreg_pointer[v]}"
+        # Outside a loop the number stays where it is built, and only its own block reads it again.
+        place = target[b] >= 0 ? "#{target[b]}" : "in #{b}"
+        key = "#{place}:#{inst.imm}:#{fn.vreg_pointer[v]}"
         first = table[key]?
         if first.nil?
           table[key] = v
-          if literal_cost(fn.isa, inst.imm) == 1
-            fn.vreg_remat[v] = inst.imm
-            fn.vreg_rematerializable[v] = true
+          if target[b] >= 0
+            mark_remat(fn, v, inst.imm)
+            moved[target[b]] << inst
+          else
+            acc << inst
           end
-          moved[target[b]] << inst
         else
           rep[v] = first.as(Int32)
+          mark_remat(fn, first.as(Int32), inst.imm) if target[b] < 0
         end
       else
         acc << inst

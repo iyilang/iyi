@@ -155,6 +155,12 @@ module std/aead
 
 import std/int
 
+# A word with its 64 bits in the opposite order, which GHASH asks for: one instruction on arm64, a byte swap
+# and three rounds of shifts on x86-64, where the six rounds written out were a tenth of GHASH.
+lib LibGhashBits
+  fun rev64 = "llvm.bitreverse.i64"(x : UInt64) : UInt64
+end
+
 # What `open` answers for sealed bytes it will not open: shorter than a
 # tag, or whose tag does not match.
 pub struct AeadError
@@ -1616,24 +1622,14 @@ struct Ghash
       (z2 & 0x4444444444444444_u64) | (z3 & 0x8888888888888888_u64)
   end
 
-  # *x* with its 64 bits in the opposite order.
-  def self.rev64(x : UInt64) : UInt64
-    x = (x & 0x5555555555555555_u64).unsafe_shl(1) | (x.unsafe_shr(1) & 0x5555555555555555_u64)
-    x = (x & 0x3333333333333333_u64).unsafe_shl(2) | (x.unsafe_shr(2) & 0x3333333333333333_u64)
-    x = (x & 0x0f0f0f0f0f0f0f0f_u64).unsafe_shl(4) | (x.unsafe_shr(4) & 0x0f0f0f0f0f0f0f0f_u64)
-    x = (x & 0x00ff00ff00ff00ff_u64).unsafe_shl(8) | (x.unsafe_shr(8) & 0x00ff00ff00ff00ff_u64)
-    x = (x & 0x0000ffff0000ffff_u64).unsafe_shl(16) | (x.unsafe_shr(16) & 0x0000ffff0000ffff_u64)
-    x.unsafe_shl(32) | x.unsafe_shr(32)
-  end
-
   # A power of H laid out for `parts` at *dst*: its low half, high half,
   # their XOR, and the three bit-reversed.
   def self.prepare(dst : Pointer(UInt64), hi : UInt64, lo : UInt64) : Nil
     dst[0] = lo
     dst[1] = hi
     dst[2] = lo ^ hi
-    dst[3] = rev64(lo)
-    dst[4] = rev64(hi)
+    dst[3] = LibGhashBits.rev64(lo)
+    dst[4] = LibGhashBits.rev64(hi)
     dst[5] = dst[3] ^ dst[4]
   end
 
@@ -1644,8 +1640,8 @@ struct Ghash
   # is all linear, so sums of these can be taken before `reduce`.
   @[AlwaysInline]
   def self.parts(y1 : UInt64, y0 : UInt64, h : Pointer(UInt64)) : {UInt64, UInt64, UInt64, UInt64, UInt64, UInt64}
-    y0r = rev64(y0)
-    y1r = rev64(y1)
+    y0r = LibGhashBits.rev64(y0)
+    y1r = LibGhashBits.rev64(y1)
     {bmul64(y0, h[0]), bmul64(y1, h[1]), bmul64(y0 ^ y1, h[2]),
      bmul64(y0r, h[3]), bmul64(y1r, h[4]), bmul64(y0r ^ y1r, h[5])}
   end
@@ -1656,9 +1652,9 @@ struct Ghash
   def self.reduce(z0 : UInt64, z1 : UInt64, z2 : UInt64, z0h : UInt64, z1h : UInt64, z2h : UInt64) : {UInt64, UInt64}
     z2 = z2 ^ z0 ^ z1
     z2h = z2h ^ z0h ^ z1h
-    z0h = rev64(z0h).unsafe_shr(1)
-    z1h = rev64(z1h).unsafe_shr(1)
-    z2h = rev64(z2h).unsafe_shr(1)
+    z0h = LibGhashBits.rev64(z0h).unsafe_shr(1)
+    z1h = LibGhashBits.rev64(z1h).unsafe_shr(1)
+    z2h = LibGhashBits.rev64(z2h).unsafe_shr(1)
     v0 = z0
     v1 = z0h ^ z2
     v2 = z1 ^ z2h

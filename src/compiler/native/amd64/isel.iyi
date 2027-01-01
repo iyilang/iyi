@@ -1396,7 +1396,9 @@ class X64Isel
     elsif op == Op::Switch
       lower_switch(i)
     elsif op == Op::Unreachable
-      emit(xop(XOp::Ud2))
+      m = xop(XOp::Ud2)
+      m.imm = 1_i64 # unreachable-trap: the encoder leaves one out behind a call, never llvm.trap's
+      emit(m)
     elsif op == Op::CmpXchg
       lower_cmpxchg(i)
     elsif op == Op::AtomicRmw

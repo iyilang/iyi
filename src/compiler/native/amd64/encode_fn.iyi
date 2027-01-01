@@ -677,7 +677,7 @@ def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeEr
     enc.in_funclet = b.funclet >= 0
     called = false # whether this block's last instruction with code was a call
     b.insts.each do |inst|
-      if called && eh.nil? && inst.opcode == ud2_code # trap-after-call
+      if called && eh.nil? && inst.opcode == ud2_code && inst.imm == 1_i64 # trap-after-call
         trap = inst
         trap_at = enc.here
         starts << trap_at.to_i32 unless fn.debug_homes.nil?

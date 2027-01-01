@@ -699,7 +699,7 @@ PY
 }
 
 # check_trap_after_call DRV: in the code of trap_after_call.ir a ud2 follows a call only where nothing of the function does, and
-# an unreachable block no call ends keeps its own.
+# an unreachable block no call ends keeps its own, as llvm.trap keeps its.
 check_trap_after_call() {
   local drv=$1
   [ -n "${disassembler:-}" ] || return 124
@@ -723,11 +723,11 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     found = re.search(r"\t(ud2|call|ret|nop|add)\w*\b", line)
     if name and found:
         functions[name].append(found[1])
-if not {"guarded", "last", "chosen"} <= functions.keys():
+if not {"guarded", "last", "chosen", "trapping"} <= functions.keys():
     sys.exit(124)
 traps = {name: code.count("ud2") for name, code in functions.items()}
-print(f"ud2: {traps['guarded']} in guarded, {traps['last']} in last, {traps['chosen']} in chosen")
-sys.exit(0 if traps == {"guarded": 0, "last": 1, "chosen": 1} else 1)
+print(f"ud2: {traps['guarded']} in guarded, {traps['last']} in last, {traps['chosen']} in chosen, {traps['trapping']} in trapping")
+sys.exit(0 if traps == {"guarded": 0, "last": 1, "chosen": 1, "trapping": 2} else 1)
 PY
 }
 
@@ -1565,8 +1565,12 @@ prove_mutation "partial writes: a statement's register is cleared though it read
   '' \
   check_partial_write
 prove_mutation "traps: every failure call keeps its ud2" "$ENCODE" \
-  'if called && eh.nil? && inst.opcode == ud2_code # trap-after-call' \
+  'if called && eh.nil? && inst.opcode == ud2_code && inst.imm == 1_i64 # trap-after-call' \
   'if false # trap-after-call' \
+  check_trap_after_call
+prove_mutation "traps: llvm.trap behind a call is left out" "$ENCODE" \
+  'inst.opcode == ud2_code && inst.imm == 1_i64 # trap-after-call' \
+  'inst.opcode == ud2_code # trap-after-call' \
   check_trap_after_call
 prove_mutation "traps: an unreachable block loses its ud2 to the call before it" "$ENCODE" \
   'called = false # whether this block' \

@@ -2953,10 +2953,8 @@ prove_mutation 'CH1: a choice takes the constants the wrong way round' src/compi
   -- mutation_check CH1 ifconv choice || fail 'CH1 was not caught'
 mutation_result CH1
 prove_mutation 'CH2: the complement of a flag is the flag' src/compiler/ir/opt/ifconv.iyi \
-  '    head.insts << inverted
-    return flag_at(head, inverted, type, shift)' \
-  '    head.insts << inverted
-    return flag_at(head, cond, type, shift)' \
+  '    return flag_at(head, complement(head, cond), type, shift)' \
+  '    return flag_at(head, cond, type, shift)' \
   -- mutation_check CH2 ifconv choice || fail 'CH2 was not caught'
 mutation_result CH2
 prove_mutation 'CH3: a choice with a third way in is made on two' src/compiler/ir/opt/ifconv.iyi \

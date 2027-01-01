@@ -1353,11 +1353,11 @@ class Isel
     call = assignment.as(CallAssignment)
     @incoming_bytes = call.stack_bytes
     note_arrivals(call.args) if @mf.debug_optimized
-    # A debugger is shown every argument, read or not.
-    read = @mf.debug_optimized ? nil : read_params(@fn)
+    # An argument no code reads is not fetched, with --debug as without: a debugger is told where it arrived.
+    read = read_params(@fn)
     i = 0
     while i < @fn.params.size
-      if read && !read[i] && !(sret_first && i == 0) # unread-param
+      if !read[i] && !(sret_first && i == 0) # unread-param
         i = i + 1
         next
       end

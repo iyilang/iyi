@@ -88,13 +88,7 @@ def kept_globals(mod : Module, syms : Hash(String, Int32), code : Array(SectionW
       todo << global_of[r.symbol] if r.symbol >= 0 && global_of[r.symbol] >= 0
     end
   end
-  # The debugger's list names its globals by symbol.
-  if debug = mod.debug
-    debug.globals.each do |global|
-      index = syms[global.symbol]?
-      todo << global_of[index] if index && global_of[index] >= 0
-    end
-  end
+  # The debugger's list keeps none of them, as --debug changes no code or data: what no code reads it is not told of.
   empty = SectionWriter.new
   until todo.empty?
     at = todo.pop

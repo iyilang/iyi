@@ -97,7 +97,8 @@ end
 
 # The call frame program of one function: the frame record pushed (CFA = sp + 16, the frame pointer and the return
 # address saved under it), the frame pointer set (CFA = fp + 16), and at each return the epilogue that undoes both,
-# after which the rest of the function is the body again.
+# after which the rest of the function is the body again. An aarch64 push that moved sp over the whole frame says by
+# how much: the record then lies that far under the CFA.
 def frame_program(w : SectionWriter, desc : FrameDesc, x86 : Bool, align : Int64) : Nil
   at = 0_i64
   desc.events.each do |e|
@@ -106,16 +107,17 @@ def frame_program(w : SectionWriter, desc : FrameDesc, x86 : Bool, align : Int64
     cfa_advance(w, e.offset.to_i64 - at, align)
     at = e.offset.to_i64 if e.offset.to_i64 > at
     if op == FrameOp::PushFrameRecord
-      w.put_le(0x0e_i64, 1) # DW_CFA_def_cfa_offset 16
-      put_uleb(w, 16_i64)
+      pushed = !x86 && e.value > 0_i64 ? e.value : 16_i64
+      w.put_le(0x0e_i64, 1) # DW_CFA_def_cfa_offset
+      put_uleb(w, pushed)
       if x86
         w.put_le(0x86_i64, 1) # DW_CFA_offset rbp, cfa-16
         put_uleb(w, 2_i64)
       else
-        w.put_le(0x9d_i64, 1) # x29 at cfa-16, x30 at cfa-8
-        put_uleb(w, 2_i64)
+        w.put_le(0x9d_i64, 1) # x29 at cfa-pushed, x30 above it
+        put_uleb(w, pushed // 8_i64)
         w.put_le(0x9e_i64, 1)
-        put_uleb(w, 1_i64)
+        put_uleb(w, pushed // 8_i64 - 1_i64)
       end
     elsif op == FrameOp::SetFramePointer
       # An x86_64 frame stays measured from the stack pointer (AllocStack); an aarch64 one is measured from x29.

@@ -289,7 +289,7 @@ src/compiler/native/aarch64/asm_general.iyi 28
 src/compiler/native/aarch64/asm_operand.iyi 47
 src/compiler/native/aarch64/asm_vector.iyi 43
 # file shrank: the file holds 56 nodes and every one matches; this row was 65 while the file held more
-src/compiler/native/aarch64/encode.iyi 58
+src/compiler/native/aarch64/encode.iyi 59
 src/compiler/native/aarch64/fold.iyi 19
 src/compiler/native/aarch64/isel.iyi 260
 src/compiler/native/aarch64/opcodes.iyi 10
@@ -320,7 +320,7 @@ src/compiler/native/debug_places.iyi 32
 src/compiler/native/driver.iyi 232
 src/compiler/native/emit.iyi 58
 # file shrank: the file holds 30 nodes and every one matches; this row was 32 while the file held more
-src/compiler/native/frame.iyi 30
+src/compiler/native/frame.iyi 32
 src/compiler/native/function_values.iyi 31
 src/compiler/native/held_addresses.iyi 32
 src/compiler/native/jump_table.iyi 20
@@ -340,7 +340,7 @@ src/compiler/native/link/pe_imports.iyi 5
 src/compiler/native/link/pkg_config.iyi 11
 src/compiler/native/link/wasi_link.iyi 36
 src/compiler/native/lower.iyi 64
-src/compiler/native/mir.iyi 202
+src/compiler/native/mir.iyi 203
 src/compiler/native/mir_clean.iyi 16
 src/compiler/native/mir_const.iyi 15
 src/compiler/native/obj/codeview.iyi 15

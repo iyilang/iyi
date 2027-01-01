@@ -955,8 +955,9 @@ def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugB
     end
   end
   frame = mf.frame
-  # What lies between the final stack pointer and the base the places count from (DebugFrame#places).
-  above = frame.frame_size
+  # What lies between the final stack pointer and the base the places count from (DebugFrame#places). The x29 of a
+  # merged aarch64 frame is the final stack pointer itself.
+  above = frame.record_pushed > 0_i64 ? 0_i64 : frame.frame_size
   if windows
     above += 8_i64 * frame.callee_saved.count { |reg| !fpr_id?(reg) }.to_i64 # rbp is set behind the registers pushed below it
   elsif mf.isa == isa_amd64
@@ -972,7 +973,8 @@ def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugB
   if mf.debug_optimized
     # The caller's outgoing area begins at the CFA, and above a frame record of 16 bytes at a register.
     area = register ? framed : [{starts, size}]
-    told.runs = argument_runs(mf, mf.debug_arrivals, enc.starts, size, mf.omit_frame_pointer ? nil : above, framed, area, register ? 16_i64 : 0_i64)
+    pushed = frame.record_pushed > 0_i64 ? frame.record_pushed : 16_i64
+    told.runs = argument_runs(mf, mf.debug_arrivals, enc.starts, size, mf.omit_frame_pointer ? nil : above, framed, area, register ? pushed : 0_i64)
   end
   DebugFunc.new(index, name, rows, told)
 end

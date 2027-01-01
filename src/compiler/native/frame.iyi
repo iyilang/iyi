@@ -14,9 +14,13 @@ module compiler/native/frame
 # touched with `str xzr`, from the top down, before anything is written into it
 # (the stack-probe rule, SPEC 2.2 step 5; the touch is inline on every target). Each
 # epilogue restores the saves, releases the frame and pops the record.
+#
+# A small aarch64 frame with no outgoing area moves sp once (`merge_record`): the
+# record's `stp` moves it over the whole frame and the record lies at the bottom,
+# x29 on it, with the saves and slots above it, from sp + 16.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, Role, fpr_id?}
-import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs, frame_pair, isa_amd64}
+import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs, frame_pair, isa_amd64, isa_aarch64}
 import compiler/native/regalloc_linear::{block_successors}
 import std/env::{ENV}
 
@@ -88,6 +92,7 @@ pub def lay_out(fn : MFunction, stack_align : Int64) : Nil
   f.frame_size = round_up(offset, stack_align)
   f.frame_size = recordless_size(fn, offset, stack_align) if fn.no_frame_record
   return if frameless_leaf?(fn)
+  merge_record(fn)
   # Where each save goes: block 0 (the prologue), or the one block that dominates every write of the register and
   # every return that follows it.
   wrap = shrink_wrap_plan(fn)
@@ -97,6 +102,30 @@ pub def lay_out(fn : MFunction, stack_align : Int64) : Nil
     insert_epilogues(fn, block, k, wrap, idom)
   end
   insert_wrapped_saves(fn, wrap)
+end
+
+# AArch64's push of the frame record can move sp over the whole frame, and its pop can give it back: one instruction fewer
+# on the way in and one on each way out. Nothing may lie at sp but the record, so the frame has no outgoing area; nothing
+# may read by x29 past the record, as the loads of stack arguments do; and the pop's offset, which reaches 504 bytes,
+# covers the record and the frame.
+def merge_record(fn : MFunction) : Nil
+  f = fn.frame
+  return unless fn.isa == isa_aarch64 && !fn.no_frame_record && f.outgoing_bytes == 0_i64 # merged-record-no-outgoing
+  return unless f.frame_size > 0_i64 && f.frame_size + 16_i64 <= 504_i64                  # merged-record-reach
+  fp = frame_record_regs(fn.isa)[0]
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.uses.each do |op|
+        return if op.kind == OperandKind::Physical && op.reg == fp # merged-record-stack-arguments
+      end
+      inst.defs.each do |op|
+        return if op.kind == OperandKind::Physical && op.reg == fp
+      end
+    end
+  end
+  f.record_pushed = f.frame_size + 16_i64
+  f.saves_offset = f.saves_offset + 16_i64
+  f.offsets = f.offsets.map { |offset| offset + 16_i64 }
 end
 
 # IYI_NATIVE_SHRINKWRAP=0 saves every callee-saved register in the prologue, to compare against.
@@ -307,9 +336,9 @@ end
 def prologue_insts(fn : MFunction, wrap : Array(Int32)) : Array(MInst)
   f = fn.frame
   acc = [] of MInst
-  acc << new_inst(fn.isa, Role::PushRecord) unless fn.no_frame_record
+  acc << record_inst(fn, Role::PushRecord) unless fn.no_frame_record
   acc << new_inst(fn.isa, Role::SetFramePointer) unless fn.omit_frame_pointer || fn.no_frame_record
-  remaining = f.frame_size
+  remaining = f.record_pushed > 0_i64 ? 0_i64 : f.frame_size
   while remaining >= 4096_i64
     sp_adjust(fn.isa, acc, -4096_i64)
     acc << new_inst(fn.isa, Role::Probe)
@@ -335,6 +364,13 @@ def prologue_insts(fn : MFunction, wrap : Array(Int32)) : Array(MInst)
     i = i + 1
   end
   acc
+end
+
+# The push or the pop of the frame record, which of a merged frame also moves sp over the frame.
+def record_inst(fn : MFunction, role : Role) : MInst
+  m = new_inst(fn.isa, role)
+  m.imm = fn.frame.record_pushed
+  m
 end
 
 def save_inst(fn : MFunction, slot : Int32) : MInst
@@ -394,10 +430,10 @@ def insert_epilogues(fn : MFunction, block : MBlock, index : Int32, wrap : Array
         end
         i = i + 1
       end
-      if f.frame_size > 0_i64
+      if f.frame_size > 0_i64 && f.record_pushed == 0_i64
         sp_adjust(fn.isa, acc, f.frame_size)
       end
-      acc << new_inst(fn.isa, Role::PopRecord) unless fn.no_frame_record
+      acc << record_inst(fn, Role::PopRecord) unless fn.no_frame_record
       acc[first].loc = inst.loc if acc.size > first # a debugger stops at the return's line while there is a frame
     end
     acc << inst

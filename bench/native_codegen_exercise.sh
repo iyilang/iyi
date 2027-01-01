@@ -317,7 +317,8 @@ for fixture in fixtures:
             print(f"INVALID {name}: {proc.stderr or proc.stdout}")
             sys.exit(124)
         actual, outgoing, saves, slots = map(int, match.groups())
-        if (outgoing, saves, slots) != (0, 0, 1):
+        # A small frame's record lies under its slots, so the saves begin 16 bytes above sp.
+        if (outgoing, saves, slots) != (0, 16, 1):
             print(f"INVALID {name}: unexpected frame shape {match.group(0)}")
             sys.exit(124)
         if actual != expected:

@@ -146,7 +146,7 @@ src/compiler/ir/opt/deadfn.iyi 11
 src/compiler/ir/opt/debug_copy.iyi 12
 # file shrank: the file holds 35 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/ir/opt/edit.iyi 35
-src/compiler/ir/opt/effects.iyi 21
+src/compiler/ir/opt/effects.iyi 22
 src/compiler/ir/opt/entry.iyi 26
 src/compiler/ir/opt/escape.iyi 151
 src/compiler/ir/opt/fills.iyi 16
@@ -330,7 +330,7 @@ src/compiler/native/amd64/win64_eh.iyi 74
 src/compiler/native/asm/constraints.iyi 35
 src/compiler/native/asm/inventory.iyi 88
 src/compiler/native/asm/rows.iyi 9
-src/compiler/native/code_cache.iyi 152
+src/compiler/native/code_cache.iyi 154
 src/compiler/native/const_expr.iyi 12
 src/compiler/native/dead_registers.iyi 29
 src/compiler/native/debug_places.iyi 23

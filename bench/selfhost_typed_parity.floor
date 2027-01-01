@@ -143,7 +143,7 @@ src/compiler/ir/opt/dce.iyi 20
 src/compiler/ir/opt/deadfn.iyi 23
 src/compiler/ir/opt/debug_copy.iyi 24
 src/compiler/ir/opt/edit.iyi 44
-src/compiler/ir/opt/effects.iyi 38
+src/compiler/ir/opt/effects.iyi 39
 src/compiler/ir/opt/entry.iyi 41
 src/compiler/ir/opt/escape.iyi 141
 src/compiler/ir/opt/fills.iyi 35
@@ -326,7 +326,7 @@ src/compiler/native/asm/constraints.iyi 26
 src/compiler/native/asm/inventory.iyi 75
 # file shrank: the file holds 8 nodes and every one matches; this row was 9 while the file held more
 src/compiler/native/asm/rows.iyi 8
-src/compiler/native/code_cache.iyi 205
+src/compiler/native/code_cache.iyi 216
 src/compiler/native/const_expr.iyi 22
 src/compiler/native/dead_registers.iyi 29
 src/compiler/native/debug_places.iyi 32

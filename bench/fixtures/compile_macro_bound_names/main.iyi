@@ -113,3 +113,12 @@ def words : String
 end
 
 puts words
+
+# An alias of two classes of one hierarchy is the class above them, not its hierarchy.
+alias Kids = Lower | Lowest
+
+def kids : String
+  {{ Kids.union_types.map(&.stringify).join(", ") }}
+end
+
+puts kids

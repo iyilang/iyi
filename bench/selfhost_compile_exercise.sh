@@ -4143,7 +4143,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped macro_bound_names "$REPO/bench/fixtures/compile_macro_bound_names" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt")" = "$(printf '(Int64 | Nil) (Int32 | Int64) Array(Int64 | Nil)\nInt64\npair\nlow\nother\nInt64, String\nTuple(String | Nil, Int8)\nTuple(Lower | Nil, Int8)\nHash(Int8, Int32 | Nil) Proc(Int8, (Int32 | Nil)) NamedTuple(a: Int8, b: Int32 | Nil)\n(Hidden | Nil) (Hidden | Int32) Array(Hidden | Nil)\nNil, Low\nMost(Int16) Deep(Int16, Int32) Plain Has(Int32) Has(Array(Int16)) Up(Int8) Most(Int8) Deep(Int8, Int32) Plain Has(Int32) Has(Array(Int8)) Reference Object\n4\n(Lower | Lowest) Lower, Lowest Array(Low) (Lower | Lowest)\n(Int8 | Low) Int8, Low Array(Int8 | Low) (Lower | Lowest)\ntrue\nfalse\nInt32, Low, String')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt")" = "$(printf '(Int64 | Nil) (Int32 | Int64) Array(Int64 | Nil)\nInt64\npair\nlow\nother\nInt64, String\nTuple(String | Nil, Int8)\nTuple(Lower | Nil, Int8)\nHash(Int8, Int32 | Nil) Proc(Int8, (Int32 | Nil)) NamedTuple(a: Int8, b: Int32 | Nil)\n(Hidden | Nil) (Hidden | Int32) Array(Hidden | Nil)\nNil, Low\nMost(Int16) Deep(Int16, Int32) Plain Has(Int32) Has(Array(Int16)) Up(Int8) Most(Int8) Deep(Int8, Int32) Plain Has(Int32) Has(Array(Int8)) Reference Object\n4\n(Lower | Lowest) Lower, Lowest Array(Low) (Lower | Lowest)\n(Int8 | Low) Int8, Low Array(Int8 | Low) (Lower | Lowest)\ntrue\nfalse\nInt32, Low, String\nLow')" ] \
    && macro_bound_names_port; then
   echo "  compile_macro_bound_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt" | tr '\n' ' '))"
 else

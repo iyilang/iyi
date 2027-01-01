@@ -1045,10 +1045,6 @@ pub def block_loop_nest(succs : Array(Array(Int32))) : LoopNest
   LoopNest.new(depth, owner, header, dom[0], dom[1])
 end
 
-pub def block_loop_depths(succs : Array(Array(Int32))) : Array(Int32)
-  block_loop_nest(succs).depth
-end
-
 def spill_weight_limit : Int64
   1152921504606846976_i64
 end
@@ -1337,17 +1333,26 @@ class LinearScan
   # The coalescing scan already solved these rows on the rewritten function.
   def adopt_liveness(other : LinearScan) : Nil
     @succs = other.succs
+    @nest = other.loops
     @live_in = other.live_in
     @live_out = other.live_out
     @liveness_ready = true
+  end
+
+  # The loops of @succs, found once for a graph: a scan that adopts another's rows has its successors, and so its loops.
+  def loops : LoopNest
+    known = @nest
+    return known if known
+    made = block_loop_nest(@succs)
+    @nest = made
+    made
   end
 
   # The cost of spilling is the sum of 8^loop-depth for every use. Saturation
   # makes both deeply nested loops and very large functions overflow-safe.
   def measure_weights : Nil
     @weights = long_row(@vcount)
-    nest = block_loop_nest(@succs)
-    @nest = nest
+    nest = loops
     depths = nest.depth
     cold = block_coldness(@fn, @succs, depths)
     @cold = cold
@@ -3543,20 +3548,23 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
   taken = bool_row(n)
   rename = int_row(n, -1)
   merged = 0
-  cold = block_coldness(fn, scan.succs, block_loop_depths(scan.succs))
+  # Asked for only where a candidate lives across a call on one side alone: it walks the whole graph.
+  cold : Array(Int32)? = nil
   k = 0
   while k < kn
     d = cand_dst[k]
     s = cand_src[k]
     # A value that lives across a call only on a way seldom taken would ask for a register calls keep wherever it lives, when merged with
     # one that lives across none: the copy stands there, where it costs little.
-    apart = cold[cand_at[k]] > 0 && bit?(across, d) != bit?(across, s) # coalesce-rare-copy
-    unless conflict[k] || apart || taken[d] || taken[s]
-      taken[d] = true
-      taken[s] = true
-      rename[s] = d
-      fn.vreg_pointer[d] = fn.vreg_pointer[d] || fn.vreg_pointer[s]
-      merged = merged + 1
+    unless conflict[k] || taken[d] || taken[s]
+      apart = bit?(across, d) != bit?(across, s) && (cold ||= block_coldness(fn, scan.succs, scan.loops.depth))[cand_at[k]] > 0 # coalesce-rare-copy
+      unless apart
+        taken[d] = true
+        taken[s] = true
+        rename[s] = d
+        fn.vreg_pointer[d] = fn.vreg_pointer[d] || fn.vreg_pointer[s]
+        merged = merged + 1
+      end
     end
     k = k + 1
   end

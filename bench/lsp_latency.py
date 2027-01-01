@@ -31,8 +31,10 @@ BUDGETS = {
     # Workspace-wide, one compile per entry whose imports reach the
     # declaring module. Every entry compiled instead: 4.6 s on this
     # corpus with an unoptimised compiler, which is what the budget is
-    # set under, so "ask everybody" cannot come back unnoticed.
-    "references": 3.0,
+    # set under, so "ask everybody" cannot come back unnoticed. The
+    # first of the five is the cold one and is the p95: 2.2 to 3.1 s on
+    # a shared Windows runner, so the bound is 3.5.
+    "references": 3.5,
 }
 
 # A hover is answered from the verdict the keystroke before it already

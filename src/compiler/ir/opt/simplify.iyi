@@ -127,12 +127,24 @@ def reflexive_icmp(b : Builder, predicate : Int64) : Value?
   nil
 end
 
+# Whether a constant expression is the address of something as an integer. `ptrtoint (gep T, null, 1)` is a size, and a
+# place counted from null is no address: taken for one, the size `Pointer(T).malloc` asks for made the block's address, and
+# everything read out of the block, a value no compare could be folded on.
+def address_as_integer?(cast : Inst) : Bool
+  return false unless cast.op == Op::ConstExpr && cast.aux_int == Op::PtrToInt.value.to_i64
+  at = cast.args[0]
+  while at.is_a?(Inst) && at.as(Inst).op == Op::ConstExpr && at.as(Inst).aux_int == Op::Gep.value.to_i64
+    at = at.as(Inst).args[0]
+  end
+  !(at.is_a?(Inst) && at.as(Inst).op == Op::ConstNull) # size-of-is-no-address
+end
+
 # A pointer-to-integer constant expression is not in DefUse's local-value map.
 def pointer_constant?(root : Value) : Bool
   return false unless root.is_a?(Inst)
   first = root.as(Inst)
   return false unless first.op == Op::ConstExpr || first.op == Op::ConstAggregate
-  return true if first.op == Op::ConstExpr && first.aux_int == Op::PtrToInt.value.to_i64
+  return true if address_as_integer?(first)
   nested = false
   first.each_arg { |arg| nested = true if arg.is_a?(Inst) && (arg.as(Inst).op == Op::ConstExpr || arg.as(Inst).op == Op::ConstAggregate) }
   return false unless nested
@@ -142,7 +154,7 @@ def pointer_constant?(root : Value) : Bool
     inst = work.pop
     next if seen[inst]?
     seen[inst] = true
-    return true if inst.op == Op::ConstExpr && inst.aux_int == Op::PtrToInt.value.to_i64
+    return true if address_as_integer?(inst)
     inst.each_arg do |arg|
       if arg.is_a?(Inst)
         child = arg.as(Inst)

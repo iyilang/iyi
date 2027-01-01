@@ -378,6 +378,10 @@ fixture_check simplify narrow_range_other changed
 # Two compares of one value with constants, joined, are one where what they let through lies in one run of numbers.
 fixture_check simplify one_compare changed
 fixture_check simplify one_compare_keep keep
+# A size is a place counted from null, no address: what a block of that size holds folds as any number does, and what is
+# read from a block asked for with a global's address is left as it is.
+fixture_check simplify size_of changed
+fixture_check simplify size_of_keep keep
 # An unsigned compare of a value whose own instruction bounds it (a logical shift right, an and with a constant, a zero
 # extension) against a constant that settles it is that constant.
 fixture_check simplify fold_bounded changed
@@ -1589,6 +1593,16 @@ prove_mutation 'OC4: a subtraction comes on top of a compare that is read again'
   '      return nil unless @du.use_count(b) >= 1 # one-compare-for-two' \
   -- mutation_check OC4 simplify one_compare_keep || fail 'OC4 was not caught'
 mutation_result OC4
+prove_mutation 'SZ1: a size is taken for an address' src/compiler/ir/opt/simplify.iyi \
+  '  !(at.is_a?(Inst) && at.as(Inst).op == Op::ConstNull) # size-of-is-no-address' \
+  '  true # size-of-is-no-address' \
+  -- mutation_check SZ1 simplify size_of || fail 'SZ1 was not caught'
+mutation_result SZ1
+prove_mutation 'SZ2: the address of a global is taken for a size' src/compiler/ir/opt/simplify.iyi \
+  '  !(at.is_a?(Inst) && at.as(Inst).op == Op::ConstNull) # size-of-is-no-address' \
+  '  false # size-of-is-no-address' \
+  -- mutation_check SZ2 simplify size_of_keep || fail 'SZ2 was not caught'
+mutation_result SZ2
 prove_mutation 'SS1: a joined way hands on what the other one does' src/compiler/ir/opt/ifconv.iyi \
   '      at = phi.targets[0] == yes ? 0 : 1 # joined-ways' \
   '      at = phi.targets[0] == yes ? 1 : 0 # joined-ways' \

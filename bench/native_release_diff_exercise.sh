@@ -10,6 +10,8 @@
 #
 #   1. the hosted compiler builds the port's tool
 #   2. every program, at every tier, equals the hosted program's run, or the .out beside it
+#   2c. on Linux x86_64, every loop of loop_shapes' turns_* functions turns by a conditional branch to a 16-byte
+#      boundary (bench/loop_heads.py, which reads objdump's disassembly)
 #   3. mutation proofs: each mutant of the tool is built and the programs it is meant to break are run again; a mutant
 #      that every program still equals is not caught, and the proof fails
 #
@@ -77,7 +79,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args loop_shapes"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -108,6 +110,22 @@ if [ "${RELEASE_DIFF_ALL:-0}" = 1 ]; then
   else
     fail 'a program of the corpus differs from the hosted run'
   fi
+fi
+
+# The functions of loop_shapes whose loops have no cold block that jumps back: every branch back in them turns a loop.
+HEADS=(::turns_plain ::turns_meet ::turns_nested ::turns_break ::turns_down ::turns_near_top ::turns_until ::turns_while_true ::turns_search)
+# loop_heads <tool>: the fixture built by <tool> at --release, asked for its loops. 0 right, 1 wrong, 2 not asked.
+loop_heads() {
+  IYI_PATH="$REPO/src" "$1" "$FIX/loop_shapes.iyi" -o "$WORK/loop_shapes" --target "$TRIPLE" --pipeline typed --prelude --release >"$WORK/heads.build.log" 2>&1 ||
+    { tail -n 20 "$WORK/heads.build.log"; return 2; }
+  "$PY" "$REPO/bench/loop_heads.py" "$WORK/loop_shapes" "${HEADS[@]}" >"$WORK/heads.log" 2>&1
+  local status=$?
+  tail -n 4 "$WORK/heads.log"
+  return "$status"
+}
+if [ "$HOST_ID" = linux-x86_64 ]; then
+  echo '== 2c. loop heads of loop_shapes'
+  loop_heads "$TOOL" || fail 'a loop of loop_shapes does not turn by a conditional branch to a 16-byte boundary'
 fi
 
 # A check for prove_mutation: build the mutant tool and run the programs it is meant to break. 1 = a difference is seen.
@@ -731,6 +749,23 @@ mutation 'regalloc: a store to a spill slot is dropped though the slot is read b
 # spill-end
 X86_PRESSURE=1 mutation 'regalloc: how often a block runs is not held to a number that can be added up' "$RA" \
   '      while d > 0 && factor < most_frequent # deep-loops-saturate' '      while d > 0 && factor < limit # deep-loops-saturate' release deep_loops
+
+mutation 'peephole: a loop test whose other way does not follow is left to fall through' "$PEEP" \
+  'return if follows && other == after # loop-test-falls' 'return if follows # loop-test-falls' release loop_shapes
+
+# The same for what no output shows: build the mutant tool and ask loop_shapes for its loops.
+mutant_heads() {
+  build_tool "$WORK/mutant" || { tail -n 20 "$WORK/build.log"; return 2; }
+  loop_heads "$WORK/mutant$EXE"
+}
+if [ "$HOST_ID" = linux-x86_64 ]; then
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 2))
+  prove_mutation 'encoder: a loop head is not aligned' "$REPO/$ENCODE" \
+    '    put_nops(enc.bytes, ((16_i64 - (enc.here & 15_i64)) & 15_i64).to_i32) if heads[at] # loop-head-aligned
+' '' -- mutant_heads || fail 'encoder: a loop head is not aligned was not caught'
+  prove_mutation 'peephole: a loop test of two parts is copied one part' "$REPO/$PEEP" \
+    'LOOP_TEST_PARTS = 2 # loop-test-parts' 'LOOP_TEST_PARTS = 1 # loop-test-parts' -- mutant_heads || fail 'peephole: a loop test of two parts was not caught'
+fi
 
 echo "mutations run: $MUTATIONS_RUN ($HOST_ID)"
 if [ "$failures" -eq 0 ]; then

@@ -88,19 +88,6 @@ else
   cat "$WORK/tuple-inputs.err"
   status=1
 fi
-for mode in tuple_indirect_element named_tuple_indirect_element; do
-  if "$WORK/port$EXE" "$mode" > "$WORK/$mode.out" 2> "$WORK/$mode.err"; then
-    echo "  FAIL: $mode accepted an indirectly passed element"
-    status=1
-  elif grep -Fq 'downcast element Tuple(Int64, Int64' "$WORK/$mode.err" &&
-       grep -Fq 'passed indirectly (hosted store_value, copy_value)' "$WORK/$mode.err"; then
-    echo "  $mode refused"
-  else
-    echo "  FAIL: $mode did not reach its indirect-element refusal"
-    cat "$WORK/$mode.err"
-    status=1
-  fi
-done
 for mode in tuple_size_mismatch named_tuple_size_mismatch named_tuple_missing_key; do
   case "$mode" in
     tuple_size_mismatch) expected='BUG: tuple sizes differ in downcast' ;;

@@ -16,11 +16,12 @@ module compiler/native/debug_places
 # A frame under a stop is read by the address of its call, and the values its registers had then are not in the unwind tables of
 # every target. So a register holds nothing while a call is made, and a slot does.
 
+import compiler/native/amd64/opcodes::{XOp}
 import compiler/native/amd64/regs::{rbp}
 import compiler/native/mir::{DebugArrival, MFunction, MInst, OperandKind, Role}
 import compiler/native/obj/object::{DebugRun}
 import compiler/native/regalloc_linear::{block_successors}
-import compiler/native/target::{copied_bits, leaves_slots?, regs_of, role_of}
+import compiler/native/target::{copied_bits, isa_amd64, leaves_slots?, regs_of, role_of}
 
 # The argument each register and each slot holds, -1 for none. Registers are numbered below 64.
 class PlaceTable
@@ -151,6 +152,9 @@ pub def frame_runs(fn : MFunction, starts : Array(Int32), begins : Int32, size :
       end
       role = role_of(fn.isa, inst)
       if role == Role::PopRecord || (role == Role::Adjust && inst.imm > 0_i64) # frame-given-back
+        runs << {open, to} if open >= 0 && open < to
+        open = -1
+      elsif fn.no_frame_record && fn.isa == isa_amd64 && inst.opcode == XOp::Pop.value.to_i32 # frame-popped
         runs << {open, to} if open >= 0 && open < to
         open = -1
       elsif role == Role::Return && open < 0

@@ -147,6 +147,10 @@ prove_mutation 'a variable of an optimized program is read in its slot' "$LOWER/
 prove_mutation 'a slot is read by the base of the frame that called' "$NATIVE/debug_places.iyi" \
   '      if role == Role::PopRecord || (role == Role::Adjust && inst.imm > 0_i64) # frame-given-back' '      if false' -- database_tells || status=1
 
+prove_mutation 'an argument left on the stack is read where a frame record would put it' "$NATIVE/driver.iyi" \
+  '+ 8_i64 if windows && mf.no_frame_record' '+ 8_i64 if false' -- database_tells || status=1
+prove_mutation 'an argument is told of behind a pop that moved rsp' "$NATIVE/debug_places.iyi" \
+  'elsif fn.no_frame_record && fn.isa == isa_amd64' 'elsif false' -- database_tells || status=1
 # What only a debugger reads.
 reader=''
 case "$HOST_ID" in

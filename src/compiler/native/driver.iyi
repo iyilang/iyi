@@ -1219,6 +1219,8 @@ def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugB
     # The caller's outgoing area begins at the CFA, and above a frame record of 16 bytes at a register.
     area = register ? framed : [{starts, size}]
     pushed = frame.record_pushed > 0_i64 ? frame.record_pushed : 16_i64
+    # From rsp, above a Win64 function with no record: its frame, its pushes and the return address.
+    pushed = frame.frame_size + 8_i64 * frame.callee_saved.count { |reg| !fpr_id?(reg) }.to_i64 + 8_i64 if windows && mf.no_frame_record
     told.runs = argument_runs(mf, mf.debug_arrivals, enc.starts, size, mf.omit_frame_pointer ? nil : above, framed, area, register ? pushed : 0_i64)
   end
   DebugFunc.new(index, name, rows, told)

@@ -1528,6 +1528,11 @@ closure_carried_port() {
   cp "$REPO/bench/fixtures/compile_closure_carried/main.expected" "$WORK/out_cr_closure_carried.txt"
   prelude_port closure_carried "$REPO/bench/fixtures/compile_closure_carried" main.iyi
 }
+# Programs the shipped compiler builds that the port refused: by a fault of its own, by a cast of a variable a closure
+# writes, by a second declaration of a name a block declares.
+own_faults_port() {
+  prelude_port own_faults "$REPO/bench/fixtures/compile_own_faults" main.iyi
+}
 # A closure's read of a variable takes what is assigned after the closure is made. The shipped compiler reads the memory as the
 # type the variable had before.
 late_closure_reads_port() {
@@ -3251,6 +3256,15 @@ if branch_names_port; then
   echo "  compile_branch_names: a block in a later branch writes the name an earlier one set, at both tiers ($(wc -l < "$WORK/out_iyi_branch_names.txt" | tr -d ' ') lines)"
 else
   echo "  FAIL: compile_branch_names: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped own_faults "$REPO/bench/fixtures/compile_own_faults" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_own_faults.txt")" = "$(printf 'base 7 Int32\nbase 7 Int32\na\na\nw\n1\nspawned\nshape\n1\n2\n3\nnil')" ] \
+   && own_faults_port; then
+  echo "  compile_own_faults: identical stdout"
+else
+  echo "  FAIL: compile_own_faults diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -9359,6 +9373,36 @@ mutate_compiler_source "a block written in a loop is in that loop" \
   $'if node.unpacks\n    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' \
   $'if node.unpacks\n    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' \
   -- check_port_fn loop_captures_port
+mutate_compiler_source "the lowering asks the root typer about a call a closure's body typed without converting" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @unconverted_calls = outer ? outer.unconverted_calls : Set(UInt64).new' \
+  '    @unconverted_calls = Set(UInt64).new' \
+  -- check_port_fn own_faults_port
+mutate_compiler_source "a cast in a list typed in passes waits for the last one" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    closured = @settle_depth > 0 || !@literal_def.nil? && node.obj.is_a?(Var)' \
+  '    closured = !@literal_def.nil? && node.obj.is_a?(Var)' \
+  -- check_port_fn own_faults_port
+mutate_compiler_source "a pass typed again has declared nothing of the one before" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          set_aside_declarations(pass.names_mark)' \
+  '          nil' \
+  -- check_port_fn own_faults_port
+mutate_compiler_source "macro code of an included generic module's def names the module's parameter" \
+  "$REPO/src/compiler/semantic/share.iyi" \
+  '            scanner = MutationScanner.new(type, module_owner, definition, @visitor.expansions, bound)' \
+  '            scanner = MutationScanner.new(type, module_owner, definition, @visitor.expansions, Hash(String, Type).new)' \
+  -- check_port_fn own_faults_port
+mutate_compiler_source "a cleanup typed as its proc declares again what its copy in place did" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return existing.node.object_id != node.object_id && !cleanup_copy?(existing.node, node)' \
+  '      return existing.node.object_id != node.object_id' \
+  -- check_port_fn own_faults_port
+mutate_compiler_source "a call through a module is looked up again over what its last typing had" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            site = last' \
+  '            nil' \
+  -- check_port_fn own_faults_port
 mutate_compiler_source "a closure reads what its variable held when it was made" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '        record_late(binding, reads, writes, program) if home.node.node_id == @node.node_id' \

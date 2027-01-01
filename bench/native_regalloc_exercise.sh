@@ -1040,6 +1040,27 @@ else
   cat "$WORK/loop_float_cross.pristine.log"
 fi
 
+# A branch is rel8 where its target is within a byte's reach and rel32 where it is not (amd64/encode_fn.iyi).
+check_short_branch() {
+  local ignored=$1 exe="$WORK/short-branch-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/short_branch.iyi")" >"$WORK/short-branch.log" 2>&1; then
+    cat "$WORK/short-branch.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "branches 0" ]; then
+    echo "a branch took a form that does not reach or is longer than it need be: $line"
+    return 1
+  fi
+  echo "short branches: rel8 up to the byte's reach and rel32 beyond"
+}
+if ! check_short_branch "$DRV" >"$WORK/short_branch.pristine.log" 2>&1; then
+  cat "$WORK/short_branch.pristine.log"
+  fail "short branch fixture"
+else
+  cat "$WORK/short_branch.pristine.log"
+fi
+
 # Random functions, allocated and walked: every read finds in its register the write its value holds.
 check_allocation_walk() {
   local ignored=$1 exe="$WORK/allocation-walk-$RANDOM$EXE" line
@@ -2093,6 +2114,10 @@ fi
 
 
 echo "== 6. mutation proofs"
+prove_mutation "short branches: a rel8 one byte past its reach" \
+  src/compiler/native/amd64/encode_fn.iyi check_short_branch \
+  'delta > 127_i64) # short-branch-reach' \
+  'delta > 128_i64) # short-branch-reach'
 prove_mutation "write-through: leave a carried float in its slot" \
   src/compiler/native/regalloc_linear.iyi check_loop_float_cross \
   '    write_through

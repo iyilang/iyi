@@ -124,6 +124,12 @@ repaired (see Fixed).
   `--json` and the named cases included. A test that reads the clock, files or
   the network, or starts processes, always runs; `--no-cached` runs every test,
   and Windows runs every test unless `--cached` is given.
+- **x86-64 programs are about a tenth smaller, and a little faster.** A jump
+  whose target is near is written in its two-byte form. With that and a zero as
+  `xor` (below), on Windows a `--release` kilim benchmark was
+  1.39 times the size 0.22.0 made of it and is 1.27 times now, iyi-metric 1.28
+  and now 1.17, `hello` 1.11 and now the same size; kilim's Markdown relayout
+  runs 5 to 7 % faster there. The compiler itself is 7 % smaller.
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
   than 0.22.0's did; `hello` is a quarter smaller than 0.22.0's, with `--release` half its size.
 - **A `--release` program is smaller.** A constant nothing reads leaves nothing

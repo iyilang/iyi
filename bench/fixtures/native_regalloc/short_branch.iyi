@@ -1,0 +1,97 @@
+module short_branch
+
+import compiler/native/mir::{MFunction, MBlock, MInst}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/amd64/encode_fn::{amd64_encode_function}
+import compiler/native/emit::{EncodedFunction}
+
+# The two forms of a branch the x86_64 encoder chooses between: rel8 where its target lies within a byte's reach and
+# rel32 where it does not, at every distance about the edge, one branch's growth taking another past it. A block of
+# `ret`s is as many bytes as it is long.
+def inst(op : XOp) : MInst
+  MInst.new(op.value.to_i32)
+end
+
+def jump(target : Int32) : MInst
+  m = inst(XOp::Jmp)
+  m.target = target
+  m
+end
+
+def branch(target : Int32) : MInst
+  m = inst(XOp::Jcc)
+  m.cond = 4
+  m.target = target
+  m
+end
+
+def filler(block : MBlock, count : Int32) : Nil
+  count.times { block.insts << inst(XOp::Ret) }
+end
+
+def function(blocks : Int32) : MFunction
+  fn = MFunction.new("shaped")
+  fn.isa = isa_amd64
+  blocks.times { |i| fn.blocks << MBlock.new(i, "b#{i}") }
+  fn
+end
+
+def encoded(fn : MFunction) : EncodedFunction
+  result = amd64_encode_function(fn)
+  raise "not encoded" unless result.is_a?(EncodedFunction)
+  result
+end
+
+# The branch at *at*: its size in bytes and the byte it goes to.
+def read(bytes : Array(UInt8), at : Int32) : {Int32, Int32}
+  first = bytes[at].to_i32
+  if first == 0xEB || (first >= 0x70 && first < 0x80)
+    disp = bytes[at + 1].to_i32
+    disp -= 256 if disp > 127
+    return {2, at + 2 + disp}
+  end
+  size = first == 0xE9 ? 5 : 6
+  disp = 0
+  4.times { |i| disp |= bytes[at + size - 4 + i].to_i32 << (i * 8) }
+  {size, at + size + disp}
+end
+
+def expect(wrong : Array(String), what : String, got : {Int32, Int32}, size : Int32, to : Int64) : Nil
+  wrong << "#{what}: #{got[0]} bytes to #{got[1]}, not #{size} to #{to}" unless got[0] == size && got[1] == to.to_i32
+end
+
+wrong = [] of String
+(100..160).each do |k|
+  [true, false].each do |on_condition|
+    fn = function(3)
+    fn.blocks[0].insts << (on_condition ? branch(2) : jump(2))
+    filler(fn.blocks[1], k)
+    filler(fn.blocks[2], 1)
+    e = encoded(fn)
+    size = k <= 127 ? 2 : (on_condition ? 6 : 5)
+    expect(wrong, "ahead #{k}", read(e.bytes, 0), size, e.block_offsets[2])
+  end
+  # A branch back over k bytes: its displacement is k and its own two.
+  fn = function(3)
+  filler(fn.blocks[0], 1)
+  filler(fn.blocks[1], k)
+  fn.blocks[1].insts << branch(1)
+  filler(fn.blocks[2], 1)
+  e = encoded(fn)
+  expect(wrong, "back #{k}", read(e.bytes, e.block_offsets[1].to_i32 + k), k + 2 <= 128 ? 2 : 6, e.block_offsets[1])
+  # Two ahead, the second within the first's way: when it grows, the first may be pushed out of reach.
+  fn = function(4)
+  fn.blocks[0].insts << branch(2)
+  filler(fn.blocks[1], 123)
+  fn.blocks[1].insts << branch(3)
+  filler(fn.blocks[2], k)
+  filler(fn.blocks[3], 1)
+  e = encoded(fn)
+  inner = k <= 127 ? 2 : 6
+  expect(wrong, "outer #{k}", read(e.bytes, 0), 123 + inner <= 127 ? 2 : 6, e.block_offsets[2])
+  expect(wrong, "inner #{k}", read(e.bytes, e.block_offsets[1].to_i32 + 123), inner, e.block_offsets[3])
+end
+
+wrong.first(5).each { |w| puts w }
+puts "branches #{wrong.size}"

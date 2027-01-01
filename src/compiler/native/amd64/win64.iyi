@@ -394,7 +394,7 @@ end
 # frame register, padded to a multiple of four bytes. With `handler` its flags are UNW_FLAG_EHANDLER and
 # UNW_FLAG_UHANDLER, and the caller appends the handler's address and its data.
 pub def win64_unwind_info(fn : MFunction, block : Int32 = 0, handler : Bool = false) : Array(UInt8) | String
-  enc = FnEncoder.new(fn.frame)
+  enc = FnEncoder.new(fn.frame, [] of Bool) # a prologue has no branch
   groups = [] of Array(UInt8)
   size = 0_i64
   probed = 0_i64

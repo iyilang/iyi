@@ -648,7 +648,7 @@ buffer through `Pointer#[]` and `Pointer#[]=`, which LLVM had to assume could
 change the array's own `@size` and `@buffer`: a product loop reloaded both
 for every element, checked bounds against what it reloaded and was never
 vectorised. The buffer is now reached only through `Pointer#array_slot`,
-`array_at` and `array_put`, whose loads and stores carry an alias tag of
+`array_at`, `array_put` and `array_store`, whose loads and stores carry an alias tag of
 their own, and `[]` takes an index in range after one unsigned comparison.
 That is 22 lines of `array.iyi`; plb2's matmul runs in 0.31x of 0.22.0's
 time and sudoku in 0.82x. The owner chose the number, as measured with it
@@ -3278,7 +3278,7 @@ may run once a parallel task has started, behind no lock the compiler can
 name: the block `spawn(unit: :new)` runs as a parallel task, at
 unguarded.iyi:22:5, which calls `ask` ``, followed by the three ways to be
 accepted. What writes is found through std and the prelude too, since
-`Array#<<` writes its receiver only through `Pointer#array_put`: whether a def
+`Array#<<` writes its receiver only through `Pointer#array_store`: whether a def
 may write its receiver, a parameter or its block's value - a field
 assigned, memory set through a pointer, an address taken, a value handed
 to a C function - through every call that passes the value on. A value

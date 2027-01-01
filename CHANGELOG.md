@@ -126,6 +126,10 @@ repaired (see Fixed).
   copies of one check fail in one place, and a long literal of numbers is copied
   from a constant. On Windows kilim's `bench/core` is 15% smaller and iyi-metric
   20% smaller than without these.
+  An array index out of range is refused by one def out of line, so a site
+  passes the index and the size instead of building the message: on x86-64
+  Windows the code those sites take is 73% smaller in kilim's `bench/core` and
+  63% smaller in iyi-metric.
 - **A `--release` build runs the last part of the optimizer on the code
   generator's threads** (#476, @jwaldrip). The passes after escape analysis run
   on a copy of each function where its code is made, and a rebuild takes an

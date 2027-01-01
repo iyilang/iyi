@@ -99,7 +99,7 @@ class Array(T)
 
   def <<(value : T) : Array(T)
     grow if @size == @capacity
-    @buffer.array_put(@size, value)
+    @buffer.array_store(@size, value)
     @size = @size + 1
     self
   end
@@ -129,14 +129,13 @@ class Array(T)
     self
   end
 
-  # A negative index counts from the end, so `a[-1]` is the last element.
-  # Still out of range after that wrap (or empty) raises, same message. An
-  # index in `0...size` is taken after one unsigned test (a size is never
-  # negative); only another is wrapped, with `&+`, which cannot overflow.
+  # A negative index counts from the end, so `a[-1]` is the last element;
+  # still out of range after that raises. An index in `0...size` takes one
+  # unsigned test; only another is wrapped, with `&+`, which cannot overflow.
   def [](index : Int32) : T
     return @buffer.array_at(index) if index.to_i64.unsafe_to_u64 < @size.to_i64.unsafe_to_u64
     at = index < 0 ? @size &+ index : index
-    raise "index #{index} out of range for #{@size} elements" if at < 0 || at >= @size
+    __iyi_index_fail(index, @size) if at < 0 || at >= @size
     @buffer.array_at(at)
   end
 
@@ -150,32 +149,27 @@ class Array(T)
   def []=(index : Int32, value : T) : T
     return @buffer.array_put(index, value) if index.to_i64.unsafe_to_u64 < @size.to_i64.unsafe_to_u64
     at = index < 0 ? @size &+ index : index
-    raise "index #{index} out of range for #{@size} elements" if at < 0 || at >= @size
+    __iyi_index_fail(index, @size) if at < 0 || at >= @size
     @buffer.array_put(at, value)
   end
 
   # `a[1, 2]`: *count* elements from *start*, or as many as there are. A
   # start that wraps below zero or lies past the end is refused, as an index
-  # is; a start of exactly `size` is the empty tail, `[]`, as in the other
-  # library, because the position after the last is where an append goes.
+  # is; a start of `size` is the empty tail, where an append goes.
   def [](start : Int32, count : Int32) : Array(T)
-    span = span?(start, count) || raise "index #{start} out of range for #{@size} elements"
+    span = span?(start, count) || __iyi_index_fail(start, @size)
     copy_span(span[0], span[1])
   end
 
-  # The same span, or nil where `[]` would refuse the start. A negative
-  # count is a mistake in the call rather than an answer about this array,
-  # and is refused by both.
+  # The same span, or nil where `[]` would refuse the start; both refuse a negative count.
   def []?(start : Int32, count : Int32) : Array(T)?
     span = span?(start, count)
     span ? copy_span(span[0], span[1]) : nil
   end
 
-  # `a[1..2]`, `a[1...-1]`, `a[2..]`, `a[..1]`: either end may be negative,
-  # and an end past the last element stops at it. The start is held to what
-  # `[](start, count)` holds it to, so `[1, 2, 3][3..]` is `[]` and
-  # `[1, 2, 3][4..]` is refused: a range that begins outside the array asks
-  # about elements that are not there.
+  # `a[1..2]`, `a[1...-1]`, `a[2..]`, `a[..1]`: either end may be negative, and
+  # an end past the last element stops at it. The start is held to what `[](start,
+  # count)` holds it to, so `[1, 2, 3][3..]` is `[]` and `[1, 2, 3][4..]` refused.
   def [](range : Range(B, E)) : Array(T) forall B, E
     span = range_span?(range) || raise "range #{range} out of range for #{@size} elements"
     copy_span(span[0], span[1])
@@ -186,17 +180,15 @@ class Array(T)
     span ? copy_span(span[0], span[1]) : nil
   end
 
-  # `a[1, 2] = x` puts one element where the span was, and `a[1, 2] = [x,
-  # y, z]` puts all of them there: the array grows or shrinks by the
-  # difference, as the other library's does. A start of `size` appends.
+  # `a[1, 2] = x` or `= [x, y]` replaces the span; a start of `size` appends.
   def []=(start : Int32, count : Int32, value : T) : T
-    span = span?(start, count) || raise "index #{start} out of range for #{@size} elements"
+    span = span?(start, count) || __iyi_index_fail(start, @size)
     splice(span[0], span[1], 1) { |_| value }
     value
   end
 
   def []=(start : Int32, count : Int32, values : Array(T)) : Array(T)
-    span = span?(start, count) || raise "index #{start} out of range for #{@size} elements"
+    span = span?(start, count) || __iyi_index_fail(start, @size)
     splice_array(span[0], span[1], values)
     values
   end
@@ -216,7 +208,7 @@ class Array(T)
   # Keeps only the span, in place, and answers this array: `truncate(1, 2)`
   # leaves the second and third, refusing a start `[](start, count)` refuses.
   def truncate(start : Int32, count : Int32) : Array(T)
-    span = span?(start, count) || raise "index #{start} out of range for #{@size} elements"
+    span = span?(start, count) || __iyi_index_fail(start, @size)
     keep_span(span[0], span[1])
   end
 
@@ -391,9 +383,8 @@ class Array(T)
   end
 
   # Removes and returns the first element. The buffer steps past it, so a
-  # queue drained with `shift?` is linear (moving the rest down took 1.6 s
-  # over 100,000 items). The slot is still in the chunk the collector keeps,
-  # so it is let go of as `pop`'s is, and the next growth copies what is left.
+  # queue drained with `shift?` is linear (moving the rest down took 1.6 s over
+  # 100,000 items). The slot is let go of as `pop`'s is; growth copies the rest.
   def shift : T
     raise "shift of an empty array" if empty?
 
@@ -441,10 +432,10 @@ class Array(T)
         value = @buffer.array_at(index)
         slot = index - 1
         while slot >= start && (yield @buffer.array_at(slot), value) > 0
-          @buffer.array_put(slot + 1, @buffer.array_at(slot))
+          @buffer.array_store(slot + 1, @buffer.array_at(slot))
           slot = slot - 1
         end
-        @buffer.array_put(slot + 1, value)
+        @buffer.array_store(slot + 1, value)
         index = index + 1
       end
       start = finish
@@ -500,7 +491,7 @@ class Array(T)
     keyed.merge_sort { |a, b| compare(a[0], b[0]) }
     index = 0
     while index < @size
-      @buffer.array_put(index, keyed[index][1])
+      @buffer.array_store(index, keyed[index][1])
       index = index + 1
     end
     self
@@ -593,7 +584,7 @@ class Array(T)
       if element == value
         found = element
       else
-        @buffer.array_put(kept, element)
+        @buffer.array_store(kept, element)
         kept = kept + 1
       end
     end
@@ -880,19 +871,19 @@ class Array(T)
       reserve(final)
       at = @size - 1
       while at >= after
-        @buffer.array_put(at + length - count, @buffer.array_at(at))
+        @buffer.array_store(at + length - count, @buffer.array_at(at))
         at = at - 1
       end
     elsif length < count
       at = after
       while at < @size
-        @buffer.array_put(at - count + length, @buffer.array_at(at))
+        @buffer.array_store(at - count + length, @buffer.array_at(at))
         at = at + 1
       end
     end
     at = 0
     while at < length
-      @buffer.array_put(index + at, yield at)
+      @buffer.array_store(index + at, yield at)
       at = at + 1
     end
     unsafe_set_size(final)
@@ -944,6 +935,11 @@ class Array(T)
   end
 end
 
+# Out of line: an index site passes numbers, not a message built in place.
+@[NoInline]; def __iyi_index_fail(index : Int32, size : Int32, line : Int32 = __LINE__) : NoReturn
+  raise("index #{index} out of range for #{size} elements", __FILE__, line)
+end
+
 # Array's buffer reads and writes, tagged as an element's (codegen/array_tbaa.cr).
 struct Pointer(T)
   @[Primitive(:pointer_get)]
@@ -959,6 +955,10 @@ struct Pointer(T)
   end
 
   def array_put(offset : Int32, value : T) : T
+    (self + offset.to_i64).array_slot = value
+  end
+
+  def array_store(offset : Int32, value : T) : Nil
     (self + offset.to_i64).array_slot = value
   end
 

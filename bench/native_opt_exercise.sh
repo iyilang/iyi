@@ -3954,8 +3954,8 @@ prove_mutation 'TJ1: a result that is worked on is jumped past' src/compiler/ir/
   -- mutation_check TJ1 tailjump kept || fail 'TJ1 was not caught'
 mutation_result TJ1
 prove_mutation 'TJ2: a frame whose address is kept is given up' src/compiler/ir/opt/tailrec.iyi \
-  'return false if sites.empty? || !frame_is_free? # tailjump-frame-escape' \
-  'return false if sites.empty? # tailjump-frame-escape' \
+  'fn.jump_free = TailRec.new(mod, fn).frame_is_free? # tailjump-frame-escape' \
+  'fn.jump_free = true # tailjump-frame-escape' \
   -- mutation_check TJ2 tailjump kept || fail 'TJ2 was not caught'
 mutation_result TJ2
 prove_mutation 'TJ3: a slot of the frame is handed to a jump' src/compiler/ir/opt/tailrec.iyi \
@@ -3969,7 +3969,7 @@ prove_mutation 'TJ4: a jump into another convention' src/compiler/ir/opt/tailrec
   -- mutation_check TJ4 tailjump kept || fail 'TJ4 was not caught'
 mutation_result TJ4
 prove_mutation 'TJ5: a call that leaves the cycle is jumped too' src/compiler/ir/opt/tailrec.iyi \
-  'return false if aux.tail || to.declaration? || !graph.same_component?(@fn, to)                               # tailjump-same-cycle' \
+  'return false if aux.tail || to.jump_group != @fn.jump_group                                                  # tailjump-same-cycle' \
   'return false if aux.tail || to.declaration? # tailjump-same-cycle' \
   -- mutation_check TJ5 tailjump kept || fail 'TJ5 was not caught'
 mutation_result TJ5

@@ -108,7 +108,7 @@ def memory_parameters?(attrs : Array(Array(Attribute))) : Bool
 end
 
 # How a narrow result's register is filled, as the attributes promise it.
-def extension(attrs : Array(Attribute)) : Int32
+pub def extension(attrs : Array(Attribute)) : Int32
   return 1 if attrs.any? { |a| a.name == "zeroext" }
   attrs.any? { |a| a.name == "signext" } ? 2 : 0
 end

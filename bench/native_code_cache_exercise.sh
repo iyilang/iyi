@@ -351,6 +351,10 @@ left_out "what a load of an immutable global folds to" '      folded_value(value
 left_out "whether a global the tail names is defined" ' | flag(value.nil?).unsafe_shl(1_u64)) # digest-folded' ') # digest-folded' tails
 left_out "a loop's mark on a block" '      word(flag(block.loop_id != 0)) if @tail # digest-loop
 ' '' tails
+left_out "whether the tail may put jumps into a function" '    word(flag(fn.jump_free)) if @tail # digest-jumps
+' '' tails
+left_out "whether a function called is on the cycle" 'word(jumps ? 1_u64 + extension(callee.ret_attrs).to_u64 : 0_u64) # digest-callee-jumps' 'word(0_u64) # digest-callee-jumps' tails
+left_out "how a function of the cycle fills its result" '1_u64 + extension(callee.ret_attrs).to_u64' '1_u64' tails
 proof "an entry with a personality is followed" src/compiler/ir/opt/pipeline.iyi 'allocating_entries(mod).reject { |entry| !entry.personality.nil? } # entry-personality' 'allocating_entries(mod)' -- caught_by tails
 proof "reading a constant's operands writes in it" src/compiler/ir/inst.iyi '@args = words if @op.value > Op::ConstZero.value # leaf-args' '@args = words' -- caught_by tails
 proof "a helper the selector alone calls is swept" "$DRIVER" '        reach_implicit(live, work) # implicit-helpers

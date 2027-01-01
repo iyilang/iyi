@@ -715,6 +715,9 @@ prove_mutation 'the release tier keeps what its code no longer reaches' "$COMPIL
 prove_mutation 'a thread runs again what the head left settled' "$REPO/src/compiler/ir/function.iyi" \
   '    made.settled = @settled # copied-settled' \
   '    made.settled = 0_u64' -- check_tail_apart samples/iyi/cores.iyi || fail 'mutation: a thread runs again what the head left settled'
+prove_mutation 'a thread forgets which functions may jump' "$REPO/src/compiler/ir/function.iyi" \
+  '    made.jump_free = @jump_free # copied-jumps' \
+  '    made.jump_free = false' -- check_tail_apart "$FIX/tailjump.iyi" || fail 'mutation: a thread forgets which functions may jump'
 prove_mutation 'a function no thread made leaves its constants out' "$REPO/src/compiler/native/driver.iyi" \
   '      @views[0].take_globals.each { |g| @module.adopt_global(g) }' \
   '      @views[0].take_globals' -- check_tail_apart "$FIX/funclet.iyi" --cross-compile --target x86_64-windows-msvc || fail 'mutation: a function no thread made leaves its constants out'

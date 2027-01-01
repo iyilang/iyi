@@ -215,6 +215,23 @@ def tail(base : String, dir : String) : Nil
   looped.get_function("f").blocks[1].loop_id = 1
   fail("a loop's mark on a block is not told") if tail_digest(cache, looped, "f") == plain
 
+  # What TailJump reads of the module is noted on the functions: whether this one may jump, and, of a cycle, who is on it.
+  cycle = load(text, base)
+  cycle.get_function("f").jump_free = true
+  fail("whether the tail may put jumps into the function is not told") if tail_digest(cache, cycle, "f") == plain
+  cycle.get_function("f").jump_free = false
+  cycle.get_function("f").jump_group = 1
+  alone = tail_digest(cache, cycle, "f")
+  cycle.get_function("helper").jump_group = 1
+  together = tail_digest(cache, cycle, "f")
+  fail("whether a function called is on the cycle is not told") if together == alone
+  helper = "define internal iyicc i64 @helper"
+  fail("the base has no `#{helper}`") unless text.includes?(helper)
+  narrow = load(text.sub(helper, "define internal iyicc zeroext i64 @helper"), base)
+  narrow.get_function("f").jump_group = 1
+  narrow.get_function("helper").jump_group = 1
+  fail("how a function of the cycle fills its result's register is not told") if tail_digest(cache, narrow, "f") == together
+
   # An entry is followed unless it has a personality, whose body no digest reads.
   entry = "\ndefine external ptr @__iyi_malloc64(i64 %n)PERSONALITY {\nentry:\n  ret ptr null\n}\n"
   followed = TailFacts.of(load(text + entry.sub("PERSONALITY", ""), base))

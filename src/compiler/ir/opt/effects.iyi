@@ -181,6 +181,12 @@ pub def runtime_entry?(f : Function) : Bool
   end
 end
 
+# The back end calls a function of one of these names for a copy or a fill no call instruction shows: the intrinsics, and a large
+# value moved whole (native/driver.iyi memory_routines).
+pub def memory_routine?(f : Function) : Bool
+  f.name == "memcpy" || f.name == "memmove" || f.name == "memset"
+end
+
 # Bytes that continue an identifier. A name next to one of them is part of a
 # longer symbol. A name next to `@`, `+`, `,`, `.` or a bracket is whole.
 pub def identifier_byte?(b : UInt8) : Bool

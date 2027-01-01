@@ -4,7 +4,7 @@ import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/module::{Module}
-import compiler/ir/opt/effects::{runtime_entry?, asm_named_functions, names_held?}
+import compiler/ir/opt/effects::{runtime_entry?, memory_routine?, asm_named_functions, names_held?}
 
 # A function value in a constant expression is an address-taken root. Follow
 # constants only: walking a local instruction would turn its direct calls into
@@ -35,11 +35,11 @@ def note_function(fn : Function, live : Hash(Function, Bool), work : Array(Funct
   nil
 end
 
-# The functions something outside the module's code may enter: those of another linkage, those the runtime or an asm template
-# names, and those a global or a personality names. `live` and `work` are filled with them.
+# The functions something outside the module's code may enter: those of another linkage, those the runtime, the back end or an
+# asm template names, and those a global or a personality names. `live` and `work` are filled with them.
 pub def entered_from_outside(mod : Module, live : Hash(Function, Bool), work : Array(Function), seen : Hash(Value, Bool)) : Nil
   mod.functions.each do |fn|
-    if (fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private) || runtime_entry?(fn)
+    if (fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private) || runtime_entry?(fn) || memory_routine?(fn) # entered-memory-routine
       live[fn] = true
       work << fn
     end

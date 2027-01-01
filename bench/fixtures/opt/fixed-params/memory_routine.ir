@@ -1,0 +1,16 @@
+; iyi-ir 1
+source_filename = "fixed-params-memory-routine"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Every call instruction passes memcpy 64, and the copy behind them, which the back end makes by calling it, passes what it likes.
+define internal void @memcpy(ptr %to, ptr %from, i64 %n) {
+entry:
+  store i64 %n, ptr %to, align 8
+  ret void
+}
+define external void @start(ptr %a, ptr %b, i64 %n) {
+entry:
+  call void (ptr, ptr, i64) @memcpy(ptr %a, ptr %b, i64 64)
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %b, ptr %a, i64 %n, i1 false)
+  ret void
+}

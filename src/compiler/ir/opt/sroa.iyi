@@ -10,7 +10,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/numbering::{Numbering, ValueSet, ValueMap}
 import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{DefUse, SparePlace, FunctionIndex, Cfg}
-import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/edit::{new_inst, new_phi}
 import compiler/ir/opt/mem2reg::{run_mem2reg}
 import compiler/ir/opt/cse::{gep_delta}
 import compiler/ir/opt/dce::{run_dce}
@@ -654,6 +654,125 @@ def rebuilt(builder : Builder, type : IrType, parts : Array(Value), at : Array(I
   result
 end
 
+# A GEP at constant offsets of a phi of frame slots that only loads read, as a union's tag is read of `a && b`'s two slots,
+# becomes that GEP of each way's slot at the end of the way and a phi of them, which split_slot_phis then reads through.
+def sink_phi_geps(fn : Function) : Bool
+  du : DefUse? = nil
+  heads = Hash(Block, Array(Inst)).new
+  tails = Hash(Block, Array(Inst)).new
+  instead = Hash(Value, Value).new
+  fn.blocks.each do |block|
+    block.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      next unless phi.type.pointer? && !phi.args.empty? && phi.args.all? { |arg| slot_address?(arg) }
+      uses = du || DefUse.spare(SparePlace::Sroa, fn)
+      du = uses
+      geps = [] of Inst
+      loads = [] of Inst
+      direct = false
+      next unless uses.users(phi).all? do |user|
+                    if user.op == Op::Load && user.args[0] == phi
+                      direct = true
+                      loads << user
+                      next true
+                    end
+                    next false unless user.op == Op::Gep && user.args[0] == phi && constant_offsets?(user) && block.insts.includes?(user)
+                    geps << user
+                    uses.users(user).all? do |load|
+                      loads << load
+                      load.op == Op::Load && load.args[0] == user
+                    end
+                  end
+      # Only where split_slot_phis then reads through: nothing writes before the last of the loads.
+      next if geps.empty? || !read_unwritten?(block, phi, loads)
+      instead[phi] = phi unless direct # nothing reads it once its GEPs are gone
+      geps.each do |gep|
+        way = new_phi(gep.type)
+        made = Hash(Block, Inst).new
+        phi.args.each_with_index do |arg, k|
+          from = phi.targets[k]
+          step = made[from]?
+          if step.nil?
+            args = gep.args.dup
+            args[0] = arg
+            step = new_inst(Op::Gep, gep.type, args, gep.aux_int, gep.aux)
+            step.loc = gep.loc
+            made[from] = step
+            tail = tails[from]?
+            if tail.nil?
+              tail = [] of Inst
+              tails[from] = tail
+            end
+            tail << step
+          end
+          way.add_incoming(step, from)
+        end
+        head = heads[block]?
+        if head.nil?
+          head = [] of Inst
+          heads[block] = head
+        end
+        head << way
+        instead[gep] = way
+      end
+    end
+  end
+  return false if instead.empty?
+  fn.blocks.each do |block|
+    output = [] of Inst
+    head = heads[block]?
+    tail = tails[block]?
+    block.insts.each do |inst|
+      if !head.nil? && inst.op != Op::Phi
+        head.each { |added| output << added }
+        head = nil
+      end
+      tail.each { |added| output << added } if !tail.nil? && inst == block.terminator
+      next if instead.has_key?(inst)
+      k = 0
+      while k < inst.args.size
+        if value = instead[inst.args[k]]?
+          inst.args[k] = value
+        end
+        k = k + 1
+      end
+      output << inst
+    end
+    refill(block.insts, output)
+  end
+  true
+end
+
+def constant_offsets?(gep : Inst) : Bool
+  k = 1
+  while k < gep.args.size
+    index = gep.args[k]
+    return false unless index.is_a?(Inst) && index.as(Inst).op == Op::ConstInt
+    k = k + 1
+  end
+  true
+end
+
+# Whether every one of `loads` is a plain load of `block` after `phi`, with nothing that may write memory in between.
+def read_unwritten?(block : Block, phi : Inst, loads : Array(Inst)) : Bool
+  found = 0
+  after = false
+  block.insts.each do |inst|
+    break if found == loads.size
+    if inst == phi
+      after = true
+    elsif !after || inst.op == Op::Phi
+      next
+    elsif loads.includes?(inst)
+      return false unless ordinary?(inst)
+      found = found + 1
+    elsif writes_memory?(inst) || opaque?(inst) # phi-offset-written
+      return false
+    end
+  end
+  found == loads.size
+end
+
 # A load through a phi of frame slots, `load (phi [%a, one], [%b, other])`, which keeps both slots in memory, becomes a load at the
 # end of each way in and a phi of what they gave. Both read the same bytes: nothing between the phi and the load writes.
 def split_slot_phis(mod : Module, fn : Function) : Bool
@@ -945,12 +1064,13 @@ end
 
 pub def run_sroa(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
+  sunk = sink_phi_geps(fn)
   split = split_slot_phis(mod, fn)
   scalars = replace_slots(mod, fn)
   narrowed = split_aggregate_phis(mod, fn)
   narrowed = narrow_loads(mod, fn) || narrowed
   run_mem2reg(mod, fn) if (split || narrowed) && !scalars
-  split || scalars || narrowed
+  sunk || split || scalars || narrowed
 end
 
 def replace_slots(mod : Module, fn : Function) : Bool

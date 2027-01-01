@@ -109,6 +109,20 @@ repaired (see Fixed).
 
 ### Changed
 
+- **The collector does less for the same program.** A mark that runs alone asks
+  for an object's memory eight objects before it scans it (a binary-trees run on
+  one core pauses about 8% less), an object's layout is read from an index by
+  type instead of searched for, a chunk of a large size class is cleared four
+  words at a time, and a warm run taken off an arena is walked no further than
+  it is cut. The compiler, built with this runtime, runs 9% fewer instructions
+  building a small program.
+- **A shift by a variable count is copied into its caller.** `<<` and `>>` did a
+  negative count by calling each other, so neither was; each does both itself
+  now. The answers are the same for every width and count.
+- **The self-hosted compiler builds a very long function faster.** Where to save
+  registers in a `--release` build was found with a search that grew with the
+  cube of the function's length. A function of 3,500 lines took the native back
+  end 14.6 s; it takes 5.0 s.
 - **`--release` on x86-64 Linux and macOS keeps a `Float32` or `Float64` that a loop
   updates in a register** across the loop's calls. A sum or a position carried
   through a loop with calls on some of its ways waited at every turn for memory:
@@ -189,6 +203,25 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **`exit` in a task ends no other task's group early.** While the exiting
+  task's `defer` waited, every other group's end let go at once, tasks or no
+  tasks: a loop round a group went on to its next turn, the tasks of the last
+  one read what the loop had written since, and the program could crash or end
+  with a wrong status. Only the groups the exiting task has open itself end
+  without a wait now, and an owner of the exiting task, whose group cannot end
+  any more, lets go of what it holds and runs nothing after it. A group a
+  cleanup opens after `exit` waits for its tasks, so what it saves is saved.
+- **An `exit` whose cleanup wants a lock held round a group ends the program.**
+  `defer LOCK.lock { ... }; exit 5` in a task of a group opened inside a
+  `LOCK.lock` block waited for as long as any other task slept, and ended in a
+  "deadlock" panic when none did, where the owner had reached the end of its
+  group before the `exit`. A task that holds such a lock at the end of any group
+  lets go of it now, its own cleanups run, and nothing after them. A cleanup
+  that waits for anything else such a task would have done, a value it would
+  have sent on a channel, waits as before.
+- **A panic in a cleanup that `exit` runs in a task ends the program with status
+  1**, as in the main task. The panic ended the task alone, and the program went
+  on.
 - **`std/x509` and `std/ocsp` answer an error where they panicked or wrote what
   they cannot read.** A certificate or an OCSP response whose version is
   `2^63 - 1` is refused instead of panicking with an arithmetic overflow, and

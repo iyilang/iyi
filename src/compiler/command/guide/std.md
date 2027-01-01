@@ -53,6 +53,7 @@ prints a prelude type's.
 | `std/parallel` | map, sum and reduce across every core |
 | `std/mutex`, `std/atomic`, `std/unit`, `std/shared_proc`, `std/lazy` | shared state |
 | `std/gc`, `std/weak_ref`, `std/box`, `std/reference_storage`, `std/annotations`, `std/derives` | memory and compile time |
+| `std/region` | raw bytes, bump-allocated and freed all at once; `@[Unsafe]` |
 | `std/debug`, `std/observe` | backtraces with lines; test receipts |
 | `std/property`, `std/budget` | property tests; a bound on what a block allocates |
 

@@ -677,6 +677,7 @@ src/std/random.iyi 67
 src/std/random.iyi@linux 69
 src/std/reference_storage.iyi 13
 src/std/regex.iyi 194
+src/std/region.iyi 14
 src/std/router.iyi 62
 src/std/rsa.iyi 70
 src/std/secure_dns.iyi 41

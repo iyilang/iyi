@@ -77,7 +77,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -664,6 +664,21 @@ mutation 'fold: a sign extension to 128 bits is taken to have an empty high word
 mutation 'isel: a 128-bit shift by over 64 is one short' "$ISEL" \
   '      return [const_gpr(0_i64), by == 64_i64 ? a[0] : tied_imm(XOp::ShlImm, a[0], by - 64_i64)] if by >= 64_i64 # wide-shift-word' \
   '      return [const_gpr(0_i64), by == 64_i64 ? a[0] : tied_imm(XOp::ShlImm, a[0], by - 63_i64)] if by >= 64_i64 # wide-shift-word' release word_forms
+mutation 'simplify: the halves of two other sums are taken for a carry' src/compiler/ir/opt/simplify.iyi \
+  '    return nil unless (p == a && q == b) || (p == b && q == a) # carry-of-the-same-two' \
+  '    return nil if p.nil? || q.nil? # carry-of-the-same-two' release carry_words
+mutation 'simplify: a high half a place short is taken for one of a carry' src/compiler/ir/opt/simplify.iyi \
+  '    by.as(Inst).aux_int == 64_i64 && by.as(Inst).aux_hi == 0_i64 ? shift.args[0] : nil # carry-shift-64' \
+  '    by.as(Inst).aux_int >= 63_i64 && by.as(Inst).aux_hi == 0_i64 ? shift.args[0] : nil # carry-shift-64' release carry_words
+mutation 'fold: a shift by 63 is taken to empty the high word' src/compiler/ir/opt/fold.iyi \
+  '    return by.as(Inst).aux_int >= 64_i64 && by.as(Inst).aux_int < 128_i64 # wide-high-shift' \
+  '    return by.as(Inst).aux_int >= 63_i64 && by.as(Inst).aux_int < 128_i64 # wide-high-shift' release carry_words
+mutation 'isel: any compare after a 128-bit add is answered with its carry' "$ISEL" \
+  '      if test.op == Op::ICmp && test.aux_int == IntPredicate::ULT.value.to_i64 && test.args[0] == sum && (test.args[1] == sum.args[0] || test.args[1] == sum.args[1]) && !@deferred.has_key?(test) # wide-carry-flag' \
+  '      if test.op == Op::ICmp && test.aux_int == IntPredicate::ULT.value.to_i64 && test.args[0] == sum && !@deferred.has_key?(test) # wide-carry-flag' release carry_words
+mutation 'isel: whether a 128-bit add did not wrap is answered with its carry' "$ISEL" \
+  '      if test.op == Op::ICmp && test.aux_int == IntPredicate::ULT.value.to_i64 && test.args[0] == sum && (test.args[1] == sum.args[0] || test.args[1] == sum.args[1]) && !@deferred.has_key?(test) # wide-carry-flag' \
+  '      if test.op == Op::ICmp && (test.aux_int == IntPredicate::ULT.value.to_i64 || test.aux_int == IntPredicate::UGE.value.to_i64) && test.args[0] == sum && (test.args[1] == sum.args[0] || test.args[1] == sum.args[1]) && !@deferred.has_key?(test) # wide-carry-flag' release carry_words
 mutation 'peephole: a compare is dropped where two ways meet' "$PEEP" \
   '      from[s] = from[s] == -1 ? b : -2 if s >= 0 && s < n' \
   '      from[s] = b if s >= 0 && s < n' release word_forms

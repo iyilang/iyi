@@ -32,7 +32,7 @@ module compiler/native/amd64/isel
 import compiler/ir/debug::{debug_stop?}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Op, Inst, Block, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
+import compiler/ir/inst::{Op, Inst, Block, CallConv, IntPredicate, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionMap}
@@ -215,6 +215,8 @@ class X64Isel
     @index_sums = Hash(Value, {Value, Int64}).new # by the address: the index without the number added to it, and that in bytes
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
+    # The compares that a 128-bit add has already answered with its carry (bind_carried_sum).
+    @carry_read = Hash(Value, Bool).new
     # The last vector whose signs were made (sign_lanes), where, and what holds them.
     @signed = -1
     @signed_in = nil.as(Block?)
@@ -910,7 +912,7 @@ class X64Isel
       @cur_ir = b
       b.insts.each do |i|
         next if i.op == Op::Phi || is_const_op?(i.op)
-        next if @deferred.has_key?(i)
+        next if @deferred.has_key?(i) || @carry_read.has_key?(i)
         lower_inst(i)
       end
     end
@@ -2473,11 +2475,11 @@ class X64Isel
       m.defs << vop(hi)
       m.uses << vop(hi)
       emit(m)
-      bind_result(i, [lo, hi]) # wide-add-carry-alone
+      bind_carried_sum(i, lo, hi) # wide-add-carry-alone
     elsif op == Op::Add
       # add then adc: the copy `tied` makes between them is a mov, which leaves the carry alone.
       lo = tied(XOp::Add, a[0], b[0])
-      bind_result(i, [lo, tied(XOp::Adc, a[1], b[1])]) # wide-add-carry
+      bind_carried_sum(i, lo, tied(XOp::Adc, a[1], b[1])) # wide-add-carry
     elsif op == Op::Sub
       lo = tied(XOp::Sub, a[0], b[0])
       bind_result(i, [lo, tied(XOp::Sbb, a[1], b[1])])
@@ -2494,6 +2496,20 @@ class X64Isel
     else
       bind_result(i, wide_divide(op, a, b))
     end
+  end
+
+  # A 128-bit add whose next instruction asks whether it wrapped, `(a + b) <u b`: that is the carry the adc has just left,
+  # read here, before anything else is made.
+  def bind_carried_sum(sum : Inst, lo : Int32, hi : Int32) : Nil
+    k = @places[sum] + 1
+    if k < @cur_ir.insts.size
+      test = @cur_ir.insts[k]
+      if test.op == Op::ICmp && test.aux_int == IntPredicate::ULT.value.to_i64 && test.args[0] == sum && (test.args[1] == sum.args[0] || test.args[1] == sum.args[1]) && !@deferred.has_key?(test) # wide-carry-flag
+        bind_result(test, [set_flag(cc_b)])
+        @carry_read[test] = true
+      end
+    end
+    bind_result(sum, [lo, hi])
   end
 
   # The unsigned 64 x 64 -> 128 product: [low, high]. One-operand mul takes rax and leaves rdx:rax.

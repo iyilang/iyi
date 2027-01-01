@@ -101,6 +101,10 @@ repaired (see Fixed).
   `b >= 48_u8 && b <= 57_u8` has 48 taken from it without a second test.
   Reading JSON with `PullParser` takes as many instructions as with 0.22.0,
   where it took 8% more.
+- **`--release` adds and multiplies long numbers in fewer instructions.** The
+  carry of a 128-bit sum is read off the addition that makes it, and a number
+  shifted down by a word is known to have an empty upper half: `std/big`'s
+  checks take 1.03 times 0.22.0's instructions, where they took 1.33 times.
 - **JSON numbers of 16 to 18 digits are read without a copy of their text.** A
   double written in full has seventeen: reading such a document with
   `PullParser` or `from_json` takes a fifth fewer instructions, and nothing is

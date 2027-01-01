@@ -1,0 +1,145 @@
+module carry_words
+
+import std/int
+
+# Sums of two words of 128 bits and the bit they carry out, as a program without a carry of its own writes it (std/big's
+# `carry_of`), and what the back end reads off the add itself; and what only looks like it.
+
+# The carry out of `acc + w`, in halves.
+@[AlwaysInline]
+def carry_of(acc : UInt128, w : UInt128) : UInt64
+  low = acc.unsafe_to_u64.to_u128 &+ w.unsafe_to_u64.to_u128
+  high = acc.unsafe_shr(64) &+ w.unsafe_shr(64) &+ low.unsafe_shr(64)
+  high.unsafe_shr(64).unsafe_to_u64
+end
+
+def wide(high : UInt64, low : UInt64) : UInt128
+  high.to_u128.unsafe_shl(64) | low.to_u128
+end
+
+def fold(h : UInt64, v : UInt64) : UInt64
+  (h ^ v) &* 0x100000001b3_u64
+end
+
+def fold_wide(h : UInt64, v : UInt128) : UInt64
+  fold(fold(h, v.unsafe_to_u64), v.unsafe_shr(64).unsafe_to_u64)
+end
+
+# The carry and then the sum it is the carry of.
+@[NoInline]
+def carried(a : UInt128, b : UInt128) : UInt64
+  c = carry_of(a, b)
+  fold_wide(fold(1_u64, c), a &+ b)
+end
+
+# The carry alone: nothing else asks for the sum.
+@[NoInline]
+def carry_alone(a : UInt128, b : UInt128) : UInt64
+  carry_of(a, b)
+end
+
+# A column of products in three words, as a multiplication of long numbers adds them.
+@[NoInline]
+def column(x : Array(UInt64), at : Int32, n : Int32) : UInt64
+  acc = 0_u128
+  top = 0_u64
+  h = 2_u64
+  i = 0
+  while i < n
+    w = x[at &+ i].to_u128 &* x[at &+ n &- i].to_u128
+    top = top &+ carry_of(acc, w)
+    acc = acc &+ w
+    h = fold(fold_wide(h, acc), top)
+    i = i &+ 1
+  end
+  fold(fold_wide(h, acc), top)
+end
+
+# The low halves of one pair, the high halves of another: no carry of any one sum.
+@[NoInline]
+def other_low(a : UInt128, b : UInt128, d : UInt128) : UInt64
+  low = a.unsafe_to_u64.to_u128 &+ d.unsafe_to_u64.to_u128
+  high = a.unsafe_shr(64) &+ b.unsafe_shr(64) &+ low.unsafe_shr(64)
+  high.unsafe_shr(64).unsafe_to_u64
+end
+
+# One high half shifted a place short: the sum of the halves is another number.
+@[NoInline]
+def short_shift(a : UInt128, b : UInt128) : UInt64
+  low = a.unsafe_to_u64.to_u128 &+ b.unsafe_to_u64.to_u128
+  high = a.unsafe_shr(63) &+ b.unsafe_shr(64) &+ low.unsafe_shr(64)
+  fold_wide(high.unsafe_shr(64).unsafe_to_u64, high)
+end
+
+# What is asked of a sum right after it: its carry, and what is not its carry.
+@[NoInline]
+def asked(a : UInt128, b : UInt128, c : UInt128) : UInt64
+  s = a &+ b
+  h = s < b ? 11_u64 : 7_u64
+  t = a &+ c
+  h = fold(h, t < a ? 11_u64 : 7_u64)
+  u = b &+ c
+  h = fold(h, u < a ? 11_u64 : 7_u64)
+  v = c &+ c
+  h = fold(h, v >= c ? 11_u64 : 7_u64)
+  w = b &+ a
+  h = fold(h, w > a ? 11_u64 : 7_u64)
+  y = c &+ a
+  h = fold(h, y.unsafe_to_i128 < a.unsafe_to_i128 ? 11_u64 : 7_u64)
+  fold_wide(fold_wide(fold_wide(h, s), t), fold(0_u64, u.unsafe_to_u64).to_u128 &+ v &+ w &+ y)
+end
+
+# Sums and products with an operand shifted down by a word, which has nothing in its high half, and by one bit less,
+# which has.
+@[NoInline]
+def shifted_down(a : UInt128, b : UInt128) : UInt64
+  h = fold_wide(3_u64, a.unsafe_shr(64) &+ b)
+  h = fold_wide(h, b &+ a.unsafe_shr(64))
+  h = fold_wide(h, a.unsafe_shr(64) &+ b.unsafe_shr(64))
+  h = fold_wide(h, a.unsafe_shr(63) &+ b)
+  h = fold_wide(h, a.unsafe_shr(65) &+ b.unsafe_shr(100))
+  h = fold_wide(h, a.unsafe_shr(64) &* b)
+  h = fold_wide(h, a &* b.unsafe_shr(64))
+  h = fold_wide(h, a.unsafe_shr(64) &* b.unsafe_shr(70))
+  h = fold_wide(h, a.unsafe_shr(63) &* b.unsafe_shr(63))
+  none = a.unsafe_shr(64) &+ b.unsafe_shr(64)
+  fold(h, none < b.unsafe_shr(64) ? 11_u64 : 7_u64)
+end
+
+words = [0_u64, 1_u64, 2_u64, 0xFFFFFFFF_u64, 0x100000000_u64, 0x7FFFFFFFFFFFFFFF_u64, 0x8000000000000000_u64, 0x8000000000000001_u64, 0xFFFFFFFFFFFFFFFE_u64, 0xFFFFFFFFFFFFFFFF_u64]
+seed = 0x9e3779b97f4a7c15_u64
+30.times do
+  seed = seed &* 6364136223846793005_u64 &+ 1442695040888963407_u64
+  words << seed
+end
+
+pick = 0x2545f4914f6cdd1d_u64
+results = [0_u64, 0_u64, 0_u64, 0_u64, 0_u64, 0_u64]
+ones = 0
+4000.times do |round|
+  w = [] of UInt64
+  8.times do
+    pick = pick ^ (pick << 13)
+    pick = pick ^ (pick >> 7)
+    pick = pick ^ (pick << 17)
+    w << words[(pick % words.size.to_u64).to_i]
+  end
+  a = wide(w[0], w[1])
+  b = wide(w[2], w[3])
+  c = wide(w[4], w[5])
+  d = wide(w[6], w[7])
+  results[0] = fold(results[0], carried(a, b))
+  one = carry_alone(a, b)
+  ones = ones &+ 1 if one == 1_u64
+  results[1] = fold(results[1], one)
+  results[2] = fold(results[2], other_low(a, b, d) &* 3_u64 &+ other_low(c, d, b))
+  results[3] = fold(results[3], short_shift(a, b))
+  results[4] = fold(results[4], asked(a, b, c))
+  results[5] = fold(results[5], shifted_down(a, b))
+end
+200.times do |at|
+  results[0] = fold(results[0], column(words, at % 20, 1 &+ at % 19))
+end
+
+results.each_with_index { |r, i| puts "#{i} #{r}" }
+puts ones

@@ -4,6 +4,11 @@
 #   digests BASE.ir CHANGES DIR   CHANGES are single changes of BASE.ir. The digest of its function `f` is another after each one
 #                         that follows a `change` line, and the same after each one that follows a `same` line; and the object of
 #                         the changed module is the same bytes compiled alone and compiled over what BASE.ir's build kept
+#   tail BASE.ir DIR      the release tier's tail reads more than the function: its digest changes with what a function called
+#                         says, what the head left settled, a loop's mark and what a load of an immutable global folds to or
+#                         whether a global is defined, and no code is taken from a build whose TailFacts were others. An entry
+#                         with a personality is not followed, a constant of no operands keeps no list of them, and a helper
+#                         only the selector calls stays in the object beside a function no thread makes
 #   shared BASE.ir        the digest tells a constant that stands in two places from two constants of one value, a place two
 #                         calls share from two places, and a struct whose body came after it was read; and a function that
 #                         was called before it had a body is not kept once it has one, unless it is called by C's convention
@@ -24,7 +29,7 @@ import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/function::{Function}
 import compiler/ir/inst::{CallConv, DebugLoc, Inst, MemAux, Op}
 import compiler/ir/module::{Module}
-import compiler/ir/opt/pipeline::{OptTier, PassId, tier_passes}
+import compiler/ir/opt/pipeline::{OptTier, PassId, TailFacts, release_tail, tier_passes}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry, CodePack}
@@ -78,11 +83,22 @@ def keep(stream : NativeStream) : Nil
   keeper.run
 end
 
-# The object of *text* compiled over the pack at *path*, which it replaces, and how many functions came from there.
-def over(text : String, name : String, path : String, keeps : Bool = true, passes : Array(PassId) = PASSES) : {String, Int32}
+# What the release tier's tail reads of a module, as *variant* has it.
+def facts_of(mod : Module, variant : String) : TailFacts
+  entries = [] of Function
+  barrier = [] of Function
+  entries << mod.get_function("helper") if variant == "entries"
+  barrier << mod.get_function("near") if variant == "barrier"
+  TailFacts.new(variant != "contained", variant == "partitioned", entries, entries, barrier)
+end
+
+# The object of *text* compiled over the pack at *path*, which it replaces, and how many functions came from there. *variant*:
+# the passes are the release tier's tail, which reads these facts.
+def over(text : String, name : String, path : String, keeps : Bool = true, passes : Array(PassId) = PASSES, variant : String = "") : {String, Int32}
   mod = load(text, name)
   cache = CodeCache.new(path, "a compiler")
-  stream = NativeStream.whole(mod, cache, passes)
+  facts = variant.empty? ? nil : facts_of(mod, variant)
+  stream = NativeStream.whole(mod, cache, passes, facts)
   fail("#{name}: no stream for #{mod.triple}") if stream.nil?
   found = stream.entries.count { |entry| entry.row.nil? }
   made = object_bytes(compile_module(mod, mod.target.darwin?, stream), name)
@@ -160,6 +176,79 @@ end
 
 def read_f(cache : CodeCache, mod : Module) : String
   digest_of(cache, mod)
+end
+
+# A Windows function with a funclet, which no thread makes, and a copy the selector calls a helper for.
+FUNCLETS = "; iyi-ir 1\nmodule \"funclets\"\ntarget triple = \"x86_64-pc-windows-msvc\"\ntarget datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndeclare external i32 @__CxxFrameHandler3(...)\ndeclare external void @may()\ndefine internal ptr @__iyi_native_memcpy(ptr %to, ptr %from, i64 %n) {\nentry:\n  ret ptr %to\n}\ndefine external void @copy(ptr %a, ptr %b, i64 %n) personality ptr @__CxxFrameHandler3 {\nentry:\n  invoke void () @may() to label %ok unwind label %cleanup\nok:\n  intrinsic llvm.memcpy.p0.p0.i64(ptr %a, ptr %b, i64 %n, i1 false)\n  ret void\ncleanup:\n  %cp = cleanuppad within none []\n  cleanupret from %cp unwind to caller\n}\n"
+
+def tail_digest(cache : CodeCache, mod : Module, name : String) : String
+  digest = cache.digest(mod.target.to_s, true)
+  fail("the code of `#{name}` is not kept") unless digest.read(mod.get_function(name))
+  "#{digest.high.to_s(16)}:#{digest.low.to_s(16)}"
+end
+
+def tail(base : String, dir : String) : Nil
+  text = File.read(base)
+  cache = CodeCache.new(File.join(dir, "none"), "a compiler")
+  plain = tail_digest(cache, load(text, base), "f")
+  fail("one function has two tail digests") unless tail_digest(cache, load(text, base), "f") == plain
+  noted = load(text, base)
+  noted.get_function("helper").bit_tests = true
+  fail("whether a function called returns a bit test is not told") if tail_digest(cache, noted, "f") == plain
+  near = "declare external dso_local i64 @near(i64)"
+  fail("the base has no `#{near}`") unless text.includes?(near)
+  twice = load(text.sub(near, near + " [returns_twice]"), base)
+  fail("whether a function called returns twice is not told") if tail_digest(cache, twice, "f") == plain
+  settled = load(text, base)
+  settled.get_function("f").settled = 1_u64
+  fail("what the head left settled is not told") if tail_digest(cache, settled, "f") == plain
+  limit = "@limit = internal constant i64 12"
+  fail("the base has no `#{limit}`") unless text.includes?(limit)
+  other = load(text.sub(limit, "@limit = internal constant i64 13"), base)
+  fail("what a load of an immutable global folds to is not told") if tail_digest(cache, other, "late") == tail_digest(cache, load(text, base), "late")
+  counted = "@other = external global i64 9, align 8"
+  fail("the base has no `#{counted}`") unless text.includes?(counted)
+  defined = load(text.sub(counted, "@other = external dso_local global i64 9, align 8"), base)
+  declared = load(text.sub(counted, "@other = external dso_local global i64, align 8"), base)
+  fail("whether a global is defined is not told") if tail_digest(cache, defined, "f") == tail_digest(cache, declared, "f")
+  looped = load(text, base)
+  looped.get_function("f").blocks[1].loop_id = 1
+  fail("a loop's mark on a block is not told") if tail_digest(cache, looped, "f") == plain
+
+  # An entry is followed unless it has a personality, whose body no digest reads.
+  entry = "\ndefine external ptr @__iyi_malloc64(i64 %n)PERSONALITY {\nentry:\n  ret ptr null\n}\n"
+  followed = TailFacts.of(load(text + entry.sub("PERSONALITY", ""), base))
+  fail("the allocating entry is not followed") unless followed.entries.size == 1
+  refused = TailFacts.of(load(text + entry.sub("PERSONALITY", " personality ptr @near"), base))
+  fail("an entry with a personality is followed") unless refused.entries.empty?
+
+  # A constant several functions have for an operand is written in by no pass that reads its operands.
+  five = Inst.new(Op::ConstInt, load(text, base).types.int64, nil, 5_i64, nil, nil, nil)
+  fail("a constant has operands") unless five.args.empty?
+  fail("reading a constant's operands wrote in it") unless five.stored_args.nil?
+
+  # The selector calls __iyi_native_memcpy for a copy of a length it does not know, and no operand names it.
+  funclets = load(FUNCLETS, "funclets")
+  stream = NativeStream.whole(funclets, nil, [] of PassId)
+  fail("no stream for #{funclets.triple}") if stream.nil?
+  stream.sweeps = true
+  object_bytes(compile_module(funclets, false, stream), "funclets")
+
+  # What the stream holds of TailFacts is in every digest.
+  returned = "%r = add i64 %x, 5"
+  fail("the base has no `#{returned}`") unless text.includes?(returned)
+  pack = File.join(dir, "code-tail")
+  passes = release_tail
+  over(text, base, pack, true, passes, "plain")
+  found = over(text, base, pack, false, passes, "plain")[1]
+  fail("the tail's code is not taken from the cache") if found == 0
+  ["contained", "partitioned", "barrier"].each do |variant|
+    fail("code is taken with another #{variant}") if over(text, base, pack, false, passes, variant)[1] != 0
+  end
+  over(text, base, pack, true, passes, "entries")
+  changed = text.sub(returned, "%r = add i64 %x, 6")
+  fail("code is taken that followed another body of an entry") if over(changed, base, pack, false, passes, "entries")[1] != 0
+  print "tail ok\n"
 end
 
 def shared(base : String) : Nil
@@ -391,6 +480,7 @@ args = Program.args
 case args[0]?
 when "digests"  then digests(args[1], args[2], args[3])
 when "shared"   then shared(args[1])
+when "tail"     then tail(args[1], args[2])
 when "object"   then object(args[1], args[2], args[3], args[4].to_i)
 when "streamed" then streamed(args[1], args[2])
 when "borrowed" then borrowed(args[1], args[2])

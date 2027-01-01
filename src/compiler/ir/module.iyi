@@ -80,7 +80,54 @@ pub class Module
   def aside : Module
     made = Module.new(@name, @target, @layout.fresh, @types.aside)
     made.globals_open = true
+    made.number_aside
     made
+  end
+
+  # The same for a module that is whole, for the passes the release tier's threads run: every type and small constant it has
+  # is the same object here, as it would be to a pass on the module itself, and its globals keep their values.
+  def aside_whole : Module
+    made = Module.new(@name, @target, @layout.fresh, @types.aside_whole)
+    made.number_aside
+    made.share_constants(@bytes, @small)
+    made
+  end
+
+  protected def number_aside : Nil
+    @numbers = Numbers.new(aside: true)
+    nil
+  end
+
+  # The rows that are filled are read only; one that is not yet is this module's to fill, and the other's stays.
+  protected def share_constants(bytes : Array(Inst), small : Array(Array(Inst))) : Nil
+    @bytes = bytes if bytes.size == 256
+    @small = Array(Array(Inst)).new(small.size)
+    small.each { |row| @small << (row.empty? ? [] of Inst : row) }
+    nil
+  end
+
+  # Answers to the name of a function of the module this one was made aside from, which it does not have among its own: a
+  # pass asks for the write barrier by name.
+  def know(fn : Function) : Nil
+    @function_index[fn.name] = fn
+    nil
+  end
+
+  # The globals made in a thread's module since the last call, in the order they were made, which it then forgets.
+  def take_globals : Array(Global)
+    made = @globals
+    return made if made.empty?
+    @globals = [] of Global
+    @global_index = Hash(String, Global).new
+    made
+  end
+
+  # Takes a global a thread's module made (`take_globals`) as this one's, unless it has one of the name.
+  def adopt_global(g : Global) : Nil
+    return nil if @global_index[g.name]?
+    @globals << g
+    @global_index[g.name] = g
+    nil
   end
 
   def triple : String

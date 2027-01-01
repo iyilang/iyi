@@ -998,7 +998,7 @@ prove_mutation "inst: an instruction with no targets hands out one list that eve
   builder_check
 prove_mutation "inst: an operand list made on first use is not kept, so a phi's incoming values are lost" \
   src/compiler/ir/inst.iyi \
-  $'    words = [] of Value\n    @args = words\n    words' \
+  $'    words = [] of Value\n    @args = words if @op.value > Op::ConstZero.value # leaf-args\n    words' \
   $'    words = [] of Value\n    words' \
   builder_check
 prove_mutation "printer: the unwind word of inline asm is not written" \

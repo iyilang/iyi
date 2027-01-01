@@ -90,6 +90,10 @@ repaired (see Fixed).
 
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
   than 0.22.0's did; `hello` is a quarter smaller than 0.22.0's, with `--release` half its size.
+- **A `--release` build runs the last part of the optimizer on the code
+  generator's threads** (#476, @jwaldrip). The passes after escape analysis run
+  on a copy of each function where its code is made, and a rebuild takes an
+  unchanged function's code from the last build without running them.
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.

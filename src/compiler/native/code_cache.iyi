@@ -14,6 +14,7 @@
 @[Unsafe("reads and writes the bytes of a pack through raw pointers: a pack's header states its size, and an entry is read once its check holds")]
 module compiler/native/code_cache
 
+import compiler/ir/opt/tailrec::{extension}
 import compiler/ir/types::{IrType}
 import compiler/ir/inst::{AsmAux, Attribute, CallAux, CallConv, DebugLoc, GepAux, Inst, InstAux, IntrinsicAux, MemAux, Op}
 import compiler/ir/values::{Param, Value}
@@ -179,7 +180,11 @@ pub class CodeDigest
   # Whether the call being read names C's convention.
   @by_c : Bool = false
 
-  def initialize(@seed_high : UInt64, @seed_low : UInt64)
+  # The cycle of calls the function read last is on (ir/opt/tailrec.iyi `note_jumps`).
+  @group : Int32 = 0
+
+  # *tail*: the release tier's tail runs on the function before its code is made, and reads more of what it names.
+  def initialize(@seed_high : UInt64, @seed_low : UInt64, @tail : Bool = false)
   end
 
   def high : UInt64
@@ -207,6 +212,11 @@ pub class CodeDigest
     @mix.text(fn.name)
     type(fn.fn_type)
     word(fn.cc.value.to_u64 | fn.linkage.value.to_u64.unsafe_shl(8_u64) | fn.visibility.value.to_u64.unsafe_shl(16_u64) | flag(fn.dso_local).unsafe_shl(24_u64) | fn.alignment.to_i64.unsafe_to_u64.unsafe_shl(32_u64))
+    # The passes the head left nothing to do, which the tail skips.
+    word(fn.settled) # digest-settled
+    # Whether the tail may put jumps into it (ir/opt/tailrec.iyi), and the cycle its callees are asked about below.
+    @group = fn.jump_group
+    word(flag(fn.jump_free)) if @tail # digest-jumps
     text?(fn.section)
     attributes(fn.attrs)
     attributes(fn.ret_attrs)
@@ -219,6 +229,8 @@ pub class CodeDigest
     word(fn.blocks.size.to_u64)
     fn.blocks.each do |block|
       word(block.insts.size.to_u64.unsafe_shl(1_u64) | flag(block.no_vectorize))
+      # A loop the tail's passes leave as it is (ir/opt/ifconv.iyi, thread.iyi, pack.iyi); the loop's number is the module's.
+      word(flag(block.loop_id != 0)) if @tail # digest-loop
       @mix.text(block.name)
       block.insts.each { |inst| instruction(inst) }
     end
@@ -346,17 +358,45 @@ pub class CodeDigest
       away = bodiless && foreign?(value)
       @foreign = true if away && !called
       word(4_u64 | value.cc.value.to_u64.unsafe_shl(8_u64) | flag(bodiless).unsafe_shl(16_u64) | flag(away).unsafe_shl(17_u64))
+      callee_facts(value) if @tail
       @mix.text(value.name)
     elsif value.is_a?(Global)
       @symbols << value
       away = foreign?(value)
       @foreign = true if away
       word(5_u64 | value.tls.value.to_u64.unsafe_shl(8_u64) | flag(away).unsafe_shl(16_u64) | flag(value.dll_import).unsafe_shl(17_u64))
+      folded_value(value) if @tail
       @mix.text(value.name)
     else
       raise "BUG: an operand of another function"
     end
     nil
+  end
+
+  # What the release tier's tail reads of a function it names beside the signature the call states: whether it returns a bit
+  # test (ir/opt/ifconv.iyi), whether a call of it returns twice (ir/opt/effects.iyi), and, of one on this function's cycle of
+  # calls, how its narrow result fills the register, by which a call of it is a jump or stays one (ir/opt/tailrec.iyi). The
+  # allocating entries and the write barrier's functions are in the seed.
+  private def callee_facts(callee : Function) : Nil
+    twice = callee.attrs.any? { |attr| attr.name == "returns_twice" }
+    word(flag(callee.bit_tests == true) | flag(twice).unsafe_shl(1_u64)) # digest-callee
+    jumps = @group != 0 && callee.jump_group == @group
+    word(jumps ? 1_u64 + extension(callee.ret_attrs).to_u64 : 0_u64) # digest-callee-jumps
+  end
+
+  # What a load of an immutable global folds to (ir/opt/simplify.iyi, constant_global_load), which the tail does where the
+  # load shows only then. The global's symbol is in `symbols` already, and so is what its value names.
+  private def folded_value(global : Global) : Nil
+    value = global.initializer
+    type = global.value_type
+    folds = global.constant && global.tls == TlsModel::None && !value.nil? &&
+            (global.linkage == Linkage::Internal || global.linkage == Linkage::Private || global.linkage == Linkage::External) &&
+            (type.int? || type.float? || type.pointer?)
+    # Whether it is defined here too, which the selector asks of a thread's variable an entry's body brings.
+    word(flag(folds) | flag(value.nil?).unsafe_shl(1_u64)) # digest-folded
+    return nil unless folds && !met?(global)
+    type(type)
+    operand(value.as(Value), false)
   end
 
   # Whether *value* is a parameter or an instruction of the function. The number of any other says nothing here, and another
@@ -812,7 +852,7 @@ pub class CodeCache
   end
 
   # What the digests of a thread start from: the target, and every switch of the back end the environment names.
-  def digest(target : String) : CodeDigest
+  def digest(target : String, tail : Bool = false) : CodeDigest
     mix = WordMix.new
     mix.restart
     mix.text(target)
@@ -822,7 +862,7 @@ pub class CodeCache
       mix.text(Program.env(name) || "")
     end
     mix.settle
-    CodeDigest.new(mix.high, mix.low)
+    CodeDigest.new(mix.high, mix.low, tail)
   end
 
   def find(digest : CodeDigest) : CodeEntry?

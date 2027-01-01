@@ -1,0 +1,166 @@
+; iyi-ir 1
+source_filename = "call_site_handed"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; A callee a little over the usual size that is handed a struct of twelve words is copied into a call that is in no loop; one
+; handed the number alone stays a call, and so does the struct's in @again, which leads back to itself.
+%S = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }
+
+define internal iyicc i64 @handed(%S %v) {
+entry:
+  %seed = extractvalue %S %v, 0
+  %t0 = mul i64 %seed, 3
+  %t1 = mul i64 %t0, 4
+  %t2 = mul i64 %t1, 5
+  %t3 = mul i64 %t2, 6
+  %t4 = mul i64 %t3, 7
+  %t5 = mul i64 %t4, 8
+  %t6 = mul i64 %t5, 9
+  %t7 = mul i64 %t6, 10
+  %t8 = mul i64 %t7, 11
+  %t9 = mul i64 %t8, 12
+  %t10 = mul i64 %t9, 13
+  %t11 = mul i64 %t10, 14
+  %t12 = mul i64 %t11, 15
+  %t13 = mul i64 %t12, 16
+  %t14 = mul i64 %t13, 17
+  %t15 = mul i64 %t14, 18
+  %t16 = mul i64 %t15, 19
+  %t17 = mul i64 %t16, 20
+  %t18 = mul i64 %t17, 21
+  %t19 = mul i64 %t18, 22
+  %t20 = mul i64 %t19, 23
+  %t21 = mul i64 %t20, 24
+  %t22 = mul i64 %t21, 25
+  %t23 = mul i64 %t22, 26
+  %t24 = mul i64 %t23, 27
+  %t25 = mul i64 %t24, 28
+  %t26 = mul i64 %t25, 29
+  %t27 = mul i64 %t26, 30
+  %t28 = mul i64 %t27, 31
+  %t29 = mul i64 %t28, 32
+  %t30 = mul i64 %t29, 33
+  %t31 = mul i64 %t30, 34
+  %t32 = mul i64 %t31, 35
+  %t33 = mul i64 %t32, 36
+  %t34 = mul i64 %t33, 37
+  %t35 = mul i64 %t34, 38
+  %t36 = mul i64 %t35, 39
+  %t37 = mul i64 %t36, 40
+  %t38 = mul i64 %t37, 41
+  %t39 = mul i64 %t38, 42
+  %t40 = mul i64 %t39, 43
+  %t41 = mul i64 %t40, 44
+  %t42 = mul i64 %t41, 45
+  %t43 = mul i64 %t42, 46
+  %t44 = mul i64 %t43, 47
+  %t45 = mul i64 %t44, 48
+  %t46 = mul i64 %t45, 49
+  %t47 = mul i64 %t46, 50
+  %t48 = mul i64 %t47, 51
+  %t49 = mul i64 %t48, 52
+  %t50 = mul i64 %t49, 53
+  %t51 = mul i64 %t50, 54
+  %t52 = mul i64 %t51, 55
+  %t53 = mul i64 %t52, 56
+  %t54 = mul i64 %t53, 57
+  %t55 = mul i64 %t54, 58
+  %t56 = mul i64 %t55, 59
+  %t57 = mul i64 %t56, 60
+  ret i64 %t57
+}
+
+define internal i64 @plain(i64 %seed) {
+entry:
+  %t0 = mul i64 %seed, 3
+  %t1 = mul i64 %t0, 4
+  %t2 = mul i64 %t1, 5
+  %t3 = mul i64 %t2, 6
+  %t4 = mul i64 %t3, 7
+  %t5 = mul i64 %t4, 8
+  %t6 = mul i64 %t5, 9
+  %t7 = mul i64 %t6, 10
+  %t8 = mul i64 %t7, 11
+  %t9 = mul i64 %t8, 12
+  %t10 = mul i64 %t9, 13
+  %t11 = mul i64 %t10, 14
+  %t12 = mul i64 %t11, 15
+  %t13 = mul i64 %t12, 16
+  %t14 = mul i64 %t13, 17
+  %t15 = mul i64 %t14, 18
+  %t16 = mul i64 %t15, 19
+  %t17 = mul i64 %t16, 20
+  %t18 = mul i64 %t17, 21
+  %t19 = mul i64 %t18, 22
+  %t20 = mul i64 %t19, 23
+  %t21 = mul i64 %t20, 24
+  %t22 = mul i64 %t21, 25
+  %t23 = mul i64 %t22, 26
+  %t24 = mul i64 %t23, 27
+  %t25 = mul i64 %t24, 28
+  %t26 = mul i64 %t25, 29
+  %t27 = mul i64 %t26, 30
+  %t28 = mul i64 %t27, 31
+  %t29 = mul i64 %t28, 32
+  %t30 = mul i64 %t29, 33
+  %t31 = mul i64 %t30, 34
+  %t32 = mul i64 %t31, 35
+  %t33 = mul i64 %t32, 36
+  %t34 = mul i64 %t33, 37
+  %t35 = mul i64 %t34, 38
+  %t36 = mul i64 %t35, 39
+  %t37 = mul i64 %t36, 40
+  %t38 = mul i64 %t37, 41
+  %t39 = mul i64 %t38, 42
+  %t40 = mul i64 %t39, 43
+  %t41 = mul i64 %t40, 44
+  %t42 = mul i64 %t41, 45
+  %t43 = mul i64 %t42, 46
+  %t44 = mul i64 %t43, 47
+  %t45 = mul i64 %t44, 48
+  %t46 = mul i64 %t45, 49
+  %t47 = mul i64 %t46, 50
+  %t48 = mul i64 %t47, 51
+  %t49 = mul i64 %t48, 52
+  %t50 = mul i64 %t49, 53
+  %t51 = mul i64 %t50, 54
+  %t52 = mul i64 %t51, 55
+  %t53 = mul i64 %t52, 56
+  %t54 = mul i64 %t53, 57
+  %t55 = mul i64 %t54, 58
+  %t56 = mul i64 %t55, 59
+  %t57 = mul i64 %t56, 60
+  %t58 = mul i64 %t57, 61
+  ret i64 %t58
+}
+
+define external i64 @once(ptr %p) {
+entry:
+  %v = load %S, ptr %p, align 8
+  %a = call iyicc i64 (%S) @handed(%S %v)
+  %seed = extractvalue %S %v, 1
+  %b = call i64 (i64) @plain(i64 %seed)
+  %s = add i64 %a, %b
+  ret i64 %s
+}
+
+define external i64 @other(i64 %seed) {
+entry:
+  %b = call i64 (i64) @plain(i64 %seed)
+  ret i64 %b
+}
+
+define external i64 @again(ptr %p, i64 %n) {
+entry:
+  %v = load %S, ptr %p, align 8
+  %a = call iyicc i64 (%S) @handed(%S %v)
+  %more = icmp slt i64 0, %n
+  br i1 %more, label %deeper, label %done
+deeper:
+  %m = sub i64 %n, 1
+  %d = call i64 (ptr, i64) @again(ptr %p, i64 %m)
+  br label %done
+done:
+  %r = phi i64 [ %a, label %entry ], [ %d, label %deeper ]
+  ret i64 %r
+}

@@ -548,7 +548,7 @@ for i, l in enumerate(code):
             if later.endswith(":") or split(later)[0] in ("ret", "jmp", "b", "br"):
                 break
             block.append(later)
-        if at > i and not any("raise" in x for x in block):
+        if at > i and not any("raise" in x or "__iyi_index_fail" in x for x in block):
             found.append(f"{name}: `{' '.join(l.split())}` is neither its loop nor a counter's check")
 print("\n".join(found), end="\n" if found else "")
 sys.exit(1 if found else 0)

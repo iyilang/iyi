@@ -198,6 +198,9 @@ repaired (see Fixed).
 - **An arm64 function with a small frame makes it in one step** (#477,
   @jwaldrip): the pair that saves the frame record moves the stack pointer down
   for the slots too.
+- **An element of an array that is read and written is named by each access on
+  x86-64**, base, index and size, where a `lea` made its address first: a swap's
+  loop reads each element one instruction sooner.
 - **A `--release` loop that carries a borrow is shorter.** Where a branch picks
   a number and the opposite of its test, as a subtraction of long numbers does
   for the borrow, the test is compared again with the opposite predicate

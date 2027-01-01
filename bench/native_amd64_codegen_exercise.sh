@@ -660,6 +660,12 @@ check_twin() {
 }
 check_abi() { check_twin "$1" abi "$WORK/abi_twin" "$XFIX/abi_c.c"; }
 check_hazards() { check_twin "$1" hazards "$WORK/hazards_twin"; }
+# check_shared DRV: hazards.ir's shared_element: the elements its swap reads and writes are named by each access, so
+# the one lea of the function is that of the pointer a call reads.
+check_shared() {
+  check_twin "$1" hazards "$WORK/hazards_twin" >/dev/null || return $?
+  [ "$(objdump -d --no-show-raw-insn "$WORK/t.hazards.o" | awk '/<shared_element>:/ { p = 1; next } p && /^$/ { exit } p && /\tlea/' | wc -l)" -eq 1 ]
+}
 check_wide_move() { check_twin "$1" wide_move "$WORK/wide_move_twin" "$XFIX/wide_move_c.c" "$FIX/rt_stub.c"; }
 check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_abi_c.c"; }
 check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
@@ -1332,6 +1338,10 @@ prove_mutation "rip-relative: an address inside a global is the global's first b
   '    m.imm = off # near-addend' \
   '    m.imm = 0_i64 # near-addend' \
   check_hazards
+prove_mutation "addresses: an element read and written is a lea of its own before both" "$ISEL" \
+  'return unless (single || in_frame || only_accessed?(v)) && shape.terms.size == 1' \
+  'return unless (single || in_frame) && shape.terms.size == 1' \
+  check_shared
 prove_mutation "widths: a zero extension from 32 bits is a 64-bit move, which keeps the upper half" "$ENCODE" \
   '        put(mov(32, reg(inst.uses[0]), reg(inst.defs[0]))) # zero-extend-32' \
   '        put(mov(64, reg(inst.uses[0]), reg(inst.defs[0]))) # zero-extend-32' \
@@ -1933,11 +1943,11 @@ prove_mutation "dead constants: what a written constant names is not, so a strin
   '      todo << at if r.symbol < 0' \
   check_dead_constants
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 149 ] || fail "the mutation inventory is not 149"
+[ "$mutation_total" -eq 150 ] || fail "the mutation inventory is not 150"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 149 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 150 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 149 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 150 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

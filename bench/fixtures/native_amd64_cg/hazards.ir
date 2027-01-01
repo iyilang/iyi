@@ -811,6 +811,44 @@ done:
   ret i64 %r
 }
 
+; Elements a load and a store both name, at an index in a register: each names the base, the index and its size, with no
+; lea of its own. One that a call reads as a pointer besides is a value, and keeps its lea.
+@shelf = internal global [8 x i64] zeroinitializer, align 16
+
+define external i64 @shared_element(ptr %a, i64 %n) {
+entry:
+  br label %fill
+fill:
+  %k = phi i64 [ 0, label %entry ], [ %k1, label %fill ]
+  %ak = getelementptr inbounds i64, ptr %a, i64 %k
+  %kn = mul i64 %k, %n
+  store i64 %kn, ptr %ak, align 8
+  %k1 = add i64 %k, 1
+  %filling = icmp ult i64 %k1, 8
+  br i1 %filling, label %fill, label %turn
+turn:
+  %i = phi i64 [ 0, label %fill ], [ %i1, label %turn ]
+  %acc = phi i64 [ 0, label %fill ], [ %acc1, label %turn ]
+  %j = sub i64 7, %i
+  %pi = getelementptr inbounds i64, ptr %a, i64 %i
+  %pj = getelementptr inbounds i64, ptr %a, i64 %j
+  %x = load i64, ptr %pi, align 8
+  %y = load i64, ptr %pj, align 8
+  store i64 %y, ptr %pi, align 8
+  store i64 %x, ptr %pj, align 8
+  %pv = getelementptr inbounds i64, ptr %a, i64 %i
+  %seen = call i64 (ptr) @deref(ptr %pv)
+  %own = load i64, ptr %pv, align 8
+  %a3 = mul i64 %acc, 31
+  %sum = add i64 %seen, %own
+  %acc1 = add i64 %a3, %sum
+  %i1 = add i64 %i, 1
+  %more = icmp ult i64 %i1, 6
+  br i1 %more, label %turn, label %done
+done:
+  ret i64 %acc1
+}
+
 define i32 @main() {
 entry:
   %a1 = call i64 (i64, i64, i64, i64) @sub_shift(i64 1000, i64 7, i64 -123456789, i64 45)
@@ -875,5 +913,9 @@ entry:
   %px8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %x8)
   %x9 = call i64 (i64) @in_frame(i64 1002)
   %px9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %x9)
+  %y0 = call i64 (ptr, i64) @shared_element(ptr @shelf, i64 5)
+  %py0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %y0)
+  %y1 = call i64 (ptr, i64) @shared_element(ptr @shelf, i64 1002)
+  %py1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %y1)
   ret i32 0
 }

@@ -312,6 +312,18 @@ static long in_frame(long n) {
   return a[n & 7];
 }
 
+static long shared_element(long n) {
+  long a[8]; unsigned long i, k; unsigned long acc = 0;
+  for (k = 0; k < 8; k++) a[k] = (long)k * n;
+  for (i = 0; i < 6; i++) {
+    unsigned long j = 7 - i;
+    long x = a[i], y = a[j];
+    a[i] = y; a[j] = x;
+    acc = acc * 31 + (unsigned long)a[i] * 2;
+  }
+  return (long)acc;
+}
+
 int main(void) {
   printf("%ld\n", sub_shift(1000, 7, -123456789, 45));
   printf("%ld\n", sub_shift(-5, 9000000000ll, 77, -3));
@@ -344,5 +356,7 @@ int main(void) {
   printf("%ld\n", spilled_checked(-987654321987654ll));
   printf("%ld\n", in_frame(5));
   printf("%ld\n", in_frame(1002));
+  printf("%ld\n", shared_element(5));
+  printf("%ld\n", shared_element(1002));
   return 0;
 }

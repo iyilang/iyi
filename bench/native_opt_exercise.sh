@@ -2984,6 +2984,11 @@ prove_mutation 'CH7: a known truth value is taken on the other side' src/compile
   '  if constant == known # flag-side' \
   -- mutation_check CH7 ifconv choice || fail 'CH7 was not caught'
 mutation_result CH7
+prove_mutation 'CH11: a complement is the compare itself' src/compiler/ir/opt/ifconv.iyi \
+  'other = inverse(test.aux_int)' \
+  'other = test.aux_int' \
+  -- mutation_check CH11 ifconv choice || fail 'CH11 was not caught'
+mutation_result CH11
 prove_mutation 'CH8: a choice made of a later one keeps what is gone' src/compiler/ir/opt/ifconv.iyi \
   '      head.insts.each_with_index { |inst, k| inst.args.each_index { |n| du.add(inst, n) } if k >= made } # choice-of-choice' \
   '      nil # choice-of-choice' \

@@ -96,6 +96,18 @@ join:
   ret i1 %1
 }
 
+define external i64 @borrow(ptr %p, i64 %x, i64 %y, i64 %a, i64 %b) {
+entry:
+  %c = icmp uge i64 %x, %y
+  %0 = select i1 %c, i64 %a, i64 %b
+  store i64 %0, ptr %p, align 8
+  %1 = icmp ult i64 %x, %y
+  %2 = zext i1 %1 to i64
+  br label %join
+join:
+  ret i64 %2
+}
+
 define external i32 @choice_of_choice(i32 %a, i32 %b) {
 entry:
   br label %first

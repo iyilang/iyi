@@ -47,7 +47,8 @@ end
 # (`iyi_check_import_reach`), `using` modules, private types, and a type
 # parameter solved through an inherited generic. The gate's fixtures do not
 # write any of these.
-pub class TypeLookup
+# A struct: one is made for nearly every name looked up, and none keeps anything of its own.
+pub struct TypeLookup
   getter instances : TypeInstances
   # The type `self` names, when it is not the scope's own: a def's return and
   # argument types are read with the receiver as self (hosted call.cr 1609-1617,

@@ -9481,8 +9481,17 @@ pub class SemanticProgram < NonGenericModuleType
   # by that. A program a tool declares file by file (typed_dump, the semantic gates' probes) is answered by the older
   # rule: a unit module met on the way out loses to the program's type of its name.
   def reach_known?(location : Location?) : Bool
-    !location.nil? && @module_edges.has_key?(normalize_path(artifact_of(location.import_file)))
+    return false if location.nil?
+    file = location.import_file
+    return true if (last = @reached_file) && file == last
+    known = @module_edges.has_key?(normalize_path(artifact_of(file)))
+    # Edges are only added, so a file known once stays known: the next name looked up is of the same file, most often.
+    @reached_file = file if known
+    known
   end
+
+  # The last file reach_known? answered yes for.
+  @reached_file : String? = nil
 
   # The artifact the build read for the module *name* was written in, when it read one; *name* itself for any other
   # file. A body an artifact carries is placed in its module's source, which the build did not read: the module's imports

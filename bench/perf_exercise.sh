@@ -53,9 +53,12 @@ printf 'module main\n\nraise "the panic of this program"\n' > panics.iyi
 cp "$compiler" "$WORK/beside/iyi$exe"
 
 echo "== the helper beside the compiler, with PATH naming neither"
+# On Windows the compiler's DLLs are found on PATH, which names neither directory as it stands.
+path=/usr/bin:/bin
+[ -z "$exe" ] || path="$PATH"
 found() { # found <label> <compiler>
   local out
-  out="$(env -u IYI_EXEC_PATH -u CRYSTAL_EXEC_PATH PATH=/usr/bin:/bin "$2" beside one two 2>&1)"
+  out="$(env -u IYI_EXEC_PATH -u CRYSTAL_EXEC_PATH PATH="$path" "$2" beside one two 2>&1)"
   if [ "${out%$'\r'}" = "beside: one two" ]; then
     echo "  $1: iyi-beside ran, with the line's rest"
   else

@@ -91,6 +91,11 @@ repaired (see Fixed).
 
 ### Changed
 
+- **`iyi test` answers a test from its last pass** while nothing it was built
+  from has changed (#471, @jwaldrip). A plain run does what `--cached` did,
+  `--json` and the named cases included. A test that reads the clock, files or
+  the network, or starts processes, always runs; `--no-cached` runs every test,
+  and Windows runs every test unless `--cached` is given.
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
   than 0.22.0's did; `hello` is a quarter smaller than 0.22.0's, with `--release` half its size.
 - **Faster library**: `to_s` of integers, comparing, copying and trimming

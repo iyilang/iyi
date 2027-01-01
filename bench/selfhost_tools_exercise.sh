@@ -751,7 +751,7 @@ prove_mutation "a program a macro ran does not count" "$COMMAND/receipts.iyi" \
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a test that fails keeps its receipt" "$COMMAND/test_runner.iyi" \
-  'receipts.keep(file, record) : receipts.drop(file)' 'receipts.keep(file, record) : nil' \
+  'receipts.keep(file, record, verdict.cases) : receipts.drop(file)' 'receipts.keep(file, record, verdict.cases) : nil' \
   -- asks_receipts "a pass is forgotten when the test fails" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

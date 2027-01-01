@@ -21,7 +21,7 @@ module compiler/native/amd64/opcodes
 # Cmov or Jcc that reads it by copies, by constants and by the allocator's spill moves, and by nothing else.
 
 import compiler/native/mir::{MInst, OperandKind, Role}
-import compiler/native/amd64/regs::{cc_invert}
+import compiler/native/amd64/regs::{cc_invert, rbp}
 
 pub enum XOp
   # block start, never encoded
@@ -259,6 +259,8 @@ pub enum XOp
   ShrdImm
   # Mul1 with its factor in the frame slot uses[0]; uses[1] is rax
   FrameMul
+  # Mul1 with its factor at [uses[0] + imm]; uses[1] is rax
+  MemMul
   # tied: dst <- the bytes of dst the other way round, size 32 (the high half clear) or 64
   Bswap
   # dst <- zero, all 128 bits (xorps): the flags are kept
@@ -269,6 +271,11 @@ end
 
 pub def packed_plain : Int64
   256_i64
+end
+
+# The digit an OpMem holds for `imul`, which is none of the ALU's.
+pub def memory_imul : Int32
+  8
 end
 
 # The members are numbered from 0 with no gap.
@@ -456,4 +463,15 @@ end
 pub def amd64_leaves_slots?(inst : MInst) : Bool
   op = amd64_op(inst.opcode)
   op == XOp::OpMem || op == XOp::OpMemIdx || op == XOp::FrameAlu || op == XOp::FrameMul
+end
+
+# Whether the instruction reads the caller's outgoing area: a load above the saved rbp and the return address.
+pub def amd64_arrival_load?(inst : MInst) : Bool
+  return false unless amd64_op(inst.opcode) == XOp::Load && inst.asm.nil? && inst.imm >= 16_i64 && inst.uses.size == 1
+  inst.uses[0].kind == OperandKind::Physical && inst.uses[0].reg == rbp && inst.defs.size == 1
+end
+
+# Whether the instruction names the frame pointer: by it, the area above it may be written or its address taken.
+pub def amd64_names_frame_pointer?(inst : MInst) : Bool
+  inst.uses.any? { |op| op.kind == OperandKind::Physical && op.reg == rbp } || inst.defs.any? { |op| op.kind == OperandKind::Physical && op.reg == rbp }
 end

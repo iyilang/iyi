@@ -18,7 +18,7 @@ module compiler/native/amd64/encode_fn
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, FrameInfo}
 import compiler/native/obj/object::{Reloc, RelocKind, FrameEvent, FrameOp}
 import compiler/native/emit::{EncodedFunction, EncodeError}
-import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name, packed_plain, store_imm_value, store_imm_disp}
+import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name, packed_plain, memory_imul, store_imm_value, store_imm_disp}
 import compiler/native/amd64/regs::{rsp, rbp}
 import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, shld_imm, shrd_imm, bswap, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_sym, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse, packed_digit, with_imm, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att, att_name}
@@ -158,6 +158,8 @@ pub class FnEncoder
       put(alu_imm_mem(7, inst.size, m, 0_i64)) # memory-compare-zero
     elsif inst.signed
       put(with_mem(alu(7, inst.size, reg(inst.uses[0]), 0), m)) # memory-on-the-left
+    elsif inst.cond == memory_imul
+      put(with_mem(imul_rm(inst.size, reg(inst.uses[0]), 0), m)) # memory-product
     else
       put(with_mem(alu_load(inst.cond, inst.size, reg(inst.uses[0]), 0), m))
     end
@@ -343,6 +345,8 @@ pub class FnEncoder
       put(unary(6, width(inst), reg(inst.uses[0]))) # divide-width
     elsif op == XOp::FrameMul
       put(with_mem(unary(4, 64, 0), slot_mem(inst.uses[0])))
+    elsif op == XOp::MemMul
+      put(with_mem(unary(4, 64, 0), mem_base(reg(inst.uses[0]), inst.imm)))
     elsif op == XOp::Mul1
       put(unary(4, 64, reg(inst.uses[0])))
     elsif op == XOp::Movsx

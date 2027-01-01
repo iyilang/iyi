@@ -158,6 +158,14 @@ repaired (see Fixed).
   carry of a 128-bit sum is read off the addition that makes it, and a number
   shifted down by a word is known to have an empty upper half: `std/big`'s
   checks take 1.03 times 0.22.0's instructions, where they took 1.33 times.
+- **`--release` carries from limb to limb in the flag, and reads stack
+  arguments where they arrived.** A sum wider than 64 bits made a limb at a time
+  is one chain of add and adc, an argument left without a register is read from
+  the caller's frame rather than copied into the function's own, `mul` and
+  `imul` take a factor from memory, and a flag asked again is not made a number
+  to be asked. `std/p384`'s checks take 1.16 times 0.22.0's instructions, where
+  they took 1.27 times, `std/hpke`'s 1.17 where they took 1.30, and Pidigits
+  about 1.1 where it took 1.2.
 - **`--release` indexes `table[256 + i]` without working the sum out first.** A
   number written on the left of a sum, a product or a bit operation is used as
   one written on the right is: `std/password`'s checks take a fifth fewer

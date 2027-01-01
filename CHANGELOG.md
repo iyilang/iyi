@@ -5317,6 +5317,15 @@
   runs the same as hosted (exit 68); the lower-core gate catches each of the
   six receiver kinds going back to the copy.
 
+- **`std/zip` refuses a ZIP64 record it cannot hold, instead of panicking.**
+  A ZIP64 locator in an archive shorter than 76 bytes, or a ZIP64 end record
+  with a field past 2^31 - 1 (the disk numbers) or 2^63 - 1 (the counts, the
+  central directory's size and offset), ended `ZipReader.open` with
+  "arithmetic overflow": the bound was computed as an unsigned number before
+  it was known to be positive, and the fields were narrowed before they were
+  checked. `ZipReader.open` now answers a `ZipError`, as it does for the other
+  malformed records.
+
 - **`std/png` refuses a gAMA value past 2^31 - 1 (#440).** The value was
   converted to an `Int32` unchecked, so a file whose gAMA holds 2147483648
   or more ended the program with "arithmetic overflow". `Png.decode` now

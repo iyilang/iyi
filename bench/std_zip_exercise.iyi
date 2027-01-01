@@ -440,6 +440,14 @@ refused(patched32(round, desc_at + 4, 1_i64), "\"streamed-deflated.txt\"'s data 
 fe = forced.bytesize - 22 - 12
 refused(patched32(forced, fe - 20 + 8, 900000_i64), "the ZIP64 end of central directory record lies past its locator", "a ZIP64 locator past itself")
 refused(patched32(forced, fe - 20 - 56, 0_i64), "there is no ZIP64 end of central directory record", "a ZIP64 record that is not one")
+# A locator with no room before it for a record: the archive is only the locator, the end record and its comment.
+refused(forced[fe - 20, forced.bytesize - (fe - 20)], "the ZIP64 end of central directory record lies past its locator", "a ZIP64 locator in an archive too short to hold a record")
+# Fields of the ZIP64 record with the top bit set are refused, not narrowed: 2^63 for the central directory's offset
+# and the number of entries, and 2^31 for the disk number.
+rec_at = fe - 20 - 56
+refused(patched32(forced, rec_at + 52, 0x80000000_i64), "past what this reader holds", "a ZIP64 central directory offset past 2^63 - 1")
+refused(patched32(forced, rec_at + 36, 0x80000000_i64), "past what this reader holds", "a ZIP64 entry count past 2^63 - 1")
+refused(patched32(forced, rec_at + 16, 0x80000000_i64), "past what this reader holds", "a ZIP64 disk number past 2^31 - 1")
 puts "  every refusal above is a ZipError naming what is wrong"
 
 puts "== names"

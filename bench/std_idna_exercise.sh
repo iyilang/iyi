@@ -454,6 +454,8 @@ prove_broken "an A-label taken when it decodes to ASCII" "a fake A-label" \
   '        if ascii?(decoded)' '        if false'
 prove_broken "-- allowed at the third and fourth characters" "-- at three and four" \
   "if chars.size >= 4 && chars[2] == '-' && chars[3] == '-'" 'if false'
+prove_broken "a label of any length encoded" "refused before it is encoded" \
+  '    if text.bytesize > 1024' '    if false'
 prove_broken "upper case taken as it is" "upper case is not mapped" \
   '    return IdnaProperty::Disallowed if unstable(char)' ''
 prove_broken "ß without its exception" "ß is itself, not ss" \

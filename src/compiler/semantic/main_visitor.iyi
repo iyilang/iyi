@@ -9593,13 +9593,18 @@ pub class MainVisitor < TypeNodeHost
     if cd = @current_def
       if rt = cd.return_type
         expected_ret = return_contract(rt, scope_self, cd)
-        unless return_fits?(value_t.as(Type), expected_ret) && !return_leaves_alias?(value_t.as(Type), rt, scope_self, cd)
+        fits = return_fits?(value_t.as(Type), expected_ret)
+        if !fits || value_t.is_a?(AliasType)
           so_far = value_t.as(Type)
           if rts = @return_types
             rts.each { |earlier| so_far = @program.type_merge(earlier, so_far) if earlier }
           end
-          @unreachable = true
-          return refuse(node, return_mismatch(cd, @return_owner || @scope, expected_ret, so_far))
+          # A recursive alias's value is left out only where it is the whole of the def's type so far: a return before
+          # it makes a union of what the alias stands for, which the written type takes (hosted bindings.cr).
+          if !fits || return_leaves_alias?(so_far.as(Type), rt, scope_self, cd)
+            @unreachable = true
+            return refuse(node, return_mismatch(cd, @return_owner || @scope, expected_ret, so_far))
+          end
         end
       end
     end

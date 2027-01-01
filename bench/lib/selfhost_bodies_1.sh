@@ -1337,8 +1337,8 @@ body_prove prove_mutation "a later return names only its own value" "$MAIN_VISIT
   '            nil' -- return_mismatch_mutant_at_expected \
   bodies_return_so_far 'method ::bodies_so_far_pick must return Int32 but it is returning (Int32 | String)' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a bare return is not checked" "$MAIN_VISITOR" \
-  '        unless return_fits?(value_t.as(Type), expected_ret)' \
-  '        unless node.exp.nil? || return_fits?(value_t.as(Type), expected_ret)' -- return_mismatch_mutant_at_expected \
+  '        fits = return_fits?(value_t.as(Type), expected_ret)' \
+  '        fits = node.exp.nil? || return_fits?(value_t.as(Type), expected_ret)' -- return_mismatch_mutant_at_expected \
   bodies_return_bare 'method ::bodies_bare_pick must return Int32 but it is returning Nil' 'Nil is not in the declared type' || status=1
 body_prove prove_mutation "a declared union's classes are held devirtualized" "$MAIN_VISITOR" \
   '      held = declared.as(UnionType).union_types' \

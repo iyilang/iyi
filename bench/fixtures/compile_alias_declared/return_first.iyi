@@ -1,0 +1,12 @@
+# The first return of a def whose written type writes out what the alias stands for: the def's type is the alias there.
+alias Nest = Array(Nest)
+
+a = [] of Nest
+a << ([] of Nest)
+
+def first(from : Array(Nest)) : Array(Nest) | Int32
+  return from[0] if from.size > 0
+  0
+end
+
+puts first(a)

@@ -40,6 +40,13 @@ def of_first(from : Array(T)) : T forall T
   here
 end
 
+# A return before it makes the def's type a union of what the alias stands for, which what writes that out takes.
+def after_return(from : Array(Nest)) : Array(Nest) | Int32
+  return 0 if from.empty?
+  return from[0] if from.size > 0
+  from[0]
+end
+
 def nothing(from : Array(Nest)) : Nil
   from[0]
 end
@@ -82,3 +89,4 @@ puts named(a).size, of_first(a).size, taken(a[0])
 puts out_of { a[0] }.size
 puts into(a) { |v| v.size }, nest_into(a) { |v| v.size }
 puts keep.call(a[0]).size, paren.call(a[0]).size
+puts after_return(a).as(Array(Nest)).size

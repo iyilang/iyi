@@ -943,7 +943,7 @@ recursive_alias_value_port() {
 # A value of a recursive alias against a written type: what names the alias takes it, what writes out what it stands for
 # refuses it.
 AD_DIR="$REPO/bench/fixtures/compile_alias_declared"
-AD_REFUSED="local later ivar cvar const return proc_return proc_call block yield"
+AD_REFUSED="local later ivar cvar const return return_first proc_return proc_call block yield"
 alias_declared_port() {
   local file
   prelude_port alias_declared "$AD_DIR" main.iyi || return 1
@@ -3471,9 +3471,9 @@ for f in $AD_REFUSED; do
   refusal_shipped "alias_declared_$f" "$AD_DIR" "$f.iyi" prelude || declared_ok=0
 done
 if prelude_shipped alias_declared "$AD_DIR" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_declared.txt")" = "$(printf '1\n%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14)" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_declared.txt")" = "$(printf '1\n%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)" ] \
    && [ "$declared_ok" -eq 1 ] && alias_declared_port; then
-  echo "  compile_alias_declared: identical stdout, the ten declarations that leave the alias out refused in hosted's words"
+  echo "  compile_alias_declared: identical stdout, the eleven declarations that leave the alias out refused in hosted's words"
 else
   echo "  FAIL: compile_alias_declared diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
@@ -7745,6 +7745,11 @@ mutate_compiler_source "a written type takes what a recursive alias stands for" 
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    @program.remove_alias(self).object_id != object_id' \
   '    false' \
+  -- check_port_fn alias_declared_port
+mutate_compiler_source "a return of a recursive alias's value is asked alone after others" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if !fits || return_leaves_alias?(so_far.as(Type), rt, scope_self, cd)' \
+  '          if !fits || return_leaves_alias?(value_t.as(Type), rt, scope_self, cd)' \
   -- check_port_fn alias_declared_port
 mutate_compiler_source "a pointer that points at itself is laid out through itself" \
   "$REPO/src/compiler/lower/typer.iyi" \

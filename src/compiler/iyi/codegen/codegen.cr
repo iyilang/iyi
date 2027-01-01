@@ -286,6 +286,8 @@ module Iyi
     @iyi_preempt_on : Bool?
     @raise_overflow_fun : LLVMTypedFunction?
     @raise_cast_failed_fun : LLVMTypedFunction?
+    @iyi_cast_sources : Array(Type)?
+    @iyi_class_name_count : Int32?
     @raise_closure_to_c_fun : LLVMTypedFunction?
     @c_malloc_fun : LLVMTypedFunction?
     @c_realloc_fun : LLVMTypedFunction?
@@ -768,6 +770,8 @@ module Iyi
         iyi_define_msvc_catch_globals if @program.has_flag?("msvc")
         iyi_define_type_id_to_class_name_map if @program.iyi_abi?
       end
+
+      iyi_fill_type_id_to_class_name_map
 
       # iyi: the mark loop runs inside the built program, so the pointer
       # maps it reads must be embedded in that program's own image (GC_DESIGN.md
@@ -2111,6 +2115,7 @@ module Iyi
       set_current_debug_location(location) if location && @debug.line_numbers?
 
       if func = crystal_raise_cast_failed_fun
+        iyi_cast_sources << obj_type
         loc_str = if location
                     if @program.iyi_abi?
                       "#{location.expanded_location}:#{location.line_number}"
@@ -2147,12 +2152,72 @@ module Iyi
 
       global = @main_mod.globals[map_name]?
       unless global
-        global = @main_mod.globals.add(@main_llvm_typer.llvm_type(@program.string).array(@program.llvm_id.@ids.size), map_name)
+        size = @program.llvm_id.@ids.size
+        global = @main_mod.globals.add(@main_llvm_typer.llvm_type(@program.string).array(size), map_name)
         global.linkage = LLVM::Linkage::Internal if iyi_internalise?
-        global.initializer = create_type_id_to_class_name_map
         global.global_constant = true
+        @iyi_class_name_count = size
       end
       global
+    end
+
+    # The static types of the values the checked casts take apart (see
+    # iyi_fill_type_id_to_class_name_map).
+    private def iyi_cast_sources : Array(Type)
+      @iyi_cast_sources ||= [] of Type
+    end
+
+    # The class-name table's rows, once every cast is generated: a type a cast's
+    # value may be has its name, and every other row the one fallback, so a
+    # program carries no class name a failed cast cannot print. An artifact's
+    # object code casts where this build cannot see, so its table is whole.
+    private def iyi_fill_type_id_to_class_name_map : Nil
+      count = @iyi_class_name_count
+      return unless count
+
+      wanted = @program.iyi_artifact_objects.empty? ? Set(Int32).new : nil
+      iyi_cast_sources.each do |source|
+        break unless wanted
+        wanted = nil unless iyi_mark_cast_ids(source, wanted)
+      end
+
+      fallback = build_string_constant("(unnamed type)", llvm_mod: @main_mod, llvm_typer: @main_llvm_typer)
+      id_map = Array(LLVM::Value).new(size: count, value: fallback)
+      @program.llvm_id.@ids.each do |type, (_, type_id)|
+        next if type_id >= count || (wanted && !wanted.includes?(type_id))
+        id_map[type_id] = build_string_constant(type.to_s, llvm_mod: @main_mod, llvm_typer: @main_llvm_typer)
+      end
+
+      @main_mod.globals[type_id_to_class_name_map_name].initializer =
+        @main_llvm_typer.llvm_type(@program.string).const_array(id_map)
+    end
+
+    # Adds the ids a value of static type *type* may carry, the ones
+    # match_any_type_id takes, to *wanted*; false when it may carry any, as a
+    # value of Object, Value or Class may.
+    private def iyi_mark_cast_ids(type : Type, wanted : Set(Int32)) : Bool
+      type = type.remove_indirection
+      case type
+      when TypeDefType
+        iyi_mark_cast_ids(type.typedef, wanted)
+      when UnionType
+        type.union_types.all? { |member| iyi_mark_cast_ids(member, wanted) }
+      when VirtualMetaclassType
+        type.each_concrete_type do |sub|
+          if min_max = @program.llvm_id.min_max_type_id(sub)
+            wanted << min_max[1]
+          end
+        end
+        true
+      else
+        base = type.is_a?(VirtualType) ? type.base_type : type
+        return false if base.to_s.in?("Object", "Value", "Class")
+
+        if min_max = @program.llvm_id.min_max_type_id(base)
+          min_max[0].upto(min_max[1]) { |id| wanted << id }
+        end
+        true
+      end
     end
 
     def type_id_to_class_name(type_id)
@@ -2170,16 +2235,6 @@ module Iyi
 
       str_ptr = gep llvm_type(@program.string).array(@program.llvm_id.@ids.size), global, 0, type_id
       load llvm_type(@program.string), str_ptr
-    end
-
-    def create_type_id_to_class_name_map
-      ids = @program.llvm_id.@ids
-      id_map = Array(LLVM::Value).new(size: ids.size, value: LLVM::Value.null)
-      ids.each do |type, (_, type_id)|
-        id_map[type_id] = build_string_constant(type.to_s, llvm_mod: @main_mod, llvm_typer: @main_llvm_typer)
-      end
-
-      @main_llvm_typer.llvm_type(@program.string).const_array(id_map)
     end
 
     def visit(node : IsA)

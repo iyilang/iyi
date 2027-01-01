@@ -466,6 +466,9 @@ pub class Lowerer
   property mark_entered : Array(Bool) = [] of Bool
   # Whether a def's body holds a cast (hosted main_visitor.cr:2345-2350), by the body's object_id (helpers.iyi).
   property body_casts : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
+  # The static types of the values the checked casts lowered take apart: a failed cast names only a value of one of
+  # them, so only those types' class names are kept (define_cast_class_names, primitives.iyi).
+  getter cast_sources : Array(Type) = Array(Type).new
   # The defs and funs whose bodies a constant scan walked already, every read in them unsettled (const.iyi
   # clean_body_consts), by object_id: a walk is not repeated.
   property const_scan_seen : Hash(UInt64, Bool) = Hash(UInt64, Bool).new

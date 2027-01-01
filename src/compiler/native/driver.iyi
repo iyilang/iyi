@@ -8,7 +8,7 @@ import compiler/ir/types::{IrType}
 import compiler/collector_growth::{pace_collector}
 import compiler/foundation/parallel::{ParallelFeed, ParallelPiece, ParallelWork, feed_parallel, parallel_threads, run_parallel}
 import compiler/ir/debug::{DebugBody}
-import compiler/ir/inst::{Op, Inst}
+import compiler/ir/inst::{Block, Inst, Op}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{DebugSubprogram, Function, FunctionSink, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
@@ -684,9 +684,11 @@ pub class NativeStream < FunctionSink
   # the body of a function whose code is made is given up at once. For the compiler's own source with --release the bodies
   # left after the head are a large part of what every collection of the tail marked.
   property consumes : Bool = false
+  # What a body given up leaves behind.
+  @husk : Array(Block) = [Block.new("given-up")]
 
   def done_with(fn : Function) : Nil
-    fn.release_body if @consumes
+    fn.give_up_body(@husk) if @consumes # body-given-up
     nil
   end
 

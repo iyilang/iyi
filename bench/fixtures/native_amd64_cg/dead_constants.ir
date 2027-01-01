@@ -1,0 +1,24 @@
+; iyi-ir 1
+module "dead_constants"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Constants only this object can name are written only where something reaches them. The gate reads the object's
+; symbols: @direct (code names it), @through and @behind (a constant that is written names them), @shared (another
+; object may) are there; @dead and @dead_behind, which nothing that is written names, are not. The program links
+; with cc, prints "reached" twice and exits 7.
+@direct = private constant [8 x i8] c"reached\00"
+@behind = private constant [8 x i8] c"reached\00"
+@through = private constant [1 x ptr] [ptr @behind]
+@shared = constant [4 x i8] c"out\00"
+@dead_behind = private constant [5 x i8] c"lost\00"
+@dead = private constant [1 x ptr] [ptr @dead_behind]
+
+declare i32 @puts(ptr)
+
+define i32 @main() {
+entry:
+  %a = call i32 (ptr) @puts(ptr @direct)
+  %p = load ptr, ptr @through, align 8
+  %b = call i32 (ptr) @puts(ptr %p)
+  ret i32 7
+}

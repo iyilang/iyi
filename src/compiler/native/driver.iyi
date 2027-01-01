@@ -66,6 +66,60 @@ def runtime_helper?(name : String) : Bool
     name == "__iyi_native_floattisf" || name == "__iyi_native_floatuntisf"
 end
 
+# What each of the module's globals writes, by its place in `mod.globals`: nil for one that is not written. A global
+# that only this object can name, and that no code of it and no global that is written names, is left out: the
+# literals of a constant nothing reads, std's Unicode tables among them, were half of a Windows program's constants.
+# A declaration writes nothing either, and a zero that goes to .bss has an empty writer. *code* holds the relocations
+# of what has been written so far and *symbols* is the size of the symbol table.
+def kept_globals(mod : Module, syms : Hash(String, Int32), code : Array(SectionWriter), symbols : Int32, desc : TargetDesc) : Array(SectionWriter?) | String
+  layout = mod.layout
+  global_of = Array(Int32).new(symbols) { -1 }
+  written = Array(SectionWriter?).new(mod.globals.size)
+  reached = Array(Bool).new(mod.globals.size) { false }
+  todo = [] of Int32
+  mod.globals.each_with_index do |g, at|
+    written << nil
+    global_of[syms[g.name]] = at
+    # Named from outside the object, placed by a section's name, or placed by its own pass below.
+    todo << at if g.linkage == Linkage::External || !g.section.nil? || g.tls != TlsModel::None
+  end
+  code.each do |section|
+    section.relocs.each do |r|
+      todo << global_of[r.symbol] if r.symbol >= 0 && global_of[r.symbol] >= 0
+    end
+  end
+  # The debugger's list names its globals by symbol.
+  if debug = mod.debug
+    debug.globals.each do |global|
+      index = syms[global.symbol]?
+      todo << global_of[index] if index && global_of[index] >= 0
+    end
+  end
+  empty = SectionWriter.new
+  until todo.empty?
+    at = todo.pop
+    next if reached[at]
+    reached[at] = true
+    g = mod.globals[at]
+    next if g.initializer.nil? && g.linkage == Linkage::External
+    if g.initializer.nil? || zero_initializer?(g.initializer)
+      # A zero names nothing. Its bytes are asked for only where it does not go to .bss.
+      if g.initializer.nil? || (desc.object_format == ObjFormat::Elf && !g.constant)
+        written[at] = empty
+        next
+      end
+    end
+    bytes = global_bytes(layout, syms, g, desc.object_format == ObjFormat::Coff && g.tls == TlsModel::None)
+    return bytes if bytes.is_a?(String)
+    w = bytes.as(SectionWriter)
+    written[at] = w
+    w.relocs.each do |r|
+      todo << global_of[r.symbol] if r.symbol >= 0 && r.symbol < symbols && global_of[r.symbol] >= 0
+    end
+  end
+  written
+end
+
 # The helpers are entered in the symbol table before any function is selected, because selection asks for their
 # indices. One that no relocation names afterwards is taken out again and every later index moves down, so an object
 # that calls no helper carries no undefined symbol for the linker to resolve: the ELF start code links with no runtime
@@ -73,7 +127,8 @@ end
 # With `every`, which is x86_64's and ELF's, each undefined symbol no relocation names is taken out, a declaration the
 # module never uses among them: a static link with no libc has nothing to resolve `printf` to, and an object another
 # compiler writes carries no such symbol either. Mach-O's objects keep theirs, as they always have.
-def drop_unreferenced_helpers(mod : Module, obj : ObjectFile, every : Bool) : Nil
+# The symbols of the globals that were not written, *dropped*, are taken out with them.
+def drop_unreferenced_symbols(mod : Module, obj : ObjectFile, every : Bool, dropped : Array(Int32)) : Nil
   used = [] of Bool
   obj.symbols.each { |_| used << false }
   obj.sections.each do |s|
@@ -81,13 +136,17 @@ def drop_unreferenced_helpers(mod : Module, obj : ObjectFile, every : Bool) : Ni
       used[r.symbol] = true if r.symbol >= 0 && r.symbol < used.size
     end
   end
+  gone = Array(Bool).new(obj.symbols.size) { false }
+  dropped.each { |index| gone[index] = true }
   remap = [] of Int32
   kept = [] of Symbol
   i = 0
   while i < obj.symbols.size
     sym = obj.symbols[i]
-    if sym.kind == SymbolKind::Undefined && !used[i] &&
-       (every || (runtime_helper?(sym.name) && !mod.functions.any? { |fn| fn.name == sym.name })) # unused-undefined-symbols
+    if gone[i]
+      remap << -1
+    elsif sym.kind == SymbolKind::Undefined && !used[i] &&
+          (every || (runtime_helper?(sym.name) && !mod.functions.any? { |fn| fn.name == sym.name })) # unused-undefined-symbols
       remap << -1
     else
       remap << kept.size
@@ -791,15 +850,24 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
     fn.release_body
   end
   layout = mod.layout
+  kept = kept_globals(mod, syms, [text, jump_tables, xdata], obj.symbols.size, desc)
+  return kept if kept.is_a?(String)
+  written_globals = kept.as(Array(SectionWriter?))
+  dropped = [] of Int32
   # .rodata, .data and .bss each state the largest alignment among their globals, and at least 8: a linker places
   # a section by the alignment it states, and a global's offset inside it is a multiple of the global's own.
   rodata_align = 8_i64
   data_align = 8_i64
   bss_align = 8_i64
-  mod.globals.each do |g|
+  mod.globals.each_with_index do |g, at|
     next if g.tls != TlsModel::None
     index = syms[g.name]
     next if g.initializer.nil? && g.linkage == Linkage::External
+    written = written_globals[at]
+    if written.nil?
+      dropped << index
+      next
+    end
     align = g.alignment > 0 ? g.alignment.to_i64 : layout.abi_align(g.value_type).to_i64
     # On musl the collector's static roots are .bss alone (prelude.iyi, `LibIyiImage`), so a variable that starts as
     # zero must lie there on ELF: in .data what it comes to hold would be freed under it. Mach-O and PE scan both.
@@ -814,8 +882,6 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
       bss_size = bss_size + size
       next
     end
-    written = global_bytes(layout, syms, g, desc.object_format == ObjFormat::Coff)
-    return written if written.is_a?(String)
     w = written.as(SectionWriter)
     # A constant that holds an address (a table of names, a vtable) needs the loader to slide each entry, and no
     # format lets it write into read-only text or .rodata. It goes with the writable data. LLVM gives such a
@@ -879,7 +945,7 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
     obj.sections << Section.new(".xdata", SectionKind::Unwind, 4, to_bytes(xdata.bytes), xdata.bytes.size.to_i64, xrelocs)
     obj.sections << Section.new(".pdata", SectionKind::Unwind, 4, to_bytes(pdata.bytes), pdata.bytes.size.to_i64, pdata.relocs)
   end
-  drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64 || desc.object_format == ObjFormat::Elf)
+  drop_unreferenced_symbols(mod, obj, desc.isa == isa_amd64 || desc.object_format == ObjFormat::Elf, dropped)
   if desc.object_format == ObjFormat::Elf && mod.unwind_tables
     add_eh_frame(obj)
     if debug = mod.debug

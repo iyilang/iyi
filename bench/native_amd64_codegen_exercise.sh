@@ -980,6 +980,35 @@ check_libc_subset() {
   fi
   echo "libc_alloc_own: refused, malloc defined and realloc taken"
 }
+# check_dead_constants DRV: a constant only this object can name is written where something reaches it and nowhere
+# else. dead_constants.ir's object holds @direct, @through, @behind and @shared, holds neither @dead nor
+# @dead_behind, and linked with cc prints "reached" twice and exits 7.
+check_dead_constants() {
+  local drv=$1 name
+  rm -f "$WORK/t.dead.o" "$WORK/t.dead.cc"
+  if ! "$drv" obj "$(native_path "$XFIX/dead_constants.ir")" "$(native_path "$WORK/t.dead.o")" >"$WORK/t.dead.log" 2>&1 || [ ! -s "$WORK/t.dead.o" ]; then
+    cat "$WORK/t.dead.log"
+    return 1
+  fi
+  nm "$WORK/t.dead.o" | awk '{ print $NF }' >"$WORK/t.dead.names"
+  for name in direct through behind shared; do
+    grep -qx "$name" "$WORK/t.dead.names" || { echo "dead_constants: @$name, which is reached, is not in the object"; return 1; }
+  done
+  for name in dead dead_behind; do
+    ! grep -qx "$name" "$WORK/t.dead.names" || { echo "dead_constants: @$name, which nothing reaches, is in the object"; return 1; }
+  done
+  if ! cc "$WORK/t.dead.o" -o "$WORK/t.dead.cc" >"$WORK/t.dead.link.log" 2>&1; then
+    echo "dead_constants: the link fails: $(grep -m 1 'undefined reference' "$WORK/t.dead.link.log")"
+    return 1
+  fi
+  run_program "$WORK/t.dead.cc" "$WORK/t.dead.cc"
+  [ "$?" -ne 2 ] || return 124
+  if [ "$(cat "$WORK/t.dead.cc.status")" != 7 ] || [ "$(cat "$WORK/t.dead.cc.out")" != "$(printf 'reached\nreached')" ]; then
+    echo "dead_constants: status $(cat "$WORK/t.dead.cc.status") and $(head -n 3 "$WORK/t.dead.cc.out"), not 7 and reached twice"
+    return 1
+  fi
+  echo "dead_constants: the four reached constants are written, the two others are not"
+}
 check_x86_asm_explicit() { check_fixture "$1" x86_asm_explicit; }
 check_x86_narrow_asm() { check_fixture "$1" x86_narrow_asm; }
 check_x86_asm_clobber() { check_fixture "$1" x86_asm_clobber; }
@@ -1093,6 +1122,14 @@ if [ "$runs" -eq 1 ]; then
       fail "check_libc_subset under $allocator"
     fi
   done
+
+  echo "== 7f. a constant nothing reaches is not in the object, and one reached through another is"
+  if check_dead_constants "$DRV" >"$WORK/check_dead_constants.log" 2>&1; then
+    sed -e 's/^/  /' "$WORK/check_dead_constants.log"
+  else
+    cat "$WORK/check_dead_constants.log"
+    fail "check_dead_constants"
+  fi
 
   echo "== 8. no instruction addresses memory below rsp: the red zone is never used"
   disassembler=${LLVM_OBJDUMP:-}
@@ -1879,12 +1916,20 @@ prove_mutation "overflow: the branch reads the flags after an instruction that w
         return false
       end' \
   check_overflow_order
+prove_mutation "dead constants: every constant is written, reached or not" src/compiler/native/driver.iyi \
+  '    todo << at if g.linkage == Linkage::External || !g.section.nil? || g.tls != TlsModel::None' \
+  '    todo << at' \
+  check_dead_constants
+prove_mutation "dead constants: what a written constant names is not, so a string behind a table is lost" src/compiler/native/driver.iyi \
+  '      todo << global_of[r.symbol] if r.symbol >= 0 && r.symbol < symbols && global_of[r.symbol] >= 0' \
+  '      todo << at if r.symbol < 0' \
+  check_dead_constants
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 145 ] || fail "the mutation inventory is not 145"
+[ "$mutation_total" -eq 147 ] || fail "the mutation inventory is not 147"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 145 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 147 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 145 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 147 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

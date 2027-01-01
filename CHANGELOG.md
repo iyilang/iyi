@@ -90,6 +90,10 @@ repaired (see Fixed).
 
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
   than 0.22.0's did; `hello` is a quarter smaller than 0.22.0's, with `--release` half its size.
+- **A constant nothing reads leaves nothing behind in the program.** The literals
+  of std's Unicode tables stayed in programs that never read them; with
+  `--release` on Windows a program of kilim's `bench/core` is 12% smaller and
+  iyi-metric's 16% smaller than with 0.23.0-rc1's compiler.
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.

@@ -888,44 +888,39 @@ class ::String
     end
   end
 
-  # The byte table: -1 keeps a byte, -2 deletes it, anything else is the
-  # byte it becomes. The first time a source names a byte is the one that
-  # counts, as `index` found it before.
+  # `tr` for ASCII sets over well-formed text. A replacement table holds the
+  # byte each byte becomes, itself where no source names it, so the loop
+  # over the text is a load and a store. The first time a source names a
+  # byte is the one that counts, as `index` found it before.
   private def tr_bytes(sources : Array(Char), targets : Array(Char)) : String
-    table = Pointer(Int32).malloc(256_u64)
-    i = 0
-    while i < 256
-      table[i] = -1
-      i = i + 1
-    end
-    i = sources.size - 1
-    while i >= 0
-      table[sources[i].ord] = if targets.empty?
-                                -2
-                              elsif i < targets.size
-                                targets[i].ord
-                              else
-                                targets[targets.size - 1].ord
-                              end
-      i = i - 1
-    end
     source = to_unsafe
     if targets.empty?
+      dropped = Pointer(Bool).malloc(256_u64)
+      sources.each { |c| dropped[c.ord] = true }
       return String.build(bytesize) do |io|
         at = 0
         while at < bytesize
           byte = source[at]
-          io.write_byte(byte) unless table[byte.to_i32] == -2
+          io.write_byte(byte) unless dropped[byte.to_i32]
           at = at + 1
         end
       end
     end
+    table = Pointer(UInt8).malloc(256_u64)
+    i = 0
+    while i < 256
+      table[i] = i.to_u8
+      i = i + 1
+    end
+    i = sources.size - 1
+    while i >= 0
+      table[sources[i].ord] = (i < targets.size ? targets[i] : targets[targets.size - 1]).ord.to_u8
+      i = i - 1
+    end
     String.new(bytesize) do |buffer|
       at = 0
       while at < bytesize
-        byte = source[at]
-        mapped = table[byte.to_i32]
-        buffer[at] = mapped < 0 ? byte : mapped.to_u8
+        buffer[at] = table[source[at].to_i32]
         at = at + 1
       end
     end
@@ -1588,6 +1583,15 @@ class ::String
       at = 0
       stop = bytesize
       while stop > 0
+        # A byte under 0x80 is a character of its own whatever stands
+        # before it, so ASCII is copied without the walk back.
+        last = source[stop - 1]
+        if last < 0x80_u8
+          buffer[at] = last
+          at = at + 1
+          stop = stop - 1
+          next
+        end
         start = char_start(stop)
         k = start
         while k < stop

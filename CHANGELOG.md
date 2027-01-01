@@ -133,6 +133,9 @@ repaired (see Fixed).
 - **An arm64 function with a small frame makes it in one step** (#477,
   @jwaldrip): the pair that saves the frame record moves the stack pointer down
   for the slots too.
+- **Reversing and translating ASCII text is faster:** `String#reverse` copies an
+  ASCII byte without looking back for the character it ends, and `tr` with two
+  ASCII sets reads each byte through a table of bytes.
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.

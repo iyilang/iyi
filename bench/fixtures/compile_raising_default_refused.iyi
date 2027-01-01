@@ -1,0 +1,9 @@
+# A default that never returns is restricted as any value is: only `_`, a free variable and `NoReturn` take it.
+module main
+
+def needs(y : Int32, x : Int32 = raise("no")) : Int32
+  y
+end
+
+never_runs = false
+puts needs(1) if never_runs

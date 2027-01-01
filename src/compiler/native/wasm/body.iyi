@@ -1115,6 +1115,7 @@ pub class WasmFunctionCode
       @code.simd(30)
       @code.op(inst.aux_int == 0_i64 ? 0_u8 : 1_u8)
     when Op::Splat
+      return refuse("a splat that counts is not written for wasm32") unless inst.aux_int == 0_i64
       push(inst.args[0])
       @code.simd(18)
     else

@@ -1,0 +1,8 @@
+import users::{User}
+
+class Copy
+  {% for m in User.methods %}{% if m.name == "go" %}
+    def go(a : {{ User.as_written(m.args[0].restriction) }}) : Nil
+    end
+  {% end %}{% end %}
+end

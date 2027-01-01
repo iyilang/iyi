@@ -31,6 +31,8 @@ INHERIT = re.compile(r"^\s*(?:class|struct)\s+(\w+)\s*<\s*(\w+)")
 WHEN = re.compile(r"^\s*when\s+(.*)$")
 QUOTED = re.compile(r'"([^"\n]+)"')
 SUPER = re.compile(r"\bsuper\b")
+# Macro methods this compiler answers and the hosted one does not, by AST type.
+PORT_ONLY = {"TypeNode": ["as_written"]}
 
 
 def parents():
@@ -234,6 +236,9 @@ def emit():
     lines.append("#")
     lines.append("# The macro methods the hosted compiler answers on a receiver of each AST type,")
     lines.append("# and the receiverless calls it answers. A name not listed is undefined there.")
+    lines.append("# This compiler answers these too, which the hosted one does not (PORT_ONLY):")
+    for name, extra in sorted(PORT_ONLY.items()):
+        lines.append(f'#   {name}: {", ".join(extra)}')
     lines.append("pub class MacroAnswers")
     lines.append("  # Whether the hosted compiler answers `method` on a receiver of `class_name`.")
     lines.append("  def self.receiver?(class_name : String, method : String) : Bool")
@@ -296,7 +301,7 @@ def emit():
     lines.append("  def self.receiver_names(class_name : String) : String")
     lines.append("    case class_name")
     for name in sorted(types):
-        answers = answered(types, blocks, parent_of, name)
+        answers = answered(types, blocks, parent_of, name) + PORT_ONLY.get(name, [])
         if not answers:
             continue
         lines.append(f'    when "{named.get(name, name)}"')

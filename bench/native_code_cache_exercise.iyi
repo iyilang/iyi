@@ -93,11 +93,11 @@ def facts_of(mod : Module, variant : String) : TailFacts
 end
 
 # The object of *text* compiled over the pack at *path*, which it replaces, and how many functions came from there. *variant*:
-# the passes are the release tier's tail, which reads these facts.
+# the passes are the release tier's tail, which reads these facts; `noted`, those it reads of the module itself.
 def over(text : String, name : String, path : String, keeps : Bool = true, passes : Array(PassId) = PASSES, variant : String = "") : {String, Int32}
   mod = load(text, name)
   cache = CodeCache.new(path, "a compiler")
-  facts = variant.empty? ? nil : facts_of(mod, variant)
+  facts = variant.empty? ? nil : variant == "noted" ? TailFacts.of(mod) : facts_of(mod, variant)
   stream = NativeStream.whole(mod, cache, passes, facts)
   fail("#{name}: no stream for #{mod.triple}") if stream.nil?
   found = stream.entries.count { |entry| entry.row.nil? }
@@ -284,6 +284,20 @@ def tail(base : String, dir : String) : Nil
   changed = text.sub(returned, "%r = add i64 %x, 6")
   fail("code is taken that followed another body of an entry") if over(changed, base, pack, false, passes, "entries")[1] != 0
   print "tail ok\n"
+end
+
+# A function the release tier's passes made a constant for, here a number read from memory that the jump into a function of
+# its cycle then writes back into the instructions, is not kept: the module takes those constants in the order of the
+# functions that made them, and code from the cache makes none.
+def floats(path : String, dir : String) : Nil
+  text = File.read(path)
+  pack = File.join(dir, "code-floats")
+  passes = release_tail
+  first = over(text, path, pack, true, passes, "noted")[0]
+  made, found = over(text, path, pack, false, passes, "noted")
+  fail("nothing is taken from the cache") if found == 0
+  fail("the object from the cache differs from the one without it") unless made == first
+  print "floats ok\n"
 end
 
 def shared(base : String) : Nil
@@ -516,6 +530,7 @@ case args[0]?
 when "digests"  then digests(args[1], args[2], args[3])
 when "shared"   then shared(args[1])
 when "tail"     then tail(args[1], args[2])
+when "floats"   then floats(args[1], args[2])
 when "object"   then object(args[1], args[2], args[3], args[4].to_i)
 when "streamed" then streamed(args[1], args[2])
 when "borrowed" then borrowed(args[1], args[2])

@@ -435,6 +435,10 @@ pub struct LocMark
   # A literal of an inline macro starts here, on *location*'s line (hosted LocOriginPragma). It moves no place:
   # `LocMark.line_origins` reads it.
   ORIGIN = 3
+  # The path whose first name starts here names what it names, whoever reads it: the compiler looked it up where the program
+  # wrote it (TypeNode#as_written). `location`'s line is the bytes its names take: a path the macro's text made longer is
+  # another one. It moves no place: `Lexer#named_path_length` reads it.
+  NAMED = 4
 
   getter pos : Int32
   getter kind : Int32
@@ -457,6 +461,10 @@ pub struct LocMark
 
   def self.origin(pos : Int32, line : Int32) : LocMark
     LocMark.new(pos, ORIGIN, Location.new("", line))
+  end
+
+  def self.named(pos : Int32, length : Int32) : LocMark
+    LocMark.new(pos, NAMED, Location.new("", length))
   end
 
   # Whether one of *marks* moves the lexer's place: an ORIGIN names the line of what follows and moves nothing.

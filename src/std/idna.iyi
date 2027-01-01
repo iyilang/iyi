@@ -539,6 +539,12 @@ pub struct IDNA
   # One label as its A-label and its U-label (the same lower-cased text
   # for an ASCII label), or why it is neither.
   private def self.label(text : String) : Tuple(String, String) | IdnaError
+    # No label this long is 63 octets in its ASCII form, and Punycode's
+    # two directions take the square of a label's length: a host of 16,000
+    # bytes held `URI.ascii_host` for 1.5 seconds.
+    if text.bytesize > 1024
+      return IdnaError.new("IDNA: a label of #{text.bytesize} bytes is past the #{MAX_LABEL} octets a DNS label holds")
+    end
     lower = text.downcase
     if ascii?(lower)
       if lower.starts_with?("xn--")

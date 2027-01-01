@@ -627,6 +627,12 @@ pub class MFunction
   # Hoisted literals can be rebuilt at each use instead of occupying a spill slot.
   property vreg_remat : Array(Int64)
   property vreg_rematerializable : Array(Bool)
+  # The values that only a load from the caller's outgoing area makes, each with that load: one of them left without a
+  # register needs no slot, it is read again from where it arrived (regalloc_linear.iyi, find_arrivals).
+  property arrivals : Hash(Int32, MInst)? = nil
+  # Those of them that one operand of one instruction reads: a memory operand there costs no more than a register, so one
+  # is given a register only where none has to be spilled.
+  property arrivals_read_once : Hash(Int32, Bool)? = nil
   # The frame slots of the values the allocator set aside on rare ways, nil where it set none aside.
   property aside_slots : Array(Int32)? = nil
   # A negative count retains every target scratch register until allocation chooses a count.
@@ -702,6 +708,16 @@ pub class MFunction
   end
 
   # Flags a vreg as holding a pointer, or a copy of one's bits. The collector's constraint is checked on the flag.
+  def arrival?(v : Int32) : Bool
+    known = @arrivals
+    !known.nil? && known.has_key?(v)
+  end
+
+  def arrival_read_once?(v : Int32) : Bool
+    known = @arrivals_read_once
+    !known.nil? && known.has_key?(v)
+  end
+
   def mark_pointer(v : Int32) : Nil
     @vreg_pointer[v] = true
   end

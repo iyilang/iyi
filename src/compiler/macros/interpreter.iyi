@@ -5,6 +5,7 @@ import compiler/syntax/ast::{ASTNode, AlignOf, Annotation, Metaclass, ProcNotati
 import compiler/syntax/parser::{Parser}
 import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/syntax/transformer::{SourceTransformer}
+import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
 import compiler/foundation/errors::{ErrorTelling}
@@ -15,7 +16,7 @@ import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
 import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/tools/formatter::{Formatter}
-import compiler/macros/type_facts::{MacroLayout, MacroMemberNode, MacroTypeFacts}
+import compiler/macros/type_facts::{MacroLayout, MacroMemberNode, MacroTypeFacts, MacroWrittenNames}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/answers::{MacroAnswers}
@@ -30,6 +31,32 @@ import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import std/file::{File}
 import std/unicode::{Unicode}
+
+# Whether a written node is an `as_written` answer: it has a path as_written wrote, and no other but the parser's own
+# with no place (the `::Nil` of `T?`).
+class AnswerPaths < Visitor
+  getter written : Bool = false
+  getter others : Bool = false
+
+  def self.answer?(node : ASTNode) : Bool
+    paths = new
+    node.accept(paths)
+    paths.written && !paths.others
+  end
+
+  def visit(node : Path) : Bool
+    if node.iyi_written
+      @written = true
+    elsif node.location || !node.global
+      @others = true
+    end
+    false
+  end
+
+  def visit(node : ASTNode) : Bool
+    true
+  end
+end
 
 # Why an expansion stopped: a `raise`, an undefined name, or a refused macro
 # method. The line and column are the node that failed, as the hosted compiler
@@ -1372,9 +1399,11 @@ pub class MacroInterpreter
     if node.is_a?(Path)
       path = node.as(Path)
       @asked_program = true
-      if path.names.size == 1
+      if path.names.size == 1 && !path.iyi_written
         if bound = @free_bindings[path.names[0]]?
-          return resolve_free_binding(bound)
+          node = resolve_free_binding(bound)
+          mark_given(node, 0_u64, false)
+          return node
         end
       end
       return TypeNode.new(path.names.join("::")) if path.written_type
@@ -1427,6 +1456,7 @@ pub class MacroInterpreter
         return program_type_node if @scope_name == "<Program>"
         type_node = TypeNode.new(@scope_name)
         type_node.facts = @type_facts
+        type_node.given = true
         return type_node
       end
       if iv.name == "@top_level"
@@ -1558,8 +1588,12 @@ pub class MacroInterpreter
         @asked_program = true
         # Ahead of the typing of a def's body there is no program to look a name up in: the site is left to it.
         return NilLiteral.new if cl.name == "resolve?" && !(@path_lookup.nil? && @macro_def) && !resolves?(receiver)
-        return receiver.is_a?(Union) ? resolved_union(receiver) : resolve_written_type(receiver)
+        answer = receiver.is_a?(Union) ? resolved_union(receiver) : resolve_written_type(receiver)
+        # The type an `as_written` answer names is one the program gave.
+        mark_given(answer, 0_u64, false) if AnswerPaths.answer?(receiver)
+        return answer
       end
+      return as_written(receiver, cl) if cl.name == "as_written" && receiver.is_a?(TypeNode)
       if (cl.name == "sort_by" || cl.name == "sort") && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
         return sort_by_call(receiver, cl)
       end
@@ -1592,7 +1626,8 @@ pub class MacroInterpreter
       MacroMethods.in_derive = false
       if value
         # `@type.superclass` of a class under a generic instance, before the program holds the instance.
-        return resolve_written_type(written) if value.is_a?(TypeNode) && (written = value.written)
+        value = resolve_written_type(written) if value.is_a?(TypeNode) && (written = value.written)
+        hand_on(value, receiver, cl.name) if receiver.is_a?(TypeNode) && receiver.given
         return value
       end
       if err = MacroMethods.take_error
@@ -1863,6 +1898,70 @@ pub class MacroInterpreter
       return node
     end
     resolve_written_type(union)
+  end
+
+  # Marks the types *asked* of *type*, a given one, answered with: what its declaration and those below it lead to is
+  # given too, and a relative may be written out (`as_written`). A type listed as below another, and what that leads to,
+  # keeps that other's key. The subclasses of a root are the whole program's types, private ones with them: not given.
+  private def hand_on(found : ASTNode, type : TypeNode, asked : String) : Nil
+    below = type.below
+    case asked
+    when "ancestors", "superclass", "includers"
+      mark_given(found, below, true)
+    when "subclasses", "all_subclasses"
+      name = type.name
+      return if name == "Object" || name == "Reference" || name == "Value" || name == "Struct" || name == "Enum"
+      if below == 0_u64
+        facts = type.facts
+        return if facts.nil? || facts.type_key == 0_u64
+        below = facts.type_key
+      end
+      mark_given(found, below, true)
+    when "union_types", "type_vars", "class", "instance", "[]", "resolve", "resolve?"
+      mark_given(found, below, false)
+    end
+    nil
+  end
+
+  # Marks each type of *found* as one the program gave. The nodes are this call's own: a lookup makes them anew.
+  private def mark_given(found : ASTNode, below : UInt64, relative : Bool) : Nil
+    if found.is_a?(TypeNode)
+      found.given = true
+      found.relative = true if relative
+      found.below = below if below != 0_u64
+    elsif found.is_a?(ArrayLiteral)
+      found.elements.each { |one| mark_given(one, below, relative) }
+    elsif found.is_a?(TupleLiteral)
+      found.elements.each { |one| mark_given(one, below, relative) }
+    elsif found.is_a?(NamedTupleLiteral)
+      found.entries.each { |entry| mark_given(entry.value, below, relative) }
+    end
+    nil
+  end
+
+  # `T.as_written(node)`: *node*, which the program wrote in T, with each name in it standing for what it names there.
+  private def as_written(type : TypeNode, call : Call) : ASTNode
+    values = checked_args(type, call, false, 1, 1)
+    return Nop.new if values.nil?
+    if @macro_def.nil?
+      fail_at(call, "`TypeNode#as_written` is for the body of a method: what a macro writes in a type or a file is a declaration, and its names are looked up in the file it is written in")
+      return Nop.new
+    end
+    facts = type.facts
+    if facts.nil? || facts.type_key == 0_u64
+      fail_at(call, "`TypeNode#as_written` cannot tell where #{type.name} is written")
+      return Nop.new
+    end
+    answer = MacroWrittenNames.read(facts.type_key, type.below, values[0])
+    unless answer.is_a?(ASTNode)
+      fail_at(call, answer.as(String))
+      return Nop.new
+    end
+    unless type.given
+      fail_at(call, "`TypeNode#as_written` is asked of a type the code was given (a type parameter, `@type`, or what one of those declares), and `#{type.name}` is one a macro names")
+      return Nop.new
+    end
+    answer
   end
 
   # The type a written type names. The macro has failed when it names none.
@@ -2160,7 +2259,10 @@ pub class MacroInterpreter
       # An instance is never private to hosted, whatever its generic is.
       facts.is_private = false unless facts.is_private.nil?
       # Before the program makes instances these facts are the generic's, whose class object is not the instance's.
-      node.name_class_object if facts.type_params
+      if facts.type_params
+        node.name_class_object
+        stand_under_object_class(facts) if facts.is_module == true
+      end
       # These three print their arguments whatever they are asked (hosted to_s_with_options).
       facts.bare_name = node.name if sized || base == "Proc"
       # The compiler keeps these under Value; what their source says is `struct`.
@@ -2380,6 +2482,37 @@ pub class MacroInterpreter
   end
 
   # The node of a type as the program holds it; nil where no program is asked, or it does not know the type yet.
+  # The class of a generic module's instance, which no instance made yet answers for itself: hosted's has no superclass
+  # and stands under `Object.class` (GenericModuleInstanceMetaclassType#macro_ancestry), where the generic's own class
+  # is a `Class`.
+  private def stand_under_object_class(instance : MacroTypeFacts) : Nil
+    classed = instance.metaclass_of
+    lookup = @path_lookup
+    return if classed.nil? || lookup.nil?
+    instance.metaclass_of = -> : ASTNode? do
+      found = classed.call
+      if found.is_a?(TypeNode) && (held = found.facts)
+        held.superclass_of = -> : ASTNode? { NilLiteral.new }
+        held.ancestors_of = -> : Array(ASTNode)? do
+          above = [] of ASTNode
+          object = lookup.call(Path.global("Object"))
+          if object.is_a?(TypeNode) && (object_facts = object.facts) && (object_class = object_facts.metaclass_of)
+            if node = object_class.call
+              above << node
+            end
+          end
+          ["Class", "Value", "Object"].each do |name|
+            if node = lookup.call(Path.global(name))
+              above << node
+            end
+          end
+          above
+        end
+      end
+      found
+    end
+  end
+
   def written_type_node(written : ASTNode, argument : Bool = false) : TypeNode?
     lookup = @path_lookup
     return nil if lookup.nil?
@@ -2625,7 +2758,9 @@ pub class MacroInterpreter
             @str << " end"
           else
             @str.emits_docs = true
+            @str.marks_named = !@macro_def.nil?
             val.to_s(@str)
+            @str.marks_named = false
             @str.emits_docs = false
           end
         end

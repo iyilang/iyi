@@ -1,0 +1,7 @@
+# The same of a generic with nothing bound: `self` in a class method called on it is no type a variable holds.
+module main
+
+class Box(T)
+end
+
+puts Box | Nil

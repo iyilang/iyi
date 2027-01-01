@@ -1,0 +1,14 @@
+# A `NoReturn` default with a private name in a union: the union is looked up, and fails there.
+module main
+
+class Shelf
+  private class Inn
+  end
+end
+
+def needs(y : Int32, x : Shelf::Inn? = raise("no")) : Int32
+  y
+end
+
+never_runs = false
+puts needs(1) if never_runs

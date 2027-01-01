@@ -5,6 +5,10 @@ figure names the script that prints it; `python3 bench/machine_probe.py`
 prints your machine beside three reference timings, so a figure taken
 elsewhere can be compared with yours. SPEC.md has the design each one tests.
 
+The edit-loop and full-build seconds for iyi below were taken with 0.22.0 or
+before, a compiler built by LLVM. What 0.23.0 takes beside 0.22.0 is in
+[the 0.23.0 guide](doc/migrating-0.23.0.md#what-gets-better).
+
 ## The edit loop
 
 One script writes the same program three times, in iyi, in Crystal and in Go:

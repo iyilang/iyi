@@ -2,7 +2,7 @@ module compiler/semantic/definition_typing
 
 import compiler/foundation/location::{Location}
 import compiler/semantic/error_sites::{raise_at}
-import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Expressions, Generic, If, Metaclass, NamedArgument, Nop, NumberLiteral, Path, ProcNotation, Self, Splat, TypeDeclaration, UninitializedVar, Union, Var}
+import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, CharLiteral, Def, Expressions, Generic, If, Metaclass, NamedArgument, NilLiteral, Nop, NumberLiteral, Path, ProcNotation, Self, Splat, StringLiteral, SymbolLiteral, TypeDeclaration, TypeOf, UninitializedVar, Union, Var}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{Type, NamedType, ModuleType, SemanticProgram, NonGenericModuleType, NonGenericClassType, EnumType, MetaclassType, TraitType, GenericTraitType, GenericClassType, GenericModuleType, UnionType, NoReturnType, VoidType, TopLevelVisitor, bare_generic_trait?, normalize_path}
@@ -38,6 +38,30 @@ class DefinitionProbeStamper < Visitor
     elsif node.is_a?(Path)
       node.as(Path).iyi_synthetic = true
     end
+    true
+  end
+end
+
+# The `typeof`s a written restriction holds, whether each is of literals alone, and the names written outside them.
+class ProbeTypeofShape < Visitor
+  getter found : Bool = false
+  getter literal : Bool = true
+  getter paths : Array(Path) = [] of Path
+
+  def visit(node : TypeOf) : Bool
+    @found = true
+    node.expressions.each do |expression|
+      @literal = false unless expression.is_a?(NumberLiteral) || expression.is_a?(StringLiteral) || expression.is_a?(CharLiteral) || expression.is_a?(BoolLiteral) || expression.is_a?(SymbolLiteral) || expression.is_a?(NilLiteral)
+    end
+    false
+  end
+
+  def visit(node : Path) : Bool
+    @paths << node
+    true
+  end
+
+  def visit_any(node : ASTNode) : Bool
     true
   end
 end
@@ -142,16 +166,22 @@ class DefinitionProbeRunner
       written = arg.restriction
       return nil unless written
       return nil if virtual_self_probe?(lookup_scope, written)
-      resolved = resolve(lookup_scope, written)
-      return nil unless resolved
-      meet_wall(location, resolved) if walled
       text : String? = nil
-      if resolved.is_a?(TraitType) && !resolved.is_a?(GenericTraitType)
-        text = witness_for(resolved.as(TraitType))
+      if typeof_written?(lookup_scope, written)
+        # Hosted types the `typeof` to name the probe's value, and the call then refuses the restriction
+        # ("can't use typeof in type restrictions"): the port's probe writes the restriction itself.
+        text = written.to_s
       else
-        return nil unless instantiable?(resolved) && nameable?(resolved)
-        return nil if virtual_name?(resolved)
-        text = TypeRenderer.render(resolved.devirtualize)
+        resolved = resolve(lookup_scope, written)
+        return nil unless resolved
+        meet_wall(location, resolved) if walled
+        if resolved.is_a?(TraitType) && !resolved.is_a?(GenericTraitType)
+          text = witness_for(resolved.as(TraitType))
+        else
+          return nil unless instantiable?(resolved) && nameable?(resolved)
+          return nil if virtual_name?(resolved)
+          text = TypeRenderer.render(resolved.devirtualize)
+        end
       end
       return nil unless text
       name = "#{VAR_PREFIX}#{serial}_#{index}"
@@ -204,6 +234,19 @@ class DefinitionProbeRunner
     probe.iyi_definition_probe = true
     @probes << probe
     nil
+  end
+
+  # Whether *written* holds a `typeof` the probe can write as it stands: of literals, beside names that mean the same at
+  # the top level, where the probe is. A `typeof` of anything else leaves the def to its callers.
+  private def typeof_written?(scope : ModuleType, written : ASTNode) : Bool
+    shape = ProbeTypeofShape.new
+    written.accept(shape)
+    return false unless shape.found && shape.literal
+    shape.paths.all? do |path|
+      top = resolve_written(@program, path)
+      scoped = resolve_written(scope, path)
+      !top.nil? && !scoped.nil? && top.object_id == scoped.object_id
+    end
   end
 
   # Refuses, at the def's *location*, a type of a unit module that the def's file does not reach.

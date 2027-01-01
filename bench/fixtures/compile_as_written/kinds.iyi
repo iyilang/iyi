@@ -1,0 +1,30 @@
+module kinds
+
+pub enum Status
+  Draft
+  Live
+end
+
+# What a library that appended to `Status` would reach: it is not `pub`.
+private class StatusSecret
+end
+
+pub class Day
+  getter text : String
+
+  def initialize(@text : String)
+  end
+
+  def to_s : String
+    @text
+  end
+end
+
+pub class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+end
+
+pub LIMIT = 7

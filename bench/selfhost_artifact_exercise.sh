@@ -125,6 +125,9 @@ emit "$HOSTED" "$WORK/hosted.left" app/leaves.iyi || fail "the program with clea
 "$PORT" build -o "$WORK/from_source" app/ordered.iyi || fail "the program with overloads did not build from source"
 "$WORK/from_source" >"$WORK/ordered"
 printf 'square\nshape\nsquare\nsquare\nsquare\n' | diff "$WORK/ordered" - || fail "which overload is called, from source"
+"$PORT" build -o "$WORK/from_source" app/written.iyi || fail "the program whose library writes its names did not build from source"
+"$WORK/from_source" >"$WORK/written"
+printf 'App::WrittenKinds::Status\nLive\nApp::Posted::Hidden\nUnseen\nInt32\n16\nApp::WrittenKinds::Status\nApp::Animals::Dog\n' | diff "$WORK/written" - || fail "what a library writes of a type, from source"
 # What the functions of a module reach of module state, and those of a module that calls it.
 emit "$HOSTED" "$WORK/hosted.tallied" app/tallied.iyi && emit "$PORT" "$WORK/port.tallied" app/tallied.iyi || fail "the program with module state was not described"
 compare -v "$WORK/hosted.tallied" "$WORK/port.tallied" || fail "the artifacts of the program with module state are not the hosted compiler's"
@@ -140,7 +143,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$FIXTURE/app/numbered.iyi" "$FIXTURE/app/declared.iyi" "$FIXTURE/app/inited.iyi" "$FIXTURE/app/started.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$FIXTURE/app/numbered.iyi" "$FIXTURE/app/declared.iyi" "$FIXTURE/app/inited.iyi" "$FIXTURE/app/started.iyi" "$FIXTURE/app/written.iyi" "$FIXTURE/app/written_refused.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -205,6 +208,23 @@ ordered_alone() {
   "$WORK/second" 2>&1 | diff "$WORK/ordered" -
 }
 if ordered_alone "$PORT"; then echo "  and overloads keep their order"; else fail "a build from an artifact with overloads"; fi
+# as_written_alone TOOL: what a library writes of a type's signature and of its subclasses (T.as_written), from the
+# artifacts TOOL writes, and a subclass its module does not export refused there too. The hosted compiler has no method.
+as_written_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/writtens" -o "$WORK/first" app/written.iyi) || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/writtens" -o "$WORK/second" app/written.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/written" - || return 1
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/writtens" -o "$WORK/first" app/written_strays.iyi) || return 1
+  (cd "$WORK/alone" && ! "$1" build --use-iyimod "$WORK/writtens" -o "$WORK/second" app/written_refused.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q '`App::Strays::Fox` is not `pub` and is declared in another module' "$WORK/refused"
+}
+if as_written_alone "$PORT"; then echo "  and a library writes a type's names as its file does"; else fail "a build from artifacts whose library writes with as_written"; fi
+# as_written_placed TOOL: what is wrong in what a library wrote of a type is reported at the type's own line.
+as_written_placed() {
+  (cd "$WORK/whole" && ! "$1" build -o "$WORK/none" app/written_placed.iyi) >"$WORK/placed" 2>&1 || return 1
+  grep -q '^In .*app/posted\.iyi:' "$WORK/placed"
+}
+if as_written_placed "$PORT"; then echo "  and an error in what it wrote names the writer's line"; else fail "the place of an error in what a library wrote"; fi
 # mixed_alone TOOL: the modules an exported type includes, which the bodies of its module ask for.
 mixed_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/mixes" -o "$WORK/first" app/mixed.iyi) || return 1
@@ -528,6 +548,11 @@ scopes_alone() {
   mutant || return 2
   scoped_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
+# places_writer: the place of what a library wrote of a type.
+places_writer() {
+  mutant || return 2
+  as_written_placed "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
 # orders_alone: overloads, from their module's artifact.
 orders_alone() {
   mutant || return 2
@@ -706,6 +731,9 @@ prove "the cleanup of a \`defer\` that travelled is any closure" "$SOURCE/artifa
 prove "what a type imports for itself stays behind" "$SOURCE/artifact/collect.iyi" \
   '    @program.type_import_names["#{type.object_id} #{@key}"]? || [] of String' '    [] of String' \
   -- scopes_alone
+prove "a named mark moves the lexer's place" "$SOURCE/syntax/lexer.iyi" \
+  'mark.kind == LocMark::ORIGIN || mark.kind == LocMark::NAMED' 'mark.kind == LocMark::ORIGIN' \
+  -- places_writer
 prove "an artifact's overloads are placed anew" "$SOURCE/semantic/top_level.iyi" \
   '    at = @program.placed_by_artifact(l, a_def)' '    at = 0' \
   -- orders_alone

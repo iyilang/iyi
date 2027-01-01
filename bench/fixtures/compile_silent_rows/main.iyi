@@ -1,0 +1,145 @@
+# What the port answered, refused or stopped at where the shipped compiler does not: each line is what 0.22.0 prints.
+module main
+
+# `NoReturn` and `Void` written as values are their class objects, not values that never return.
+def shown(t)
+  t
+end
+
+def made(t : T.class) forall T
+  puts T
+  ([] of T).size
+end
+
+puts NoReturn, Void, shown(NoReturn), shown(Void), made(NoReturn)
+never = NoReturn
+puts never
+
+# The class of a generic module's instance, asked before the program makes instances.
+module Held(T)
+end
+
+class Holds
+  include Held(Int32)
+end
+
+{% begin %}
+  puts {{ parse_type("Held(Int32).class").resolve.superclass.stringify }}
+  puts {{ Held(Int32).class.superclass.stringify }}
+  puts {{ Held(Int32).class.ancestors.stringify }}
+{% end %}
+
+# An instance an include writes as its argument is made before the generic superclasses declared after it.
+abstract class Root
+end
+
+class Kid(T) < Root
+end
+
+module Marked(T)
+end
+
+class Marks
+  include Marked(Kid(Int32))
+end
+
+class CharKid < Kid(Char)
+end
+
+def pick(x : Kid(T)) : String forall T
+  "kid of #{T}"
+end
+
+def pick(x) : String
+  "any"
+end
+
+def show(r : Root) : Nil
+  puts pick(r)
+end
+
+both = [CharKid.new, Kid(Int32).new] of Root
+both.each { |r| show(r) }
+puts Int32 | Nil, Root | Nil
+
+# Includes written one after another make their arguments' instances in that order, a nested one's too.
+abstract class Base
+end
+
+class Cell(T) < Base
+end
+
+class Box(T)
+end
+
+module First
+  include Marked(Box(Cell(UInt8)))
+end
+
+class Second
+  include Marked(Cell(Float64))
+end
+
+def held(x : Cell(T)) : String forall T
+  "cell of #{T}"
+end
+
+def held(x) : String
+  "any"
+end
+
+cells = [Cell(Float64).new] of Base
+cells.each { |b| puts held(b) }
+
+# A default whose restriction's walk does not reach the private name is taken.
+class Shelf
+  private class Inn
+  end
+end
+
+def number(x : Array(Shelf::Inn) = 1) : Int32
+  x
+end
+
+def float(x : Pointer(Shelf::Inn) = 1.5) : Float64
+  x
+end
+
+def wide(y : Int32, x : Array(Shelf::Inn) | Int32 = 1, z : Int64 = 2)
+  puts y, x, z.class
+end
+
+def told(x : Shelf::Inn.class = 1) : Int32
+  x
+end
+
+def passed(y : Int32, & : Int32 -> Nil)
+  yield y
+end
+
+def yielding(y : Int32, x : Array(Shelf::Inn) = 1, & : Int32 -> Nil)
+  yield y + x
+end
+
+class Made
+  def initialize(x : Array(Shelf::Inn) = 5)
+    puts x
+  end
+end
+
+puts number, float, told
+wide(0, z: 3)
+yielding(1) { |i| puts i }
+Made.new
+
+# `_` and a free variable take a default that never returns.
+def anything(y : Int32, x : _ = raise("no")) : Int32
+  y
+end
+
+def free(y : Int32, x : T = raise("no")) : Int32 forall T
+  y
+end
+
+never_runs = false
+puts anything(1), free(2) if never_runs

@@ -1,0 +1,5 @@
+module faces
+
+pub trait Named
+  abstract def name : String
+end

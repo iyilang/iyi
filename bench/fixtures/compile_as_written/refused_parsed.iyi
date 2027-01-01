@@ -1,0 +1,4 @@
+import gate::{parsed}
+import users::{User}
+
+parsed(User.new)

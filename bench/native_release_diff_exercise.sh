@@ -79,7 +79,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers masked_copies low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args loop_shapes literal_runs"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers masked_copies low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args loop_shapes literal_runs byte_fill limb_chains"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -706,6 +706,32 @@ mutation 'peephole: the low half of a value that is still read is taken as its l
 mutation 'peephole: a compare is dropped where two ways meet' "$PEEP" \
   '      from[s] = from[s] == -1 ? b : -2 if s >= 0 && s < n' \
   '      from[s] = b if s >= 0 && s < n' release word_forms
+mutation 'chains: a carry word read for itself too is taken from the flag alone' "$PEEP" \
+  'while !chains.has_key?(v) && @reads[v] == 1 && copied_from(v) >= 0' \
+  'while !chains.has_key?(v) && copied_from(v) >= 0' release limb_chains
+mutation 'chains: a word that wraps is taken from the flag' "$ISEL" \
+  'm.signed = wide_terms(i, 3) <= 6 # carry-cannot-wrap' \
+  'm.signed = wide_terms(i, 3) <= 12 # carry-cannot-wrap' release limb_chains
+mutation 'chains: a copy of a limb stays where the limb is not made yet' "$PEEP" \
+  'if inst.uses.any? { |op| op.kind == OperandKind::Virtual && made.includes?(op.reg) }' \
+  'if inst.uses.any? { |op| false }' release limb_chains
+mutation 'peephole: a flag asked again is asked the other way round' "$PEEP" \
+  'insts[j].cond = insts[j].cond == 5 ? cc : cc_invert(cc) # flag-test-condition' \
+  'insts[j].cond = insts[j].cond == 4 ? cc : cc_invert(cc) # flag-test-condition' release limb_chains
+mutation 'peephole: a flag turned round is left as it was' "$PEEP" \
+  'flag.cond = cc_invert(flag.cond) if op == XOp::XorImm' \
+  'nil if op == XOp::XorImm' release limb_chains
+mutation 'peephole: a product with a factor in memory is encoded as a sum' "$PEEP" \
+  'digit = uop == XOp::Imul ? memory_imul : register_alu_digit(uop)' \
+  'digit = uop == XOp::Imul ? 0 : register_alu_digit(uop)' release limb_chains
+mutation 'peephole: a factor in memory is read from the start of its record' "$PEEP" \
+  'm.imm = load.imm # memory-factor-place' 'm.imm = 0_i64 # memory-factor-place' release limb_chains
+X86_PRESSURE=1 mutation 'regalloc: an argument is read again where a tail call has written' "$RA" \
+  'return nil if !arrival_load?(fn.isa, inst) && names_frame_pointer?(fn.isa, inst) # arrival-area-written' \
+  'nil # arrival-area-written' release limb_chains
+X86_PRESSURE=1 mutation 'regalloc: an argument a loop writes is read where it arrived' "$RA" \
+  'next unless writes[v] == 1 && !fn.vreg_wide[v] # arrival-written-once' \
+  'next unless !fn.vreg_wide[v] # arrival-written-once' release limb_chains
 mutation 'idiom: a choice by bits is made with the wrong word' src/compiler/ir/opt/idiom.iyi \
   '      return {mask, set.args[1 - s], clear.args[1 - c]} if set.args[s] == mask # choose-same-mask' \
   '      return {mask, set.args[1 - s], clear.args[c]} if set.args[s] == mask # choose-same-mask' release word_forms
@@ -752,6 +778,14 @@ mutation 'regalloc: a store to a spill slot is dropped though the slot is read b
 # spill-end
 X86_PRESSURE=1 mutation 'regalloc: how often a block runs is not held to a number that can be added up' "$RA" \
   '      while d > 0 && factor < most_frequent # deep-loops-saturate' '      while d > 0 && factor < limit # deep-loops-saturate' release deep_loops
+
+# A splat that counts is made of the two halves of the steps: each selector's own is broken.
+mutation 'isel: the halves of a splat that counts change places' "$ISEL" \
+  'made = packed(0x6C_i64, halves[0], halves[1]) # packed-counting-halves' \
+  'made = packed(0x6C_i64, halves[1], halves[0]) # packed-counting-halves' release byte_fill
+[ "$HOST_ARCH" != arm64 ] || mutation 'isel: the halves of a splat that counts change places on arm64' src/compiler/native/aarch64/isel.iyi \
+  'made = packed(0x4EC03800_i64, low, high) # packed-counting-halves' \
+  'made = packed(0x4EC03800_i64, high, low) # packed-counting-halves' release byte_fill
 
 mutation 'peephole: a loop test whose other way does not follow is left to fall through' "$PEEP" \
   'return if follows && other == after # loop-test-falls' 'return if follows # loop-test-falls' release loop_shapes

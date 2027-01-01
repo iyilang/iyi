@@ -1,0 +1,11 @@
+# An instance variable written `uninitialized` takes no root type either.
+@[Unsafe("the variable is never read")]
+module main
+
+class Holder
+  def initialize
+    @held = uninitialized Value
+  end
+end
+
+Holder.new

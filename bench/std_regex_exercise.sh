@@ -432,6 +432,9 @@ PY
     echo "  $label: caught"
   fi
 }
+mutate "no limit on states" 'raise "regex: pattern too large: more than #{MAX_STATES} states" if @count == MAX_STATES' '' "1048576 states"
+mutate "no limit on capture positions" '    if @nfa.count.to_i64 * (@names.size.to_i64 * 2_i64) > RxBuilder::MAX_SLOTS.to_i64' '    if false' "capture positions"
+mutate "a class built again for each copy" '    found = @classes[class_key(at)]?' '    found = @classes[-1_i64]?' "compiles in under 5 s"
 mutate "a match state that never cuts" '            matched = true
             break' '            matched = true'
 # The closure walks its own stack, out2 pushed under out1 so out1's states
@@ -475,14 +478,14 @@ mutate "a literal that ignores IGNORE_CASE" '    if @fold
       orbit'
 mutate "a class that ignores IGNORE_CASE" '    set.fold if @fold
     set.negate if neg
-    single' '    set.negate if neg
-    single'
+    new_class' '    set.negate if neg
+    new_class'
 # Caught first by the oracle's `(?i)[^α-ω]`, which then takes `Α`.
 mutate "a class negated before it is folded" '    set.fold if @fold
     set.negate if neg
-    single' '    set.negate if neg
+    new_class' '    set.negate if neg
     set.fold if @fold
-    single'
+    new_class'
 mutate "^ under m only at the start" 'pos == 0 || @src[pos - 1] == 10_u8' 'pos == 0'
 mutate "a dot that ignores s" '@dotall ? RxNfa::ANY : RxNfa::ANY_BUT_NEWLINE' 'RxNfa::ANY_BUT_NEWLINE'
 mutate "x that skips nothing" '    return unless @extended' '    return'

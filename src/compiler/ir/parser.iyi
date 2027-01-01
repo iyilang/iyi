@@ -1193,9 +1193,16 @@ class IrParser
       shape.set(Op::Freeze, t, 0_i64, nil)
     when "splat"
       operand(c, types, resolve, shape, nil, true)
+      step = 0_i64
+      if c.ident?("step")
+        c.take
+        number = c.take
+        c.fail("the step of a splat is a number, not #{c.describe(number)}") unless number.kind == TokKind::Int
+        step = number.num
+      end
       c.expect_ident("to")
       t = parse_type(c, types)
-      shape.set(Op::Splat, t, 0_i64, nil)
+      shape.set(Op::Splat, t, step, nil)
     when "widen"
       kind = c.take.text
       half = c.take.text

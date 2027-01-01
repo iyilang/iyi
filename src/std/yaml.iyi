@@ -1811,7 +1811,9 @@ pub class Parser
         fail(wants, at)
         return at + 2
       end
-      point = point * 16 + d
+      # Past the last code point is refused below; more digits of it are
+      # not read into the number, which eight of them overflowed.
+      point = point * 16 + d if point <= 0x10FFFF
       i = i + 1
     end
     if point > 0x10FFFF

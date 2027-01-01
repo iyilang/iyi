@@ -41,11 +41,12 @@ EXE = ".exe" if os.name == "nt" else ""
 # macOS pays a whole 16 KB page for each step. Since 5060e49380 `__got` has a `__DATA_CONST` page of its own, which dyld
 # makes read-only as 0.22.0's linker had it, and `--release` code, with its loops made of tail calls and its wider
 # inlining, crossed a page: `hello` went from 246 and 200 KB to 263 and 232, the heavier library's is 288 and 269, and
-# the bounds lie between.
+# the bounds lie between. `--release` `hello` on macOS has since come down to 207 KB, and its heavier library's to 243, so
+# its bound is that 207 and a tenth.
 BOUNDS = {
     "linux-x86_64": (479, 352, 258),
     "linux-arm64": (479, 455, 395),
-    "darwin-arm64": (482, 278, 247),
+    "darwin-arm64": (482, 278, 228),
     "windows-x86_64": (480, 210, 193),
 }
 

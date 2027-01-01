@@ -348,6 +348,9 @@ left_out "what the head left settled" '    word(fn.settled) # digest-settled
 ' '' tails
 left_out "what a load of an immutable global folds to" '      folded_value(value) if @tail
 ' '' tails
+left_out "what a load of a part of an immutable global folds to" '    return nil unless folds && !met?(global)' '    return nil unless folds && (global.value_type.int? || global.value_type.pointer?) && !met?(global)' tails
+left_out "which calls are written at one place" '    word(written_at(loc)) if loc && @tail && inst.op == Op::Call # digest-written
+' '' tails
 left_out "whether a global the tail names is defined" ' | flag(value.nil?).unsafe_shl(1_u64)) # digest-folded' ') # digest-folded' tails
 left_out "a loop's mark on a block" '      word(flag(block.loop_id != 0)) if @tail # digest-loop
 ' '' tails

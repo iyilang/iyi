@@ -181,6 +181,15 @@ end
 # A Windows function with a funclet, which no thread makes, and a copy the selector calls a helper for.
 FUNCLETS = "; iyi-ir 1\nmodule \"funclets\"\ntarget triple = \"x86_64-pc-windows-msvc\"\ntarget datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ndeclare external i32 @__CxxFrameHandler3(...)\ndeclare external void @may()\ndefine internal ptr @__iyi_native_memcpy(ptr %to, ptr %from, i64 %n) {\nentry:\n  ret ptr %to\n}\ndefine external void @copy(ptr %a, ptr %b, i64 %n) personality ptr @__CxxFrameHandler3 {\nentry:\n  invoke void () @may() to label %ok unwind label %cleanup\nok:\n  intrinsic llvm.memcpy.p0.p0.i64(ptr %a, ptr %b, i64 %n, i1 false)\n  ret void\ncleanup:\n  %cp = cleanuppad within none []\n  cleanupret from %cp unwind to caller\n}\n"
 
+# Two checks that fail by a call and a trap each, their calls at the places the test gives them.
+TRAPS = "; iyi-ir 1\nmodule \"traps\"\ntarget triple = \"x86_64-unknown-linux-gnu\"\ntarget datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\nfile \"/src/one.iyi\"\n@sizes = internal constant [2 x i64] [ i64 3, i64 5 ], align 8\ndeclare external void @raise()\ndefine external void @f(i1 %c) {\nentry:\n  br i1 %c, label %one, label %two\none:\n  call void () @raise() !loc(0, 10, 3)\n  unreachable\ntwo:\n  call void () @raise() !loc(0, 20, 3)\n  unreachable\n}\ndefine external i64 @second() {\nentry:\n  %at = getelementptr inbounds [2 x i64], ptr @sizes, i64 0, i64 1\n  %v = load i64, ptr %at, align 8\n  ret i64 %v\n}\n"
+
+# The digest of the function that fails twice, its two calls at the lines *one* and *two*.
+def trapped(cache : CodeCache, one : Int32, two : Int32) : String
+  text = TRAPS.sub("!loc(0, 10, 3)", "!loc(0, #{one}, 3)").sub("!loc(0, 20, 3)", "!loc(0, #{two}, 3)")
+  tail_digest(cache, load(text, "traps"), "f")
+end
+
 def tail_digest(cache : CodeCache, mod : Module, name : String) : String
   digest = cache.digest(mod.target.to_s, true)
   fail("the code of `#{name}` is not kept") unless digest.read(mod.get_function(name))
@@ -250,6 +259,15 @@ def tail(base : String, dir : String) : Nil
   fail("no stream for #{funclets.triple}") if stream.nil?
   stream.sweeps = true
   object_bytes(compile_module(funclets, false, stream), "funclets")
+
+  # A part of a constant the tail folds, and the calls it makes one trap of where they are written at one place. Lines that
+  # moved alone change neither.
+  sizes = "[ i64 3, i64 5 ]"
+  second = tail_digest(cache, load(TRAPS, "traps"), "second")
+  fail("what a load of a part of an immutable global folds to is not told") if tail_digest(cache, load(TRAPS.sub(sizes, "[ i64 3, i64 6 ]"), "traps"), "second") == second
+  apart = trapped(cache, 10, 20)
+  fail("a function whose lines moved has another tail digest") unless trapped(cache, 12, 31) == apart
+  fail("that two failing calls are written at one place is not told") if trapped(cache, 10, 10) == apart
 
   # What the stream holds of TailFacts is in every digest.
   returned = "%r = add i64 %x, 5"

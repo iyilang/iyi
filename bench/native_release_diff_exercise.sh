@@ -796,6 +796,10 @@ mutation 'isel: the halves of a splat that counts change places' "$ISEL" \
   'made = packed(0x4EC03800_i64, low, high) # packed-counting-halves' \
   'made = packed(0x4EC03800_i64, high, low) # packed-counting-halves' release byte_fill
 
+mutation 'isel: a remainder taken from a divide before it is its quotient' "$ISEL" \
+  'result = op == Op::SDiv || op == Op::UDiv ? parts[0] : parts[1] # quotient-or-remainder' \
+  'result = !first.nil? || op == Op::SDiv || op == Op::UDiv ? parts[0] : parts[1] # quotient-or-remainder' release paired_divides
+
 mutation 'peephole: a loop test whose other way does not follow is left to fall through' "$PEEP" \
   'return if follows && other == after # loop-test-falls' 'return if follows # loop-test-falls' release loop_shapes
 

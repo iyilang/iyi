@@ -2215,6 +2215,8 @@ require "./file"
       # the next carve into the run faulted with 0xC0000005 - and no touch
       # lands between the two calls: a cold run is on no list, and the
       # carve cannot find it until the sweep that released it counts it.
+      # The sweep's own cold runs are left decommitted, which takes knowing
+      # who may touch them (`IyiHeap.release_cold`).
       fun __iyi_release_pages(address : UInt64, length : UInt64) : Nil
         LibC.VirtualFree(Pointer(Void).new(address), length, 0x4000_i32)
         LibC.VirtualAlloc(Pointer(Void).new(address), length, 0x1000_i32, 4_i32)
@@ -4237,6 +4239,12 @@ require "./file"
         high = arena + stop * PAGE
         set_idle(arena, low, high, false)
         set_cold(arena, low, high, false) unless warm
+        # A cold run comes back committed (`release_cold`), as far as its last
+        # chunk goes: cut at a slice's word, the run ends below a page that
+        # stays cold and that chunk's tail is on it.
+        {% if flag?(:win32) %}
+          commit(low, chunk_end(arena, high)) unless warm
+        {% end %}
         idle_sub(arena, stop - page, warm)
         IyiStat.add(IyiStat::PAGES_REOPENED, stop - page)
         IyiStat.add(IyiStat::PAGES_REWARMED, stop - page) if warm
@@ -4360,13 +4368,44 @@ require "./file"
         {% if flag?(:gc_release_timing) %}
           started = IyiMark.now_ns
         {% end %}
-        __iyi_release_pages(address, length)
+        {% if flag?(:win32) %}
+          release_cold(address, length)
+        {% else %}
+          __iyi_release_pages(address, length)
+        {% end %}
         {% if flag?(:gc_release_timing) %}
           IyiStat.add(IyiStat::RELEASE_NS, IyiMark.now_ns - started)
         {% end %}
         IyiStat.add(IyiStat::RELEASE_CALLS, 1_u64)
         IyiStat.add(IyiStat::RELEASE_CALLS_INSIDE, 1_u64) if inside
         IyiStat.add(IyiStat::PAGES_RELEASED, length.unsafe_shr(PAGE_SHIFT))
+      end
+
+      # Windows charges a page for being committed, and a cold run that was
+      # decommitted and committed again gave back its memory and none of its
+      # charge: an arena was charged for the most it ever held until it was
+      # empty and let go (iyilang/iyi#390). So a cold run is left
+      # decommitted, and `take_run`, the one way back into use, commits it.
+      # But not all of it is nobody's. The chunk that reaches into the run
+      # from below has its head on a page that is not the run's: it may be on
+      # a list, and its owner writes its tail with nothing to ask first. The
+      # pages it reaches are committed again here, zero as the others would
+      # read. Every other byte of the run is a chunk's whose head is in it,
+      # which no list, mark or sweep reads while its page is idle.
+      @[Effect(:collector)]; def self.release_cold(low : UInt64, length : UInt64) : Nil
+        {% if flag?(:win32) %}
+          LibC.VirtualFree(Pointer(Void).new(low), length, 0x4000_i32)
+          stop = chunk_end(low & (0_u64 &- MAP), low)
+          commit(low, stop < low + length ? stop : low + length) if stop > low
+        {% end %}
+      end
+
+      # Where the last chunk that begins below `page` ends, up to the page
+      # boundary: `page` itself when no chunk reaches past it.
+      def self.chunk_end(arena : UInt64, page : UInt64) : UInt64
+        first = arena_first(arena)
+        chunk = read64(arena + OFF_CHUNK)
+        (first + (page - first + chunk - 1_u64).unsafe_div(chunk) * chunk + PAGE - 1_u64) & (0_u64 &- PAGE)
       end
 
       def self.release_calls : UInt64

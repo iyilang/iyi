@@ -6117,12 +6117,13 @@ expected_run() {
   echo "decisive: $fixture prints $(tr '\n' ' ' < "$WORK/$fixture.expected.out" | cut -c1-160)"
   return 1
 }
-# large_array_run TOOL: expected_run of pipeline_large_static_array, and its executable is under 1,000,000 bytes.
+# large_array_run TOOL: expected_run of pipeline_large_static_array, and its executable is under 600,000 bytes. The most it
+# takes on a host is 340 KB, and the least a mutant of the two below made of it on Linux is 750 KB.
 large_array_run() {
   local size
   expected_run "$1" pipeline_large_static_array || return
   size=$(wc -c < "$WORK/pipeline_large_static_array.expected$EXE" | tr -d ' ')
-  [ "$size" -lt 1000000 ] && return 0
+  [ "$size" -lt 600000 ] && return 0
   echo "decisive: pipeline_large_static_array is $size bytes"
   return 1
 }
@@ -8922,10 +8923,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     # The unit module's class-variable initializer is typed by the initializer pre-pass (hosted
     # visit_class_vars_initializers, before the main pass); the class-body visit reuses that type, so
     # without the pre-pass the initializer's first node has no type when the class variable is typed.
+    # The first such node the program meets is the runtime's: `@@stack_bytes`'s number, or on darwin the `false` of
+    # a task group's `left_open`.
     prove_mutation "a pre-typed class-variable initializer of a unit module is never typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
       $'    type_once(value, inner)\n    @program.current_imports = saved_imports' \
       $'    @program.current_imports = saved_imports' -- imported_array_mutation_check \
-      src/compiler/semantic/main_visitor.iyi '^BUG: node has no type: 262144_u64$' || status=1
+      src/compiler/semantic/main_visitor.iyi '^BUG: node has no type: (262144_u64|false)$' || status=1
   else
     echo "  INVALID: imported array mutations have no passing baseline" >&2; status=1
   fi

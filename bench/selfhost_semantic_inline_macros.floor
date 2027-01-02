@@ -111,7 +111,7 @@ src/compiler/foundation/call_marks.iyi 7
 src/compiler/foundation/compile_stop.iyi 7
 src/compiler/foundation/entry_source.iyi 12
 src/compiler/foundation/enums.iyi 8
-src/compiler/foundation/error_text.iyi 79
+src/compiler/foundation/error_text.iyi 81
 src/compiler/foundation/errors.iyi 28
 src/compiler/foundation/location.iyi 97
 src/compiler/foundation/named_key.iyi 5

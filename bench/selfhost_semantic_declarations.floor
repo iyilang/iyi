@@ -46,7 +46,7 @@ src/compiler/artifact/written.iyi 21
 # file shrank: the file holds 7 declarations and every one agrees; this row was 19 while the file held more
 src/compiler/backend/backend.iyi 7
 src/compiler/backend/llvm/emit.iyi 15
-src/compiler/backend/llvm/import.iyi 167
+src/compiler/backend/llvm/import.iyi 169
 src/compiler/backend/llvm/llvm_backend.iyi 0
 src/compiler/backend/llvm/translate.iyi 58
 # file shrank: the file holds 4 declarations and every one agrees; this row was 6 while the file held more
@@ -106,7 +106,7 @@ src/compiler/foundation/call_marks.iyi 7
 src/compiler/foundation/compile_stop.iyi 7
 src/compiler/foundation/entry_source.iyi 12
 src/compiler/foundation/enums.iyi 12
-src/compiler/foundation/error_text.iyi 78
+src/compiler/foundation/error_text.iyi 80
 src/compiler/foundation/errors.iyi 29
 src/compiler/foundation/location.iyi 101
 src/compiler/foundation/named_key.iyi 5
@@ -546,11 +546,11 @@ src/iyi/array.iyi 113
 src/iyi/atomic.iyi 11
 src/iyi/chaos.iyi 81
 src/iyi/chaos_points.iyi 7
-src/iyi/concurrency.iyi 640
+src/iyi/concurrency.iyi 641
 # Windows takes the `{% if flag?(:win32) %}` arm of IyiSchedulerState that declares
 # `@deadline_timer` and `stdin_waiter`: two more instance variables, both agreeing.
 # CI's Windows host (x86-64) measures 623 of 623 (Tuntii/iyi run 51010633848).
-src/iyi/concurrency.iyi@windows 629
+src/iyi/concurrency.iyi@windows 630
 # A Windows host (x86-64) measures 614 of 614 (tssh, 5df79f79e4).
 src/iyi/enum.iyi 16
 src/iyi/file.iyi 9

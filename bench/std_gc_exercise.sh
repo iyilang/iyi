@@ -13,8 +13,9 @@
 #     thread, each answers only after the holder lets go, on the real module.
 #   * Negative proofs, each run once: copies of the module that report a
 #     constant collection count, that leave the trigger on under `disable`,
-#     that answer false for every heap pointer, or that free nothing each fail
-#     at their named check. Copies of the runtime whose walks of `stats` and
+#     that answer false for every heap pointer, that leave the large mappings
+#     out of the committed figure, or that free nothing each fail at their
+#     named check. Copies of the runtime whose walks of `stats` and
 #     `is_heap_ptr` hold at a large chunk while a second thread frees it die of
 #     the memory fault on the walk's next read, after the walk's marker; the
 #     same walks with the lock kept let the free wait, then pass.
@@ -212,6 +213,9 @@ prove_fails "disable leaves the trigger on" disable_noop \
 prove_fails "is_heap_ptr answers false for every pointer" never_heap \
   "ASSERTION FAILED: a chunk's start is a heap pointer" \
   's/^    base != 0_u64$/    base == 18446744073709551615_u64/'
+prove_fails "the committed figure leaves the large mappings out" committed_arenas \
+  'ASSERTION FAILED: a large chunk is committed whole \([0-9]+ -> [0-9]+\)' \
+  's/committed += IyiHeap.large_mapped(large)/committed += 0_u64/'
 prove_fails "free does nothing" free_noop \
   'ASSERTION FAILED: a freed chunk is not' \
   's/    IyiHeap.free(pointer)/    pointer/'

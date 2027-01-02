@@ -30,7 +30,8 @@
 #
 # The numbers are named for what they are, not for what another runtime
 # would call them: `mapped_bytes` is what the arenas and large mappings
-# reserve from the machine, not bytes in use; `bytes_since_collection` is
+# reserve from the machine, not bytes in use; `committed_bytes` is how much
+# of that the system has promised memory for; `bytes_since_collection` is
 # the allocation word the trigger reads and every collection resets;
 # `bytes_freed_by_last_sweep` and `bytes_kept_by_last_sweep` are the last
 # sweep's tally; `collections` is how many have run. There is no lifetime
@@ -89,6 +90,12 @@ pub struct GC
     # Bytes the arenas and large mappings hold from the machine. A
     # reservation, counted in whole mappings; not bytes in use.
     getter mapped_bytes : UInt64
+    # Bytes of those mappings the system holds memory ready for, touched or
+    # not. Windows charges a page for being committed and an arena is
+    # committed as it is carved, so there it is less than `mapped_bytes`,
+    # and it is the collector's part of a process's private bytes. Linux
+    # and macOS have no such state: a mapping counts whole.
+    getter committed_bytes : UInt64
     # Bytes allocated since the last collection: the word the allocation
     # trigger reads, folded in per cache slice and reset by every
     # collection.
@@ -101,13 +108,13 @@ pub struct GC
     getter collections : UInt64
 
     # Stats holding the numbers given; `GC.stats` makes them.
-    def initialize(@mapped_bytes : UInt64, @bytes_since_collection : UInt64, @bytes_freed_by_last_sweep : UInt64, @bytes_kept_by_last_sweep : UInt64, @collections : UInt64)
+    def initialize(@mapped_bytes : UInt64, @committed_bytes : UInt64, @bytes_since_collection : UInt64, @bytes_freed_by_last_sweep : UInt64, @bytes_kept_by_last_sweep : UInt64, @collections : UInt64)
     end
 
-    # The five numbers on one line, as `mapped=... since_collection=...
-    # freed=... kept=... collections=...`.
+    # The six numbers on one line, as `mapped=... committed=...
+    # since_collection=... freed=... kept=... collections=...`.
     def to_s : String
-      "mapped=#{@mapped_bytes} since_collection=#{@bytes_since_collection} freed=#{@bytes_freed_by_last_sweep} kept=#{@bytes_kept_by_last_sweep} collections=#{@collections}"
+      "mapped=#{@mapped_bytes} committed=#{@committed_bytes} since_collection=#{@bytes_since_collection} freed=#{@bytes_freed_by_last_sweep} kept=#{@bytes_kept_by_last_sweep} collections=#{@collections}"
     end
   end
 
@@ -240,18 +247,47 @@ pub struct GC
   @[Effect(:runtime_timing)]
   def self.stats : Stats
     mapped = 0_u64
+    committed = 0_u64
     IyiHeap.lock
     arena = IyiHeap.first_arena
     while arena != 0_u64
       mapped += IyiHeap::MAP
+      committed += committed_in(arena)
       arena = IyiHeap.arena_next(arena)
     end
     large = IyiHeap.first_large
     while large != 0_u64
       mapped += IyiHeap.large_mapped(large)
+      committed += IyiHeap.large_mapped(large)
       large = IyiHeap.large_next(large)
     end
     IyiHeap.unlock
-    Stats.new(mapped, IyiMark.allocated_since, IyiMark.bytes_freed, IyiMark.bytes_kept, IyiMark.collections)
+    Stats.new(mapped, committed, IyiMark.allocated_since, IyiMark.bytes_freed, IyiMark.bytes_kept, IyiMark.collections)
+  end
+
+  # What of an arena is committed, from the words its class commits by
+  # (`IyiHeap.commit_tables`): the pages before the grid, the grid as far as
+  # the last slab goes, and the two tables behind it. Windows could be asked,
+  # and a walk by `VirtualQuery` takes some 30 us an arena under the lock.
+  def self.committed_in(arena : UInt64) : UInt64
+    {% if flag?(:win32) %}
+      page = IyiHeap::PAGE - 1_u64
+      whole = 0_u64 &- IyiHeap::PAGE
+      first = IyiHeap.arena_first(arena)
+      grid = IyiHeap.read64(arena + IyiHeap::OFF_TABLE_END)
+      # A partition's arena: its tables whole, and its grid to the frontier.
+      if first + grid == arena + IyiHeap::MAP
+        return ((IyiHeap.arena_high(arena) + page) & whole) - arena
+      end
+      chunks = grid.unsafe_div(IyiHeap.arena_chunk(arena))
+      entries = (arena + IyiHeap::META + chunks * IyiHeap::META_ENTRY + page) & whole
+      marks = IyiHeap.read64(arena + IyiHeap::OFF_MARKS)
+      low = marks & whole
+      low = entries if low < entries
+      high = (marks + chunks + page) & whole
+      (entries - arena) + (high - low) + ((grid + page) & whole)
+    {% else %}
+      IyiHeap::MAP
+    {% end %}
   end
 end

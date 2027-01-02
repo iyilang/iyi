@@ -4920,6 +4920,19 @@
   @deAYS, whose program that draws with Direct2D crashed in 2 of 400 runs
   and in 0 of 1,000 with it. `bench/windows_exercise.sh` refuses each stop
   103 times, and its copy that answers 0 again dies.
+- **`GC.stats` says how much of the heap is committed (#390, @Tuntii).**
+  `mapped_bytes` counts a 16 MiB arena whole from its first object, and
+  Windows charges a program only for what it commits of one, so nothing a
+  program could read said what the collector's part of its private bytes
+  was: a small one mapped 240 MB and had 9 committed. `committed_bytes` is
+  that part, and `Stats#to_s` prints it. It is reckoned from the words an
+  arena commits by, not asked of `VirtualQuery`, which took 1 ms a call at
+  31 arenas under the runtime lock where the whole of `stats` takes 0.6 us.
+  Linux and macOS do not commit a page apart from mapping it, and the two
+  figures are one there. `GC::Stats.new` takes it as its second argument.
+  `bench/std_gc_exercise.iyi` holds the figure against `VirtualQuery`'s on
+  Windows, and a copy of the module that leaves the large mappings out of
+  it fails.
 - **Windows: an arena's tables are committed with its slabs, not whole
   (#390, #393, @Tuntii).** An arena committed four bytes for every chunk its 16 MiB could
   hold when it was mapped - 4 MiB for the 16-byte class - because the mark

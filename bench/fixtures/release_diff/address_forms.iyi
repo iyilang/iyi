@@ -129,6 +129,12 @@ def copied_field(p : Pointer(Int64)) : Int64
   p[0] &* 3_i64 &+ p[1] &* 5_i64 &+ p[2] &* 7_i64 &+ p[3]
 end
 
+# The bits of one field go to another, and neither they nor the field are read again: no update in memory.
+@[NoInline]
+def moved_field(p : Pointer(Int64), step : Int64) : Nil
+  p[1] = p[0] ^ step
+end
+
 @[NoInline]
 def counted_down(p : Pointer(Int32)) : Int32
   turns = 0
@@ -339,6 +345,9 @@ puts "tallied #{tallied(tally, 23, 4294967296_i64)}"
 down = Pointer(Int32).malloc(1_u64)
 down.value = 9
 puts "read #{updated_and_read(fresh(2), 11_i64)} copied #{copied_field(fresh(4))} down #{counted_down(down)} #{down.value}"
+moved = fresh(4)
+moved_field(moved, 11_i64)
+puts "moved #{moved[0]} #{moved[1]}"
 bits = 0x8421_1248_f00f_5aa5_u64
 64.times do |n|
   puts "carried #{n} #{carried(n.unsafe_to_u64, 31_u64, bits, n, n.to_i64)} #{carried32(bits, n, -n)} #{carried_twice(bits, n, n.to_i64 &* 7_i64)}"

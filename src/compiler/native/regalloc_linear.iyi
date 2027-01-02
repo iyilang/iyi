@@ -2556,18 +2556,118 @@ class LinearScan
     end
     return slots if kept.empty?
     alone = !@fn.eh.nil? || @fn.blocks.any? { |block| !block.eh_succs.empty? } # spill-share-unwind
+    # Values joined take one slot, from the first position any of them is live at to the last.
+    leader = alone ? nil : join_spilled(kept)
+    whole = kept
+    unless leader.nil?
+      whole = [] of Int32
+      kept.each do |iv|
+        to = leader[iv]
+        if to == iv
+          whole << iv
+        else
+          starts[to] = starts[iv] if starts[iv] > starts[to]
+          ends[to] = ends[iv] if ends[iv] < ends[to]
+        end
+      end
+    end
     # The earliest first: the keys are the positions below zero.
-    ending = sort_by_key(kept, ends)
+    ending = sort_by_key(whole, ends)
     free = [] of Int32
     done = 0
-    sort_by_key(kept, starts).each do |iv|
+    sort_by_key(whole, starts).each do |iv|
       while !alone && ends[ending[done]] > starts[iv] # spill-share-disjoint
         free << slots[ending[done]] unless @fn.vreg_wide[ending[done]]
         done = done + 1
       end
       slots[iv] = free.empty? || @fn.vreg_wide[iv] ? @fn.frame.add_slot(spill_slot_size(@fn, iv), 8) : free.pop
     end
+    unless leader.nil?
+      kept.each { |iv| slots[iv] = slots[leader[iv]] }
+    end
     slots
+  end
+
+  # Spilled values a copy joins, as a phi and what enters it are, join one another where their spans never meet: they
+  # take one slot, and the copy between them moves nothing (copy-same-slot). The copies of the deepest loops are asked
+  # first, as a join made can keep a later one from being made. Answers, for each value of *kept*, the one it joined.
+  def join_spilled(kept : Array(Int32)) : Array(Int32)
+    leader = int_row(@vcount, -1)
+    spilled = bool_row(@vcount)
+    kept.each do |v|
+      leader[v] = v
+      spilled[v] = @homes[v] == -1
+    end
+    depth = loops.depth
+    into = [] of Int32
+    from = [] of Int32
+    deepest = [] of Int64
+    order = [] of Int32
+    @fn.blocks.each_with_index do |block, b|
+      block.insts.each do |inst|
+        next unless inst.size == 64 && inst.asm.nil? && register_copy?(@fn.isa, inst)
+        next unless inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
+        d = inst.defs[0].reg
+        s = inst.uses[0].reg
+        next unless d != s && spilled[d] && spilled[s] && @fn.vreg_classes[d] == @fn.vreg_classes[s] && @fn.vreg_wide[d] == @fn.vreg_wide[s] && spill_slot_size(@fn, d) == spill_slot_size(@fn, s)
+        order << into.size
+        into << d
+        from << s
+        deepest << depth[b].to_i64
+      end
+    end
+    return leader if into.empty?
+    # The spans of each joined set, as pairs of first and last position, in order.
+    spans = Array(Array(Int32)?).new(@vcount, nil)
+    sort_by_key(order, deepest).each do |k|
+      a = joined(leader, into[k])
+      b = joined(leader, from[k])
+      next if a == b
+      met = spans[a] || spans_of(a)
+      other = spans[b] || spans_of(b)
+      both = disjoint_union(met, other)
+      next if both.nil? # spill-join-disjoint
+      leader[b] = a
+      spans[a] = both
+    end
+    kept.each { |v| leader[v] = joined(leader, v) }
+    leader
+  end
+
+  def joined(leader : Array(Int32), v : Int32) : Int32
+    while leader[v] != v
+      leader[v] = leader[leader[v]]
+      v = leader[v]
+    end
+    v
+  end
+
+  def spans_of(v : Int32) : Array(Int32)
+    acc = [] of Int32
+    k = @seg_head[v]
+    while k >= 0
+      acc << @seg_lo[k]
+      acc << @seg_hi[k]
+      k = @seg_next[k]
+    end
+    acc
+  end
+
+  # Both lists of spans as one, or nil where a span of one meets a span of the other.
+  def disjoint_union(a : Array(Int32), b : Array(Int32)) : Array(Int32)?
+    acc = Array(Int32).new(a.size + b.size)
+    i = 0
+    j = 0
+    while i < a.size || j < b.size
+      first = j >= b.size || (i < a.size && a[i] <= b[j])
+      lo = first ? a[i] : b[j]
+      hi = first ? a[i + 1] : b[j + 1]
+      return nil if !acc.empty? && lo <= acc[acc.size - 1]
+      acc << lo
+      acc << hi
+      first ? (i += 2) : (j += 2)
+    end
+    acc
   end
 
   # Publishes the homes, the spill slots, and the callee-saved registers used.

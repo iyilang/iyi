@@ -1296,6 +1296,7 @@ pub struct Math
   end
 
   # sin.c: S(j) ~ sin(j pi/2^14) as {Sh, Sl} and C(j) ~ cos as Ch, from U1 and U2.
+  @[AlwaysInline]
   private def self.sin_table_sc(i1 : Int32, i2 : Int32) : {Float64, Float64, Float64}
     u1 = SIN_U1.to_unsafe
     u2 = SIN_U2.to_unsafe
@@ -1653,6 +1654,7 @@ pub struct Math
   end
 
   # cos.c evalPSfast before its final d_mul by xh + xl, and evalPCfast.
+  @[AlwaysInline]
   private def self.cos_eval_fast(uh : Float64, ul : Float64, p : Pointer(UInt64)) : {Float64, Float64}
     h = trig_at(p, 4)
     h = fma(h, uh, trig_at(p, 3))
@@ -5020,6 +5022,7 @@ pub struct Math
   # zero; everything else is musl's, below. Three to four times as fast as musl's
   # on the processor without FMA, where CORE-MATH's functions make a
   # dozen calls apiece.
+  @[NoInline]
   private def self.soft_fma(x : Float64, y : Float64, z : Float64) : Float64
     ex = (IyiFloatText.bits_of(x).unsafe_shr(52_u64) & 0x7ff_u64).unsafe_to_i32
     ey = (IyiFloatText.bits_of(y).unsafe_shr(52_u64) & 0x7ff_u64).unsafe_to_i32
@@ -5148,6 +5151,7 @@ pub struct Math
     ldexp(r, e)
   end
 
+  @[NoInline]
   private def self.soft_fmaf(x : Float32, y : Float32, z : Float32) : Float32
     xy = x.to_f64 * y.to_f64
     wide = z.to_f64

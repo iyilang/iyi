@@ -281,6 +281,10 @@ repaired (see Fixed).
   (#485, @jwaldrip).
 - **A `String::Builder` writes a `UInt64` in place**, as it does an `Int32`: a
   key made of `object_id`s allocated a string for every id in it (@jwaldrip).
+- **`--release` copies `Math.fma` into its callers on x86-64**, and the small
+  steps of `sin` and `cos`: the question whether the processor fuses and the
+  software arm are out of line, so what is left is a test and one instruction
+  (@jwaldrip).
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.

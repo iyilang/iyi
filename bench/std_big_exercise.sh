@@ -799,6 +799,17 @@ prove_fails() {
 prove_fails "addition carry dropped" no_add_carry "known: fib(100)" \
   's/sum = x\[i\] \&+ y\[i\] \&+ carry/sum = x[i] \&+ y[i]/'
 
+# The limb loops' turns of four: a carry, a borrow or a bit dropped between
+# two limbs of a turn.
+prove_fails "a carry lost inside a turn of four" no_turn_carry "limbs: add\|known: " \
+  's/sum = xp\[2\] \&+ yp\[2\] \&+ sum\.unsafe_shr(32_u64)/sum = xp[2] \&+ yp[2]/'
+prove_fails "a borrow lost inside a turn of four" no_turn_borrow "limbs: sub\|div: \|identity: " \
+  's/diff = xp\[2\] \&- yp\[2\] \&- diff\.unsafe_shr(63_u64)/diff = xp[2] \&- yp[2]/'
+prove_fails "a product's carry lost inside a turn of four" no_turn_product "limbs: times one limb\|known: \|arith: " \
+  's/product = xp\[2\] \&\* limb \&+ product\.unsafe_shr(32_u64)/product = xp[2] \&* limb/'
+prove_fails "a shifted bit lost inside a turn of four" no_turn_shift "limbs: shift\|shift: \|div: " \
+  's/| v1\.unsafe_shr(rshift))/)/'
+
 # 2. Multiplication broken (returns zero for limbs)
 prove_fails "multiplication broken" no_mul "arith: mul" \
   's/r\[i + j\] = prod \& 0xFFFFFFFF_u64/r[i + j] = 0_u64/'

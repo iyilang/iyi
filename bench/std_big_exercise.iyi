@@ -128,6 +128,9 @@ y = 987654321.to_big
 raise "arith: add" unless x + y == 1111111110
 raise "arith: sub" unless y - x == 864197532
 raise "arith: mul" unless x * y == BigInt.new("121932631112635269")
+# Three limbs by three, which takes the rows of the schoolbook product.
+square_side = BigInt.new("18446744073709551617")
+raise "arith: mul" unless square_side * square_side == BigInt.new("340282366920938463500268095579187314689")
 raise "arith: div" unless (x * y) // x == y
 raise "arith: mod" unless (x * y) % x == 0
 dm = (x * y + 7).divmod(x)
@@ -669,6 +672,92 @@ end
 raise "karatsuba: unbalanced power" unless (BigInt.new(3_i64) ** 10000) // (BigInt.new(3_i64) ** 9999) == 3
 
 puts "    karatsuba: crossover threshold 64 limbs (2048 bits) verified"
+
+# The limb loops take four limbs a turn and the rest one at a time, so every
+# length from one limb to nineteen, and every carry between them, is held to
+# the same sum written a byte at a time.
+LIMB_WIDTH = 96
+
+def bytes_sum(a : Array(UInt8), b : Array(UInt8)) : Array(UInt8)
+  out = Array(UInt8).new(a.size, 0_u8)
+  carry = 0
+  i = a.size - 1
+  while i >= 0
+    sum = a[i].to_i32 + b[i].to_i32 + carry
+    out[i] = (sum & 255).to_u8
+    carry = sum // 256
+    i = i - 1
+  end
+  out
+end
+
+def bytes_difference(a : Array(UInt8), b : Array(UInt8)) : Array(UInt8)
+  out = Array(UInt8).new(a.size, 0_u8)
+  borrow = 0
+  i = a.size - 1
+  while i >= 0
+    diff = a[i].to_i32 - b[i].to_i32 - borrow
+    borrow = diff < 0 ? 1 : 0
+    out[i] = ((diff + 256) & 255).to_u8
+    i = i - 1
+  end
+  out
+end
+
+def bytes_times(a : Array(UInt8), k : UInt64) : Array(UInt8)
+  out = Array(UInt8).new(a.size, 0_u8)
+  carry = 0_u64
+  i = a.size - 1
+  while i >= 0
+    product = a[i].to_u64 * k + carry
+    out[i] = (product & 255_u64).to_u8
+    carry = product >> 8
+    i = i - 1
+  end
+  out
+end
+
+def limb_value(cases : PowCases, limbs : Int32, kind : Int32) : BigInt
+  bytes = Array(UInt8).new(limbs * 4, 0_u8)
+  i = 0
+  while i < bytes.size
+    byte = cases.below(256)
+    byte = 255 if kind == 1
+    byte = 0 if kind == 2 && i % 12 < 8
+    bytes[i] = byte.to_u8
+    i = i + 1
+  end
+  bytes[0] = 255_u8 if bytes[0] == 0_u8
+  BigInt.from_bytes(bytes)
+end
+
+limb_cases = PowCases.new(0x9E3779B97F4A7C15_u64)
+limb_pairs = 0
+(1..19).each do |n|
+  (1..n).each do |m|
+    3.times do |kind|
+      a = limb_value(limb_cases, n, kind)
+      b = limb_value(limb_cases, m, (kind + limb_pairs) % 3)
+      a, b = b, a if a < b
+      x = a.to_bytes(LIMB_WIDTH) || raise "limbs: width"
+      y = b.to_bytes(LIMB_WIDTH) || raise "limbs: width"
+      raise "limbs: add #{n} #{m}" unless (a + b).to_bytes(LIMB_WIDTH) == bytes_sum(x, y) && b + a == a + b
+      raise "limbs: sub #{n} #{m}" unless (a - b).to_bytes(LIMB_WIDTH) == bytes_difference(x, y) && b - a == -(a - b)
+      [1_i64, 3_i64, 4294967295_i64, limb_cases.below(2000000000).to_i64 + 1_i64].each do |k|
+        want = bytes_times(x, k.to_u64)
+        factor = BigInt.new(k)
+        raise "limbs: times one limb #{n} #{k}" unless (a * k).to_bytes(LIMB_WIDTH) == want && (a * factor).to_bytes(LIMB_WIDTH) == want && factor * a == a * factor
+      end
+      [1, 13, 31, 45].each do |s|
+        want = bytes_times(x, 1_u64 << (s % 32))
+        want = bytes_times(bytes_times(want, 65536_u64), 65536_u64) if s >= 32
+        raise "limbs: shift #{n} #{s}" unless (a << s).to_bytes(LIMB_WIDTH) == want
+      end
+      limb_pairs = limb_pairs + 1
+    end
+  end
+end
+puts "    limb loops: #{limb_pairs} pairs of one to nineteen limbs against arithmetic a byte at a time"
 
 # 10. Hashing: any size hashes, and hash agrees with ==
 two64 = BigInt.new("18446744073709551615")

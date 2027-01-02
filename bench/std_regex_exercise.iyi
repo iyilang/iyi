@@ -53,7 +53,73 @@ def unescape(list : Array(String)) : Array(String)
   out
 end
 
-puts "== match"
+puts "== a run of one length"
+
+# Alternatives of classes, all one length, are scanned two bytes a turn: the
+# matches are held to those a byte-at-a-time search finds, in texts of every
+# short length and one long one, so a match ends on either byte of a turn and
+# on the last byte of an odd text.
+def holds(classes : Array(String), at : Int32, text : String) : Bool
+  i = 0
+  while i < classes.size
+    return false unless classes[i].includes?(text[at + i, 1])
+    i = i + 1
+  end
+  true
+end
+
+def run_spans(alternatives : Array(Array(String)), text : String) : String
+  width = alternatives[0].size
+  spans = [] of String
+  at = 0
+  while at + width <= text.bytesize
+    if alternatives.any? { |classes| holds(classes, at, text) }
+      spans << "#{at},#{at + width}"
+      at = at + width
+    else
+      at = at + 1
+    end
+  end
+  spans.join(";")
+end
+
+runs = [
+  [["a"]],
+  [["a"], ["cg"]],
+  [["a", "c"]],
+  [["a", "g", "g"], ["t", "t", "t"]],
+  [["cgt", "g", "g"], ["c", "c", "acg"]],
+  [["a", "c", "g", "t", "a", "c", "g"], ["g", "g", "g", "g", "g", "g", "g"]],
+  [["a", "c", "g", "t", "a", "c", "g", "t"], ["c", "c", "c", "c", "c", "c", "c", "c"], ["g", "a", "g", "a", "g", "a", "g", "a"], ["t", "t", "t", "t", "t", "t", "t", "t"], ["a", "a", "a", "a", "a", "a", "a", "a"], ["c", "g", "c", "g", "c", "g", "c", "g"], ["t", "a", "t", "a", "t", "a", "t", "a"], ["acgt", "a", "c", "g", "t", "a", "c", "g"]],
+]
+seed = 2463534242_u32
+dna = String.build do |io|
+  20000.times do
+    seed = seed ^ seed.unsafe_shl(13_u32)
+    seed = seed ^ seed.unsafe_shr(17_u32)
+    seed = seed ^ seed.unsafe_shl(5_u32)
+    at = (seed.unsafe_shr(11_u32) % 4_u32).to_i32
+    io << "acgt"[at, 1]
+  end
+end
+texts = [dna]
+[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17].each do |size|
+  [0, 1, 7].each { |from| texts << dna[from, size] }
+end
+texts << "ttt" << "gttt" << "ggttt" << "agg" << "aagg" << "cca" << "tcca"
+run_cases = 0
+runs.each do |alternatives|
+  source = alternatives.map { |classes| classes.map { |c| c.bytesize == 1 ? c : "[#{c}]" }.join("") }.join("|")
+  rx = Regex.compile(source)
+  texts.each do |text|
+    got = text.scan(rx).map { |m| "#{m.byte_begin(0)},#{m.byte_end(0)}" }.join(";")
+    assert_str run_spans(alternatives, text), got, "a run of one length: /#{source}/ over #{text.bytesize} bytes"
+    run_cases = run_cases + 1
+  end
+end
+puts "  #{runs.size} patterns over #{run_cases} texts answer as a byte at a time does"
+
+puts "\n== match"
 rx = Regex.compile("a+")
 assert_true rx.match?("aaa"), "whole"
 assert_true !rx.match?("baa"), "not whole"

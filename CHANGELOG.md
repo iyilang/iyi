@@ -198,6 +198,14 @@ repaired (see Fixed).
 - **An arm64 function with a small frame makes it in one step** (#477,
   @jwaldrip): the pair that saves the frame record moves the stack pointer down
   for the slots too.
+- **`BigInt` adds, subtracts, multiplies and shifts four limbs a turn**
+  (@jwaldrip), a product with a factor of one limb is one pass over the other,
+  and a subtraction takes its borrow from the difference's top bit with no
+  compare a limb.
+- **A regex of fixed-width alternatives scans two bytes a turn** (@jwaldrip):
+  `/agggtaaa|tttaccct/` and its like carry their state over two bytes at once,
+  three instructions waiting on the turn before where six did, and read their
+  256 masks with no bounds check.
 - **Reversing and translating ASCII text is faster** (#485, @jwaldrip): `String#reverse` copies an
   ASCII byte without looking back for the character it ends, and `tr` with two
   ASCII sets reads each byte through a table of bytes.

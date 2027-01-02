@@ -106,25 +106,26 @@ import std/list::{List}
 # whichever of them it was.
 #
 # Nothing here is written after `new`, which is what lets a compiled
-# pattern cross threads (`Share`, SPEC.md III.4.4): the byte tables are
-# the bytes of a `String`, which nothing writes once it is made and which
-# is read through `to_unsafe` as the text is, and the rest are `List`s.
+# pattern cross threads (`Share`, SPEC.md III.4.4): the byte tables and
+# the masks are the bytes of `String`s, which nothing writes once they are
+# made and which are read through `to_unsafe` as the text is, and the rest
+# are `List`s.
 class RxRuns
   # Each run's tables, 256 bytes an atom, the runs one after another in
   # the order written, and each run's length in atoms.
   @tables : String
   @lengths : List(Int32)
   @first : String
-  # The automaton, when the shape allows it: a mask of atoms per byte, the
-  # runs' first atoms, their last atoms, and the common length; zero length
-  # and no masks when it does not.
-  @masks : List(UInt64)
+  # The automaton, when the shape allows it: a mask of atoms per byte (256
+  # words, at `words`), the runs' first atoms, their last atoms, and the
+  # common length; zero length and no masks when it does not.
+  @masks : String
   @heads : UInt64
   @tails : UInt64
   @width : Int32
 
   def initialize(@tables : String, @lengths : List(Int32), @first : String)
-    @masks = List(UInt64).new([] of UInt64)
+    @masks = ""
     @heads = 0_u64
     @tails = 0_u64
     @width = 0
@@ -150,8 +151,23 @@ class RxRuns
       @tails = @tails | 1_u64.unsafe_shl((a * width + width - 1).to_u64)
       a = a + 1
     end
-    @masks = List(UInt64).new(masks)
+    # Eight bytes over, for the first of them that stands on a word.
+    @masks = String.new(256 * 8 + 8) do |buffer|
+      words = RxRuns.words(buffer)
+      byte = 0
+      while byte < 256
+        words[byte] = masks[byte]
+        byte = byte + 1
+      end
+    end
     @width = width
+  end
+
+  # The first word-aligned address at or after *bytes*: where `@masks` holds
+  # its words, which the scan reads with no bounds check, a byte being under
+  # 256 already.
+  protected def self.words(bytes : Pointer(UInt8)) : Pointer(UInt64)
+    (bytes + ((0_u64 &- bytes.address) & 7_u64).to_i64).as(Pointer(UInt64))
   end
 
   # Nil for anything past the shape above; the machine takes those.
@@ -289,11 +305,29 @@ class RxRuns
   private def shift_and(text : String, from : Int32) : {Int32, Int32}?
     n = text.bytesize
     src = text.to_unsafe
-    masks = @masks
+    masks = RxRuns.words(@masks.to_unsafe)
     heads = @heads
     tails = @tails
     state = 0_u64
     i = from
+    # Two bytes a turn. Two steps are `state` shifted twice and masked by
+    # what both bytes keep of it, ored with what the heads put in, so the
+    # turn waits on three instructions for the state of the turn before,
+    # where a byte at a time waited on three a byte. What the first byte
+    # alone would have left is worked out beside it, for a match ending
+    # there.
+    twos = n - 1
+    while i < twos
+      first_mask = masks[src[i].to_i32]
+      second_mask = masks[src[i &+ 1].to_i32]
+      one = (state.unsafe_shl(1_u64) | heads) & first_mask
+      state = (state.unsafe_shl(2_u64) & (first_mask.unsafe_shl(1_u64) & second_mask)) | (((heads & first_mask).unsafe_shl(1_u64) | heads) & second_mask)
+      if (one | state) & tails != 0_u64
+        return {i - @width + 1, i + 1} if one & tails != 0_u64
+        return {i - @width + 2, i + 2}
+      end
+      i = i &+ 2
+    end
     while i < n
       state = (state.unsafe_shl(1_u64) | heads) & masks[src[i].to_i32]
       return {i - @width + 1, i + 1} if state & tails != 0_u64

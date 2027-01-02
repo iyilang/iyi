@@ -680,6 +680,27 @@ pub struct BigInt
     y = short.to_unsafe
     carry = 0_u64
     i = 0
+    # Four limbs a turn: a limb is an add and a shift of carry chain, and the
+    # loop's own count and branch were as much again.
+    fours = m & -4
+    xp = x
+    yp = y
+    rp = r
+    while i < fours
+      sum = xp[0] &+ yp[0] &+ carry
+      rp[0] = sum & 0xFFFFFFFF_u64
+      sum = xp[1] &+ yp[1] &+ sum.unsafe_shr(32_u64)
+      rp[1] = sum & 0xFFFFFFFF_u64
+      sum = xp[2] &+ yp[2] &+ sum.unsafe_shr(32_u64)
+      rp[2] = sum & 0xFFFFFFFF_u64
+      sum = xp[3] &+ yp[3] &+ sum.unsafe_shr(32_u64)
+      rp[3] = sum & 0xFFFFFFFF_u64
+      carry = sum.unsafe_shr(32_u64)
+      xp = xp + 4
+      yp = yp + 4
+      rp = rp + 4
+      i = i &+ 4
+    end
     while i < m
       sum = x[i] &+ y[i] &+ carry
       r[i] = sum & 0xFFFFFFFF_u64
@@ -705,18 +726,39 @@ pub struct BigInt
     r = res.to_unsafe
     x = a.to_unsafe
     y = b.to_unsafe
+    # Limbs are under 2^32, so a difference that went below zero has its top
+    # bit set and its low 32 bits are already the limb: no compare a limb.
     borrow = 0_u64
     i = 0
+    fours = m & -4
+    xp = x
+    yp = y
+    rp = r
+    while i < fours
+      diff = xp[0] &- yp[0] &- borrow
+      rp[0] = diff & 0xFFFFFFFF_u64
+      diff = xp[1] &- yp[1] &- diff.unsafe_shr(63_u64)
+      rp[1] = diff & 0xFFFFFFFF_u64
+      diff = xp[2] &- yp[2] &- diff.unsafe_shr(63_u64)
+      rp[2] = diff & 0xFFFFFFFF_u64
+      diff = xp[3] &- yp[3] &- diff.unsafe_shr(63_u64)
+      rp[3] = diff & 0xFFFFFFFF_u64
+      borrow = diff.unsafe_shr(63_u64)
+      xp = xp + 4
+      yp = yp + 4
+      rp = rp + 4
+      i = i &+ 4
+    end
+    while i < m
+      diff = x[i] &- y[i] &- borrow
+      r[i] = diff & 0xFFFFFFFF_u64
+      borrow = diff.unsafe_shr(63_u64)
+      i = i + 1
+    end
     while i < n
-      sub = (i < m ? y[i] : 0_u64) &+ borrow
-      va = x[i]
-      if va >= sub
-        r[i] = va &- sub
-        borrow = 0_u64
-      else
-        r[i] = va &+ 0x100000000_u64 &- sub
-        borrow = 1_u64
-      end
+      diff = x[i] &- borrow
+      r[i] = diff & 0xFFFFFFFF_u64
+      borrow = diff.unsafe_shr(63_u64)
       i = i + 1
     end
     res
@@ -727,7 +769,13 @@ pub struct BigInt
     return BigInt.zero if zero? || other.zero?
     sign = @sign == other.sign ? 1 : -1
 
-    res_limbs = if @limbs.size < KARATSUBA_THRESHOLD || other.limbs.size < KARATSUBA_THRESHOLD
+    # A factor of one limb is one pass; by rows it was a loop set up for
+    # every limb of the other.
+    res_limbs = if other.limbs.size == 1
+                  mul_limb(@limbs, other.limbs.to_unsafe[0])
+                elsif @limbs.size == 1
+                  mul_limb(other.limbs, @limbs.to_unsafe[0])
+                elsif @limbs.size < KARATSUBA_THRESHOLD || other.limbs.size < KARATSUBA_THRESHOLD
                   mul_schoolbook(@limbs, other.limbs)
                 else
                   mul_karatsuba(@limbs, other.limbs, KARATSUBA_THRESHOLD)
@@ -756,6 +804,23 @@ pub struct BigInt
     x = a.to_unsafe
     carry = 0_u64
     i = 0
+    fours = n & -4
+    xp = x
+    rp = r
+    while i < fours
+      product = xp[0] &* limb &+ carry
+      rp[0] = product & 0xFFFFFFFF_u64
+      product = xp[1] &* limb &+ product.unsafe_shr(32_u64)
+      rp[1] = product & 0xFFFFFFFF_u64
+      product = xp[2] &* limb &+ product.unsafe_shr(32_u64)
+      rp[2] = product & 0xFFFFFFFF_u64
+      product = xp[3] &* limb &+ product.unsafe_shr(32_u64)
+      rp[3] = product & 0xFFFFFFFF_u64
+      carry = product.unsafe_shr(32_u64)
+      xp = xp + 4
+      rp = rp + 4
+      i = i &+ 4
+    end
     while i < n
       product = x[i] &* limb &+ carry
       r[i] = product & 0xFFFFFFFF_u64
@@ -1110,18 +1175,20 @@ pub struct BigInt
     carry = 0_u64
     borrow = 0_u64
     i = 0
-    while i < n
+    while i < m
       # At most (2^32 - 1)^2 + 2^32 - 1: q is under 2^32.
-      p = (i < m ? q &* v[i] : 0_u64) &+ carry
+      p = q &* v[i] &+ carry
       carry = p.unsafe_shr(32_u64)
-      sub = (p & 0xFFFFFFFF_u64) &+ borrow
-      if u[i] >= sub
-        r[i] = u[i] &- sub
-        borrow = 0_u64
-      else
-        r[i] = u[i] &+ 0x100000000_u64 &- sub
-        borrow = 1_u64
-      end
+      diff = u[i] &- (p & 0xFFFFFFFF_u64) &- borrow
+      r[i] = diff & 0xFFFFFFFF_u64
+      borrow = diff.unsafe_shr(63_u64)
+      i = i + 1
+    end
+    while i < n
+      diff = u[i] &- carry &- borrow
+      r[i] = diff & 0xFFFFFFFF_u64
+      carry = 0_u64
+      borrow = diff.unsafe_shr(63_u64)
       i = i + 1
     end
     res.unsafe_set_size(n)
@@ -1541,6 +1608,23 @@ pub struct BigInt
     carry = 0_u64
     rshift = 32_u64 - bit_shift
     i = 0
+    fours = n & -4
+    xp = x
+    rp = r
+    while i < fours
+      v0 = xp[0]
+      v1 = xp[1]
+      v2 = xp[2]
+      v3 = xp[3]
+      rp[0] = (v0.unsafe_shl(bit_shift) | carry) & 0xFFFFFFFF_u64
+      rp[1] = (v1.unsafe_shl(bit_shift) | v0.unsafe_shr(rshift)) & 0xFFFFFFFF_u64
+      rp[2] = (v2.unsafe_shl(bit_shift) | v1.unsafe_shr(rshift)) & 0xFFFFFFFF_u64
+      rp[3] = (v3.unsafe_shl(bit_shift) | v2.unsafe_shr(rshift)) & 0xFFFFFFFF_u64
+      carry = v3.unsafe_shr(rshift)
+      xp = xp + 4
+      rp = rp + 4
+      i = i &+ 4
+    end
     while i < n
       val = x[i]
       r[i] = (val.unsafe_shl(bit_shift) | carry) & 0xFFFFFFFF_u64

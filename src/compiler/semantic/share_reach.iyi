@@ -913,7 +913,9 @@ pub class ShareReach
 
   # The def as a path names it (hosted ShareReach.called): `ask`, `Model.find`, `Pool#checkout`.
   def called(a_def : Def) : String
-    name = a_def.name.split(':').first
+    # Asked for every step of every path a walk records: cut by an index, with no list of the parts made.
+    colon = a_def.name.index(':')
+    name = colon ? a_def.name[0, colon] : a_def.name
     if a_def.name == "->"
       if loc = a_def.location
         return "the block at #{File.basename(loc.filename)}:#{loc.line_number}"
@@ -933,7 +935,12 @@ pub class ShareReach
     end
     return name if type.is_a?(SemanticProgram)
     return name if type.is_a?(ModuleType) && type.as(ModuleType).iyi_unit
-    short = type.to_s.split('(').first.split("::").last
+    written = type.to_s
+    if paren = written.index('(')
+      written = written[0, paren]
+    end
+    inside = written.rindex("::")
+    short = inside ? written[inside + 2, written.size - inside - 2] : written
     metaclass ? "#{short}.#{name}" : "#{short}##{name}"
   end
 end

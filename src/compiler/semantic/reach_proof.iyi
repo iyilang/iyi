@@ -277,8 +277,22 @@ pub class ReachProof
   @callbacks : Array(FunDef) = [] of FunDef
   # The constants code reads, by the node of their value.
   @used_values : Hash(UInt64, Const) = Hash(UInt64, Const).new
+  # The sets of roots every body scanner answers with: nothing, the receiver alone, the block's value alone. None is
+  # changed once made, so all scanners share them.
+  getter no_roots : Set(UInt64) = Set(UInt64).new
+  getter self_roots : Set(UInt64) = Set(UInt64).new
+  getter block_roots : Set(UInt64) = Set(UInt64).new
+  # The targets of a call that has one def or none, by that def: most calls, asked in every scan.
+  getter no_targets : Array(Def) = [] of Def
+  @alone : Hash(UInt64, Array(Def)) = Hash(UInt64, Array(Def)).new
+
+  def alone(target : Def) : Array(Def)
+    @alone[target.object_id] ||= [target]
+  end
 
   def initialize(@visitor : MainVisitor, @root : ASTNode, @spawns : SpawnAnalysis)
+    @self_roots.add(ReachProof.slot_root(0))
+    @block_roots.add(ReachProof.slot_root(-1))
     @program = @visitor.program
     @share = ShareFacts.of(@visitor)
     @reach = ShareReach.new(@visitor, @root)
@@ -1558,11 +1572,9 @@ class ReachBodyScanner < Visitor
   @holder : Type?
 
   def initialize(@proof : ReachProof, @callable : ReachCallable, @mode : ReachMode)
-    @empty = Set(UInt64).new
-    @self_only = Set(UInt64).new
-    @self_only.add(ReachProof.slot_root(0))
-    @block_only = Set(UInt64).new
-    @block_only.add(ReachProof.slot_root(-1))
+    @empty = @proof.no_roots
+    @self_only = @proof.self_roots
+    @block_only = @proof.block_roots
     @holder = @callable.owner
     if known = @callable.vars
       @vars = known
@@ -1670,13 +1682,16 @@ class ReachBodyScanner < Visitor
 
   private def add_var(name : String, more : Set(UInt64)) : Nil
     return if more.empty?
-    held = Set(UInt64).new
-    if known = @vars[name]?
-      add(held, known)
+    known = @vars[name]?
+    # Nothing new, most turns: no set is made to find that out.
+    if known
+      fresh = false
+      more.each { |root| fresh = true unless known.includes?(root) }
+      return unless fresh
     end
-    before = held.size
+    held = Set(UInt64).new
+    add(held, known) if known
     add(held, more)
-    return if held.size == before
     @vars[name] = held
     @changed = true
   end
@@ -1778,14 +1793,14 @@ class ReachBodyScanner < Visitor
     all
   end
 
+  # The defs *node* may run. The answer is only read.
   private def targets_of(node : Call) : Array(Def)
+    target = visitor.target_def?(node)
+    arms = visitor.dispatch_targets?(node)
+    return target ? @proof.alone(target) : @proof.no_targets unless arms
     found = [] of Def
-    if target = visitor.target_def?(node)
-      found << target
-    end
-    if arms = visitor.dispatch_targets?(node)
-      arms.each { |arm| found << arm.definition unless found.any? { |known| known.node_id == arm.definition.node_id } }
-    end
+    found << target if target
+    arms.each { |arm| found << arm.definition unless found.any? { |known| known.node_id == arm.definition.node_id } }
     found
   end
 

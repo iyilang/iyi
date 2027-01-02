@@ -444,6 +444,12 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   return false if budget.round > 0 && graph.recursive?(callee)
   always = source_mandated?(callee, call)
   return false if top_level?(fn) && !always && !loops.include?(block, home)
+  # A function of the module's own that one place calls, and calls in a loop, is moved there: nothing is doubled, and each
+  # turn makes one call fewer, with no registers saved around it. LLVM moved kilim's `wrap_row` into the loop of `wrap`,
+  # past the size below, and a relayout that wraps 20,000 rows took 1.4 times as long for the calls.
+  if only_site && loops.include?(block, home) && instruction_count(fn) + instruction_count(callee) <= 4000 # only-caller-loop
+    return true unless may_recurse?(fn, graph) || may_recurse?(callee, graph)
+  end
   # Source-mandated inlining is exempt from the cost-model size limits.
   # inline_one still charges its growth, so later ordinary calls see it.
   return true if always

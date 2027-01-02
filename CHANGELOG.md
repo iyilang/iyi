@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **`iyi test` answers a test from its last pass while nothing it was built
+  from has changed (self-hosted compiler).** A plain run now does what
+  `--cached` did, `--json` included, and a receipt keeps the named cases, so
+  the report names them as the run did. A test that reads the clock, files,
+  the network or starts processes always runs, `--no-cached` runs everything,
+  and Windows runs everything unless `--cached` is given (@jwaldrip).
 - **A local that no path has set yet can be read in the body of a class or a
   module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
   (or a branch the types rule out), then `puts x.inspect` was refused with

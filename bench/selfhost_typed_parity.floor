@@ -59,7 +59,7 @@ src/compiler/command/diagnostic.iyi 31
 src/compiler/command/doc.iyi 84
 src/compiler/command/doctor.iyi 24
 # file shrank: the file holds 331 nodes and every one matches; this row was 353 while the file held more
-src/compiler/command/driver.iyi 332
+src/compiler/command/driver.iyi 334
 src/compiler/command/endings.iyi 12
 src/compiler/command/environment.iyi 41
 src/compiler/command/execute.iyi 161
@@ -76,7 +76,7 @@ src/compiler/command/json_report.iyi 20
 src/compiler/command/mcp.iyi 33
 src/compiler/command/mod_commands.iyi 90
 src/compiler/command/path_filter.iyi 22
-src/compiler/command/receipts.iyi 39
+src/compiler/command/receipts.iyi 49
 src/compiler/command/release.iyi 69
 src/compiler/command/removed.iyi 16
 src/compiler/command/sandbox.iyi 23
@@ -84,7 +84,8 @@ src/compiler/command/source_tools.iyi 53
 src/compiler/command/surface.iyi 48
 src/compiler/command/surface_build.iyi 39
 src/compiler/command/table.iyi 18
-src/compiler/command/test_runner.iyi 127
+# file shrank: the file holds 121 nodes and every one matches; this row was 127 while the file held more
+src/compiler/command/test_runner.iyi 121
 src/compiler/command/tool_commands.iyi 36
 src/compiler/command/unreachable.iyi 78
 src/compiler/command/using_rewrite.iyi 55

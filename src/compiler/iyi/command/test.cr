@@ -111,6 +111,7 @@ class Iyi::Command
     paths = [] of String
     affected = [] of String
     cached = false
+    no_cached = false
     fresh = false
     explain = false
     shard = nil : String?
@@ -162,6 +163,8 @@ class Iyi::Command
         affected << value
       when "--cached"
         cached = true
+      when "--no-cached"
+        no_cached = true
       when "--fresh"
         fresh = true
       when "--explain"
@@ -248,6 +251,9 @@ class Iyi::Command
     if cached && fresh
       abort! "cannot pass both --cached and --fresh", :USAGE_ERROR
     end
+    if no_cached && (cached || fresh || explain || shard || !import_indices.empty? || !export_indices.empty?)
+      abort! "cannot pass --no-cached with receipt options", :USAGE_ERROR
+    end
     # Imports persist: every later `--cached` run reads them. These two show
     # and drop them, and run no test, so an option about running one is refused.
     if store_action = (list_imports ? "--list-imports" : (clear_imports ? "--clear-imports" : nil))
@@ -255,6 +261,8 @@ class Iyi::Command
                 "--clear-imports"
               elsif fresh
                 "--fresh"
+              elsif no_cached
+                "--no-cached"
               elsif explain
                 "--explain"
               elsif shard
@@ -1080,7 +1088,7 @@ class Iyi::Command
     <<-USAGE
     Usage: #{Command.program_name} test [--json] [-v] [--timeout SECONDS] [-p N] [--run TEXT] [--seed N|random]
                                         [--release] [-D FLAG]...
-                                        [--affected FILE]... [--cached | --fresh] [--explain] [--shard K/N]
+                                        [--affected FILE]... [--cached | --no-cached | --fresh] [--explain] [--shard K/N]
                                         [--import-index NS=FILE]... [--export-index NS=FILE]...
                                         [--list-imports | --clear-imports]
                                         [--chaos[=SEED]] [--chaos-runs N] [paths]
@@ -1116,6 +1124,7 @@ class Iyi::Command
     tests that imported it unaffected.
 
     `--cached` reuses passing test results when code and observed inputs match.
+    `--no-cached` runs tests without reusing receipts.
     `--fresh` forces execution and records new receipts.
     `--explain` prints decision lines explaining hits and misses.
     `--shard K/N` runs shard K of N shards dealt round-robin.

@@ -137,8 +137,17 @@ def run_case(index, who, inst, case, options):
         else:
             env[key] = value.replace("@ROOT@", root).replace("@INST@", inst).replace("@BASE@", base)
 
+    # A plain `iyi test` in the port answers a test from its receipt, and so does a `--cached` one after it. What passed,
+    # failed and was said still has to be hosted's; which of it a receipt answered is bench/lib/selfhost_receipts.py's to
+    # check. A case whose every `test` asks for receipts is compared with all of it.
+    tests = [run for run in (" ".join(argv) for argv in case.get("runs") or [case["argv"]]) if re.search(r"\btest\b", run)]
+    all_cached = bool(tests) and all(re.search(r"--(cached|fresh|explain|shard)\b", run) for run in tests)
+
     def plain(text):
         text = text.replace("\r\n", "\n")
+        if not all_cached:
+            text = re.sub(r" \(\d+ from receipts\)", "", text)
+            text = re.sub(r',\\?"cached\\?":(?:true|false|\d+)(?:,\\?"reason\\?":\\?".*?\\?"(?=[,}]))?', "", text)
         for path, shown in ((base, "<W>"), (inst, "<INST>"), (cache, "<CACHE>")):
             # As Windows, a JSON string and a shell write it.
             for spelled in dict.fromkeys((os.path.realpath(path), path, path.replace("\\", "\\\\\\\\"), path.replace("\\", "\\\\"), path.replace("\\", "/"))):

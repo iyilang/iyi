@@ -807,7 +807,7 @@ prove_fails "a borrow lost inside a turn of four" no_turn_borrow "limbs: sub\|di
   's/diff = xp\[2\] \&- yp\[2\] \&- diff\.unsafe_shr(63_u64)/diff = xp[2] \&- yp[2]/'
 prove_fails "a product's carry lost inside a turn of four" no_turn_product "limbs: times one limb\|known: \|arith: " \
   's/product = xp\[2\] \&\* limb \&+ product\.unsafe_shr(32_u64)/product = xp[2] \&* limb/'
-prove_fails "a shifted bit lost inside a turn of four" no_turn_shift "limbs: shift\|shift: " \
+prove_fails "a shifted bit lost inside a turn of four" no_turn_shift "limbs: shift\|shift: \|div: " \
   's/| v1\.unsafe_shr(rshift))/)/'
 
 # 2. Multiplication broken (returns zero for limbs)

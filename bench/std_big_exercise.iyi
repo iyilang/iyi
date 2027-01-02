@@ -128,6 +128,9 @@ y = 987654321.to_big
 raise "arith: add" unless x + y == 1111111110
 raise "arith: sub" unless y - x == 864197532
 raise "arith: mul" unless x * y == BigInt.new("121932631112635269")
+# Three limbs by three, which takes the rows of the schoolbook product.
+square_side = BigInt.new("18446744073709551617")
+raise "arith: mul" unless square_side * square_side == BigInt.new("340282366920938463500268095579187314689")
 raise "arith: div" unless (x * y) // x == y
 raise "arith: mod" unless (x * y) % x == 0
 dm = (x * y + 7).divmod(x)

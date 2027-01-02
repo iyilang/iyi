@@ -3653,11 +3653,13 @@ prove_mutation 'TB1: every entry names the first address' src/compiler/ir/opt/ta
   'build.const_int(types.int8, at.to_i64) } # table-entry-named' \
   'build.const_int(types.int8, 0_i64) } # table-entry-named' \
   -- mutation_check TB1 tables split || fail 'TB1 was not caught'
+mutation_result TB1
 
 prove_mutation 'TB2: a table something writes is split' src/compiler/ir/opt/tables.iyi \
   'return nil unless g.constant && g.linkage == Linkage::Internal' \
   'return nil unless g.linkage == Linkage::Internal' \
   -- mutation_check TB2 tables keep || fail 'TB2 was not caught'
+mutation_result TB2
 
 prove_mutation 'PL1: a NaN is no operand like another' src/compiler/ir/opt/pool.iyi \
   ' ? nil : value.as(Inst) # pool-nan' \

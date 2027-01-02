@@ -125,6 +125,11 @@ repaired (see Fixed).
 
 ### Changed
 
+- **`--release` binaries for x86-64 are smaller.** A jump table takes four bytes
+  an entry, a constant table that mostly repeats one address is split into two
+  smaller ones, a Windows variable that starts as zero takes no room in the
+  file, and the back end spends fewer bytes on stack slots, jumps and failure
+  paths.
 - **The collector does less for the same program.** A mark that runs alone asks
   for an object's memory eight objects before it scans it (a binary-trees run on
   one core pauses about 8% less), an object's layout is read from an index by

@@ -972,7 +972,7 @@ fi
 # On Windows a variable that starts as zero lies in .bss, which takes no bytes of the image's file.
 check_coff_bss() {
   local drv=$1 obj="$WORK/coff-bss-$RANDOM.obj" section
-  if ! "$drv" obj "$(native_path "$REPO/bench/fixtures/native_x86_size/bss.ir")" "$(native_path "$obj")" >"$WORK/coff-bss.log" 2>&1; then
+  if ! "$drv" obj bench/fixtures/native_x86_size/bss.ir "$(native_path "$obj")" >"$WORK/coff-bss.log" 2>&1; then
     cat "$WORK/coff-bss.log"
     return 2
   fi

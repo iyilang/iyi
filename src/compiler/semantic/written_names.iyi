@@ -192,8 +192,8 @@ pub class WrittenNames < SourceTransformer
     end
   end
 
-  # The writer's parentheses stay: the base walk takes them off a list of one, and `(a || b) && c` would be written out
-  # as `a || b && c`, another value.
+  # The writer's parentheses stay a sequence of one, which the base walk takes off. The printer writes an operand's
+  # parentheses either way, so nothing read back differs.
   def transform(node : Expressions) : ASTNode
     transform_many(node.expressions)
     node

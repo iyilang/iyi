@@ -1,0 +1,8 @@
+module float_range_fixture
+
+# Whether a float is one a conversion to a 64-bit integer takes.
+def inside(x : Float64) : Int64
+  x > -9.2233720368547758e18_f64 && x < 9.2233720368547758e18_f64 ? 1_i64 : 0_i64
+end
+
+[-1.0e19_f64, -9.2233720368547758e18_f64, -2.5_f64, 0.0_f64, 9.2233720368547758e18_f64, 1.0e19_f64].each { |x| puts inside(x) }

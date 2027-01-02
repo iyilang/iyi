@@ -11,6 +11,9 @@ CHECKS = [
     ("            entry = layout_entry(type_id)\n", """            entry = layout_entry(type_id)
             IyiRoots.fatal("CHECK: the index and the search give two layouts for one type\\n") if entry != layout_search(type_id)
 """),
+    ("        index = __iyi_mmap(8_u64 &+ (last &+ 1_u64) &* 4_u64).address\n", """        IyiRoots.fatal("CHECK: the index of the layouts is larger than 64 MB\\n") if last > 16777216_u64
+        index = __iyi_mmap(8_u64 &+ (last &+ 1_u64) &* 4_u64).address
+"""),
     ("""          bytes = bytes + 1_i64
           filled = filled &+ 1_u64
         end
@@ -42,6 +45,8 @@ CHECKS = [
 
 BREAKS = {
     "index-one-off": ("&* 4_u64).value = place.to_i32\n", "&* 4_u64).value = (place &+ ENTRY).to_i32\n"),
+    "far-ids-indexed": ("&* ENTRY) >= 0x40000000_u64\n", "&* ENTRY) >= 0x8000000000000000_u64\n"),
+    "far-ids-dropped": ("return layout_search(type_id) if type_id > IyiHeap.read64(index)", "return 0_u64 if type_id > IyiHeap.read64(index)"),
     "fourth-word-kept": ("          write64(block &+ 24_u64, 0_u64)\n", ""),
     "last-link-kept": ("          write64(stop &- chunk &+ OFF_LINK, 0_u64)\n", ""),
     "carved-place-off": ("            slot = slot &+ 1_u64\n            following = listed", "            following = listed"),

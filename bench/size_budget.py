@@ -43,12 +43,13 @@ EXE = ".exe" if os.name == "nt" else ""
 # makes read-only as 0.22.0's linker had it, and `--release` code, with its loops made of tail calls and its wider
 # inlining, crossed a page: `hello` went from 246 and 200 KB to 263 and 232, the heavier library's is 288 and 269, and
 # the bounds lie between. `--release` `hello` on macOS has since come down to 207 KB, and its heavier library's to 227, so
-# that bound lies between those two.
+# that bound lies between those two. On Windows `hello` has come down to 178 and 153 KB and the heavier library's to 207 and
+# 189, so each bound there is that day's and a tenth.
 BOUNDS = {
     "linux-x86_64": (479, 352, 258),
     "linux-arm64": (479, 455, 381),
     "darwin-arm64": (482, 278, 217),
-    "windows-x86_64": (480, 210, 193),
+    "windows-x86_64": (480, 196, 168),
 }
 
 RAISE = 'fill = __iyi_say(room, __iyi_say(room, 0, "iyi: panic: "), message)'

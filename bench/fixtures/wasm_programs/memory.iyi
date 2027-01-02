@@ -82,9 +82,10 @@ def first_of(one : Wide, two : Wide, three : Wide, four : Wide, five : Wide, six
   one.a + two.a + three.a + four.a + five.a + six.a
 end
 
+# `&*` and `&+` of the recursive result, as in `down`: one operator alone is a loop under --release, which never ends.
 def forever(n : Int64) : Int64
   mine = first_of(wide(n), wide(n + 1_i64), wide(n + 2_i64), wide(n + 3_i64), wide(n + 4_i64), wide(n + 5_i64))
-  mine ^ forever(n + 1_i64)
+  forever(n + 1_i64) &* 3_i64 &+ mine
 end
 
 puts forever(0_i64)

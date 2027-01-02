@@ -20,14 +20,14 @@ ok:
 other:
   %z = add i32 %x, 1
   br label %fail
-done:
-  ret i32 %n
 fail:
   %a = phi i32 [ %v, label %sink ], [ %z, label %other ]
   %b = phi i32 [ %w, label %sink ], [ %n, label %other ]
   %s = add i32 %a, %b
   call void (i32) @refused(i32 %s)
   unreachable
+done:
+  ret i32 %v
 sink:
   %w = add i32 %x, 13
   br label %fail

@@ -21,6 +21,7 @@ import compiler/ir/opt/pack::{run_pack}
 import compiler/ir/opt/sink::{run_sink}
 import compiler/ir/opt/reduce::{run_reduce}
 import compiler/ir/opt/pool::{run_pool}
+import compiler/ir/opt/tables::{run_tables}
 import compiler/ir/opt/unroll::{run_unroll}
 import compiler/ir/opt/reload::{run_reload}
 import compiler/ir/opt/tailrec::{run_tailrec, run_tailjumps, run_tailjump, note_jumps}
@@ -65,6 +66,7 @@ pub enum PassId
   Sink
   Reduce
   Pool
+  Tables
   Unroll
   Reload
   TailRec
@@ -119,6 +121,7 @@ pub def pass_name(id : PassId) : String
   when PassId::Sink         then "sink"
   when PassId::Reduce       then "reduce"
   when PassId::Pool         then "pool"
+  when PassId::Tables       then "tables"
   when PassId::Unroll       then "unroll"
   when PassId::Reload       then "reload"
   when PassId::TailRec      then "tailrec"
@@ -158,6 +161,7 @@ pub def pass_named(name : String) : PassId?
   when "sink"          then PassId::Sink
   when "reduce"        then PassId::Reduce
   when "pool"          then PassId::Pool
+  when "tables"        then PassId::Tables
   when "unroll"        then PassId::Unroll
   when "reload"        then PassId::Reload
   when "tailrec"       then PassId::TailRec
@@ -188,7 +192,7 @@ pub def release_head : Array(PassId)
    PassId::TailRec, # what two functions call of each other is one's own call once the other is taken in
    PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
    PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
-   PassId::Unroll, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
+   PassId::Tables, PassId::Unroll, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
    PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce]
 end
 
@@ -348,6 +352,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Sink         then run_sink(mod, fn)
   when PassId::Reduce       then run_reduce(mod, fn)
   when PassId::Pool         then run_pool(mod, fn)
+  when PassId::Tables       then run_tables(mod, fn)
   when PassId::Unroll       then run_unroll(mod, fn)
   when PassId::Reload       then run_reload(mod, fn, marking_contained?(mod))
   when PassId::TailRec      then run_tailrec(mod, fn)

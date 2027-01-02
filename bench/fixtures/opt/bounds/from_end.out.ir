@@ -9,15 +9,12 @@ entry:
   %0 = sext i32 %n to i64
   %1 = sext i32 %k to i64
   %2 = add nsw i64 %1, 1
-  %3 = icmp slt i64 %2, %0
-  %4 = select i1 %3, i64 %2, i64 %0
-  %5 = sext i32 %size to i64
-  %6 = icmp slt i64 %1, %5
-  %7 = select i1 %6, i64 %4, i64 -9223372036854775808
-  br label %bounds.head
+  %3 = sext i32 %size to i64
+  %4 = icmp slt i64 %1, %3
+  br label %bounds.pick
 head:
-  %i = phi i32 [ %9, label %bounds.rest ], [ %i1, label %fine ]
-  %total = phi i64 [ %10, label %bounds.rest ], [ %total1, label %fine ]
+  %i = phi i32 [ %6, label %bounds.rest ], [ %i1, label %fine ]
+  %total = phi i64 [ %7, label %bounds.rest ], [ %total1, label %fine ]
   %more = icmp slt i32 %i, %n
   br i1 %more, label %turn, label %end
 turn:
@@ -38,31 +35,48 @@ bad:
   call void () @refuse()
   unreachable
 end:
-  %8 = phi i64 [ %10, label %bounds.rest ], [ %total, label %head ]
-  ret i64 %8
+  %5 = phi i64 [ %7, label %bounds.rest ], [ %total, label %head ]
+  ret i64 %5
 bounds.head:
-  %9 = phi i32 [ 0, label %entry ], [ %22, label %bounds.turn2 ]
-  %10 = phi i64 [ 0, label %entry ], [ %21, label %bounds.turn2 ]
-  %11 = sext i32 %9 to i64
-  %12 = icmp slt i64 %11, %7
-  br i1 %12, label %bounds.turn, label %bounds.rest
+  %6 = phi i32 [ 0, label %bounds.pick6 ], [ %22, label %bounds.turn8 ]
+  %7 = phi i64 [ 0, label %bounds.pick6 ], [ %21, label %bounds.turn8 ]
+  %8 = sext i32 %6 to i64
+  %9 = icmp slt i64 %8, %14
+  br i1 %9, label %bounds.turn, label %bounds.rest
 bounds.rest:
-  %13 = icmp slt i32 %9, %n
-  %14 = intrinsic llvm.expect.i1(i1 %13, i1 false)
-  br i1 %14, label %head, label %end
+  %10 = icmp slt i32 %6, %n
+  %11 = intrinsic llvm.expect.i1(i1 %10, i1 false)
+  br i1 %11, label %head, label %end
+bounds.pick:
+  %12 = icmp slt i64 %2, %0
+  br i1 %12, label %bounds.pick1, label %bounds.pick2
+bounds.pick1:
+  br label %bounds.pick3
+bounds.pick2:
+  br label %bounds.pick3
+bounds.pick3:
+  %13 = phi i64 [ %2, label %bounds.pick1 ], [ %0, label %bounds.pick2 ]
+  br i1 %4, label %bounds.pick4, label %bounds.pick5
+bounds.pick4:
+  br label %bounds.pick6
+bounds.pick5:
+  br label %bounds.pick6
+bounds.pick6:
+  %14 = phi i64 [ %13, label %bounds.pick4 ], [ -9223372036854775808, label %bounds.pick5 ]
+  br label %bounds.head
 bounds.turn:
-  br label %bounds.turn1
-bounds.turn1:
-  %15 = sub nsw i32 %k, %9
+  br label %bounds.turn7
+bounds.turn7:
+  %15 = sub nsw i32 %k, %6
   %16 = icmp slt i32 %15, 0
   %17 = add i32 %15, %size
-  br label %bounds.turn2
-bounds.turn2:
+  br label %bounds.turn8
+bounds.turn8:
   %18 = sext i32 %15 to i64
   %19 = getelementptr inbounds i64, ptr %xs, i64 %18
   %20 = load i64, ptr %19, align 8
-  %21 = add i64 %10, %20
-  %22 = add nsw i32 %9, 1
+  %21 = add i64 %7, %20
+  %22 = add nsw i32 %6, 1
   br label %bounds.head
 }
 

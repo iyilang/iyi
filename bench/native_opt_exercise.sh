@@ -1875,8 +1875,8 @@ prove_mutation 'RE9: the first of a row of structs says there is a second' src/c
   -- mutation_check RE9 reload beside || fail 'RE9 was not caught'
 mutation_result RE9
 prove_mutation 'LB10: a question asked before the copy is taken for its opposite' src/compiler/ir/opt/bounds.iyi \
-  'pair[1] ? [pair[0], total.as(Value), never]' \
-  '!pair[1] ? [pair[0], total.as(Value), never]' \
+  'made.only << {pair[0], pair[1], never}' \
+  'made.only << {pair[0], !pair[1], never}' \
   -- mutation_check LB10 bounds asked || fail 'LB10 was not caught'
 mutation_result LB10
 prove_mutation 'LB11: a question every turn asks stays in the copy' src/compiler/ir/opt/bounds.iyi \
@@ -3874,13 +3874,13 @@ prove_mutation 'LB1: a loop down to zero stops a turn too early or late' src/com
   -- mutation_check LB1 bounds walk || fail 'LB1 was not caught'
 mutation_result LB1
 prove_mutation 'LB2: of two limits the farther one is taken' src/compiler/ir/opt/bounds.iyi \
-  '        nearer = ahead(Op::ICmp, i1, [one, total] of Value, order) # bounds-nearest' \
-  '        nearer = ahead(Op::ICmp, i1, [total, one] of Value, order) # bounds-nearest' \
+  '      nearer = put(at, Op::ICmp, @mod.types.int1, [one, total] of Value, order) # bounds-nearest' \
+  '      nearer = put(at, Op::ICmp, @mod.types.int1, [total, one] of Value, order) # bounds-nearest' \
   -- mutation_check LB2 bounds walk || fail 'LB2 was not caught'
 mutation_result LB2
 prove_mutation 'LB3: a loop that has to run as it was runs its copy to the end' src/compiler/ir/opt/bounds.iyi \
-  '      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none' \
-  '      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(!up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none' \
+  '    begins.each { |asked| made.only << {below_zero(asked), true, never} } # bounds-none' \
+  '    begins.each { |asked| made.only << {below_zero(asked), true, number(@loop.step > 0_i64 ? 9223372036854775807_i64 : -9223372036854775807_i64 - 1_i64)} } # bounds-none' \
   -- mutation_check LB3 bounds walk || fail 'LB3 was not caught'
 mutation_result LB3
 prove_mutation 'LB4: the loop behind its copy begins again' src/compiler/ir/opt/bounds.iyi \

@@ -8,12 +8,9 @@ define external void @fill(ptr %xs, i32 %size, i1 %shut, i32 %n) {
 entry:
   %0 = sext i32 %n to i64
   %1 = sext i32 %size to i64
-  %2 = icmp slt i64 %1, %0
-  %3 = select i1 %2, i64 %1, i64 %0
-  %4 = select i1 %shut, i64 -9223372036854775808, i64 %3
-  br label %bounds.head
+  br label %bounds.pick
 head:
-  %i = phi i32 [ %6, label %bounds.rest ], [ %5, label %next ]
+  %i = phi i32 [ %3, label %bounds.rest ], [ %2, label %next ]
   %more = icmp slt i32 %i, %n
   br i1 %more, label %turn, label %end
 turn:
@@ -26,7 +23,7 @@ fine:
   %p = getelementptr inbounds i64, ptr %xs, i64 %wide
   store i64 %wide, ptr %p, align 8
   %sum = intrinsic llvm.sadd.with.overflow.i32(i32 %i, i32 1)
-  %5 = add nsw i32 %i, 1
+  %2 = add nsw i32 %i, 1
   br i1 false, label %bad, label %next
 next:
   br label %head
@@ -36,28 +33,45 @@ bad:
 end:
   ret void
 bounds.head:
-  %6 = phi i32 [ 0, label %entry ], [ %14, label %bounds.turn4 ]
-  %7 = sext i32 %6 to i64
-  %8 = icmp slt i64 %7, %4
-  br i1 %8, label %bounds.turn, label %bounds.rest
+  %3 = phi i32 [ 0, label %bounds.pick6 ], [ %14, label %bounds.turn10 ]
+  %4 = sext i32 %3 to i64
+  %5 = icmp slt i64 %4, %10
+  br i1 %5, label %bounds.turn, label %bounds.rest
 bounds.rest:
-  %9 = icmp slt i32 %6, %n
-  %10 = intrinsic llvm.expect.i1(i1 %9, i1 false)
-  br i1 %10, label %head, label %end
+  %6 = icmp slt i32 %3, %n
+  %7 = intrinsic llvm.expect.i1(i1 %6, i1 false)
+  br i1 %7, label %head, label %end
+bounds.pick:
+  %8 = icmp slt i64 %1, %0
+  br i1 %8, label %bounds.pick1, label %bounds.pick2
+bounds.pick1:
+  br label %bounds.pick3
+bounds.pick2:
+  br label %bounds.pick3
+bounds.pick3:
+  %9 = phi i64 [ %1, label %bounds.pick1 ], [ %0, label %bounds.pick2 ]
+  br i1 %shut, label %bounds.pick4, label %bounds.pick5
+bounds.pick4:
+  br label %bounds.pick6
+bounds.pick5:
+  br label %bounds.pick6
+bounds.pick6:
+  %10 = phi i64 [ -9223372036854775808, label %bounds.pick4 ], [ %9, label %bounds.pick5 ]
+  br label %bounds.head
 bounds.turn:
-  br label %bounds.turn1
-bounds.turn1:
-  br label %bounds.turn2
-bounds.turn2:
-  br label %bounds.turn3
-bounds.turn3:
-  %11 = sext i32 %6 to i64
+  br label %bounds.turn7
+bounds.turn7:
+  br label %bounds.turn8
+bounds.turn8:
+  br label %bounds.turn9
+bounds.turn9:
+  %11 = sext i32 %3 to i64
   %12 = getelementptr inbounds i64, ptr %xs, i64 %11
   store i64 %11, ptr %12, align 8
-  %13 = intrinsic llvm.sadd.with.overflow.i32(i32 %6, i32 1)
-  %14 = add nsw i32 %6, 1
-  br label %bounds.turn4
-bounds.turn4:
+  %13 = intrinsic llvm.sadd.with.overflow.i32(i32 %3, i32 1)
+  %14 = add nsw i32 %3, 1
+  br label %bounds.turn10
+bounds.turn10:
   br label %bounds.head
 }
 

@@ -56,6 +56,11 @@ import std/enumerable::{Enumerable}
 import std/indexable::{Indexable}
 import std/iterator::{Iterator, Stop}
 
+# Out of line: an index site passes numbers, not a message built in place.
+@[NoInline]; pub def __iyi_slice_index_fail(index : Int32, size : Int32, line : Int32 = __LINE__) : NoReturn
+  raise("index #{index} out of range for #{size} elements", __FILE__, line)
+end
+
 # `pub`, because an alias is part of a module's surface like anything else: an
 # unexported one is unreachable from a consumer, which R-2 now says out loud.
 
@@ -262,7 +267,7 @@ pub struct Slice(T)
   # ```
   def [](index : Int32) : T
     actual = index < 0 ? index + @size : index
-    raise "index #{index} out of range for #{@size} elements" if actual < 0 || actual >= @size
+    __iyi_slice_index_fail(index, @size) if actual < 0 || actual >= @size
     @pointer[actual]
   end
 
@@ -298,7 +303,7 @@ pub struct Slice(T)
   def []=(index : Int32, value : T) : T
     raise "cannot write to read-only Slice" if @read_only
     actual = index < 0 ? index + @size : index
-    raise "index #{index} out of range for #{@size} elements" if actual < 0 || actual >= @size
+    __iyi_slice_index_fail(index, @size) if actual < 0 || actual >= @size
     @pointer[actual] = value
   end
 
@@ -577,8 +582,8 @@ pub struct Slice(T)
     raise "cannot write to read-only Slice" if @read_only
     ai = i < 0 ? i + @size : i
     aj = j < 0 ? j + @size : j
-    raise "index #{i} out of range for #{@size} elements" if ai < 0 || ai >= @size
-    raise "index #{j} out of range for #{@size} elements" if aj < 0 || aj >= @size
+    __iyi_slice_index_fail(i, @size) if ai < 0 || ai >= @size
+    __iyi_slice_index_fail(j, @size) if aj < 0 || aj >= @size
     tmp = @pointer[ai]
     @pointer[ai] = @pointer[aj]
     @pointer[aj] = tmp

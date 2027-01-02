@@ -177,6 +177,19 @@ prove_panic "negative_size" \
   's = Slice(Int32).new(-5)' \
   "negative size: -5"
 
+
+# The refusal is out of line and takes numbers: a site or a helper that swaps them reads wrong in the message.
+swapped="$WORK/swapped"
+SETUP_INCLUDE "$swapped"
+sed -e 's/raise("index #{index} out of range for #{size} elements"/raise("index #{size} out of range for #{index} elements"/' \
+  "$REPO/src/std/slice.iyi" > "$swapped/std/slice.iyi"
+if IYI_PATH="$swapped${PSEP}$REPO/src" "$IYI" build -o "$swapped/program" "$WORK/probe_oob_positive.iyi" >"$swapped/build.log" 2>&1 \
+  && { "$swapped/program" >"$swapped/out" 2>&1; grep -q "index 5 out of range for 10 elements" "$swapped/out"; }; then
+  echo "  swapped refusal: the probe read the numbers changed over"
+else
+  echo "  swapped refusal: not caught"
+  status=1
+fi
 echo
 echo "== proving the exercise checks can fail when slice operations are broken"
 

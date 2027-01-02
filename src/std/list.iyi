@@ -45,6 +45,11 @@ module std/list
 import std/enumerable::{Enumerable}
 import std/iterator::{Iterator, Stop}
 
+# Out of line: an index site passes numbers, not a message built in place.
+@[NoInline]; pub def __iyi_list_index_fail(index : Int32, size : Int32, line : Int32 = __LINE__) : NoReturn
+  raise("index #{index} out of range for #{size} elements", __FILE__, line)
+end
+
 # The store is built at construction and never handed out, so no method of this
 # type can be observed to change it. That is what makes the value shareable
 # under III.4.4 — every field immutable after construction — and it is why the
@@ -150,7 +155,7 @@ pub struct List(T)
   def [](index : Int32) : T
     asked = index
     index = @items.size + index if index < 0
-    raise "index #{asked} out of range for #{@items.size} elements" if index < 0 || index >= @items.size
+    __iyi_list_index_fail(asked, @items.size) if index < 0 || index >= @items.size
     @items[index]
   end
 

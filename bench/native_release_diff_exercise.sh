@@ -222,7 +222,8 @@ mutation 'isel: every narrow add, subtract and multiply is taken as one that can
   '(i.aux_int & 2_i64) != 0_i64 && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' \
   'true && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' default,release narrow_wrap
 # The program's class variables start as zero, so an ELF object has them in .bss and the others in .data.
-if [ "$HOST_OS" = linux ]; then
+# A variable that starts as zero lies in .bss on Linux and on Windows.
+if [ "$HOST_OS" != darwin ]; then
   mutation 'bss: a global after a struct starts inside the padding of the struct' src/compiler/native/driver.iyi \
     '      size = layout.alloc_size(g.value_type) # zero-global-size' '      size = layout.store_size(g.value_type) # zero-global-size' default global_padding
 else

@@ -1,0 +1,119 @@
+module spill_join
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, Role}
+import compiler/native/target::{isa_amd64, is_role?, regs_of}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{allocate_linear}
+
+# Values more than the target has registers, each written again from a new value eight times over, as a phi is written
+# from each way into it. Copy coalescing merges at most one copy into a value in a round, so the later copies reach the
+# allocator whole, between two spilled values: where their spans never meet they share a slot and the copy is nothing.
+# In the last round each source is then written again while the value copied from it still lives: those two must keep
+# slots of their own. The allocated block is run, a spill store and a reload going through the slot, and each read must
+# find its value's own number. Prints the wrong reads and the copies left as a load and a store.
+
+ROUNDS = 8
+
+class Writer
+  getter fn : MFunction
+  getter block : MBlock
+
+  def initialize(@fn : MFunction, @block : MBlock, @movimm : Int32, @cmpimm : Int32, @mov : Int32)
+  end
+
+  # A value written twice by a move of a constant: once alone, it would be made again rather than spilled.
+  def set(v : Int32, number : Int64) : Nil
+    2.times do
+      m = MInst.new(@movimm)
+      m.imm = number
+      m.defs << Operand.new(OperandKind::Virtual, v)
+      @block.insts << m
+    end
+  end
+
+  def copy(into : Int32, from : Int32) : Nil
+    m = MInst.new(@mov)
+    m.defs << Operand.new(OperandKind::Virtual, into)
+    m.uses << Operand.new(OperandKind::Virtual, from)
+    @block.insts << m
+  end
+
+  def read(v : Int32, number : Int64) : Nil
+    m = MInst.new(@cmpimm)
+    m.imm = number
+    m.uses << Operand.new(OperandKind::Virtual, v)
+    @block.insts << m
+  end
+end
+
+def joined(amd64 : Bool) : String
+  fn = MFunction.new("joined")
+  if amd64
+    fn.isa = isa_amd64
+    fn.regs = x86_64_target(false).regs
+  end
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  movimm = amd64 ? XOp::MovImm.value.to_i32 : MOp::MovImm.value.to_i32
+  cmpimm = amd64 ? XOp::CmpImm.value.to_i32 : MOp::CmpImm.value.to_i32
+  mov = amd64 ? XOp::Mov.value.to_i32 : MOp::Mov.value.to_i32
+  regs = regs_of(fn)
+  count = regs.callee_gprs.to_a.size + regs.caller_gprs.to_a.size + 12
+  w = Writer.new(fn, block, movimm, cmpimm, mov)
+  values = [] of Int32
+  k = 0
+  while k < count
+    values << fn.new_vreg(RegClass::Gpr)
+    w.set(values[k], k.to_i64)
+    k = k + 1
+  end
+  values.each_with_index { |v, at| w.read(v, at.to_i64) }
+  round = 1
+  while round <= ROUNDS
+    sources = [] of Int32
+    k = 0
+    while k < count
+      sources << fn.new_vreg(RegClass::Gpr)
+      w.set(sources[k], (1000 * round + k).to_i64)
+      k = k + 1
+    end
+    sources.each_with_index { |v, at| w.read(v, (1000 * round + at).to_i64) }
+    k = 0
+    while k < count
+      w.copy(values[k], sources[k])
+      k = k + 1
+    end
+    # The last round writes each source again while its copy lives.
+    if round == ROUNDS
+      sources.each_with_index { |v, at| w.set(v, (1000000 + at).to_i64) }
+      sources.each_with_index { |v, at| w.read(v, (1000000 + at).to_i64) }
+    end
+    values.each_with_index { |v, at| w.read(v, (1000 * round + at).to_i64) }
+    round = round + 1
+  end
+  allocate_linear(fn)
+  registers = Array(Int64).new(64, -1_i64)
+  slots = Array(Int64).new(fn.frame.slots.size + 1, -1_i64)
+  wrong = 0
+  moved = 0
+  last = -1
+  block.insts.each do |inst|
+    if is_role?(fn.isa, inst, Role::SlotStore)
+      slots[inst.uses[1].reg] = registers[inst.uses[0].reg]
+      moved = moved + 1 if last == inst.uses[0].reg
+    elsif is_role?(fn.isa, inst, Role::SlotLoad)
+      registers[inst.defs[0].reg] = slots[inst.uses[0].reg]
+    elsif inst.opcode == movimm
+      registers[inst.defs[0].reg] = inst.imm
+    elsif inst.opcode == cmpimm
+      wrong = wrong + 1 if registers[inst.uses[0].reg] != inst.imm
+    elsif inst.opcode == mov
+      registers[inst.defs[0].reg] = registers[inst.uses[0].reg]
+    end
+    last = is_role?(fn.isa, inst, Role::SlotLoad) ? inst.defs[0].reg : -1
+  end
+  "#{wrong} #{moved}"
+end
+
+puts "aarch64 #{joined(false)} amd64 #{joined(true)}"

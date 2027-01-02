@@ -1404,7 +1404,9 @@ class X64Isel
     elsif op == Op::Switch
       lower_switch(i)
     elsif op == Op::Unreachable
-      emit(xop(XOp::Ud2))
+      m = xop(XOp::Ud2)
+      m.imm = 1_i64 # unreachable-trap: the encoder leaves one out behind a call, never llvm.trap's
+      emit(m)
     elsif op == Op::CmpXchg
       lower_cmpxchg(i)
     elsif op == Op::AtomicRmw
@@ -4596,9 +4598,17 @@ class X64Isel
     addr.defs << vop(base)
     addr.table = table
     emit(addr)
+    # The entry is the block's distance from the table: read with its sign, and added to the table's address.
+    entry = gpr
+    load = xop(XOp::LoadIdx)
+    load.size = 32 # table-entry-scale
+    load.signed = true # table-entry-signed
+    load.defs << vop(entry)
+    load.uses << vop(base)
+    load.uses << vop(index)
+    emit(load)
     jump = xop(XOp::JmpTable)
-    jump.uses << vop(base)
-    jump.uses << vop(index)
+    jump.uses << vop(tied(XOp::Add, entry, base))
     jump.table = table
     jump.terminator = true
     emit(jump)

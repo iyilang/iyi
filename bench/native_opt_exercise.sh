@@ -862,7 +862,7 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
 echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
-for pass in bounds pack sink reduce pool unroll reload; do
+for pass in bounds pack sink reduce pool tables unroll reload; do
   for file in "$FIXTURES/$pass/"*.ir; do
     case "$file" in *.out.ir) continue ;; esac
     name=$(basename "$file" .ir)
@@ -887,6 +887,8 @@ for file in "$FIXTURES/barrier/"*.ir; do
   fixture_stats barrier "$file"
 done
 fixture_check barrier-stack stack_mode_heap_keep keep barrier
+fixture_check barrier-call one_slot changed
+fixture_check barrier-call two_words_keep keep
 for pass in escape barrier barrier-stack; do
   fixture_check "$pass" partition_asm_keep keep release
 done
@@ -942,7 +944,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\nunroll\trelease\nreload\trelease\ntailrec\trelease\ntailjump\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\nunroll\trelease\nreload\trelease\ntailrec\trelease\ntailjump\trelease\nbarrier-call\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -3119,6 +3121,21 @@ prove_mutation 'R1R: a recursive callee is copied in round 0 only' src/compiler/
   '  return false if false # mutation R1R: recursive callees are copied in round 1 too' \
   -- mutation_check R1R inline recursive_outside || fail 'R1R was not caught'
 mutation_result R1R
+prove_mutation 'BC1: the store of a one-word barrier moves into the call' src/compiler/ir/opt/barrier.iyi \
+  '            insts << block.insts[k] unless block.insts[k] == store # mutation BC1: the store moves into the call' \
+  '            insts << block.insts[k] # mutation BC1: the store moves into the call' \
+  -- mutation_check BC1 barrier-call one_slot || fail 'BC1 was not caught'
+mutation_result BC1
+prove_mutation 'BC2: only a one-word shade becomes the call' src/compiler/ir/opt/barrier.iyi \
+  '    return false unless direct_call?(shade, @shade_fn, 2) && int_value(shade.args[2]) == 1_i64 # mutation BC2: one word' \
+  '    return false unless direct_call?(shade, @shade_fn, 2) # mutation BC2: one word' \
+  -- mutation_check BC2 barrier-call two_words_keep || fail 'BC2 was not caught'
+mutation_result BC2
+prove_mutation 'BC3: the shaded slot is the one stored to' src/compiler/ir/opt/barrier.iyi \
+  '    !slot.nil? && !shaded.nil? && slot.base == shaded.base && slot.offset == shaded.offset # mutation BC3: at the slot stored to' \
+  '    !slot.nil? && !shaded.nil? && slot.base == shaded.base # mutation BC3: at the slot stored to' \
+  -- mutation_check BC3 barrier-call two_words_keep || fail 'BC3 was not caught'
+mutation_result BC3
 prove_mutation 'S9B2: early barrier never removes a heap destination' src/compiler/ir/opt/barrier.iyi \
   '    return stack if stack_only # mutation S9B2: early pass must not remove a heap barrier' \
   '    return true if stack_only # mutation S9B2: early pass must not remove a heap barrier' \
@@ -3641,6 +3658,18 @@ prove_mutation 'FN2: a float less a zero below zero is itself' src/compiler/ir/o
   '              when Op::FSub then below # float-less-zero' \
   -- mutation_check FN2 simplify float_neutral_keep || fail 'FN2 was not caught'
 mutation_result FN2
+prove_mutation 'TB1: every entry names the first address' src/compiler/ir/opt/tables.iyi \
+  'build.const_int(types.int8, at.to_i64) } # table-entry-named' \
+  'build.const_int(types.int8, 0_i64) } # table-entry-named' \
+  -- mutation_check TB1 tables split || fail 'TB1 was not caught'
+mutation_result TB1
+
+prove_mutation 'TB2: a table something writes is split' src/compiler/ir/opt/tables.iyi \
+  'return nil unless g.constant && g.linkage == Linkage::Internal' \
+  'return nil unless g.linkage == Linkage::Internal' \
+  -- mutation_check TB2 tables keep || fail 'TB2 was not caught'
+mutation_result TB2
+
 prove_mutation 'PL1: a NaN is no operand like another' src/compiler/ir/opt/pool.iyi \
   ' ? nil : value.as(Inst) # pool-nan' \
   ' ? value.as(Inst) : value.as(Inst) # pool-nan' \

@@ -713,6 +713,39 @@ sys.exit(1 if wrong else 0)
 PY
 }
 
+# check_trap_after_call DRV: in the code of trap_after_call.ir a ud2 follows a call only where nothing of the function does, and
+# an unreachable block no call ends keeps its own, as llvm.trap keeps its.
+check_trap_after_call() {
+  local drv=$1
+  [ -n "${disassembler:-}" ] || return 124
+  rm -f "$WORK/s.trap.o"
+  if ! "$drv" obj "$(native_path "$XFIX/trap_after_call.ir")" "$(native_path "$WORK/s.trap.o")" >"$WORK/s.trap.log" 2>&1 || [ ! -s "$WORK/s.trap.o" ]; then
+    cat "$WORK/s.trap.log"
+    return 124
+  fi
+  "$disassembler" -d "$WORK/s.trap.o" >"$WORK/s.trap.txt" 2>"$WORK/s.trap.err" || return 124
+  "$PY" - "$(native_path "$WORK/s.trap.txt")" <<'PY'
+import re
+import sys
+
+functions, name = {}, ""
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    head = re.match(r"^[0-9a-f]+ <(\w+)>:", line)
+    if head:
+        name = head[1]
+        functions[name] = []
+        continue
+    found = re.search(r"\t(ud2|call|ret|nop|add)\w*\b", line)
+    if name and found:
+        functions[name].append(found[1])
+if not {"guarded", "last", "chosen", "trapping"} <= functions.keys():
+    sys.exit(124)
+traps = {name: code.count("ud2") for name, code in functions.items()}
+print(f"ud2: {traps['guarded']} in guarded, {traps['last']} in last, {traps['chosen']} in chosen, {traps['trapping']} in trapping")
+sys.exit(0 if traps == {"guarded": 0, "last": 1, "chosen": 1, "trapping": 2} else 1)
+PY
+}
+
 # check_quiet_asm DRV: a float that lives over an asm statement goes to the frame where the statement touches memory or has an effect of its
 # own, and stays in its register where it writes its output alone.
 check_quiet_asm() {
@@ -1187,6 +1220,7 @@ if [ "$runs" -eq 1 ]; then
 
   echo "== 8d. an instruction that writes the low part of an xmm register finds the register cleared"
   check_partial_write "$DRV" || fail "a partial write waits for what its register held"
+  check_trap_after_call "$DRV" || fail "a ud2 follows a call where code of the function does, or a function or an unreachable block lost its own"
 
   check_float_places "$DRV" || fail "a float is taken from the wrong place"
   check_quiet_asm "$DRV" || fail "what lives over an asm statement is in the wrong place"
@@ -1561,6 +1595,22 @@ prove_mutation "partial writes: a statement's register is cleared though it read
   ' && !inst.uses.any? { |u| u.reg == inst.defs[0].reg }' \
   '' \
   check_partial_write
+prove_mutation "traps: every failure call keeps its ud2" "$ENCODE" \
+  'if called && eh.nil? && inst.opcode == ud2_code && inst.imm == 1_i64 # trap-after-call' \
+  'if false # trap-after-call' \
+  check_trap_after_call
+prove_mutation "traps: llvm.trap behind a call is left out" "$ENCODE" \
+  'inst.opcode == ud2_code && inst.imm == 1_i64 # trap-after-call' \
+  'inst.opcode == ud2_code # trap-after-call' \
+  check_trap_after_call
+prove_mutation "traps: an unreachable block loses its ud2 to the call before it" "$ENCODE" \
+  'called = false # whether this block' \
+  'called = after_call # whether this block' \
+  check_trap_after_call
+prove_mutation "traps: a function that ends in a failure call loses its ud2" "$ENCODE" \
+  '  enc.emit(trap) if trap && trap_at == enc.here # trap-ends-function' \
+  '' \
+  check_trap_after_call
 prove_mutation "float: zero is made in a general register" "$ISEL" \
   ' unless bits == 0_i64 # float-zero' \
   ' # float-zero' \
@@ -1597,9 +1647,17 @@ prove_mutation "jump table: the index is the value, not the value less the lowes
   '    index = alu_const(XOp::Sub, XOp::SubImm, v, plan.low) # table-index-from-low' \
   '    index = v # table-index-from-low' \
   check_jump_widths
-prove_mutation "jump table: the entries are read four bytes apart" "$ENCODE" \
-  'mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 8, 0_i64))) # table-entry-scale' \
-  'mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 4, 0_i64))) # table-entry-scale' \
+prove_mutation "jump table: the entries are read eight bytes apart" "$ISEL" \
+  '    load.size = 32 # table-entry-scale' \
+  '    load.size = 64 # table-entry-scale' \
+  check_jump_dense
+prove_mutation "jump table: an entry is read without its sign, so a block below the table is missed" "$ISEL" \
+  '    load.signed = true # table-entry-signed' \
+  '    load.signed = false # table-entry-signed' \
+  check_jump_dense
+prove_mutation "jump table: each entry is measured from itself, not from the table" src/compiler/native/jump_table.iyi \
+  '        w.reloc(RelocKind::PcRel32, fn_symbol, block_offsets[t.targets[j]] + 4_i64 * j.to_i64) # table-entry-from-table' \
+  '        w.reloc(RelocKind::PcRel32, fn_symbol, block_offsets[t.targets[j]]) # table-entry-from-table' \
   check_jump_dense
 prove_mutation "jump table: the density rule is not read, so every switch is a compare chain" "$ISEL" \
   '    unless plan.nil?
@@ -1964,11 +2022,11 @@ prove_mutation "dead constants: what a written constant names is not, so a strin
   '      todo << at if r.symbol < 0' \
   check_dead_constants
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 153 ] || fail "the mutation inventory is not 153"
+[ "$mutation_total" -eq 159 ] || fail "the mutation inventory is not 159"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 153 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 159 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 153 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_limited" -eq 159 ] || fail "the host-limited mutation inventory is incomplete"
 fi
 
 echo

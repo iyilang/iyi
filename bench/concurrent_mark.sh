@@ -3141,6 +3141,10 @@ checked_run() {
 }
 step "the index of the layouts and the clearing of chunks, checked as the program runs"
 checked_run intact "" "checked: every list and block read back whole"
+checked_run intact -Dheap_partitions "checked: every list and block read back whole"
+step "failure proofs: the ids of blocks that cross partitions, in the index and not searched for"
+checked_run far-ids-indexed -Dheap_partitions "CHECK: the index of the layouts is larger than 64 MB"
+checked_run far-ids-dropped -Dheap_partitions "CHECK: the index and the search give two layouts for one type"
 step "failure proofs: a place in the index one off, a block's fourth word not cleared, and a carved page's worth linked past its end or numbered wrongly"
 checked_run index-one-off "" "CHECK: the index and the search give two layouts for one type"
 checked_run fourth-word-kept "" "CHECK: a cleared block has old bytes in it"

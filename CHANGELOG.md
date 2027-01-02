@@ -316,6 +316,8 @@ repaired (see Fixed).
   prerelease identifiers took seconds. A `Regex` now refuses a pattern past
   1,048,576 states, 16,777,216 states times capture positions or 4,194,304
   class ranges, and an `XPath` one nested more than 64 deep.
+- **On Windows a `defer` that raises or exits builds** (0.22.0 has it too):
+  the build ended with "Terminator found in the middle of a basic block".
 - **`exit` in a task ends no other task's group early.** While the exiting
   task's `defer` waited, every other group's end let go at once, tasks or no
   tasks: a loop round a group went on to its next turn, the tasks of the last
@@ -33258,7 +33260,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 39,079-line library and nothing else. Every other
+  written against iyi's own 39,086-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

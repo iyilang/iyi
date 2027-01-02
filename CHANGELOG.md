@@ -279,6 +279,9 @@ repaired (see Fixed).
   allocation entry of its own, its size class worked out while the program is
   compiled, and a chunk taken back off a list is cleared two words at a time
   (#485, @jwaldrip).
+- **`--release` moves a function into the one loop that calls it**, where it is
+  handed a struct and the caller stays under 4,000 instructions: laying out a
+  Markdown view again is not a call for every row (@jwaldrip).
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.

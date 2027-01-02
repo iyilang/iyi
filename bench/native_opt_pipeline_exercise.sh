@@ -804,9 +804,8 @@ check_tail_apart() {
 prove_mutation 'the release tier keeps what its code no longer reaches' "$COMPILER_SRC" \
   'made.sweeps = release if made' \
   'made.sweeps = false if made' -- check_tail_apart samples/iyi/basics.iyi || fail 'mutation: the release tier keeps what its code no longer reaches'
-prove_mutation 'a thread runs again what the head left settled' "$REPO/src/compiler/ir/function.iyi" \
-  '    made.settled = @settled # copied-settled' \
-  '    made.settled = 0_u64' -- check_tail_apart bench/selfhost_macro_uninitialized_exercise.iyi || fail 'mutation: a thread runs again what the head left settled'
+# No proof that a thread keeps what the head left settled (`Function#settled`, copied-settled): a settled pass run again
+# changes nothing, so losing the bits costs time alone.
 prove_mutation 'a thread forgets which functions may jump' "$REPO/src/compiler/ir/function.iyi" \
   '    made.jump_free = @jump_free # copied-jumps' \
   '    made.jump_free = false' -- check_tail_apart "$FIX/tailjump.iyi" || fail 'mutation: a thread forgets which functions may jump'

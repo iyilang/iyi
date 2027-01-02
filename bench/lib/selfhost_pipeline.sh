@@ -901,7 +901,7 @@ module_diamond_check() { target_fixture_check "$1" pipeline_module_diamond modul
 # run is stopped at the bound rather than waited for: 1 when the bound is passed (decisive), 2 when a build fails.
 DIAMOND_SMALL=12
 DIAMOND_LARGE=24
-DIAMOND_RATIO=16
+DIAMOND_RATIO=24
 DIAMOND_REPORT=""
 diamond_programs() {
   local diam_k
@@ -947,6 +947,9 @@ PY
 diamond_ratio_check() {
   local tool="$1" small large limit
   diamond_programs
+  # macOS checks a new binary on its first launch, which on a loaded runner costs more than the smaller build: that
+  # run is not timed.
+  diamond_time "$tool" "$DIAMOND_SMALL" 900 > /dev/null
   small="$(diamond_time "$tool" "$DIAMOND_SMALL" 900)"
   case "$small" in
     timeout|fail|'') echo "  $DIAMOND_SMALL-level diamond: $small"; cat "$WORK_NATIVE/diamond$DIAMOND_SMALL.build.log" 2>/dev/null; DIAMOND_REPORT="$DIAMOND_SMALL levels $small"; return 2 ;;

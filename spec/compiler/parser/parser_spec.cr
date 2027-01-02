@@ -1759,6 +1759,39 @@ module Iyi
     it_parses "foo(out @x); @x", [Call.new("foo", Out.new("@x".instance_var)), "@x".instance_var]
     it_parses "foo out _", Call.new("foo", Out.new(Underscore.new))
     it_parses "foo z: out x; x", [Call.new("foo", named_args: [NamedArgument.new("z", Out.new("x".var))]), "x".var]
+    it "parses out as an ordinary name when no out argument follows on the same line" do
+      Parser.parse(%(out = ""\nputs out))
+      Parser.parse("if true\n  puts out\nend")
+      Parser.parse("puts out if true")
+      Parser.parse("puts out.size")
+      Parser.parse("foo(out, 2)")
+      Parser.parse("puts out\nputs 1")
+    end
+    it "parses every keyword master accepts as an out argument" do
+      {"for", "of", "self", "super", "type", "uninitialized", "union", "verbatim"}.each do |kw|
+        Parser.parse("foo out #{kw}; #{kw}")
+        Parser.parse("foo(out #{kw}); #{kw}")
+      end
+      Parser.parse("foo out type; type")
+      Parser.parse("foo out of; of")
+    end
+
+    it "keeps out an ordinary name before keywords such as if, unless and do" do
+      Parser.parse("x = true\nputs out if x")
+      Parser.parse("x = false\nputs out unless x")
+      Parser.parse("foo out do\nend")
+      Parser.parse("out do\nend")
+      Parser.parse("out = 5\nputs out -1")
+    end
+
+    it "parses out {{name}} inside a macro and keeps the macro expression location" do
+      source = "macro m(name)\n  LibF.f(out {{name}})\nend"
+      node = Parser.parse(source).as(Macro)
+      exp = node.body.as(Expressions).expressions.find(&.is_a?(MacroExpression)).not_nil!
+      location = exp.location.not_nil!
+      location.line_number.should eq 2
+      location.column_number.should eq 14
+    end
 
     it_parses "{1 => 2, 3 => 4}", HashLiteral.new([HashLiteral::Entry.new(1.int32, 2.int32), HashLiteral::Entry.new(3.int32, 4.int32)])
     it_parses "{1 =>\n2, 3 =>\n4}", HashLiteral.new([HashLiteral::Entry.new(1.int32, 2.int32), HashLiteral::Entry.new(3.int32, 4.int32)])

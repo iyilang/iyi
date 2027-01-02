@@ -2699,7 +2699,7 @@ pub class Parser < Lexer
   end
 
   def parse_call_arg_value(found_double_splat : Bool) : ASTNode
-    if @token.keyword == Keyword::OUT
+    if @token.keyword == Keyword::OUT && out_arg_follows?
       raise_syntax_error("out argument not allowed after double splat") if found_double_splat
       parse_out
     elsif @token.type == TokenKind::OP_STAR && !current_char.ascii_whitespace?
@@ -2715,6 +2715,28 @@ pub class Parser < Lexer
       arg = parse_op_assign_no_control
       syntax_error("argument not allowed after double splat", arg.location) if found_double_splat
       arg
+    end
+  end
+
+  # Keywords that can stand as a name after `out`: measured against master
+  # (510ea8d) over every Keyword with `f(out KW)` + `puts KW > 0`.
+  def out_arg_keyword?(name : String) : Bool
+    name == "for" || name == "of" || name == "self" || name == "super" ||
+      name == "type" || name == "uninitialized" || name == "union" || name == "verbatim"
+  end
+
+  # `out` is an out argument only when a name it can bind follows on the same line.
+  def out_arg_follows? : Bool
+    peek_ahead do
+      next_token_skip_space
+      t = @token.type
+      if t == TokenKind::MACRO_EXPRESSION_START
+        true
+      elsif t == TokenKind::IDENT
+        @token.keyword.nil? || out_arg_keyword?(@token.value)
+      else
+        t == TokenKind::INSTANCE_VAR || t == TokenKind::UNDERSCORE
+      end
     end
   end
 
@@ -2807,7 +2829,7 @@ pub class Parser < Lexer
       set_slash_is_regex(true)
       next_token_skip_space_or_newline
 
-      if @token.keyword == Keyword::OUT
+      if @token.keyword == Keyword::OUT && out_arg_follows?
         value = parse_out
       else
         @call_args_start_locations << @token.location

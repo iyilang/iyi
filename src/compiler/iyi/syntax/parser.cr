@@ -6892,7 +6892,7 @@ module Iyi
         slash_is_regex!
         next_token_skip_space_or_newline
 
-        if @token.keyword?(:out)
+        if @token.keyword?(:out) && out_arg_follows?
           value = parse_out
         else
           @call_args_start_locations << @token.location
@@ -6926,7 +6926,7 @@ module Iyi
     def parse_call_arg(found_double_splat = false)
       @call_args_start_locations.push @token.location
 
-      if @token.keyword?(:out)
+      if @token.keyword?(:out) && out_arg_follows?
         if found_double_splat
           raise "out argument not allowed after double splat"
         end
@@ -6973,6 +6973,26 @@ module Iyi
       end
     ensure
       @call_args_start_locations.pop
+    end
+
+    # Keywords that can stand as a name after `out`: measured against master
+    # (510ea8d) over every Keyword with `f(out KW)` + `puts KW > 0`.
+    def out_arg_keyword?(name : String) : Bool
+      name == "for" || name == "of" || name == "self" || name == "super" ||
+        name == "type" || name == "uninitialized" || name == "union" || name == "verbatim"
+    end
+
+    def out_arg_follows?
+      peek_ahead do
+        next_token_skip_space
+        if @token.type.macro_expression_start?
+          true
+        elsif @token.type.ident?
+          !@token.keyword? || out_arg_keyword?(@token.value.to_s)
+        else
+          @token.type.instance_var? || @token.type.underscore?
+        end
+      end
     end
 
     def parse_out

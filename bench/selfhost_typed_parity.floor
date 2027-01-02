@@ -481,7 +481,7 @@ src/compiler/syntax/ast.iyi 1441
 # file shrank: the file holds 307 nodes and every one matches; this row was 314 while the file held more
 src/compiler/syntax/lexer.iyi 316
 # file shrank: the file holds 520 nodes and every one matches; this row was 537 while the file held more
-src/compiler/syntax/parser.iyi 558
+src/compiler/syntax/parser.iyi 560
 src/compiler/syntax/token.iyi 103
 # file shrank: the file holds 94 nodes and every one matches; this row was 139 while the file held more
 src/compiler/syntax/transformer.iyi 94

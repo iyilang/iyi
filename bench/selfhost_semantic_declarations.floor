@@ -475,7 +475,7 @@ src/compiler/syntax/ast.iyi 1407
 # file shrank: the file holds 217 declarations and every one agrees; this row was 220 while the file held more
 src/compiler/syntax/lexer.iyi 223
 # file shrank: the file holds 431 declarations and every one agrees; this row was 449 while the file held more
-src/compiler/syntax/parser.iyi 462
+src/compiler/syntax/parser.iyi 464
 src/compiler/syntax/token.iyi 286
 # file shrank: the file holds 85 declarations and every one agrees; this row was 130 while the file held more
 src/compiler/syntax/transformer.iyi 85

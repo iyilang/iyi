@@ -60,7 +60,7 @@ echo "== 2. Measuring prelude compilation phases against committed floor"
 # the shipped compiler's in section 2b.
 file_floor() {
   case "$1" in
-    "array.iyi")          echo "link" ;;
+    "array.iyi")          echo "declarations" ;;
     "atomic.iyi")         echo "link" ;;
     "chaos.iyi")          echo "parse" ;;
     "chaos_points.iyi")   echo "link" ;;
@@ -76,7 +76,7 @@ file_floor() {
     "number.iyi")         echo "link" ;;
     "object.iyi")         echo "link" ;;
     "prelude.iyi")        echo "link" ;;
-    "primitives.iyi")     echo "link" ;;
+    "primitives.iyi")     echo "declarations" ;;
     "range.iyi")          echo "declarations" ;;
     "set.iyi")            echo "link" ;;
     "string.iyi")         echo "declarations" ;;
@@ -89,6 +89,8 @@ file_floor() {
 # Why a floor is for the alone probe, printed beside the row.
 file_reason() {
   case "$1" in
+    "array.iyi")          echo "__iyi_index_fail interpolates, which string.iyi provides; the shipped compiler refuses it alone too (section 2b)" ;;
+    "primitives.iyi")     echo "Reference#==(other : Reference) is typed without a call and no variable holds a Reference, 0.22.0's rule" ;;
     "concurrency.iyi")    echo "needs Atomic, which atomic.iyi provides and prelude.iyi requires before this file; the shipped compiler refuses it alone too. Its phase in place is measured by selfhost_prelude_whole_exercise.sh" ;;
     "thread.iyi")         echo "needs Atomic, which atomic.iyi provides; the shipped compiler refuses it alone too (section 2b)" ;;
     "chaos.iyi")          echo "declares @@candidates of IyiFiber, which concurrency.iyi defines; the shipped compiler refuses it alone too" ;;
@@ -246,6 +248,7 @@ shared_refusal() {
 # expanded line, which differs per target); the port names the expanded line only.
 shared_refusal thread.iyi "undefined constant Atomic" "undefined constant Atomic" 74
 shared_refusal range.iyi "undefined constant B" "undefined constant B" 9
+shared_refusal array.iyi "undefined method 'interpolation' for String.class" "undefined method 'interpolation' for String.class" 940
 if ! grep -q "src/iyi/range.iyi:9:" "$WORK/probe_range.iyi.log"; then
   echo "  FAIL: range.iyi: the port's refusal is not at line 9, where the shipped compiler refuses it"
   status=1
@@ -321,7 +324,7 @@ run_proof "syntax corruption in range regresses below declarations floor" "range
 
 run_proof "syntax corruption in enum regresses below link floor" "enum.iyi" 'struct Enum' 'struct %%%' "link"
 
-run_proof "syntax corruption in primitives regresses below link floor" "primitives.iyi" 'struct Symbol' 'struct %%%' "link"
+run_proof "syntax corruption in primitives regresses below declarations floor" "primitives.iyi" 'struct Symbol' 'struct %%%' "declarations"
 
 run_proof "syntax corruption in atomic regresses below link floor" "atomic.iyi" 'struct Atomic' 'struct %%%' "link"
 
@@ -333,7 +336,7 @@ run_proof "syntax corruption in concurrency regresses below parse floor" "concur
 
 run_proof "syntax corruption in float regresses below declarations floor" "float.iyi" 'struct Float64' 'struct %%%' "declarations"
 
-run_proof "syntax corruption in array regresses below link floor" "array.iyi" 'class Array' 'class %%%' "link"
+run_proof "syntax corruption in array regresses below declarations floor" "array.iyi" 'class Array' 'class %%%' "declarations"
 
 run_proof "syntax corruption in file regresses below declarations floor" "file.iyi" 'class File' 'class %%%' "declarations"
 

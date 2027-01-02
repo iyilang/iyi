@@ -4417,6 +4417,16 @@ require "./file"
       # once and committed a page at a time as arenas land in it; the
       # kernel charges nothing for the untouched rest.
       #
+      # Windows charges what is committed, touched or not, and the whole
+      # of it was 16 MB of every program's commit (iyilang/iyi#466). There
+      # the directory is only reserved, and committed from its start to
+      # the highest slot that was ever given a byte (`dir_reach`): Windows
+      # hands addresses out from the low end, so that is 128 KB or so. A
+      # word the mark meets can name any slot, and a read past that end is
+      # a fault, so the readers' one bound is that end and not `DIR_SLOTS`.
+      # A table of the pages that are there kept the commit smaller still,
+      # and the load it added for every word made marks 14 to 20 % longer.
+      #
       # A slot is one arena's whole or none of it, and an arena's byte is
       # `DIR_ARENA`. Any other byte counts the large mappings that touch
       # the slot - over a megabyte each, so seventeen at most - and a word
@@ -4432,7 +4442,12 @@ require "./file"
 
       @[Effect(:collector)]; def self.arena_dir : UInt64
         if @@arena_dir == 0
-          @@arena_dir = __iyi_mmap(DIR_SLOTS).address
+          {% if flag?(:win32) %}
+            @@arena_dir = LibC.VirtualAlloc(nil, DIR_SLOTS, 0x2000_i32, 4_i32).address
+            IyiRoots.out_of_memory("a reservation", DIR_SLOTS) if @@arena_dir == 0
+          {% else %}
+            @@arena_dir = __iyi_mmap(DIR_SLOTS).address
+          {% end %}
           {% if flag?(:linux) %}
             # A byte touched in it is a page committed, not a huge page:
             # the directory was 2 MB resident of every program's set.
@@ -4442,12 +4457,33 @@ require "./file"
         @@arena_dir
       end
 
+      # On Windows the slots under this one can be read, and no other.
+      @@dir_end : UInt64 = 0_u64
+
+      def self.dir_end : UInt64
+        @@dir_end
+      end
+
+      # The directory committed past `slot`, under the runtime lock and
+      # before the slot's byte is written. The end is stored after the
+      # commit and never lowered: a reader that sees it reads committed
+      # pages, and one that sees the end before answers as it did before
+      # the byte. Elsewhere no call.
+      @[Effect(:collector)]; def self.dir_reach(slot : UInt64) : Nil
+        {% if flag?(:win32) %}
+          return if slot < @@dir_end
+          past = (slot + PAGE) & (0_u64 &- PAGE)
+          commit(arena_dir + @@dir_end, arena_dir + past)
+          @@dir_end = past
+        {% end %}
+      end
+
       # The arena holding `address`, or 0. One load past the arithmetic; a
       # pointer into an arena's header or past its fill cursor is the
       # caller's to refuse.
       def self.arena_of(address : UInt64) : UInt64
         slot = address.unsafe_shr(24_u64)
-        return 0_u64 if {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_outside?(slot){% else %}slot >= DIR_SLOTS{% end %}
+        return 0_u64 if {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_outside?(slot){% elsif flag?(:win32) %}slot >= @@dir_end{% else %}slot >= DIR_SLOTS{% end %}
         return 0_u64 if Pointer(UInt8).new(arena_dir + slot).value != DIR_ARENA
         address & (0_u64 &- MAP)
       end
@@ -4634,6 +4670,7 @@ require "./file"
         class_unlock(index)
         # The byte last, after header, link and bounds: a reader finds it whole.
         {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_widen(base.unsafe_shr(24_u64), base.unsafe_shr(24_u64)){% end %}
+        dir_reach(base.unsafe_shr(24_u64))
         Pointer(UInt8).new(arena_dir + base.unsafe_shr(24_u64)).value = DIR_ARENA
         unlock
         base
@@ -4872,6 +4909,7 @@ require "./file"
         {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_widen(base.unsafe_shr(24_u64), (base &+ mapped &- 1_u64).unsafe_shr(24_u64)) if on{% end %}
         slot = base.unsafe_shr(24_u64)
         last = (base + mapped - 1_u64).unsafe_shr(24_u64)
+        dir_reach(last)
         while slot <= last && slot < DIR_SLOTS
           byte = Pointer(UInt8).new(arena_dir + slot)
           byte.value = on ? byte.value &+ 1_u8 : byte.value &- 1_u8
@@ -5058,7 +5096,11 @@ require "./file"
         # A slot no large mapping touches answers without the walk
         # (`DIR_ARENA` says why).
         slot = address.unsafe_shr(24_u64)
-        return 0_u64 if slot < DIR_SLOTS && ({% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_outside?(slot) || {% end %}Pointer(UInt8).new(arena_dir + slot).value == 0_u8)
+        {% if flag?(:win32) %}
+          return 0_u64 if {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && flag?(:x86_64) %}dir_outside?(slot){% else %}slot >= @@dir_end{% end %} || Pointer(UInt8).new(arena_dir + slot).value == 0_u8
+        {% else %}
+          return 0_u64 if slot < DIR_SLOTS && ({% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_outside?(slot) || {% end %}Pointer(UInt8).new(arena_dir + slot).value == 0_u8)
+        {% end %}
         node = @@large
         while node != 0
           if address >= node + LARGE_USER && address < node + read64(node + OFF_MAP)

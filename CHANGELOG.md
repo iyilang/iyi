@@ -132,6 +132,11 @@ repaired (see Fixed).
   words at a time, and a warm run taken off an arena is walked no further than
   it is cut. The compiler, built with this runtime, runs 9% fewer instructions
   building a small program.
+- **`Base64.encode` and `Base64.decode` in `--release` are faster than 0.22.0's
+  on x86-64.** Their loops were written for LLVM; the native back end made them
+  1.10 and 1.08 times 0.22.0's time on Linux. `decode` reads each character's
+  value already shifted into its place, and `encode` stores its character pairs
+  as it reads them.
 - **A shift by a variable count is copied into its caller.** `<<` and `>>` did a
   negative count by calling each other, so neither was; each does both itself
   now. The answers are the same for every width and count.

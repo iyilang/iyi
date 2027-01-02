@@ -23,6 +23,7 @@ import compiler/native/amd64/regs::{rsp, rbp}
 import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, shld_imm, shrd_imm, bswap, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc8, jcc32, jmp8, jmp32, jmp_sym, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse, packed_digit, with_imm, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att, att_name}
 import compiler/native/regalloc_linear::{block_successors, block_loop_nest}
+import compiler/native/target::{invert_branch}
 
 # A displacement field of *size* bytes, 1 or 4, the encoder must write once the target block is placed.
 class BranchFixup
@@ -583,6 +584,32 @@ pub class FnEncoder
   end
 end
 
+# A block that ends in a branch to where the next block begins and a jump says the same with the branch turned to the
+# jump's target, and a jump to where the next block begins says nothing: control falls there. An empty block begins
+# where the block after it does.
+def drop_jumps_to_next(fn : MFunction) : Nil
+  jump = XOp::Jmp.value.to_i32
+  branch = XOp::Jcc.value.to_i32
+  fn.blocks.each_with_index do |b, at|
+    insts = b.insts
+    next if insts.empty? || insts[insts.size - 1].opcode != jump
+    last = insts[insts.size - 1]
+    after = at + 1
+    while after + 1 < fn.blocks.size && fn.blocks[after].insts.empty?
+      after = after + 1
+    end
+    if last.target > at && last.target <= after # jump-to-next
+      insts.pop
+    elsif insts.size > 1
+      over = insts[insts.size - 2]
+      if over.opcode == branch && over.target > at && over.target <= after && invert_branch(fn.isa, over) # branch-over-jump
+        over.target = last.target
+        insts.pop
+      end
+    end
+  end
+end
+
 # The headers of the natural loops. A branch back is not a loop by itself: a rare way laid after the code it returns
 # to (a barrier's slow arm, a refusal that resumes) jumps back too, and padding where it lands buys no turn.
 def loop_heads(fn : MFunction) : Array(Bool)
@@ -670,6 +697,7 @@ def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeEr
   jump_code = XOp::TailJmp.value.to_i32
   save_code = XOp::SpStore.value.to_i32
   adjust_code = XOp::SpAdjust.value.to_i32
+  drop_jumps_to_next(fn)
   heads = loop_heads(fn)
   fn.blocks.each_with_index do |b, at|
     put_nops(enc.bytes, ((16_i64 - (enc.here & 15_i64)) & 15_i64).to_i32) if heads[at] # loop-head-aligned

@@ -1097,10 +1097,10 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
   obj.sections << Section.new(".bss", SectionKind::ZeroFill, bss_align.to_i32, to_bytes([] of UInt8), bss_size, [] of Reloc)
   if jump_tables.bytes.size > 0
     if desc.object_format == ObjFormat::Coff
-      # COFF: the loader slides the entries of a read-only section too, so the tables lie with the constants.
+      # COFF: the tables lie with the constants (x86-64's entries are distances, which nothing slides).
       obj.sections << Section.new(".rdata", SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
     elsif desc.object_format == ObjFormat::Elf # jump-tables-relocated
-      # ELF: the entries are relocated addresses, so the section is writable until the loader has slid them.
+      # ELF: aarch64's entries are relocated addresses, so the section is writable until the loader has slid them.
       obj.sections << Section.new(jump_table_elf_section_name, SectionKind::Data, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
     else
       obj.sections << Section.new(jump_table_section_name, SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)

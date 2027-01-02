@@ -10,15 +10,16 @@ module compiler/native/jump_table
 # beyond ±2^40 keeps the chain, so the range arithmetic stays in 64 bits. A duplicated case counts twice towards the
 # density; the first occurrence fills its entry, as the chain's first match does.
 #
-# The object form. A table is 8-byte entries in `__DATA,__const`. The section is writable Mach-O data because each
-# entry is a relocated address, which the loader rebases; Mach-O rejects such a relocation in `__TEXT`. Entry k holds
-# the address of block targets[k]: an Abs64 relocation against the function's own symbol, with the block's offset
-# from the function start as its addend. The table's symbol is a local symbol of that section. The driver declares
-# it before the function is encoded, so the encoder can name it, and places the entries after the function. An
-# ELF object holds the same entries in `.data.rel.ro`, which the executable linker places in the part of
-# the image that is made read-only once the start code has relocated it.
+# The object form. aarch64's table is 8-byte entries in `__DATA,__const`. The section is writable Mach-O data
+# because each entry is a relocated address, which the loader rebases; Mach-O rejects such a relocation in
+# `__TEXT`. Entry k holds the address of block targets[k]: an Abs64 relocation against the function's own symbol,
+# with the block's offset from the function start as its addend. x86-64's table is 4-byte entries, each the block's
+# distance from the table's start, which the linker settles: no loader relocates one, and a Windows image carries
+# no .reloc entry for it. The table's symbol is a local symbol of that section. The driver declares it before the
+# function is encoded, so the encoder can name it, and places the entries after the function.
 
 import compiler/native/mir::{MFunction}
+import compiler/native/target::{isa_amd64}
 import compiler/native/emit::{SectionWriter}
 import compiler/native/obj/object::{ObjectFile, Symbol, SymbolKind, SymbolBinding, RelocKind}
 
@@ -62,6 +63,12 @@ pub def switch_table_plan(cases : Array(Int64)) : SwitchTable?
   SwitchTable.new(lo, span)
 end
 
+# The bytes of one entry. x86-64's is the block's distance from the table's start, which the linker settles and no
+# loader has to; aarch64's is the block's address.
+def jump_entry_size(mf : MFunction) : Int64
+  mf.isa == isa_amd64 ? 4_i64 : 8_i64
+end
+
 # Declares one symbol per jump table of `mf` in `obj`, and records it in the table. The symbol's value is set when
 # the entries are placed.
 pub def declare_jump_tables(obj : ObjectFile, mf : MFunction) : Nil
@@ -69,24 +76,32 @@ pub def declare_jump_tables(obj : ObjectFile, mf : MFunction) : Nil
   while k < mf.jump_tables.size
     t = mf.jump_tables[k]
     t.sym = obj.symbols.size
-    size = 8_i64 * t.targets.size.to_i64
+    size = jump_entry_size(mf) * t.targets.size.to_i64
     obj.symbols << Symbol.new("#{mf.name}.jt#{k}", SymbolKind::Object, SymbolBinding::Local, jump_table_section, 0_i64, size)
     k = k + 1
   end
 end
 
-# Writes the entries of every table of `mf` into `w`, the writer of the `__DATA,__const` section. Entry k is an Abs64
-# against `fn_symbol` with the block's offset as the addend. `block_offsets` is the encoder's block offset list.
+# Writes the entries of every table of `mf` into `w`, the writer of the tables' section. `block_offsets` is the
+# encoder's block offset list. aarch64's entry k is an Abs64 against `fn_symbol` with the block's offset as the
+# addend. x86-64's is a PcRel32 against it: a relocation writes S + A - P, P being the entry's own place, k entries
+# past the table, so the addend is the block's offset and those 4k bytes, and the entry is block - table.
 pub def place_jump_tables(obj : ObjectFile, mf : MFunction, fn_symbol : Int32, block_offsets : Array(Int64), w : SectionWriter) : Nil
   k = 0
   while k < mf.jump_tables.size
     t = mf.jump_tables[k]
-    w.pad_to(8_i64)
+    entry = jump_entry_size(mf)
+    w.pad_to(entry)
     obj.symbols[t.sym].value = w.offset
     j = 0
     while j < t.targets.size
-      w.reloc(RelocKind::Abs64, fn_symbol, block_offsets[t.targets[j]])
-      w.put_le(0_i64, 8)
+      if entry == 4_i64
+        w.reloc(RelocKind::PcRel32, fn_symbol, block_offsets[t.targets[j]] + 4_i64 * j.to_i64) # table-entry-from-table
+        w.put_le(0_i64, 4)
+      else
+        w.reloc(RelocKind::Abs64, fn_symbol, block_offsets[t.targets[j]])
+        w.put_le(0_i64, 8)
+      end
       j = j + 1
     end
     k = k + 1

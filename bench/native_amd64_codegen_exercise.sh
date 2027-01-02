@@ -1566,9 +1566,17 @@ prove_mutation "jump table: the index is the value, not the value less the lowes
   '    index = alu_const(XOp::Sub, XOp::SubImm, v, plan.low) # table-index-from-low' \
   '    index = v # table-index-from-low' \
   check_jump_widths
-prove_mutation "jump table: the entries are read four bytes apart" "$ENCODE" \
-  'mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 8, 0_i64))) # table-entry-scale' \
-  'mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 4, 0_i64))) # table-entry-scale' \
+prove_mutation "jump table: the entries are read eight bytes apart" "$ISEL" \
+  '    load.size = 32 # table-entry-scale' \
+  '    load.size = 64 # table-entry-scale' \
+  check_jump_dense
+prove_mutation "jump table: an entry is read without its sign, so a block below the table is missed" "$ISEL" \
+  '    load.signed = true # table-entry-signed' \
+  '    load.signed = false # table-entry-signed' \
+  check_jump_dense
+prove_mutation "jump table: each entry is measured from itself, not from the table" src/compiler/native/jump_table.iyi \
+  '        w.reloc(RelocKind::PcRel32, fn_symbol, block_offsets[t.targets[j]] + 4_i64 * j.to_i64) # table-entry-from-table' \
+  '        w.reloc(RelocKind::PcRel32, fn_symbol, block_offsets[t.targets[j]]) # table-entry-from-table' \
   check_jump_dense
 prove_mutation "jump table: the density rule is not read, so every switch is a compare chain" "$ISEL" \
   '    unless plan.nil?

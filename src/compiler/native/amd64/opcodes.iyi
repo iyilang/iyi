@@ -157,7 +157,7 @@ pub enum XOp
   JmpInd
   # gpr <- address of jump table `table` (lea, rip-relative, against the table's symbol)
   LeaTable
-  # jmp [uses[0] + uses[1] * 8]: through entry uses[1] of jump table `table`, whose address is uses[0]; the
+  # jmp uses[0]: the address an entry of jump table `table` names, which the selector reads and adds up; the
   # successors are the table's entries
   JmpTable
   Ret

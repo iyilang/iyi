@@ -65,23 +65,28 @@ end
     # asks for `roundsd`, and takes musl's exact software arm on a no.
     @[Effect(:primitive)]; def self.fuses? : Bool
       fuses = @@fuses
-      if fuses == 0
-        leaf = uninitialized UInt64
-        features = uninitialized UInt64
-        asm("cpuid" : "={rax}"(leaf), "={rcx}"(features)
-                    : "{rax}"(1_u64), "{rcx}"(0_u64)
-                    : "rbx", "rdx")
-        wanted = 0x18001000_u64
-        fuses = 2
-        if features & wanted == wanted
-          low = uninitialized UInt64
-          high = uninitialized UInt64
-          asm("xgetbv" : "={rax}"(low), "={rdx}"(high) : "{rcx}"(0_u64))
-          fuses = 1 if low & 6_u64 == 6_u64
-        end
-        @@fuses = fuses
-      end
+      fuses = ask_fuses if fuses == 0
       fuses == 1
+    end
+
+    # Out of line, so that `fuses?` and `std/math`'s `fma` are each a few
+    # instructions and are copied where they are called.
+    @[NoInline]
+    @[Effect(:primitive)]; private def self.ask_fuses : Int32
+      leaf = uninitialized UInt64
+      features = uninitialized UInt64
+      asm("cpuid" : "={rax}"(leaf), "={rcx}"(features)
+                  : "{rax}"(1_u64), "{rcx}"(0_u64)
+                  : "rbx", "rdx")
+      wanted = 0x18001000_u64
+      fuses = 2
+      if features & wanted == wanted
+        low = uninitialized UInt64
+        high = uninitialized UInt64
+        asm("xgetbv" : "={rax}"(low), "={rdx}"(high) : "{rcx}"(0_u64))
+        fuses = 1 if low & 6_u64 == 6_u64
+      end
+      @@fuses = fuses
     end
 
     # a * b + c rounded once, by the instruction: for a caller that asked

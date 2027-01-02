@@ -279,6 +279,15 @@ repaired (see Fixed).
   allocation entry of its own, its size class worked out while the program is
   compiled, and a chunk taken back off a list is cleared two words at a time
   (#485, @jwaldrip).
+- **A `String::Builder` writes a `UInt64` in place**, as it does an `Int32`: a
+  key made of `object_id`s allocated a string for every id in it (@jwaldrip).
+- **`--release` copies `Math.fma` into its callers on x86-64**, and the small
+  steps of `sin` and `cos`: the question whether the processor fuses and the
+  software arm are out of line, so what is left is a test and one instruction
+  (@jwaldrip).
+- **Appending a character or a few bytes to a `String::Builder` is copied into
+  its caller**: the path with room in the buffer and an ASCII character is a few
+  instructions, and growing and encoding are out of line (@jwaldrip).
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.
@@ -33248,7 +33257,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 39,086-line library and nothing else. Every other
+  written against iyi's own 39,091-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

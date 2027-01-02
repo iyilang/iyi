@@ -324,6 +324,14 @@ prove_fails "a default is ignored" no_default hash.iyi \
   'no such key "z"' \
   's/^      if default = @default$/      if default = nil/'
 
+prove_fails "a builder's integer loses its sign" lost_sign string.iyi \
+  "builder: an integer is appended as its digits" \
+  's/^    negative = number < 0$/    negative = false/'
+
+prove_fails "a character past ASCII is appended as one byte" wide_char string.iyi \
+  "builder: a character is appended as its UTF-8 bytes" \
+  's/^    char\.ord < 0x80 ?/    char.ord < 0x100 ?/'
+
 prove_fails "the fill form fills nothing" no_fill array.iyi \
   "array: filled has the size asked" \
   's/^    new(size) { |index| value }$/    Array(T).new(0)/'

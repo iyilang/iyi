@@ -79,7 +79,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers masked_copies low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args loop_shapes literal_runs byte_fill limb_chains wide_shifts"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers masked_copies low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args loop_shapes literal_runs byte_fill limb_chains wide_shifts pairs"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -795,6 +795,9 @@ mutation 'isel: the halves of a splat that counts change places' "$ISEL" \
 [ "$HOST_ARCH" != arm64 ] || mutation 'isel: the halves of a splat that counts change places on arm64' src/compiler/native/aarch64/isel.iyi \
   'made = packed(0x4EC03800_i64, low, high) # packed-counting-halves' \
   'made = packed(0x4EC03800_i64, high, low) # packed-counting-halves' release byte_fill
+
+[ "$HOST_ARCH" = arm64 ] || mutation 'isel: the upper lane of a register of two is not brought down' src/compiler/native/amd64/isel.iyi \
+  'from = packed(0x15_i64, from, from) if i.aux_int == 1_i64 # lane-upper' 'from = from # lane-upper' release pairs
 
 mutation 'peephole: a loop test whose other way does not follow is left to fall through' "$PEEP" \
   'return if follows && other == after # loop-test-falls' 'return if follows # loop-test-falls' release loop_shapes

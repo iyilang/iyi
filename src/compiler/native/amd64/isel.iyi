@@ -3456,10 +3456,26 @@ class X64Isel
   end
 
   def lower_extract(i : Inst) : Nil
+    return lower_lane(i) if i.args[0].type.vector?
     src = materialize(i.args[0])
     start = leaf_offset(i.args[0].type, i.aux_int.to_i32)
     count = leaf_count(i.type)
     bind_result(i, copy_all(src[start, count]))
+  end
+
+  # A double out of a register of two (ir/opt/pairs.iyi): the upper one is brought down first. The copy is as wide as the
+  # register and says so, which keeps the allocator from making one value of the two: it coalesces copies of 64 bits.
+  def lower_lane(i : Inst) : Nil
+    from = first_leaf(i.args[0])
+    from = packed(0x15_i64, from, from) if i.aux_int == 1_i64 # lane-upper
+    d = fpr
+    m = xop(XOp::MovF)
+    m.fp = true
+    m.size = 128
+    m.defs << vop(d)
+    m.uses << vop(from)
+    emit(m)
+    bind_result(i, [d])
   end
 
   def lower_insert(i : Inst) : Nil

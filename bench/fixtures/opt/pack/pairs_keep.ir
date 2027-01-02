@@ -1,0 +1,61 @@
+; iyi-ir 1
+source_filename = "pack-pairs-keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%body = type { double, double, double, double, double }
+
+; What is stored between the two loads may be what the second reads.
+define external void @between(ptr %a, ptr %b, double %m) {
+entry:
+  %ay = getelementptr inbounds %body, ptr %a, i32 0, i32 1
+  %by = getelementptr inbounds %body, ptr %b, i32 0, i32 1
+  %x = load double, ptr %a, align 8
+  %s = fadd double %x, %m
+  store double %m, ptr %by, align 8
+  %y = load double, ptr %ay, align 8
+  %t = fadd double %y, %m
+  %bv = getelementptr inbounds %body, ptr %b, i32 0, i32 2
+  %bw = getelementptr inbounds %body, ptr %b, i32 0, i32 3
+  store double %s, ptr %bv, align 8
+  store double %t, ptr %bw, align 8
+  ret void
+}
+
+; A difference does not allow its operands to cross.
+define external void @crossed_difference(ptr %a, ptr %b, double %m) {
+entry:
+  %ay = getelementptr inbounds %body, ptr %a, i32 0, i32 1
+  %x = load double, ptr %a, align 8
+  %y = load double, ptr %ay, align 8
+  %s = fsub double %x, %m
+  %t = fsub double %m, %y
+  %by = getelementptr inbounds %body, ptr %b, i32 0, i32 1
+  store double %s, ptr %b, align 8
+  store double %t, ptr %by, align 8
+  ret void
+}
+
+; Pairs that only copy are no fewer instructions worth having.
+define external void @copy(ptr %a, ptr %b) {
+entry:
+  %ay = getelementptr inbounds %body, ptr %a, i32 0, i32 1
+  %by = getelementptr inbounds %body, ptr %b, i32 0, i32 1
+  %x = load double, ptr %a, align 8
+  %y = load double, ptr %ay, align 8
+  store double %x, ptr %b, align 8
+  store double %y, ptr %by, align 8
+  ret void
+}
+
+; Fields that are not side by side.
+define external void @apart(ptr %a, double %m) {
+entry:
+  %a3 = getelementptr inbounds %body, ptr %a, i32 0, i32 2
+  %x = load double, ptr %a, align 8
+  %y = load double, ptr %a3, align 8
+  %s = fadd double %x, %m
+  %t = fadd double %y, %m
+  store double %s, ptr %a, align 8
+  store double %t, ptr %a3, align 8
+  ret void
+}

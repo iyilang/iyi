@@ -246,6 +246,9 @@ repaired (see Fixed).
   to be asked. `std/p384`'s checks take 1.16 times 0.22.0's instructions, where
   they took 1.27 times, `std/hpke`'s 1.17 where they took 1.30, and Pidigits
   about 1.1 where it took 1.2.
+- **`--release` on x86-64 does two doubles at once where two neighbouring
+  fields are made alike** (`p.vx = p.vx - dx * m` and the same for `vy`), with
+  the same results to the bit. iyi-metric's Nbody inner loop is shorter by it.
 - **`--release` indexes `table[256 + i]` without working the sum out first.** A
   number written on the left of a sum, a product or a bit operation is used as
   one written on the right is: `std/password`'s checks take a fifth fewer

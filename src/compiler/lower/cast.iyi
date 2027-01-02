@@ -1153,7 +1153,8 @@ def nonmixed_type_id_of_value(low : Lowerer, value : Value, rt : Type) : Value
     # before whatever is asked next (Class in pipeline_generic_match). Number it here too, then fall
     # through to the header reading below; a virtual inner is refused by hosted's type_id and unreachable
     # through union_of, so it takes no number.
-    low.type_ids.type_id(inner) if inner.is_a?(UnionType)
+    # Hosted's table keeps that union's name (type_id.cr), so the id is noted for define_cast_class_names.
+    low.nilable_union_ids[low.type_ids.type_id(inner)] = true if inner.is_a?(UnionType)
   end
   if rt.is_a?(ReferenceUnionType) || rt.is_a?(VirtualType)
     return object_type_id(low, value)

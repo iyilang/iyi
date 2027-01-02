@@ -287,6 +287,7 @@ module Iyi
     @raise_overflow_fun : LLVMTypedFunction?
     @raise_cast_failed_fun : LLVMTypedFunction?
     @iyi_cast_sources : Array(Type)?
+    @iyi_nilable_unions : Set(Type)?
     @iyi_class_name_count : Int32?
     @raise_closure_to_c_fun : LLVMTypedFunction?
     @c_malloc_fun : LLVMTypedFunction?
@@ -2167,6 +2168,12 @@ module Iyi
       @iyi_cast_sources ||= [] of Type
     end
 
+    # The unions `type_id` has answered for a nilable value: such an id may
+    # reach a cast through a wider union too.
+    private def iyi_nilable_unions : Set(Type)
+      @iyi_nilable_unions ||= Set(Type).new
+    end
+
     # The class-name table's rows, once every cast is generated: a type a cast's
     # value may be has its name, and every other row the one fallback, so a
     # program carries no class name a failed cast cannot print. An artifact's
@@ -2184,7 +2191,7 @@ module Iyi
       fallback = build_string_constant("(unnamed type)", llvm_mod: @main_mod, llvm_typer: @main_llvm_typer)
       id_map = Array(LLVM::Value).new(size: count, value: fallback)
       @program.llvm_id.@ids.each do |type, (_, type_id)|
-        next if type_id >= count || (wanted && !wanted.includes?(type_id))
+        next if type_id >= count || (wanted && !wanted.includes?(type_id) && !iyi_nilable_unions.includes?(type))
         id_map[type_id] = build_string_constant(type.to_s, llvm_mod: @main_mod, llvm_typer: @main_llvm_typer)
       end
 

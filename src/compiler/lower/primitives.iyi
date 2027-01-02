@@ -1765,7 +1765,7 @@ pub def define_cast_class_names(low : Lowerer) : Nil
   while i < types.size
     type = types[i]
     id = low.type_ids.type_id(type)
-    values[id] = build_string_constant(low, cast_type_name(type), "str") if id < count && (every || wanted.has_key?(id))
+    values[id] = build_string_constant(low, cast_type_name(type), "str") if id < count && (every || wanted.has_key?(id) || low.nilable_union_ids.has_key?(id))
     i = i + 1
   end
   table.as(Global).initializer = low.builder.const_array(ptr, values)

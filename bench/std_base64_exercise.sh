@@ -151,6 +151,7 @@ broken "a whole group's last character" '        dst[o + 3] = table[triple & 63]
 broken "four characters decoded out of order" 'q[1] = group.unsafe_shr(8).unsafe_to_u8' 'q[1] = group.unsafe_to_u8'
 broken "the second place's values shifted as the first's" 'v.unsafe_shl(18 - 6 * k.unsafe_shr(8))' 'v.unsafe_shl(k.unsafe_shr(8) == 1 ? 18 : 18 - 6 * k.unsafe_shr(8))'
 broken "a byte outside the alphabet read as A in a group's third place" 'v < 0 ? -1 : v.unsafe_shl' 'v < 0 ? (k == 512 + 35 ? 0 : -1) : v.unsafe_shl' "decode? of byte 35 at 2 in a whole group"
+broken "a byte outside the alphabet read as A by the last place's table" 'v < 0 ? -1 : v.unsafe_shl' 'v < 0 ? (k == 768 + 35 ? 0 : -1) : v.unsafe_shl' "byte 35 at 0 refused in a whole group"
 broken "the byte loop not resuming where the groups stopped" 'o = (q.address - buf.address).to_i32' 'o = 0'
 broken "a group after a line break out of order" 'buf[o + 1] = ((group >> 8) & 255).to_u8' 'buf[o + 1] = (group & 255).to_u8'
 broken "whitespace taken at the size it was guessed" 'return answer if written == size' 'return answer'

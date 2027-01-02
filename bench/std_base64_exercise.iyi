@@ -129,6 +129,15 @@ puts "  a text that is base64 decoded, and each refusal answered with decode's s
 # The loop over whole groups reads its own tables: every byte value in
 # every place of two groups is read, or refused, as the byte-at-a-time
 # path reads it, which a leading line break sends the whole text down.
+# Both paths read the last place's table, so a wrong entry in it would
+# agree with itself: a byte that is neither of an alphabet, whitespace nor
+# `=` is also held to its own refusal.
+def outside_base64(c : Int32) : Bool
+  return false if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+  return false if c == 43 || c == 45 || c == 47 || c == 95
+  return false if c == 32 || (c >= 9 && c <= 13) || c == 61
+  true
+end
 8.times do |at|
   256.times do |c|
     text = String.new(8) do |p|
@@ -136,9 +145,12 @@ puts "  a text that is base64 decoded, and each refusal answered with decode's s
       p[at] = c.to_u8
     end
     assert_str answered(Base64.decode?("\n" + text)), answered(Base64.decode?(text)), "decode? of byte #{c} at #{at} in a whole group"
+    if outside_base64(c)
+      assert_str "refused: base64: invalid byte #{c}", answered(Base64.decode?(text)), "byte #{c} at #{at} refused in a whole group"
+    end
   end
 end
-puts "  a whole group reads every byte in every place as the byte-at-a-time path does"
+puts "  a whole group reads every byte in every place as the byte-at-a-time path does, and refuses the bytes outside base64"
 
 puts "\n== secrets"
 # `encode_secret` writes what `encode` writes, from a string and from

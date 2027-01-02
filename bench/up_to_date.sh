@@ -356,11 +356,6 @@ else
 fi
 
 echo "== inputs the check cannot list"
-cat > sys.cr <<'EOF'
-require "prelude"
-
-puts {{ `echo from-a-command`.stringify }}
-EOF
 cat > gen.iyi <<'EOF'
 module gen
 
@@ -372,11 +367,8 @@ module runner
 puts {{ run("./gen").stringify }}
 EOF
 sleep 1
-for program in sys runner; do
-  case "$program" in
-    sys) source=sys.cr; why="a macro runs a command at sys.cr:3" ;;
-    runner) source=runner.iyi; why='did not say which files it read' ;;
-  esac
+for program in runner; do
+  source=runner.iyi; why='did not say which files it read'
   "$IYI" build -s -o "$program" "$source" > "$WORK/a.log" 2>&1; first=$?
   "$IYI" build -s -o "$program" "$source" > "$WORK/b.log" 2>&1; code=$?
   # The first build's own note too: a recorder that lost the macro's command

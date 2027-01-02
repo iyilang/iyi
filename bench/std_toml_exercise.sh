@@ -463,13 +463,11 @@ else
   echo "  iyi doc fails: $(grep -m1 -E 'Error|BUG' "$WORK/doc.txt")"
   status=1
 fi
-if [ -x "$REPO/bin/crystal" ]; then
-  if "$IYI" fmt --check "$REPO/src/std/toml.iyi" "$EXERCISE" >"$WORK/format.log" 2>&1; then
-    echo "  the module and its exercise are formatted"
-  else
-    echo "  not formatted: $(grep -m1 produced "$WORK/format.log")"
-    status=1
-  fi
+if "$IYI" fmt --check "$REPO/src/std/toml.iyi" "$EXERCISE" >"$WORK/format.log" 2>&1; then
+  echo "  the module and its exercise are formatted"
+else
+  echo "  not formatted: $(grep -m1 produced "$WORK/format.log")"
+  status=1
 fi
 apart=""
 for target in x86_64-linux-gnu aarch64-darwin x86_64-windows-msvc aarch64-linux-gnu x86_64-linux-musl; do

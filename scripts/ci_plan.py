@@ -98,7 +98,7 @@ FAST = ["build", "format", "iyi-tests", "targets",
 # (`src/compiler/`), and the bench files and fixtures they read. A change to
 # any of those selects all four host jobs and the Linux oracle producer.
 SELFHOST = ["selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64",
-            "selfhost-build-linux", "selfhost-build-windows"]
+            "selfhost-build-windows"]
 
 # The archives, each built by the iyi seed.lock names, and the bare machine one is installed on.
 PACKAGES = ["binary", "linux-arm64-package", "darwin-package", "windows-package", "clean-room"]
@@ -265,8 +265,9 @@ def is_doc(path):
 
 def is_selfhost(path):
     return ((path.startswith("src/compiler/") and path.endswith((".iyi", ".ir")))
-            or path.startswith(("bench/selfhost_", "bench/native_", "bench/macro_", "bench/fixtures/"))
-            or path in ("bench/lib/host.sh", "bench/lib/native_pe.sh", "scripts/selfhost_hosted.sh"))
+            or path.startswith(("bench/selfhost_", "bench/native_", "bench/macro_", "bench/fixtures/", "bench/expected/"))
+            or path in ("bench/lib/host.sh", "bench/lib/native_pe.sh", "bench/lib/hosted",
+                        "bench/lib/recorded.py"))
 
 
 def code(text):

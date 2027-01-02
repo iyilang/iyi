@@ -194,9 +194,7 @@ for files, what in [
     (["bench/fixtures/native_cg/narrow_signext.ir"], "a restored narrow codegen fixture"),
     (["bench/fixtures/native_cg/rt_stub.c"], "the native runtime comparison stub"),
     (["src/compiler/native/rt/builtins.ir"], "the native IR runtime"),
-    (["bench/macro_sites.py"], "the macro-site census the macro gate runs"),
     (["bench/macro_method_table.py"], "the macro method table check the macro gate runs"),
-    (["bench/macro_sites.floor"], "the macro-site floor the macro gate reads"),
     (["README.md", "src/compiler/native/rt/builtins.ir"], "a mixed documentation and native IR change"),
 ]:
     reason, jobs = planned(*files)
@@ -236,7 +234,7 @@ reason, jobs = planned("bench/" + "std_base32" + "_exercise.iyi")
 std_exercise_before = {
     "build", "darwin", "darwin-build", "darwin-std", "darwin-std-siblings",
     "docs", "samples", "samples-surfaces", "selfhost", "selfhost-darwin",
-    "selfhost-ir-oracle", "selfhost-windows", "selfhost-build-linux", "selfhost-build-windows",
+    "selfhost-ir-oracle", "selfhost-windows", "selfhost-build-windows",
     "std", "std-platforms", "std-siblings", "windows-gates", "windows-native",
     "windows-native-gates", "windows-std", "windows-std-platforms", "windows-std-siblings",
 }
@@ -362,7 +360,7 @@ check("iyi-tests is required by the result and runs the tests under the pinned s
       "iyi-tests" in actual_jobs["result"]["needs"]
       and actual_jobs["iyi-tests"]["needs"] == ["plan", "build"]
       and "permissions: {contents: read, id-token: write}" in tests_steps
-      and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "./bin/iyi test test/"]))
+      and stoop_steps(tests_steps, ["./bin/iyi test test/"]))
 selfbuilt_steps = planner.code(actual_jobs["selfbuilt"]["text"])
 check("selfbuilt is read by the result, does not fail the run, uses the darwin runner, fetches the seed, and runs its tests",
       "selfbuilt" in actual_jobs["result"]["needs"]
@@ -421,12 +419,11 @@ check("a release comes of a tag's push alone, not of a dispatch that names shard
       re.search(r"^    if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs/tags/v'\)$", actual_jobs["release"]["text"], re.M))
 # The archives' `iyi` is the compiler the self-host gates are about, and a release that did not wait for them would
 # publish it with one of them red. The builds and the reference job come before a gate that needs them.
-judged = set(actual_jobs["result"]["needs"]) - {"plan", "vscode", "build", "darwin-build", "selfhost-build-linux",
-                                                "selfhost-build-windows", "selfhost-ir-oracle"}
+judged = set(actual_jobs["result"]["needs"]) - {"plan", "vscode", "build", "darwin-build", "selfhost-build-windows",
+                                                "selfhost-ir-oracle"}
 check("a release waits for every gate the result waits for", judged <= set(actual_jobs["release"]["needs"]),
       str(sorted(judged - set(actual_jobs["release"]["needs"]))))
-for label, path in [("a hosted compiler source", "src/compiler/iyi/parser.cr"),
-                    ("a library module a test imports", "src/std/process.iyi")]:
+for label, path in [("a library module a test imports", "src/std/process.iyi")]:
     reason, selected = planned(path)
     check(f"{label} selects the hosted test job", "iyi-tests" in selected, f"{reason}: {sorted(selected)}")
 library_imports = sorted(path.relative_to(ROOT).as_posix()

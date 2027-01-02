@@ -121,7 +121,7 @@ lrng = random.Random(20261017)
 records = [{"id": i, "name": "user%d" % i, "email": "user%d@example.com" % i, "score": lrng.randint(0, 999),
             "tags": lrng.sample(["alpha", "beta", "gamma", "delta", "epsilon", "zeta"], 2), "active": lrng.random() < 0.5}
            for i in range(4000)]
-tree = sorted(glob.glob(os.path.join(repo, "src/std/*.iyi"))) + sorted(glob.glob(os.path.join(repo, "src/compiler/**/*.cr"), recursive=True)) \
+tree = sorted(glob.glob(os.path.join(repo, "src/std/*.iyi"))) + sorted(glob.glob(os.path.join(repo, "src/compiler/**/*.iyi"), recursive=True)) \
     + sorted(glob.glob(os.path.join(repo, "*.md")))
 big = b"".join(open(p, "rb").read() for p in tree)
 big = (big * (10_000_000 // len(big) + 1))[:10_000_000]

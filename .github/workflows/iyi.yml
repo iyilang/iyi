@@ -130,11 +130,6 @@ env:
 # `lsp_session.py` step. A hundred-odd such opens in `bench/` read the
 # same on every runner this way.
   PYTHONUTF8: "1"
-# What `make` builds in every job but those that make the archives: the
-# compiler written in Crystal, which the gates compare iyi with and build it
-# by. The archives are built by an iyi (seed.lock), with no Crystal and no LLVM
-# on the machine, and their jobs take this back.
-  hosted: "1"
 
 permissions: {}
 
@@ -192,15 +187,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Put crystal-upstream files in place
-        run: sh scripts/crystal-upstream.sh
-
-      - name: Check crystal-upstream lock
-        run: if [ -f crystal-upstream.lock ]; then sh scripts/crystal-upstream.sh check; fi
-
-      - name: Exercise crystal-upstream
-        run: bash bench/crystal_upstream_exercise.sh
 
       # iyi is a permanent fork, so Crystal's name standing in for iyi's is a
       # defect and not a detail. Both layers: a tree that should have been
@@ -260,16 +246,14 @@ jobs:
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'build') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    container:
-      image: crystallang/crystal:1.21.0-build
-    name: "Build the compiler"
+    name: "Build iyi"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Build
-        run: make crystal
+        run: make
 
       # v5 because it is current, and not because it silences the annotation
       # every run carries: "Node.js 20 is deprecated ... forced to run on
@@ -280,8 +264,12 @@ jobs:
       # the next run: the warning came back naming v5.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: crystal
-          path: .build/crystal
+          name: iyi
+          path: |
+            .build/iyi
+            .build/iyi-fetch
+            .build/iyi-perf
+          if-no-files-found: error
           retention-days: 1
 
   format:
@@ -303,20 +291,17 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
       - run: |
-          chmod +x .build/crystal
+          chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
           # Stoop drops GIT_CONFIG_* when reading the index. The container user does not own the checkout.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          sh scripts/crystal-upstream.sh
           # Stoop uses curl to attest the cache before saving it and verify it on restore.
           if ! command -v curl >/dev/null; then
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends curl ca-certificates
           fi
-          # Resolve the installed library path before tracing the formatter or build.
-          ./bin/crystal --version
       - uses: jwaldrip/stoop@a98ed5828cb791edc5b4ddafe2349e114331fa63 # v0.14.1
         with:
           scope: format
@@ -325,11 +310,9 @@ jobs:
         env:
           # Check mode writes no files. Make echoes safe.directory, which stoop refuses to save as a log.
           STOOP_NO_OUTPUTS: "1"
-          # Setup checked the locked files. Do not rewrite its checkout-specific Git index under stoop.
-          IYI_CRYSTAL_UPSTREAM: "off"
           # The downloaded compiler and git's file list are outside the source trace.
           STOOP_PROBE: |
-            git hash-object .build/crystal crystal-upstream.lock
+            git hash-object .build/iyi
             git ls-files -z --cached --others --exclude-standard '*.cr' '*.iyi' | git hash-object --stdin
 
   iyi-tests:
@@ -351,32 +334,20 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
       - run: |
-          chmod +x .build/crystal
+          chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
           # Stoop drops GIT_CONFIG_* when reading the index. The container user does not own the checkout.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          sh scripts/crystal-upstream.sh
           # Stoop uses curl to attest the cache before saving it and verify it on restore.
           if ! command -v curl >/dev/null; then
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends curl ca-certificates
           fi
-          # Resolve the installed library path before tracing the formatter or build.
-          ./bin/crystal --version
       - uses: jwaldrip/stoop@a98ed5828cb791edc5b4ddafe2349e114331fa63 # v0.14.1
         with:
           scope: iyi-tests
-      - run: make -o .build/crystal iyi
-        shell: stoop sh {0}
-        env:
-          # Setup checked the locked files. Do not rewrite its checkout-specific Git index under stoop.
-          IYI_CRYSTAL_UPSTREAM: "off"
-          # The build embeds the commit and its timestamp and uses the downloaded compiler.
-          STOOP_PROBE: |
-            git rev-parse HEAD
-            git hash-object .build/crystal crystal-upstream.lock
       - run: ./bin/iyi test test/
         shell: stoop sh {0}
         env:
@@ -511,11 +482,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
-      - run: chmod +x .build/crystal
-      - name: Build `iyi`
-        run: make -o .build/crystal iyi
+      - run: chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
       # Unbuffered, so a shard that stops says where it was.
       - name: Every cursor question, everywhere in the library
         env:
@@ -560,14 +529,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
-      - run: chmod +x .build/crystal
-
-      # Built here so that what runs the samples has `iyi`'s name, prelude
-      # and search path, not the compiler under its Crystal name.
-      - name: Build `iyi`
-        run: make -o .build/crystal iyi
+      - run: chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
 
       # Each sample documents a part of the design, so a sample that stops
       # running is a part of the design that stopped working.
@@ -853,13 +817,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
-          name: crystal
+          name: iyi
           path: .build
-      - run: chmod +x .build/crystal
-
-      # `iyi` as in the samples job.
-      - name: Build `iyi`
-        run: make -o .build/crystal iyi iyi-fetch
+      - run: chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
       - name: OpenSSL for local fetch gate certificates
         run: openssl version
       - name: The HTTPS fetch helper
@@ -1075,11 +1035,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
-      - run: chmod +x .build/crystal
-      - name: Build iyi binary
-        run: make -o .build/crystal iyi
+      - run: chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
       # The foundation's own sections; the modules' exercises are the
       # std-siblings shards below, side by side, and every exercise read
       # for other platforms is the std-platforms job.
@@ -1113,11 +1071,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
-      - run: chmod +x .build/crystal
-      - name: Build iyi binary
-        run: make -o .build/crystal iyi
+      - run: chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
       - name: Every std exercise, read for darwin, Windows, aarch64 and musl
         run: bash bench/std_platforms.sh
 
@@ -1157,11 +1113,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
-      - run: chmod +x .build/crystal
-      - name: Build iyi binary
-        run: make -o .build/crystal iyi
+      - run: chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
       # The crypto modules' gates hold them to OpenSSL through Python's
       # cryptography - signatures, chains, a TLS server - and skip that
       # half, saying so, where it is missing. It was missing here. And the
@@ -1213,43 +1167,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
-      - run: chmod +x .build/crystal
-
-      # Cross-compiling type-checks that platform's `src/lib_c` and
-      # `src/crystal/system` without needing the platform. It emits an object
-      # and links nothing, so a library missing from this runner is not a
-      # failure and a declaration missing from the source is.
-      - name: Type-check the standard library for each target
-        run: |
-          echo 'puts "hi"' > /tmp/hi.cr
-          status=0
-          for target in x86_64-linux-gnu x86_64-linux-musl aarch64-linux-gnu \
-                        arm-linux-gnueabihf x86_64-darwin aarch64-darwin \
-                        x86_64-w64-mingw32 x86_64-windows-msvc wasm32-wasi; do
-            printf '== %-24s' "$target"
-            if ./bin/crystal build --cross-compile --target "$target" \
-                 -o "/tmp/cross-$target" /tmp/hi.cr > "/tmp/log-$target" 2>&1; then
-              echo ok
-            else
-              echo FAILED; cat "/tmp/log-$target"; status=1
-            fi
-          done
-          exit $status
-
-      # iyi: the same cross-compile, for an iyi program rather than a Crystal
-      # one, and then read what the object actually asks the machine for. This
-      # is where "supports the platform out of the box" is either true or not:
-      # a target that type-checks can still emit a call nothing supplies, which
-      # is how `__multi3` went missing on wasm32 and arm.
-      #
-      # Each format is read by its own extension. `.o` for ELF and Mach-O,
-      # `.obj` for Windows, `.wasm` for wasm32. Reading the wrong one prints
-      # nothing and looks like a pass, which is exactly how two defects here
-      # survived their first audit.
-      - name: Build `iyi` for the per-target audit
-        run: make -o .build/crystal iyi
+      - run: chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
 
       - name: What an iyi program asks each platform for
         run: |
@@ -1306,11 +1226,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
-      - run: chmod +x .build/crystal
-      - name: Build `iyi`
-        run: make -o .build/crystal iyi
+      - run: chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
 
       # What the program prints here is what it has to print there. Taken from
       # a native run rather than written down, so the two cannot drift.
@@ -1576,34 +1494,19 @@ jobs:
           # The same setup as the other darwin jobs (the darwin job's comments
           # say why): only what is missing, the job's own temporary and cache
           # directories, and no compiler or linker flags of the machine's.
-          for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
+          for f in coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM (GitHub's runner)
-        if: runner.environment == 'github-hosted'
-        id: llvm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/llvm-static
-          key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, from the cache or this machine's own copy
-        env:
-          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
-          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
-        run: bash bench/ci_darwin_llvm.sh
-      - name: Build `iyi`, its daemon and fetch helper in release mode
-        run: make iyi iyi-daemon iyi-fetch iyi-native release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+      - name: Build `iyi` and its fetch helper
+        run: make iyi iyi-fetch
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: iyi-release-darwin-arm64
           path: |
             .build/iyi
-            .build/iyi-daemon
             .build/iyi-fetch
-            .build/iyi-native
           if-no-files-found: error
           retention-days: 1
 
@@ -1680,9 +1583,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Put crystal-upstream files in place
-        run: sh scripts/crystal-upstream.sh
-
       # Crystal's compiler to bootstrap, coreutils for the gates' `timeout`,
       # pkgconf so `-Dgc_boehm` finds brew's bdw-gc (which already arrives
       # beside Crystal's compiler). brew's llvm is not asked for: the
@@ -1703,7 +1603,7 @@ jobs:
           xcodebuild -version
           python3 --version
           # Only what is missing: a formula the image has is not upgraded.
-          for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
+          for f in coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           # Every later step uses the job's own temporary directory.
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           # No compiler or linker flags of the machine's: LDFLAGS naming
@@ -1717,7 +1617,6 @@ jobs:
           # `iyi` through it, and brew's Crystal 1.22.3 rotates it with no
           # lock at all.
           echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
 
@@ -1733,37 +1632,6 @@ jobs:
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
           echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
 
-      # The same diet the Linux tarball went on, from the same recipe file
-      # (`scripts/build-static-llvm.sh`): 0.8.0's darwin package carried
-      # brew's shared libLLVM in `lib/` and, by the bundler's fixed point,
-      # everything it names outside `/usr/lib` and `/System` — because the
-      # compiler linked `/opt/homebrew/opt/llvm`.
-      # Now it links a static minimal LLVM, and with the collector off the
-      # binaries `lib/` is empty rather than libgc alone. Built
-      # on this runner because a static archive is bound to the libc++ and
-      # SDK it was compiled against. On GitHub's runner it is cached on the
-      # recipe's hash, the platform, the image and the deployment target, so
-      # the build is paid once per recipe or image change (28 minutes on
-      # macos-14, job 115861374075; 25 to 37 in the six darwin jobs of
-      # macos-15's first run, 41131916587). `$HOME`
-      # rather than `/tmp`: darwin's `/tmp` is a symlink into `/private`,
-      # and a cache path should not depend on how a symlink is archived.
-      # The project's Mac runners keep their own copy on the machine instead,
-      # built once per recipe, SDK and deployment target
-      # (bench/ci_darwin_llvm.sh says how the two differ).
-      - name: Restore the static LLVM (GitHub's runner)
-        if: runner.environment == 'github-hosted'
-        id: llvm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/llvm-static
-          key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, from the cache or this machine's own copy
-        env:
-          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
-          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
-        run: bash bench/ci_darwin_llvm.sh
-
       # The compiler darwin-build built from this commit, in place of
       # building it again. make compares file times, and the artifact
       # carries the build job's, older than this checkout: both binaries are
@@ -1775,12 +1643,8 @@ jobs:
         with:
           name: iyi-release-darwin-arm64
           path: .build
-      - name: The compiler is the one make would have built
-        run: |
-          chmod +x .build/iyi .build/iyi-daemon .build/iyi-fetch .build/iyi-native
-          touch .build/iyi
-          touch .build/iyi-daemon .build/iyi-fetch .build/iyi-native
-          make -q .build/iyi .build/iyi-daemon .build/iyi-fetch .build/iyi-native release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+      - name: The compiler darwin-build built
+        run: chmod +x .build/iyi .build/iyi-fetch
 
       - name: Samples
         run: |
@@ -1836,25 +1700,6 @@ jobs:
 
       - name: The build tool floor
         run: bash bench/build_tool_floor.sh
-
-      # A gate nobody runs is not a gate. This one rebuilds the compiler with
-      # and without a collector, so it lives here rather than in a job that
-      # would pay for a second toolchain: darwin is also where the property
-      # was lost, because Apple's `malloc` hands back exactly the size asked
-      # for while bdw-gc rounds a block up and hides a byte written past it.
-      #
-      # One run per sample rather than three, because CI is not the place to
-      # measure a rate: the shapes it has to catch, a terminator outside its
-      # allocation and a build that needs bdw-gc installed, fail on the first
-      # run or not at all.
-      # `LLVM_CONFIG` because this step rebuilds the compiler, and in this job
-      # only the steps that rebuild are told where the static LLVM is. Without
-      # it the gate reported "the compiler does not build with -Dgc_none",
-      # which was true and had nothing to do with the collector.
-      - name: The collector-free floor (III.9)
-        run: |
-          COLLECTOR_FREE_RUNS=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" \
-            bash bench/collector_free_floor.sh
 
       # What a thread costs *this* floor, where every call is libSystem's:
       # `pthread_create`, `pthread_kill`, `sigaction`, an `os_unfair_lock`
@@ -2021,26 +1866,13 @@ jobs:
           persist-credentials: false
       - name: Install the bootstrap toolchain
         run: |
-          for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
+          for f in coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM (GitHub's runner)
-        if: runner.environment == 'github-hosted'
-        id: llvm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/llvm-static
-          key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, from the cache or this machine's own copy
-        env:
-          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
-          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
-        run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
-        run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+        run: make iyi
       # Python 3.14, as on Linux: the oracles' modules answer as 3.14's do.
       # actions/setup-python failed on Namespace's image (a chmod in its tool
       # cache was not permitted), so it is brew's, in a virtual environment
@@ -2133,10 +1965,9 @@ jobs:
           persist-credentials: false
       - name: Install the bootstrap toolchain
         run: |
-          for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
+          for f in coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
@@ -2145,20 +1976,8 @@ jobs:
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
           echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
-      - name: Restore the static LLVM (GitHub's runner)
-        if: runner.environment == 'github-hosted'
-        id: llvm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/llvm-static
-          key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      - name: The static LLVM, from the cache or this machine's own copy
-        env:
-          LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
-          LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
-        run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
-        run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+        run: make iyi
       - name: The native standard library's foundation
         env:
           STD_SIBLINGS: "0"
@@ -2405,13 +2224,6 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
-      # The action is pinned to a commit; the Crystal package it downloads
-      # for 1.21.0 is not checked against a hash written here, because the
-      # action takes none.
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-
       # `make` is what both makefiles are written for, and the image does
       # not promise it. The LLVM version is read rather than pinned: it is
       # whatever the Crystal package was built against, and both make's
@@ -2438,20 +2250,6 @@ jobs:
               throw "Chocolatey's make.exe is not the one pinned here: $hash"
             }
           }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          if (-not (Test-Path "$lib\llvm_VERSION")) {
-            Write-Host "no llvm_VERSION beside the Crystal package's libraries, at $lib"
-            exit 1
-          }
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          Write-Host "bootstrap libraries: $lib"
-          Write-Host "llvm: $llvm"
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-
-      - name: Build the fork's compiler
-        shell: cmd
-        run: make -f Makefile.win crystal
 
       # `iyi` bakes `$ORIGIN\..\src` as its path, so the binary in `.build`
       # finds this checkout's prelude with nothing set in the environment:
@@ -2583,10 +2381,6 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-
       - name: What this machine has
         shell: pwsh
         run: |
@@ -2599,21 +2393,10 @@ jobs:
               throw "Chocolatey's make.exe is not the one pinned here: $hash"
             }
           }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          if (-not (Test-Path "$lib\llvm_VERSION")) {
-            Write-Host "no llvm_VERSION beside the Crystal package's libraries, at $lib"
-            exit 1
-          }
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          Write-Host "bootstrap libraries: $lib"
-          Write-Host "llvm: $llvm"
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      - name: Build the fork's compiler, then `iyi`
+      - name: Build `iyi`
         shell: cmd
         run: |
-          make -f Makefile.win crystal || exit /b 1
           make -f Makefile.win iyi
 
       # Every exercise under bench/, run by the compiler built above. The
@@ -2773,10 +2556,6 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-
       - name: What this machine has
         shell: pwsh
         run: |
@@ -2789,21 +2568,10 @@ jobs:
               throw "Chocolatey's make.exe is not the one pinned here: $hash"
             }
           }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          if (-not (Test-Path "$lib\llvm_VERSION")) {
-            Write-Host "no llvm_VERSION beside the Crystal package's libraries, at $lib"
-            exit 1
-          }
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          Write-Host "bootstrap libraries: $lib"
-          Write-Host "llvm: $llvm"
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      - name: Build the fork's compiler, then `iyi`
+      - name: Build `iyi`
         shell: cmd
         run: |
-          make -f Makefile.win crystal || exit /b 1
           make -f Makefile.win iyi
 
       # And the rest of what an editor and an agent are handed. Every
@@ -2847,10 +2615,6 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-
       - name: What this machine has
         shell: pwsh
         run: |
@@ -2863,15 +2627,10 @@ jobs:
               throw "Chocolatey's make.exe is not the one pinned here: $hash"
             }
           }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      - name: Build the fork's compiler, then `iyi`
+      - name: Build `iyi`
         shell: cmd
         run: |
-          make -f Makefile.win crystal || exit /b 1
           make -f Makefile.win iyi
 
       # The foundation's own sections; the modules' exercises are the
@@ -2904,10 +2663,6 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-
       - name: What this machine has
         shell: pwsh
         run: |
@@ -2920,15 +2675,10 @@ jobs:
               throw "Chocolatey's make.exe is not the one pinned here: $hash"
             }
           }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      - name: Build the fork's compiler, then `iyi`
+      - name: Build `iyi`
         shell: cmd
         run: |
-          make -f Makefile.win crystal || exit /b 1
           make -f Makefile.win iyi
 
       - name: Every std exercise, read for darwin, Windows, aarch64 and musl
@@ -2992,10 +2742,6 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-
       - name: What this machine has
         shell: pwsh
         run: |
@@ -3008,15 +2754,10 @@ jobs:
               throw "Chocolatey's make.exe is not the one pinned here: $hash"
             }
           }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      - name: Build the fork's compiler, then `iyi`
+      - name: Build `iyi`
         shell: cmd
         run: |
-          make -f Makefile.win crystal || exit /b 1
           make -f Makefile.win iyi
 
       # Python 3.14, as on Linux: a gate asks for `python3` first, which
@@ -3063,10 +2804,6 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-
       - name: What this machine has
         shell: pwsh
         run: |
@@ -3079,16 +2816,11 @@ jobs:
               throw "Chocolatey's make.exe is not the one pinned here: $hash"
             }
           }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      - name: Build the fork's compiler, then `iyi`
+      - name: Build `iyi`
         id: compiler
         shell: cmd
         run: |
-          make -f Makefile.win crystal || exit /b 1
           make -f Makefile.win iyi
 
       - name: The runtime's exercises, on Windows
@@ -3499,8 +3231,6 @@ jobs:
     container:
       image: ubuntu:20.04
     name: "The iyi binary and its tarball"
-    env:
-      hosted: ""
     steps:
       # Before the checkout, so it is a git checkout: without git on the
       # PATH `actions/checkout` downloads a snapshot, and the Makefile reads
@@ -3593,8 +3323,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     name: "The iyi binary and its tarball for Linux arm64"
-    env:
-      hosted: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3677,8 +3405,6 @@ jobs:
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
     timeout-minutes: 90
     name: "The iyi binary and its tarball for darwin arm64"
-    env:
-      hosted: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3768,8 +3494,6 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 90
     name: "The iyi binary and its zip"
-    env:
-      hosted: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -4182,17 +3906,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Put crystal-upstream files in place
-        run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
-      - run: chmod +x .build/crystal
+      - run: chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
 
       - name: Provision llvm-config
         run: |
-          cfg="$(src/llvm/ext/find-llvm-config.sh 2>/dev/null || true)"
+          cfg="$(command -v llvm-config-20 || command -v llvm-config || true)"
           if [ -n "$cfg" ] && [ -x "$cfg" ]; then
             [ "$cfg" != "/usr/local/bin/llvm-config" ] && ln -sf "$cfg" /usr/local/bin/llvm-config
             [ "$cfg" != "/usr/bin/llvm-config" ] && ln -sf "$cfg" /usr/bin/llvm-config
@@ -4203,9 +3925,6 @@ jobs:
             [ "$cfg" != "/usr/bin/llvm-config" ] && ln -sf "$cfg" /usr/bin/llvm-config
             echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
           fi
-
-      - name: Build `iyi` and its daemon
-        run: make -o .build/crystal iyi iyi-daemon
 
       - name: The native IR gate and its Linux LLVM references
         env:
@@ -4222,119 +3941,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The hosted compiler the Linux self-host gates build their tools with, built once a run in release mode and handed to
-  # the shards (scripts/selfhost_hosted.sh says what each takes). A shard built its own debug one (100 to 178 s
-  # in run 50869514963), and every gate builds its tools with it: a release one does each build in a third of the time
-  # (bench/selfhost_gates.weights' rows are the debug compiler's). The darwin shards take darwin-build's the same way.
-  selfhost-build-linux:
-    needs: [plan, build]
-    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-build-linux') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      SELFHOST_HOST: linux-x86_64
-    container:
-      image: crystallang/crystal:1.21.0-build
-    name: "Build the release hosted compiler for the Linux self-host gates"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Put crystal-upstream files in place
-        run: sh scripts/crystal-upstream.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: crystal
-          path: .build
-      - run: chmod +x .build/crystal
 
-      - name: Provision llvm-config
-        run: |
-          cfg="$(src/llvm/ext/find-llvm-config.sh 2>/dev/null || true)"
-          if [ -n "$cfg" ] && [ -x "$cfg" ]; then
-            [ "$cfg" != "/usr/local/bin/llvm-config" ] && ln -sf "$cfg" /usr/local/bin/llvm-config
-            [ "$cfg" != "/usr/bin/llvm-config" ] && ln -sf "$cfg" /usr/bin/llvm-config
-            echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
-          elif command -v llvm-config-20 >/dev/null 2>&1; then
-            cfg="$(command -v llvm-config-20)"
-            [ "$cfg" != "/usr/local/bin/llvm-config" ] && ln -sf "$cfg" /usr/local/bin/llvm-config
-            [ "$cfg" != "/usr/bin/llvm-config" ] && ln -sf "$cfg" /usr/bin/llvm-config
-            echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
-          fi
-
-      - name: Build `iyi` and its daemon in release mode
-        run: make -o .build/crystal iyi iyi-daemon release=1
-      - name: Stamp what was built
-        run: sh scripts/selfhost_hosted.sh stamp
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: selfhost-hosted-linux
-          path: selfhost-hosted
-          if-no-files-found: error
-          retention-days: 1
-
-  # The self-host gates, fifteen shards on each host (bench/selfhost_gates.sh
-  # --shard K/15): one job per shard, so no job holds every gate. PR #217's
-  # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
-  # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
-  # proofs each rebuild the port driver. The dealer puts each gate, heaviest
-  # first, in the shard whose longest lane is the shortest with it, by the lanes
-  # two gates at a time take within the memory limit. The weights and their
-  # measurement limits are in bench/selfhost_gates.weights.
-  # The body-typing gate is split into four and the calls gate into two. A
-  # weight is a gate's largest share of any host's limit, so one deal holds
-  # on three hosts. The first body-typing gate is two gates and the pipeline
-  # gate four (bench/lib/mutation.sh MUTATION_PART): alone they took 8,475 to
-  # 11,212 s and 6,275 s on Linux and 5,681 to 9,586 s and 8,176 s on Windows,
-  # and run 49898366247's shard 1 was cancelled at its limit. With nine
-  # shards the Windows lanes of run 49988495785's seconds still reached 8,830
-  # of the 8,700 s a Windows job had after its setup (shard 6 was cancelled
-  # there); eleven brought the largest to 6,788 until run 50210606115, where
-  # a slow runner took 8,000 s for selfhost_bodies_3 (4,194 s in the run before)
-  # and shard 3 was cancelled at its limit. Bodies_3 is two gates now, and the
-  # weights are the larger of those two runs' seconds: twelve shards project
-  # 7,604 s for the largest Windows lane. Linux's limit was 180 because its
-  # runners differ: a build step the median runner does in 53 s took the
-  # slowest 102 s, and at 1.92 times the median that shard needs 149 minutes
-  # with its setup. At 90, a slow runner ended any shard of 45 minutes or more.
-  # Shard 1 has taken longer than that estimate since: 108 and 120 minutes on
-  # master's runs 48870846851 and 48952534423, 167 on a pull request's run
-  # (job 151168062527), and it was cut off at 180 on master's run 49072892453
-  # (job 150950822239) and on another pull request's run (job 151168244868).
-  # No other Linux shard took over 90 minutes in those pull-request runs. Run
-  # 49626689984's shard 1, before the split, was cut off at 240 (job
-  # 152838117413) half a minute after the pipeline gate's log reached ALL
-  # CHECKS PASSED. With eleven shards, run 50036820528, a dispatch of
-  # 3a522a581a, finished its slowest shard in 138 minutes on Linux, 137 on
-  # Windows and 69 on the project's Macs. Linux and Windows get 240 minutes,
-  # about 1.7 times those maxima. Forks run darwin on GitHub's macos-15,
-  # where the pipeline gate took 4,803 s against 2,427 for a median runner.
-  # Run 50556237174 then cancelled Linux shard 2 and Windows shards 2 and 8 at
-  # their limits: the pipeline gate's second part did not finish in 10,800 s
-  # on Linux nor in 9,000 s on Windows. Split into three parts and a gate for
-  # the table (644 s on Linux, 417 s on Windows), run 50583358814 still lost
-  # Windows shards 10 and 11 at their limits: the parts took 4,459 to 7,190 s
-  # on Windows and more than 9,000 s for one on Linux. In run 50611946162, with
-  # five parts, they took 3,489 to 6,799 s on Linux and 3,195 to 5,631 s on
-  # Windows, and Windows shard 9 was cancelled with part 1 beside
-  # selfhost_lower_primitives and selfhost_typed_parity. Run 50632284330, with
-  # six parts, was green on Linux, and Windows shard 6 was cancelled with part 2
-  # (5,922 s) and selfhost_bodies_1a (6,839 s) in one lane. The pipeline gate
-  # is six parts of the mutation proofs (dealt by checksum) and the table gate,
-  # and the weights are the larger of the seconds of the five runs, each a share
-  # of its host's job limit (bench/selfhost_gates.weights), the parts' from the
-  # last run alone: by them no Windows lane holds two gates of more than 4,000
-  # s and the longest shard is 139 minutes on Linux and 134 on Windows.
-  # The limits here are 240 minutes on Linux and Windows and 180 on darwin, so
-  # the longest shards projected above, 139 minutes on Linux and 134 on
-  # Windows, have 1.7 and 1.8 times their time. Those runs had master's limits
-  # of 180 minutes on Linux and 150 on Windows.
-  # With train 22's gates a Windows lane of the twelve was cut in runs 51964628804 and 51994105945, and train 23 brings
-  # more; at fifteen shards the longest Windows lane is 192 minutes, error_text's alone, of the 255 the gates of a
-  # Windows job may use now (SELFHOST_JOB_SECONDS), and every other one at most 184 by the largest seconds of nine runs.
-  # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
-    needs: [plan, build, selfhost-build-linux]
+    needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -4351,19 +3960,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Put crystal-upstream files in place
-        run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: crystal
+          name: iyi
           path: .build
-      - run: chmod +x .build/crystal
+      - run: chmod +x .build/iyi .build/iyi-fetch .build/iyi-perf
 
-      # The gates compile oracles with LibLLVM, so they need llvm-config. The
-      # samples job provisions it the same way.
+      # The native gates read their back end's bytes with LLVM's own tools, found beside llvm-config. The samples job
+      # provisions it the same way.
       - name: Provision llvm-config
         run: |
-          cfg="$(src/llvm/ext/find-llvm-config.sh 2>/dev/null || true)"
+          cfg="$(command -v llvm-config-20 || command -v llvm-config || true)"
           if [ -n "$cfg" ] && [ -x "$cfg" ]; then
             [ "$cfg" != "/usr/local/bin/llvm-config" ] && ln -sf "$cfg" /usr/local/bin/llvm-config
             [ "$cfg" != "/usr/bin/llvm-config" ] && ln -sf "$cfg" /usr/bin/llvm-config
@@ -4374,15 +3981,6 @@ jobs:
             [ "$cfg" != "/usr/bin/llvm-config" ] && ln -sf "$cfg" /usr/bin/llvm-config
             echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
           fi
-
-      # The release `iyi` and its daemon, as selfhost-build-linux built them: taken only when they are the files it stamped,
-      # from this checkout's sources, and `make` finds nothing to build (scripts/selfhost_hosted.sh).
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: selfhost-hosted-linux
-          path: .build
-      - name: The hosted compiler is the artifact
-        run: sh scripts/selfhost_hosted.sh verify
 
       # Each shard runs its share of the self-host gates with separate logs.
       - name: The self-host gates
@@ -4496,10 +4094,9 @@ jobs:
           # GitHub's macos-15 finds /bin/bash 3.2 first, and
           # under `set -u` that calls an empty array unbound
           # (selfhost_compile_exercise's MAKE_ARGS, job 141395599903).
-          for f in crystal coreutils pkgconf bash; do brew list --versions "$f" >/dev/null || brew install "$f"; done
+          for f in coreutils pkgconf bash; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
-          echo "CRYSTAL_CACHE_DIR=$RUNNER_TEMP/crystal-cache" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
@@ -4532,11 +4129,8 @@ jobs:
         with:
           name: iyi-release-darwin-arm64
           path: .build
-      - name: The compiler is the one make would have built
-        run: |
-          chmod +x .build/iyi .build/iyi-daemon
-          touch .build/iyi .build/iyi-daemon
-          make -q .build/iyi .build/iyi-daemon release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+      - name: The compiler darwin-build built
+        run: chmod +x .build/iyi .build/iyi-fetch
 
       # The same driver and shards as the Linux job. The gates read LLVM_CONFIG
       # from the environment before they look for llvm-config on the PATH. On
@@ -4578,8 +4172,7 @@ jobs:
   # 152322327879 of run 49474372518 and job 152324235948 of run 49474358528.
   # With eleven shards the slowest took 137 (run 50036820528, above). The
   # limit is 240.
-  # The Windows counterpart of selfhost-build-linux: the fork's compiler (as the shards built it) and a release `iyi`, once
-  # a run. A Windows shard spent 160 to 272 s of its 79 to 147 minutes on the two builds (run 50869514963), twelve times.
+  # `iyi` for the Windows self-host gates, built once a run and handed to the shards.
   selfhost-build-windows:
     needs: [plan]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-build-windows') }}
@@ -4587,17 +4180,13 @@ jobs:
     timeout-minutes: 90
     env:
       SELFHOST_HOST: windows-x86_64
-    name: "Build the release hosted compiler for the Windows self-host gates"
+    name: "Build iyi for the Windows self-host gates"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
 
       - name: What this machine has
         shell: pwsh
@@ -4611,30 +4200,15 @@ jobs:
               throw "Chocolatey's make.exe is not the one pinned here: $hash"
             }
           }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          if (-not (Test-Path "$lib\llvm_VERSION")) {
-            throw "no llvm_VERSION beside the Crystal package's libraries, at $lib"
-          }
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          Write-Host "bootstrap libraries: $lib"
-          Write-Host "llvm: $llvm"
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          crystal --version
 
-      - name: Build the fork's compiler, then `iyi` in release mode
-        shell: cmd
-        run: |
-          make -f Makefile.win crystal || exit /b 1
-          make -f Makefile.win iyi release=1
-
-      - name: Stamp what was built
-        shell: bash
-        run: sh scripts/selfhost_hosted.sh stamp
+      - name: Build `iyi` and its fetch helper
+        run: make -f Makefile.win iyi iyi-fetch
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: selfhost-hosted-windows
-          path: selfhost-hosted
+          name: selfhost-iyi-windows
+          path: |
+            .build/iyi.exe
+            .build/iyi-fetch.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -4658,10 +4232,6 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
-      - uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: 1.21.0
-
       - name: What this machine has
         shell: pwsh
         run: |
@@ -4674,28 +4244,12 @@ jobs:
               throw "Chocolatey's make.exe is not the one pinned here: $hash"
             }
           }
-          $lib = (crystal env CRYSTAL_LIBRARY_PATH).Trim()
-          if (-not (Test-Path "$lib\llvm_VERSION")) {
-            throw "no llvm_VERSION beside the Crystal package's libraries, at $lib"
-          }
-          $llvm = (Get-Content "$lib\llvm_VERSION")[0].Trim()
-          Write-Host "bootstrap libraries: $lib"
-          Write-Host "llvm: $llvm"
-          "CRYSTAL_LIBRARY_PATH=$lib" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "LLVM_VERSION=$llvm" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          crystal --version
 
-      # The fork's compiler and the release `iyi`, as selfhost-build-windows built them: taken only when they are the files it
-      # stamped, from this checkout's sources, and `make` finds nothing to build (scripts/selfhost_hosted.sh).
+      # `iyi` and its fetch helper, as selfhost-build-windows built them.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: selfhost-hosted-windows
+          name: selfhost-iyi-windows
           path: .build
-      - name: The hosted compiler is the artifact
-        shell: bash
-        run: sh scripts/selfhost_hosted.sh verify
-
-      # A port that builds nothing on Windows is red here in minutes, not when a two-hour shard ends. One shard asks.
       - name: The self-hosted compiler builds and runs a program
         if: matrix.shard == 1
         shell: bash
@@ -4889,8 +4443,7 @@ jobs:
             windows-collector, windows-runtime, windows-native, windows-native-gates, windows-native-surfaces, windows-std,
             windows-std-platforms, windows-std-siblings, windows-gates, npm-recipe, wasi-run, wasm32-collector,
             wasm-freestanding, binary, linux-arm64-package, darwin-package, windows-package, clean-room, vscode, selfhost,
-            selfhost-ir-oracle, selfhost-darwin, selfhost-windows, selfhost-linux-arm64, darwin-build, selfhost-build-linux,
-            selfhost-build-windows]
+            selfhost-ir-oracle, selfhost-darwin, selfhost-windows, selfhost-linux-arm64, darwin-build,             selfhost-build-windows]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

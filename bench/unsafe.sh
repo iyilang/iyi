@@ -575,19 +575,4 @@ IYI
   echo "  noted:    $first first: the spawns at lines 22, 23 and 24, not 25"
 done
 
-# ── 7. Crystal is unaffected ─────────────────────────────────────────────
-step "a .cr program reads through a Pointer under --crystal"
-cat > raw.cr <<'CR'
-bytes = "crystal".to_unsafe
-puts bytes[0].chr
-CR
-if ! "$IYI" build --crystal raw.cr -o raw_cr > raw_cr.log 2>&1; then
-  echo "the .cr program does not build under --crystal:"; cat raw_cr.log; exit 1
-fi
-said="$(./raw_cr 2>&1 | tr -d '\r')"
-if [ "$said" != "c" ]; then
-  echo "the .cr program printed \"$said\""; exit 1
-fi
-echo "  built:    raw.cr under --crystal, printed $said"
-
 echo "unsafe code was refused outside a module marked @[Unsafe], and accepted in one"

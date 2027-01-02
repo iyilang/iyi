@@ -250,40 +250,6 @@ printf '__iyi_eiy_io_7f3a__ <%%= n %%>' > "$R/literal.eiy"
 reuse_build literal literal.iyi "$(printf '__iyi_eiy_io_7f3a__ 1\n__iyi_eiy_io_7f3a__ 2')" \
   "3 runs in [0-9:.]+$" "a template with the placeholder in its text"
 
-# The substitution on its own, built from the compiler's source, and a copy
-# that hands the output back with the placeholder still in it.
-eiy_io_check() { # eiy_io_check <dir>; the driver's output is in <dir>/out
-  local dir="$1"
-  cat > "$dir/drive.cr" <<'DRIVER'
-require "./eiy_io"
-
-failed = false
-check = ->(label : String, ok : Bool) do
-  puts "#{ok ? "ok" : "FAILED"}: #{label}"
-  failed = true unless ok
-end
-placeholder = Iyi::EiyIO::PLACEHOLDER
-output = "#{placeholder}.print(\"a\")\n#<loc:push>#{placeholder}.print((x\n))#<loc:pop>\n"
-check.call "the buffer's name stands where the placeholder stood",
-  Iyi::EiyIO.substitute(output, "__temp_7") == "__temp_7.print(\"a\")\n#<loc:push>__temp_7.print((x\n))#<loc:pop>\n"
-check.call "a placeholder inside a longer word is refused",
-  Iyi::EiyIO.substitute("x#{placeholder}.print(1)\n#{placeholder}_2", "b").nil?
-check.call "the placeholder is found in a template's text",
-  Iyi::EiyIO.in?("a #{placeholder} b") && !Iyi::EiyIO.in?("a b")
-exit(failed ? 1 : 0)
-DRIVER
-  "$IYI" build --crystal -o "$dir/drive" "$dir/drive.cr" >"$dir/out" 2>&1 && "$dir/drive" >"$dir/out" 2>&1
-}
-mkdir -p "$WORK/eiy_io"
-cp "$REPO/src/compiler/iyi/macros/eiy_io.cr" "$WORK/eiy_io/eiy_io.cr"
-if eiy_io_check "$WORK/eiy_io"; then
-  echo "  the compiler's substitution: $(grep -c '^ok' "$WORK/eiy_io/out") checks held"
-else
-  echo "  the compiler's substitution failed:"
-  sed 's/^/    /' "$WORK/eiy_io/out"
-  status=1
-fi
-
 # ---------------------------------------------------------------------------
 # Negative failure proofs
 # ---------------------------------------------------------------------------
@@ -357,38 +323,6 @@ prove_fails "def_to_s's parameter named io" patched_io "undefined method 'print'
   "content.replace('def to_s(__io__) : Nil\n      ::Std::Eiy::Eiy.embed({{filename}}, __io__)', 'def to_s(io) : Nil\n      ::Std::Eiy::Eiy.embed({{filename}}, io)')"
 prove_fails "a Buffer that writes to its target" patched_buffer "undefined method 'write' for Std::Eiy::Eiy::Buffer" \
   "content.replace('io.print(to_s)', 'io.write(to_s)')"
-
-# The compiler's half: a substitution that gives the helper's output back
-# as it came, placeholder and all, which every render would then print to a
-# buffer of that name that no render has.
-echo
-echo "== negative proof: a substitution that leaves the placeholder is caught"
-if [ -z "$PY" ]; then
-  echo "  no python3 on this machine, so this proof is unmeasured"
-else
-  mkdir -p "$WORK/eiy_io_broken"
-  "$PY" -c "
-import sys
-with open('$REPO/src/compiler/iyi/macros/eiy_io.cr') as f:
-    content = f.read()
-broken = content.replace('        io << io_name\n', '        io << PLACEHOLDER\n')
-if broken == content:
-    sys.exit('the patch changed nothing')
-with open('$WORK/eiy_io_broken/eiy_io.cr', 'w') as f:
-    f.write(broken)
-" || { echo "  could not patch the substitution"; status=1; }
-  check="FAILED: the buffer's name stands where the placeholder stood"
-  if eiy_io_check "$WORK/eiy_io_broken"; then
-    echo "  the checks PASSED with the placeholder left in (they should have failed)"
-    status=1
-  elif grep -qF -- "$check" "$WORK/eiy_io_broken/out"; then
-    echo "  the placeholder left in was caught at '$check'"
-  else
-    echo "  the placeholder left in failed, but not at '$check':"
-    sed 's/^/    /' "$WORK/eiy_io_broken/out" | head -15
-    status=1
-  fi
-fi
 
 # ---------------------------------------------------------------------------
 # What the template compiler refuses

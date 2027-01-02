@@ -1755,16 +1755,6 @@ else
   sed -n '1,8p' "$WORK/lost.txt"
   status=1
 fi
-# And `--crystal`'s prelude, which is the other library's: the Windows zip
-# does not carry it, and the answer was the `shards install` advice.
-env IYI_PATH="$WORK/nowhere" "$IYI" build --crystal -o lost good.iyi > "$WORK/lostcr.txt" 2>&1
-if grep -q 'shards install' "$WORK/lostcr.txt" || ! grep -q "The Windows zip does not include it" "$WORK/lostcr.txt"; then
-  echo "  a missing --crystal prelude: did not say whose library is missing"
-  sed -n '1,8p' "$WORK/lostcr.txt"
-  status=1
-else
-  echo "  a missing --crystal prelude: says it is the other library, which the Windows zip does not carry"
-fi
 # And the formatter, asked about a file that is not there. It printed
 # "file or directory does not exist" and exited 0, so a CI line that
 # reads `iyi tool format --check "$FILE"` passed on a path with a typo -
@@ -2004,32 +1994,6 @@ else
 fi
 
 echo
-# The two libraries, mixed. `--crystal` gives a program Crystal's standard
-# library (SPEC.md item 12d) and `src/std` is written in iyi against iyi's
-# prelude, so importing one from the other cannot work — and what it
-# answered was `undefined constant IyiFloatText`, an internal name of a
-# prelude this build does not have, pointing into a file the author never
-# opened. An artifact of the same module has been refused by name since
-# IV.5; this is the source it is built from.
-printf 'import std/json\n\nputs 1\n' > std_in_crystal.iyi
-refuses "iyi's std in a build that asked for Crystal's" \
-  "is iyi's standard library" -- "$IYI" check --crystal std_in_crystal.iyi
-# And the two builds it must not touch: the same import without
-# `--crystal`, and a module of the author's own with `--crystal`.
-if "$IYI" check std_in_crystal.iyi > std_ok.log 2>&1; then
-  echo "  the same import without --crystal still compiles"
-else
-  echo "  a plain build of an std import was refused:"; head -3 std_ok.log; status=1
-fi
-mkdir -p mine
-printf 'module mine/util\n\npub def two : Int32\n  2\nend\n' > mine/util.iyi
-printf 'import mine/util::{two}\n\nputs two\n' > own_crystal.iyi
-if "$IYI" check --crystal own_crystal.iyi > own_crystal.log 2>&1; then
-  echo "  a module of the author's own is not std, and --crystal takes it"
-else
-  echo "  --crystal refused a module that is not std:"; head -3 own_crystal.log; status=1
-fi
-
 # An unmarked macro is the module's own through its artifact as from its
 # source: the declarations wrote it `pub macro`, so `App::Mac.inner` ran
 # and printed 1 where the source says "does not export 'inner'".

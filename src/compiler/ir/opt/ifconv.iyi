@@ -562,7 +562,6 @@ def complement(head : Block, cond : Value) : Value
     test = cond.as(Inst)
     other = inverse(test.aux_int)
     # Asked again, a thread-local's address could be another thread's.
-    if other >= 0_i64 && !test.args.any? { |arg| thread_local_operand?(arg) } # complement-thread-local
     if other >= 0_i64 && !test.args.any? { |arg| thread_local_operand?(arg) }             # complement-thread-local
       asked = new_inst(Op::ICmp, cond.type, [test.args[0], test.args[1]] of Value, other) # complement-compare
       head.insts << asked

@@ -1,0 +1,73 @@
+module x86_layout
+
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/amd64/encode_fn::{amd64_encode_function}
+import compiler/native/emit::{EncodedFunction}
+import compiler/native/frame::{lay_out}
+
+# What the x86-64 back end makes of the layout of a function's blocks and frame. Prints, in turn: where the third
+# block of a branch over a jump begins (the branch is turned and the jump gone) and the second of a jump to the next
+# block; and whether the slot the code names most, the last of forty, has an offset of one byte.
+
+def function(blocks : Int32) : MFunction
+  fn = MFunction.new("layout")
+  fn.isa = isa_amd64
+  fn.regs = x86_64_target(false).regs
+  blocks.times { |at| fn.blocks << MBlock.new(at, "b#{at}") }
+  fn
+end
+
+def add(fn : MFunction, block : Int32, op : XOp, target : Int32 = 0) : Nil
+  m = MInst.new(op.value.to_i32)
+  if op == XOp::Jcc
+    m.cond = 4
+    m.target = target
+  elsif op == XOp::Jmp
+    m.target = target
+  elsif op == XOp::MovImm
+    m.size = 64
+    m.imm = 1_i64
+    m.defs << Operand.new(OperandKind::Physical, 0)
+  end
+  fn.blocks[block].insts << m
+end
+
+def at(fn : MFunction, block : Int32) : Int64
+  amd64_encode_function(fn).as(EncodedFunction).block_offsets[block]
+end
+
+def over : Int64
+  fn = function(3)
+  add(fn, 0, XOp::Jcc, 1)
+  add(fn, 0, XOp::Jmp, 2)
+  add(fn, 1, XOp::Ret)
+  add(fn, 2, XOp::Ret)
+  at(fn, 1)
+end
+
+def to_next : Int64
+  fn = function(2)
+  add(fn, 0, XOp::Jmp, 1)
+  add(fn, 1, XOp::Ret)
+  at(fn, 1)
+end
+
+def hot_slot : Bool
+  fn = function(1)
+  40.times { fn.frame.add_slot(8_i64, 8) }
+  8.times do
+    m = MInst.new(XOp::LoadFrame.value.to_i32)
+    m.size = 64
+    m.defs << Operand.new(OperandKind::Physical, 0)
+    m.uses << Operand.new(OperandKind::FrameSlot, 39, 0_i64)
+    fn.blocks[0].insts << m
+  end
+  add(fn, 0, XOp::Ret)
+  lay_out(fn, 16_i64)
+  fn.frame.offsets[39] <= 127_i64
+end
+
+puts "#{over} #{to_next} #{hot_slot}"

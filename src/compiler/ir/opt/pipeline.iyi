@@ -18,9 +18,11 @@ import compiler/ir/opt/ifconv::{run_ifconv, returns_bit_tests?}
 import compiler/ir/opt/licm::{run_licm}
 import compiler/ir/opt/bounds::{run_bounds}
 import compiler/ir/opt/pack::{run_pack}
+import compiler/ir/opt/pairs::{run_pairs}
 import compiler/ir/opt/sink::{run_sink}
 import compiler/ir/opt/reduce::{run_reduce}
 import compiler/ir/opt/pool::{run_pool}
+import compiler/ir/opt/tables::{run_tables}
 import compiler/ir/opt/unroll::{run_unroll}
 import compiler/ir/opt/reload::{run_reload}
 import compiler/ir/opt/tailrec::{run_tailrec, run_tailjumps, run_tailjump, note_jumps}
@@ -32,7 +34,7 @@ import compiler/ir/opt/layout::{run_layout}
 import compiler/ir/opt/thread::{run_thread}
 import compiler/ir/opt/stack_share::{run_stack_share}
 import compiler/ir/opt/escape::{run_escape, EscapeInfo, partitioned_heap?}
-import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked}
+import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked, run_barrier_call}
 import std/time::{Time}
 import compiler/collector_growth::{pace_collector}
 
@@ -65,10 +67,12 @@ pub enum PassId
   Sink
   Reduce
   Pool
+  Tables
   Unroll
   Reload
   TailRec
   TailJump
+  BarrierCall
 end
 
 pub enum OptTier
@@ -119,10 +123,12 @@ pub def pass_name(id : PassId) : String
   when PassId::Sink         then "sink"
   when PassId::Reduce       then "reduce"
   when PassId::Pool         then "pool"
+  when PassId::Tables       then "tables"
   when PassId::Unroll       then "unroll"
   when PassId::Reload       then "reload"
   when PassId::TailRec      then "tailrec"
   when PassId::TailJump     then "tailjump"
+  when PassId::BarrierCall  then "barrier-call"
   else
     raise "BUG: unknown IR pass"
   end
@@ -158,10 +164,12 @@ pub def pass_named(name : String) : PassId?
   when "sink"          then PassId::Sink
   when "reduce"        then PassId::Reduce
   when "pool"          then PassId::Pool
+  when "tables"        then PassId::Tables
   when "unroll"        then PassId::Unroll
   when "reload"        then PassId::Reload
   when "tailrec"       then PassId::TailRec
   when "tailjump"      then PassId::TailJump
+  when "barrier-call"  then PassId::BarrierCall
   else
     nil
   end
@@ -188,7 +196,7 @@ pub def release_head : Array(PassId)
    PassId::TailRec, # what two functions call of each other is one's own call once the other is taken in
    PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
    PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
-   PassId::Unroll, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
+   PassId::Tables, PassId::Unroll, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
    PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce]
 end
 
@@ -198,7 +206,7 @@ pub def release_tail : Array(PassId)
   [PassId::Reload,
    PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
    PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
-   PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Reduce, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Pool, PassId::Layout, PassId::StackShare,
+   PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Reduce, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Pool, PassId::BarrierCall, PassId::Layout, PassId::StackShare,
    PassId::TailJump] # what returns a call's result as it is, once nothing more is put behind a call
 end
 
@@ -223,7 +231,7 @@ pub class TailFacts
     mod.functions.each { |fn| fn.bit_tests = returns_bit_tests?(fn) }
     note_jumps(mod)
     barrier = [] of Function
-    {"__iyi_write_barrier_begin", "__iyi_write_barrier"}.each do |name|
+    {"__iyi_write_barrier_begin", "__iyi_write_barrier", "__iyi_write_barrier_store"}.each do |name|
       if found = mod.function?(name)
         barrier << found
       end
@@ -244,6 +252,12 @@ pub class TailFacts
     end
     facts
   end
+end
+
+# The pack pass: loops taken several turns at a time (pack.iyi), then the pairs of doubles in what is left (pairs.iyi).
+def run_vectors(mod : Module, fn : Function) : Bool
+  packed = run_pack(mod, fn)
+  run_pairs(mod, fn) || packed
 end
 
 # One pass of the release tier's tail, which reads nothing of the module but its types, its layout and *facts*. It names them
@@ -267,9 +281,10 @@ def run_tail_pass(mod : Module, fn : Function, id : PassId, facts : TailFacts) :
   when PassId::Thread      then run_thread(mod, fn)
   when PassId::Reduce      then run_reduce(mod, fn)
   when PassId::Entry       then follow_entries(mod, fn, facts.entries, facts.bodies)
-  when PassId::Pack        then run_pack(mod, fn)
+  when PassId::Pack        then run_vectors(mod, fn)
   when PassId::Sink        then run_sink(mod, fn)
   when PassId::Pool        then run_pool(mod, fn)
+  when PassId::BarrierCall then run_barrier_call(mod, fn, facts.partitioned)
   when PassId::Layout      then run_layout(mod, fn)
   when PassId::StackShare  then run_stack_share(mod, fn)
   when PassId::TailJump    then run_tailjump(mod, fn)
@@ -344,14 +359,16 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Thread       then run_thread(mod, fn)
   when PassId::Divide       then run_divide(mod, fn)
   when PassId::Bounds       then run_bounds(mod, fn)
-  when PassId::Pack         then run_pack(mod, fn)
+  when PassId::Pack         then run_vectors(mod, fn)
   when PassId::Sink         then run_sink(mod, fn)
   when PassId::Reduce       then run_reduce(mod, fn)
   when PassId::Pool         then run_pool(mod, fn)
+  when PassId::Tables       then run_tables(mod, fn)
   when PassId::Unroll       then run_unroll(mod, fn)
   when PassId::Reload       then run_reload(mod, fn, marking_contained?(mod))
   when PassId::TailRec      then run_tailrec(mod, fn)
   when PassId::TailJump     then run_tailjumps(mod)
+  when PassId::BarrierCall  then run_barrier_call(mod, fn, partitioned_heap?(mod))
   else
     raise "BUG: unknown IR pass"
   end
@@ -373,6 +390,8 @@ def run_scheduled_pass(mod : Module, fn : Function, id : PassId, graph : CallGra
     run_barrier_checked(mod, fn, partitioned)
   when PassId::BarrierStack
     run_stack_barrier_checked(mod, fn, partitioned)
+  when PassId::BarrierCall
+    run_barrier_call(mod, fn, partitioned)
   else
     run_function_pass(mod, fn, id)
   end

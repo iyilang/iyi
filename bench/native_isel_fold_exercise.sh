@@ -296,6 +296,8 @@ expect("select", "choose_shared", [op("Cset"), op("Csel")])
 for fn in ("float_ordered", "float_unordered"):
     expect("select", fn, [op("FCmp"), op("Csel")], [op("Cset")])
 expect("select", "float_composite", [op("FCmp"), op("Cset"), op("Csel")])
+# A float constant one of a branch's several compares takes is read where that compare is made, so the compare reads it from memory.
+expect("float_range", "inside", [op("OpMemSym")])
 # A branch on floats is the compare and its conditions, two where neither less nor greater alone says it; one on several tests is a
 # branch each, to the way one of them settles.
 branches = lambda *ways: r"".join(rf"(?:^  (?!Bcond)\S.*\n)*^  Bcond/64 cond={cond} target={target}\n" for cond, target in ways)
@@ -636,6 +638,8 @@ prove_shape_mutation "tests: an integer's opposite is itself" ': cond_invert(int
 prove_shape_mutation "tests: a float's opposite is itself" 'holds ? cond : cond_invert(cond), target) # tests-float-inverse' 'cond, target) # tests-float-inverse'
 prove_shape_mutation "tests: less or greater is equal or unordered" '(test.aux_int == 6_i64) == holds' '(test.aux_int == 6_i64) != holds'
 prove_shape_mutation "tests: one of an and goes where all go" 'any, any ? t_dest : f_dest) } # tests-way' 'any, t_dest) } # tests-way'
+prove_shape_mutation "tests: a float constant is read ahead of both compares" \
+  'from.is_a?(Global) && from.as(Global).name.starts_with?("~float") # pool-read-at-compare' 'false # pool-read-at-compare' src/compiler/native/amd64/isel.iyi
 prove_shape_mutation "number: an fmov says 32" 'exponent <= 7_i64 # float-immediate-exponent' 'exponent <= 8_i64 # float-immediate-exponent'
 prove_shape_mutation "number: an fmov says what has more than four bits of fraction" '- 1_i64) == 0_i64 # float-immediate-fraction' '- 1_i64) != 1_i64 # float-immediate-fraction'
 

@@ -756,6 +756,17 @@ class CountedLoop
   end
 end
 
+# What a copy's limit is chosen from: every limit, the nearest of which is taken, and what leaves no turn where a question
+# of it is answered the other way.
+class LimitChoices
+  getter limits : Array(Value)
+  getter only : Array({Value, Bool, Value})
+
+  def initialize(@limits : Array(Value))
+    @only = [] of {Value, Bool, Value}
+  end
+end
+
 # The loops of a function, one at a time.
 class Bounds
   def initialize(@mod : Module, @fn : Function, @done : Array(Block))
@@ -1067,30 +1078,47 @@ class LoopCopy
     ahead(Op::ICmp, @mod.types.int1, [reckon(left), reckon(right)] of Value, IntPredicate::SLT.value.to_i64)
   end
 
-  # The turn the copy stops at: the first at which a need fails, or none when one fails from the start.
-  def reckon_limit(limits : Array(Sum), begins : Array(Sum)) : Value
-    up = @loop.step > 0_i64
-    order = (up ? IntPredicate::SLT : IntPredicate::SGT).value.to_i64
-    i64 = @mod.types.int64
-    i1 = @mod.types.int1
-    total = nil.as(Value?)
-    limits.each do |asked|
-      one = limit_of(asked)
-      if total
-        nearer = ahead(Op::ICmp, i1, [one, total] of Value, order) # bounds-nearest
-        total = ahead(Op::Select, i64, [nearer, one, total] of Value)
-      else
-        total = one
-      end
+  # The turn the copy stops at: the first at which a need fails, or none when one fails from the start. It is told as the
+  # questions that choose it, each a value it may be and whether it is: reckoned here, asked in `choose_limit`.
+  def reckon_limit(limits : Array(Sum), begins : Array(Sum)) : LimitChoices
+    never = number(@loop.step > 0_i64 ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)
+    made = LimitChoices.new(limits.map { |asked| limit_of(asked) })
+    begins.each { |asked| made.only << {below_zero(asked), true, never} } # bounds-none
+    @loop.asked.each { |pair| made.only << {pair[0], pair[1], never} }     # bounds-asked
+    made
+  end
+
+  # Where the loop is entered: the nearest of the limits, or none where a question says so, each chosen by a branch. A
+  # value chosen by a branch does not wait for what it was compared with, so the copy's own test of the counter is not held
+  # back by the limits that do not bind.
+  def choose_limit(from : Block, choices : LimitChoices) : {Value, Block}
+    order = (@loop.step > 0_i64 ? IntPredicate::SLT : IntPredicate::SGT).value.to_i64
+    at = from
+    total = choices.limits[0]
+    choices.limits.each_with_index do |one, k|
+      next if k == 0
+      nearer = put(at, Op::ICmp, @mod.types.int1, [one, total] of Value, order) # bounds-nearest
+      total, at = either(at, nearer, one, total)
     end
-    begins.each do |asked|
-      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none
+    choices.only.each do |asked|
+      total, at = asked[1] ? either(at, asked[0], total, asked[2]) : either(at, asked[0], asked[2], total)
     end
-    @loop.asked.each do |pair|
-      never = number(up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)
-      total = ahead(Op::Select, i64, pair[1] ? [pair[0], total.as(Value), never] : [pair[0], never, total.as(Value)]) # bounds-asked
-    end
-    total.as(Value)
+    {total, at}
+  end
+
+  # `cond ? yes : no` by a branch out of `from`, and the block both ways meet in.
+  def either(from : Block, cond : Value, yes : Value, no : Value) : {Value, Block}
+    void = @mod.types.void
+    taken = @fn.append_basic_block("bounds.pick")
+    left = @fn.append_basic_block("bounds.pick")
+    met = @fn.append_basic_block("bounds.pick")
+    from.insts << new_inst(Op::CondBr, void, [cond] of Value, 0_i64, nil, [taken, left])
+    taken.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [met])
+    left.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [met])
+    made = put(met, Op::Phi, yes.type, [] of Value)
+    made.add_incoming(yes, taken)
+    made.add_incoming(no, left)
+    {made.as(Value), met}
   end
 
   def value(v : Value) : Value
@@ -1102,9 +1130,11 @@ class LoopCopy
     header = @cfg.block(@loop.header)
     void = entry.terminator.type
     @ahead = @cfg.block(place)
-    limit = reckon_limit(limits, begins)
+    choices = reckon_limit(limits, begins)
     @ahead = entry
     @wide.clear
+    pick = @fn.append_basic_block("bounds.pick")
+    limit, last = choose_limit(pick, choices)
     @loop.blocks.each { |b| @blocks[b] = @fn.append_basic_block("bounds.turn") if @loop.live?(b) }
     first = @blocks[@loop.header]
     # A loop that may give its worker up (lower/preempt.iyi) is copied with its check, and with what marks its back-edge.
@@ -1113,7 +1143,7 @@ class LoopCopy
     header.insts.each do |phi|
       break unless phi.op == Op::Phi
       made = put(@head, Op::Phi, phi.type, [] of Value)
-      made.add_incoming(@loop.first(phi), entry)
+      made.add_incoming(@loop.first(phi), last)
       phis << {phi, made}
       @values[phi] = made
     end
@@ -1131,7 +1161,8 @@ class LoopCopy
       pair[1].add_incoming(value(@loop.following(pair[0])), latch)
     end
     entry.insts.pop
-    entry.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [@head])
+    entry.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [pick])
+    last.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [@head])
     @loop.blocks.each { |b| store_behind(@cfg.block(b)) }
     @fn.relink
   end

@@ -2,6 +2,7 @@
 source_filename = "ifconv-choice"
 target triple = "aarch64-apple-darwin"
 target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+@mine = external thread_local(localexec) global i64 0, align 8
 define external i64 @flag(i1 %c) {
 entry:
   %0 = zext i1 %c to i64
@@ -94,6 +95,42 @@ entry:
   br label %join
 join:
   ret i1 %1
+}
+
+define external i64 @borrow(ptr %p, i64 %x, i64 %y, i64 %a, i64 %b) {
+entry:
+  %c = icmp uge i64 %x, %y
+  %0 = select i1 %c, i64 %a, i64 %b
+  store i64 %0, ptr %p, align 8
+  %1 = icmp ult i64 %x, %y
+  %2 = zext i1 %1 to i64
+  br label %join
+join:
+  ret i64 %2
+}
+
+define external i64 @borrow_thread(ptr %p, ptr %q, i64 %a, i64 %b) {
+entry:
+  %c = icmp eq ptr %q, @mine
+  %0 = select i1 %c, i64 %a, i64 %b
+  store i64 %0, ptr %p, align 8
+  %1 = xor i1 %c, true
+  %2 = zext i1 %1 to i64
+  br label %join
+join:
+  ret i64 %2
+}
+
+define external i64 @borrow_thread_number(ptr %p, i64 %x, i64 %a, i64 %b) {
+entry:
+  %c = icmp eq i64 %x, ptrtoint (ptr @mine to i64)
+  %0 = select i1 %c, i64 %a, i64 %b
+  store i64 %0, ptr %p, align 8
+  %1 = xor i1 %c, true
+  %2 = zext i1 %1 to i64
+  br label %join
+join:
+  ret i64 %2
 }
 
 define external i32 @choice_of_choice(i32 %a, i32 %b) {

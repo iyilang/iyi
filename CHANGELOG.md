@@ -24,6 +24,12 @@ the answer.
 [Moving from 0.22.0](doc/migrating-0.23.0.md) has every case with the line to
 write, what answers differently, what is left out, and the known faults.
 
+**A counted loop's limit waits for less.** Where `--release` runs a loop up to
+the nearest of several limits, it chooses the limit by branches, so the loop's
+test no longer waits for the limits that do not bind (metric's Fannkuchredux on
+x86-64). A float compared with two constants, as a conversion to an integer
+checks its range, reads each constant where it compares it (x86-64).
+
 **What is slower than 0.22.0.** `iyi check` takes up to 1.4 times as long on
 what was measured: 1.05 to 1.15 times on a hello and on iyi-web's examples, 1.3
 times on a 618-line program and 1.25 to 1.4 on kilim's (`smoke_access`
@@ -125,6 +131,14 @@ repaired (see Fixed).
 
 ### Changed
 
+- **`--release` on x86-64 divides once for a quotient and a remainder** of the
+  same two numbers, where it divided twice. Writing a `Float64` as text takes
+  one such pair for each digit before its point.
+- **`--release` binaries for x86-64 are smaller.** A jump table takes four bytes
+  an entry, a constant table that mostly repeats one address is split into two
+  smaller ones, a Windows variable that starts as zero takes no room in the
+  file, and the back end spends fewer bytes on stack slots, jumps and failure
+  paths.
 - **The collector does less for the same program.** A mark that runs alone asks
   for an object's memory eight objects before it scans it (a binary-trees run on
   one core pauses about 8% less), an object's layout is read from an index by
@@ -157,6 +171,15 @@ repaired (see Fixed).
   `--json` and the named cases included. A test that reads the clock, files or
   the network, or starts processes, always runs; `--no-cached` runs every test,
   and Windows runs every test unless `--cached` is given.
+- **A `--release` program for Windows is 4 to 7 % smaller again.** A spilled
+  value copied into another takes its slot where the two never live at once, a
+  jump table's entry is 4 bytes that no loader relocates, only a loop's head is
+  aligned, a large frame puts the slots it names most where an offset is one
+  byte, a variable that starts as zero takes no bytes of the file, the type
+  ids' class names are a byte each and the names, a call that never returns has
+  no `ud2` behind it, a write barrier's slow way is one call, and `Slice`,
+  `List`, `Deque` and `Indexable` refuse an index out of line. Against 0.22.0
+  iyi-metric and kilim are still 5 to 10 % larger.
 - **x86-64 programs are about a tenth smaller, and a little faster.** A jump
   whose target is near is written in its two-byte form. With that and a zero as
   `xor` (below), on Windows a `--release` kilim benchmark was
@@ -198,6 +221,15 @@ repaired (see Fixed).
 - **An arm64 function with a small frame makes it in one step** (#477,
   @jwaldrip): the pair that saves the frame record moves the stack pointer down
   for the slots too.
+- **An element of an array that is read and written is named by each access on
+  x86-64**, base, index and size, where a `lea` made its address first: a swap's
+  loop reads each element one instruction sooner.
+- **A `--release` loop that carries a borrow is shorter.** Where a branch picks
+  a number and the opposite of its test, as a subtraction of long numbers does
+  for the borrow, the test is compared again with the opposite predicate
+  instead of keeping its first answer in a register and flipping it: the
+  per-limb loops of `BigInt`'s subtraction and division wait 3 instructions for
+  the borrow of the limb before, where they waited 5.
 - **Reversing and translating ASCII text is faster** (#485, @jwaldrip): `String#reverse` copies an
   ASCII byte without looking back for the character it ends, and `tr` with two
   ASCII sets reads each byte through a table of bytes.
@@ -246,6 +278,9 @@ repaired (see Fixed).
   to be asked. `std/p384`'s checks take 1.16 times 0.22.0's instructions, where
   they took 1.27 times, `std/hpke`'s 1.17 where they took 1.30, and Pidigits
   about 1.1 where it took 1.2.
+- **`--release` on x86-64 does two doubles at once where two neighbouring
+  fields are made alike** (`p.vx = p.vx - dx * m` and the same for `vy`), with
+  the same results to the bit. iyi-metric's Nbody inner loop is shorter by it.
 - **`--release` indexes `table[256 + i]` without working the sum out first.** A
   number written on the left of a sum, a product or a bit operation is used as
   one written on the right is: `std/password`'s checks take a fifth fewer
@@ -279,6 +314,12 @@ repaired (see Fixed).
   allocation entry of its own, its size class worked out while the program is
   compiled, and a chunk taken back off a list is cleared two words at a time
   (#485, @jwaldrip).
+- **`--release` moves a function into the one loop that calls it**, where it is
+  handed a struct and the caller stays under 4,000 instructions: laying out a
+  Markdown view again is not a call for every row (@jwaldrip).
+- **An array's growth stays out of line**, so `--release` copies `<<` into its
+  caller and an append saves no registers: kilim's `.text` is 2.7% smaller on
+  Windows (@jwaldrip).
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.
@@ -33261,7 +33302,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 39,096-line library and nothing else. Every other
+  written against iyi's own 39,104-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

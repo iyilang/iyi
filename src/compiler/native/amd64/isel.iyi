@@ -33,7 +33,7 @@ import compiler/ir/debug::{debug_stop?}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, CallConv, IntPredicate, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
-import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
+import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility, thread_local_operand?}
 import compiler/ir/module::{Module}
 import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionMap}
 import compiler/ir/layout::{DataLayout}
@@ -113,6 +113,9 @@ enum DeferredKind
   IndexSum
   # the mask and the shifted one of `x & (1 << n) != 0`, which the compare tests as one bit of x
   BitTest
+  # a read of a float constant that one of a branch's several compares takes: read where that compare is made, so the
+  # compare reads it from memory where it would take a register that every turn of a loop then loads
+  PoolRead
 end
 
 # What an inttoptr's integer arithmetic comes to: base + index * scale + disp. The index is nil when there is none.
@@ -218,6 +221,10 @@ class X64Isel
     @fused_overflow = Hash(Value, Bool).new
     # The compares that a 128-bit add has already answered with its carry (bind_carried_sum).
     @carry_read = Hash(Value, Bool).new
+    # A divide asked for again takes what the first one left: by the second, the first; by the first, the registers its
+    # quotient and remainder are kept in (plan_divides).
+    @divided = Hash(Value, Inst).new
+    @kept_divides = Hash(Value, Array(Int32)).new
     # The last vector whose signs were made (sign_lanes), where, and what holds them.
     @signed = -1
     @signed_in = nil.as(Block?)
@@ -942,6 +949,7 @@ class X64Isel
     @cur = @mf.blocks[0]
     @cur_ir = @fn.blocks[0]
     plan_folds
+    plan_divides(reachable)
     lower_params
     @mf.debug_homes = [] of Int32 if @fn.debug
     @fn.blocks.each_with_index do |b, at|
@@ -1396,7 +1404,9 @@ class X64Isel
     elsif op == Op::Switch
       lower_switch(i)
     elsif op == Op::Unreachable
-      emit(xop(XOp::Ud2))
+      m = xop(XOp::Ud2)
+      m.imm = 1_i64 # unreachable-trap: the encoder leaves one out behind a call, never llvm.trap's
+      emit(m)
     elsif op == Op::CmpXchg
       lower_cmpxchg(i)
     elsif op == Op::AtomicRmw
@@ -2437,16 +2447,24 @@ class X64Isel
     end
     if op == Op::SDiv || op == Op::UDiv || op == Op::SRem || op == Op::URem
       return if lower_constant_division(i)
-      b = first_leaf(i.args[1])
       signed = op == Op::SDiv || op == Op::SRem
       half = half_division?(i, signed)
-      unless signed || t.bits == 32
-        a = zext(a, t)
-        b = zext(b, t)
+      if first = @divided[i]?
+        parts = @kept_divides[first]
+      else
+        b = first_leaf(i.args[1])
+        unless signed || t.bits == 32
+          a = zext(a, t)
+          b = zext(b, t)
+        end
+        # Neither side below zero: the signed quotient and remainder are the unsigned ones.
+        parts = divide(a, b, signed && !half, half ? 32 : 64)
+        if kept = @kept_divides[i]?
+          move(vop(kept[0]), vop(parts[0]), false)
+          move(vop(kept[1]), vop(parts[1]), false)
+        end
       end
-      # Neither side below zero: the signed quotient and remainder are the unsigned ones.
-      parts = divide(a, b, signed && !half, half ? 32 : 64)
-      result = op == Op::SDiv || op == Op::UDiv ? parts[0] : parts[1]
+      result = op == Op::SDiv || op == Op::UDiv ? parts[0] : parts[1] # quotient-or-remainder
       # The instruction on 32 bits clears the high half: an i64 result is whole, and any other is made canonical as ever.
       bind_result(i, [half && t.bits == 64 ? result : canon(result, t)])
       return
@@ -3456,10 +3474,29 @@ class X64Isel
   end
 
   def lower_extract(i : Inst) : Nil
+    return lower_lane(i) if i.args[0].type.vector?
     src = materialize(i.args[0])
     start = leaf_offset(i.args[0].type, i.aux_int.to_i32)
     count = leaf_count(i.type)
     bind_result(i, copy_all(src[start, count]))
+  end
+
+  # A double out of a register of two (ir/opt/pairs.iyi): the lower one by a copy, the upper one by a shuffle that puts it
+  # down (pshufd, which ties no register). The copy is as wide as the register and says so, which keeps the allocator from
+  # making one value of the two: it coalesces copies of 64 bits.
+  def lower_lane(i : Inst) : Nil
+    d = fpr
+    m = xop(XOp::MovF)
+    if i.aux_int == 1_i64 # lane-upper
+      m = xop(XOp::PackedShuffle)
+      m.imm = 0xEE_i64
+    end
+    m.fp = true
+    m.size = 128
+    m.defs << vop(d)
+    m.uses << vop(first_leaf(i.args[0]))
+    emit(m)
+    bind_result(i, [d])
   end
 
   def lower_insert(i : Inst) : Nil
@@ -3588,6 +3625,9 @@ class X64Isel
 
   # To `target` when the compare is what `holds` says.
   def branch_on(test : Inst, holds : Bool, target : Int32) : Nil
+    test.args.each do |arg|
+      lower_load(arg.as(Inst)) if arg.is_a?(Inst) && @deferred[arg.as(Inst)]? == DeferredKind::PoolRead
+    end
     if test.op == Op::FCmp && !fcmp_single?(test.aux_int)
       # Two floats are unequal, or not to be compared: an equality is asked for its opposite alone.
       ucomi(first_leaf(test.args[0]), first_leaf(test.args[1]), test.args[0].type.bits)
@@ -3600,6 +3640,58 @@ class X64Isel
   end
 
   # ---- folds: a producer that is read once, by the branch that ends its block, is emitted by that branch --------
+
+  # A quotient and a remainder of the same two numbers are one divide, whose processor instruction leaves both. The second
+  # takes what the first left when every way to it goes through the first: the same block, or blocks with one way in up
+  # to the first's, as the check of a sum between the two makes them.
+  def plan_divides(reachable : Array(Bool)) : Nil
+    divides = Hash(Block, Array(Inst)).new
+    @fn.blocks.each_with_index do |b, at|
+      next unless reachable[at]
+      b.insts.each do |i|
+        next unless i.op == Op::SDiv || i.op == Op::UDiv || i.op == Op::SRem || i.op == Op::URem
+        next if !i.type.int? || i.type.bits > 64 || int_const(i.args[1])
+        unless list = divides[b]?
+          list = [] of Inst
+          divides[b] = list
+        end
+        list << i
+      end
+    end
+    return if divides.empty?
+    @fn.relink
+    @fn.blocks.each_with_index do |b, at|
+      next unless list = divides[b]?
+      list.each do |i|
+        # The furthest one up, so that the one taken from is never taken from another.
+        first = i
+        from = b
+        steps = 0
+        while true
+          if above = divides[from]?
+            above.each do |d|
+              break if d == i
+              if same_divide?(d, i) && @mf.blocks[@block_index[from]].funclet == @mf.blocks[at].funclet
+                first = d
+                break
+              end
+            end
+          end
+          break if from.preds.size != 1 || steps == @fn.blocks.size
+          from = from.preds[0]
+          steps = steps + 1
+        end
+        next if first == i
+        @divided[i] = first
+        @kept_divides[first] = [gpr, gpr] unless @kept_divides.has_key?(first)
+      end
+    end
+  end
+
+  def same_divide?(a : Inst, b : Inst) : Bool
+    signed = a.op == Op::SDiv || a.op == Op::SRem
+    signed == (b.op == Op::SDiv || b.op == Op::SRem) && a.type.bits == b.type.bits && a.args[0] == b.args[0] && a.args[1] == b.args[1]
+  end
 
   # Counts operand slots, phi operands included, and notes each instruction's block and place in it.
   def plan_folds : Nil
@@ -3898,6 +3990,8 @@ class X64Isel
     shape = plan.as(GepPlan)
     return unless shape.const_off >= -1073741824_i64 && shape.const_off <= 1073741824_i64
     return if @held.held?(gep) # held-address
+    # Each access would make a thread-local's address again, and a store past a call could reach another thread's.
+    return if !single && thread_local_operand?(gep.args[0]) # element-thread-local
     if shape.terms.empty?
       @deferred[gep] = DeferredKind::Address
       return
@@ -3905,7 +3999,9 @@ class X64Isel
     # An element of an array in the frame: rsp is the base, so every access names it for no more than the index.
     base = gep.args[0]
     in_frame = base.is_a?(Inst) && base.as(Inst).op == Op::Alloca
-    return unless (single || in_frame) && shape.terms.size == 1
+    # Past those, an element that only loads and stores read is named by each of them: a lea of its own would put one more
+    # instruction before the load that follows it, and a swap's element is read and written.
+    return unless (single || in_frame || only_accessed?(v)) && shape.terms.size == 1
     stride = shape.terms[0][1]
     return unless stride == 1_i64 || stride == 2_i64 || stride == 4_i64 || stride == 8_i64
     index = gep.args[shape.terms[0][0]]
@@ -3933,6 +4029,8 @@ class X64Isel
     if sum.is_a?(Inst) && sum.as(Inst).op == Op::SExt
       sum = sum.as(Inst).args[0]
       return unless sum.is_a?(Inst) && (sum.as(Inst).aux_int & 2_i64) != 0_i64 # index-sum-wraps
+      # A sum of truth values: true is 1 in its register, and -1 as the number the extension reads.
+      return if sum.type.bits == 1 # index-sum-bool
     elsif sum.type.bits != 64
       return
     end
@@ -4264,6 +4362,7 @@ class X64Isel
       tests = [] of Inst
       return unless gather_tests(producer, producer.op, block, tests) && tests.any? { |test| test.op == Op::FCmp }
       tests.each { |test| @deferred[test] = test.op == Op::FCmp ? DeferredKind::FloatCompare : DeferredKind::Compare }
+      tests.each { |test| plan_pool_reads(test, block) }
       @branch_tests[producer] = tests
       @deferred[producer] = DeferredKind::BranchTests
     elsif producer.op == Op::ExtractValue && producer.aux_int == 1_i64 && single_local_use?(producer, block) && plan_overflow(producer, branch, hint, block)
@@ -4293,6 +4392,16 @@ class X64Isel
       else
         false
       end
+    end
+  end
+
+  # The reads of constants a float compare of several takes (ir/opt/pool.iyi), which it alone takes.
+  def plan_pool_reads(test : Inst, block : Int32) : Nil
+    return unless test.op == Op::FCmp
+    test.args.each do |arg|
+      next unless arg.is_a?(Inst) && arg.as(Inst).op == Op::Load && single_local_use?(arg, block)
+      from = arg.as(Inst).args[0]
+      @deferred[arg.as(Inst)] = DeferredKind::PoolRead if from.is_a?(Global) && from.as(Global).name.starts_with?("~float") # pool-read-at-compare
     end
   end
 
@@ -4489,9 +4598,17 @@ class X64Isel
     addr.defs << vop(base)
     addr.table = table
     emit(addr)
+    # The entry is the block's distance from the table: read with its sign, and added to the table's address.
+    entry = gpr
+    load = xop(XOp::LoadIdx)
+    load.size = 32 # table-entry-scale
+    load.signed = true # table-entry-signed
+    load.defs << vop(entry)
+    load.uses << vop(base)
+    load.uses << vop(index)
+    emit(load)
     jump = xop(XOp::JmpTable)
-    jump.uses << vop(base)
-    jump.uses << vop(index)
+    jump.uses << vop(tied(XOp::Add, entry, base))
     jump.table = table
     jump.terminator = true
     emit(jump)

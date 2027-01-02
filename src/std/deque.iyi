@@ -66,6 +66,11 @@ module std/deque
 import std/indexable::{Indexable, IndexableMutable}
 import std/enumerable::{Enumerable}
 
+# Out of line: an index site passes numbers, not a message built in place.
+@[NoInline]; pub def __iyi_deque_index_fail(index : Int32, size : Int32, line : Int32 = __LINE__) : NoReturn
+  raise("index #{index} out of range for #{size} elements", __FILE__, line)
+end
+
 # A double-ended queue of *T* over a ring buffer that doubles when full.
 #
 # ```iyi
@@ -196,7 +201,7 @@ pub class Deque(T)
   def []=(index : Int32, value : T) : T
     asked = index
     index = @size + index if index < 0
-    raise "index #{asked} out of range for #{@size} elements" if index < 0 || index >= @size
+    __iyi_deque_index_fail(asked, @size) if index < 0 || index >= @size
     @buffer[slot_of(index)] = value
   end
 
@@ -404,7 +409,7 @@ pub class Deque(T)
   def insert(index : Int32, value : T) : Deque(T)
     asked = index
     index = @size + 1 + index if index < 0
-    raise "index #{asked} out of range for #{@size} elements" if index < 0 || index > @size
+    __iyi_deque_index_fail(asked, @size) if index < 0 || index > @size
     return unshift(value) if index == 0
     return push(value) if index == @size
 
@@ -456,7 +461,7 @@ pub class Deque(T)
   def delete_at(index : Int32) : T
     asked = index
     index = @size + index if index < 0
-    raise "index #{asked} out of range for #{@size} elements" if index < 0 || index >= @size
+    __iyi_deque_index_fail(asked, @size) if index < 0 || index >= @size
     return shift if index == 0
     return pop if index == @size - 1
 

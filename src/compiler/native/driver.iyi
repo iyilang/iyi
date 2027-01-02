@@ -1061,8 +1061,9 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
     end
     align = g.alignment > 0 ? g.alignment.to_i64 : layout.abi_align(g.value_type).to_i64
     # On musl the collector's static roots are .bss alone (prelude.iyi, `LibIyiImage`), so a variable that starts as
-    # zero must lie there on ELF: in .data what it comes to hold would be freed under it. Mach-O and PE scan both.
-    zero_variable = desc.object_format == ObjFormat::Elf && !g.constant && zero_initializer?(g.initializer) # zero-variables-in-bss
+    # zero must lie there on ELF: in .data what it comes to hold would be freed under it. Mach-O and PE scan both,
+    # and on COFF a zero in .bss takes no bytes of the image's file.
+    zero_variable = (desc.object_format == ObjFormat::Elf || desc.object_format == ObjFormat::Coff) && !g.constant && zero_initializer?(g.initializer) # zero-variables-in-bss
     if zero_variable || g.initializer.nil?
       bss_align = align if align > bss_align # bss-section-alignment
       bss_size = ((bss_size + align - 1_i64) // align) * align
@@ -1097,10 +1098,10 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
   obj.sections << Section.new(".bss", SectionKind::ZeroFill, bss_align.to_i32, to_bytes([] of UInt8), bss_size, [] of Reloc)
   if jump_tables.bytes.size > 0
     if desc.object_format == ObjFormat::Coff
-      # COFF: the loader slides the entries of a read-only section too, so the tables lie with the constants.
+      # COFF: the tables lie with the constants (x86-64's entries are distances, which nothing slides).
       obj.sections << Section.new(".rdata", SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
     elsif desc.object_format == ObjFormat::Elf # jump-tables-relocated
-      # ELF: the entries are relocated addresses, so the section is writable until the loader has slid them.
+      # ELF: aarch64's entries are relocated addresses, so the section is writable until the loader has slid them.
       obj.sections << Section.new(jump_table_elf_section_name, SectionKind::Data, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
     else
       obj.sections << Section.new(jump_table_section_name, SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)

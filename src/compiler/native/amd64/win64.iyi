@@ -43,6 +43,7 @@ import compiler/native/obj/coff::{write_object}
 import compiler/native/amd64/opcodes::{XOp, amd64_op}
 import compiler/native/amd64/regs::{rax, rdx, rsp, rbp, r11, hw}
 import compiler/native/amd64/encode_fn::{FnEncoder}
+import compiler/native/frame::{place_slots}
 import std/slice::{Bytes}
 
 def round_up(n : Int64, to : Int64) : Int64
@@ -108,12 +109,7 @@ pub def win64_lay_out(fn : MFunction, chkstk : Int32) : String?
   offset = 32_i64 if fn.eh && offset < 32_i64 # eh-shadow-floor
   f.saves_offset = offset
   offset = offset + 16_i64 * fprs.size.to_i64 # win64-xmm-slot
-  f.offsets = [] of Int64
-  f.slots.each do |slot|
-    offset = round_up(offset, slot[1].to_i64)
-    f.offsets << offset
-    offset = offset + slot[0]
-  end
+  offset = place_slots(fn, offset)
   f.frame_size = round_up(offset, 16_i64)
   if fn.no_frame_record
     # The return address and the pushes: 8 * (gprs + 1) below a boundary of 16, wherever something needs it.

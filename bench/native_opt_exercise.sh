@@ -494,6 +494,7 @@ unroll_fixture_check inline loop_site_large inline
 # takes a callee it hands a struct at twice that size.
 unroll_fixture_check inline loop_site_handed inline
 unroll_fixture_check inline loop_site_moved inline
+unroll_fixture_check inline loop_site_moved_far inline
 # A struct handed by value takes a callee by its fields over the usual size in any call.
 unroll_fixture_check inline call_site_handed inline
 # None of that in a function that leads back to itself or calls through a pointer, nor of a function that took such a copy.
@@ -861,7 +862,7 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
 echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
-for pass in bounds pack sink reduce pool unroll reload; do
+for pass in bounds pack sink reduce pool tables unroll reload; do
   for file in "$FIXTURES/$pass/"*.ir; do
     case "$file" in *.out.ir) continue ;; esac
     name=$(basename "$file" .ir)
@@ -886,6 +887,8 @@ for file in "$FIXTURES/barrier/"*.ir; do
   fixture_stats barrier "$file"
 done
 fixture_check barrier-stack stack_mode_heap_keep keep barrier
+fixture_check barrier-call one_slot changed
+fixture_check barrier-call two_words_keep keep
 for pass in escape barrier barrier-stack; do
   fixture_check "$pass" partition_asm_keep keep release
 done
@@ -941,7 +944,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\nunroll\trelease\nreload\trelease\ntailrec\trelease\ntailjump\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\nunroll\trelease\nreload\trelease\ntailrec\trelease\ntailjump\trelease\nbarrier-call\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -1875,8 +1878,8 @@ prove_mutation 'RE9: the first of a row of structs says there is a second' src/c
   -- mutation_check RE9 reload beside || fail 'RE9 was not caught'
 mutation_result RE9
 prove_mutation 'LB10: a question asked before the copy is taken for its opposite' src/compiler/ir/opt/bounds.iyi \
-  'pair[1] ? [pair[0], total.as(Value), never]' \
-  '!pair[1] ? [pair[0], total.as(Value), never]' \
+  'made.only << {pair[0], pair[1], never}' \
+  'made.only << {pair[0], !pair[1], never}' \
   -- mutation_check LB10 bounds asked || fail 'LB10 was not caught'
 mutation_result LB10
 prove_mutation 'LB11: a question every turn asks stays in the copy' src/compiler/ir/opt/bounds.iyi \
@@ -2953,10 +2956,8 @@ prove_mutation 'CH1: a choice takes the constants the wrong way round' src/compi
   -- mutation_check CH1 ifconv choice || fail 'CH1 was not caught'
 mutation_result CH1
 prove_mutation 'CH2: the complement of a flag is the flag' src/compiler/ir/opt/ifconv.iyi \
-  '    head.insts << inverted
-    return flag_at(head, inverted, type, shift)' \
-  '    head.insts << inverted
-    return flag_at(head, cond, type, shift)' \
+  '    return flag_at(head, complement(head, cond), type, shift)' \
+  '    return flag_at(head, cond, type, shift)' \
   -- mutation_check CH2 ifconv choice || fail 'CH2 was not caught'
 mutation_result CH2
 prove_mutation 'CH3: a choice with a third way in is made on two' src/compiler/ir/opt/ifconv.iyi \
@@ -2984,6 +2985,16 @@ prove_mutation 'CH7: a known truth value is taken on the other side' src/compile
   '  if constant == known # flag-side' \
   -- mutation_check CH7 ifconv choice || fail 'CH7 was not caught'
 mutation_result CH7
+prove_mutation 'CH11: a complement is the compare itself' src/compiler/ir/opt/ifconv.iyi \
+  'other = inverse(test.aux_int)' \
+  'other = test.aux_int' \
+  -- mutation_check CH11 ifconv choice || fail 'CH11 was not caught'
+mutation_result CH11
+prove_mutation "CH12: a thread-local's address is asked again" src/compiler/ir/opt/ifconv.iyi \
+  'if other >= 0_i64 && !test.args.any? { |arg| thread_local_operand?(arg) }' \
+  'if other >= 0_i64' \
+  -- mutation_check CH12 ifconv choice || fail 'CH12 was not caught'
+mutation_result CH12
 prove_mutation 'CH8: a choice made of a later one keeps what is gone' src/compiler/ir/opt/ifconv.iyi \
   '      head.insts.each_with_index { |inst, k| inst.args.each_index { |n| du.add(inst, n) } if k >= made } # choice-of-choice' \
   '      nil # choice-of-choice' \
@@ -3110,6 +3121,21 @@ prove_mutation 'R1R: a recursive callee is copied in round 0 only' src/compiler/
   '  return false if false # mutation R1R: recursive callees are copied in round 1 too' \
   -- mutation_check R1R inline recursive_outside || fail 'R1R was not caught'
 mutation_result R1R
+prove_mutation 'BC1: the store of a one-word barrier moves into the call' src/compiler/ir/opt/barrier.iyi \
+  '            insts << block.insts[k] unless block.insts[k] == store # mutation BC1: the store moves into the call' \
+  '            insts << block.insts[k] # mutation BC1: the store moves into the call' \
+  -- mutation_check BC1 barrier-call one_slot || fail 'BC1 was not caught'
+mutation_result BC1
+prove_mutation 'BC2: only a one-word shade becomes the call' src/compiler/ir/opt/barrier.iyi \
+  '    return false unless direct_call?(shade, @shade_fn, 2) && int_value(shade.args[2]) == 1_i64 # mutation BC2: one word' \
+  '    return false unless direct_call?(shade, @shade_fn, 2) # mutation BC2: one word' \
+  -- mutation_check BC2 barrier-call two_words_keep || fail 'BC2 was not caught'
+mutation_result BC2
+prove_mutation 'BC3: the shaded slot is the one stored to' src/compiler/ir/opt/barrier.iyi \
+  '    !slot.nil? && !shaded.nil? && slot.base == shaded.base && slot.offset == shaded.offset # mutation BC3: at the slot stored to' \
+  '    !slot.nil? && !shaded.nil? && slot.base == shaded.base # mutation BC3: at the slot stored to' \
+  -- mutation_check BC3 barrier-call two_words_keep || fail 'BC3 was not caught'
+mutation_result BC3
 prove_mutation 'S9B2: early barrier never removes a heap destination' src/compiler/ir/opt/barrier.iyi \
   '    return stack if stack_only # mutation S9B2: early pass must not remove a heap barrier' \
   '    return true if stack_only # mutation S9B2: early pass must not remove a heap barrier' \
@@ -3632,6 +3658,18 @@ prove_mutation 'FN2: a float less a zero below zero is itself' src/compiler/ir/o
   '              when Op::FSub then below # float-less-zero' \
   -- mutation_check FN2 simplify float_neutral_keep || fail 'FN2 was not caught'
 mutation_result FN2
+prove_mutation 'TB1: every entry names the first address' src/compiler/ir/opt/tables.iyi \
+  'build.const_int(types.int8, at.to_i64) } # table-entry-named' \
+  'build.const_int(types.int8, 0_i64) } # table-entry-named' \
+  -- mutation_check TB1 tables split || fail 'TB1 was not caught'
+mutation_result TB1
+
+prove_mutation 'TB2: a table something writes is split' src/compiler/ir/opt/tables.iyi \
+  'return nil unless g.constant && g.linkage == Linkage::Internal' \
+  'return nil unless g.linkage == Linkage::Internal' \
+  -- mutation_check TB2 tables keep || fail 'TB2 was not caught'
+mutation_result TB2
+
 prove_mutation 'PL1: a NaN is no operand like another' src/compiler/ir/opt/pool.iyi \
   ' ? nil : value.as(Inst) # pool-nan' \
   ' ? value.as(Inst) : value.as(Inst) # pool-nan' \
@@ -3866,13 +3904,13 @@ prove_mutation 'LB1: a loop down to zero stops a turn too early or late' src/com
   -- mutation_check LB1 bounds walk || fail 'LB1 was not caught'
 mutation_result LB1
 prove_mutation 'LB2: of two limits the farther one is taken' src/compiler/ir/opt/bounds.iyi \
-  '        nearer = ahead(Op::ICmp, i1, [one, total] of Value, order) # bounds-nearest' \
-  '        nearer = ahead(Op::ICmp, i1, [total, one] of Value, order) # bounds-nearest' \
+  '      nearer = put(at, Op::ICmp, @mod.types.int1, [one, total] of Value, order) # bounds-nearest' \
+  '      nearer = put(at, Op::ICmp, @mod.types.int1, [total, one] of Value, order) # bounds-nearest' \
   -- mutation_check LB2 bounds walk || fail 'LB2 was not caught'
 mutation_result LB2
 prove_mutation 'LB3: a loop that has to run as it was runs its copy to the end' src/compiler/ir/opt/bounds.iyi \
-  '      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none' \
-  '      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(!up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none' \
+  '    begins.each { |asked| made.only << {below_zero(asked), true, never} } # bounds-none' \
+  '    begins.each { |asked| made.only << {below_zero(asked), true, number(@loop.step > 0_i64 ? 9223372036854775807_i64 : -9223372036854775807_i64 - 1_i64)} } # bounds-none' \
   -- mutation_check LB3 bounds walk || fail 'LB3 was not caught'
 mutation_result LB3
 prove_mutation 'LB4: the loop behind its copy begins again' src/compiler/ir/opt/bounds.iyi \
@@ -3939,6 +3977,30 @@ prove_mutation 'PK11: a check that asks for a word of the turn is taken with the
   'return nil if home == @header # pack-check-apart' 'next if home == @header # pack-check-apart' \
   -- mutation_check PK11 pack counted_keep || fail 'PK11 was not caught'
 mutation_result PK11
+prove_mutation 'PA1: two fields of two bodies are taken to lie apart' src/compiler/ir/opt/pairs.iyi \
+  'return false unless a.base == b.base # pairs-one-base' 'return true unless a.base == b.base # pairs-one-base' \
+  -- mutation_check PA1 pack pairs_keep || fail 'PA1 was not caught'
+mutation_result PA1
+prove_mutation 'PA2: a pair asked for in the other order is taken for the one asked' src/compiler/ir/opt/pairs.iyi \
+  'return nil unless lane.at == 0 && lane.pairing.second == b # pairs-lane-order' 'return nil unless lane.pairing.second == b || lane.pairing.first == b # pairs-lane-order' \
+  -- mutation_check PA2 pack pairs || fail 'PA2 was not caught'
+mutation_result PA2
+prove_mutation 'PA3: the operands of a difference cross from one lane to the other' src/compiler/ir/opt/pairs.iyi \
+  'if y.nil? && (op == Op::FAdd || op == Op::FMul) # pairs-swaps' 'if y.nil? # pairs-swaps' \
+  -- mutation_check PA3 pack pairs_keep || fail 'PA3 was not caught'
+mutation_result PA3
+prove_mutation 'PA4: pairs that only copy are made' src/compiler/ir/opt/pairs.iyi \
+  'arithmetic && gone > added # pairs-gain' 'gone > added # pairs-gain' \
+  -- mutation_check PA4 pack pairs_keep || fail 'PA4 was not caught'
+mutation_result PA4
+prove_mutation 'PA5: the lanes taken out of a pair change places' src/compiler/ir/opt/pairs.iyi \
+  '[made] of Value, k.to_i64) # pairs-which-lane' '[made] of Value, 1_i64 - k.to_i64) # pairs-which-lane' \
+  -- mutation_check PA5 pack pairs || fail 'PA5 was not caught'
+mutation_result PA5
+prove_mutation 'PA6: fields a double apart are taken to be side by side' src/compiler/ir/opt/pairs.iyi \
+  'other.offset == one.offset + 8_i64 # pairs-beside' 'other.offset == one.offset + 16_i64 # pairs-beside' \
+  -- mutation_check PA6 pack pairs_keep || fail 'PA6 was not caught'
+mutation_result PA6
 prove_mutation 'TM1: a limit is divided towards zero' src/compiler/ir/opt/bounds.iyi \
   'ahead(Op::Add, i64, [cut, below] of Value)' 'cut' \
   -- mutation_check TM1 bounds times || fail 'TM1 was not caught'
@@ -4048,33 +4110,43 @@ prove_mutation 'SK17: the joined phi is named where it stood' src/compiler/ir/op
   -- mutation_check SK17 sink load_join || fail 'SK17 was not caught'
 mutation_result SK17
 prove_mutation 'IN3: the fields handed by value take nothing off' src/compiler/ir/opt/inline.iyi \
-  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
-  'return false unless loops.include?(block, home) && (only_site && handed > 0 && cost <= 800) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || moved) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && moved # loop-site-handed' \
   -- mutation_check IN3 inline loop_site_handed inline || fail 'IN3 was not caught'
 mutation_result IN3
 prove_mutation 'IN4: a callee of one caller handed a struct stays a call in a loop' src/compiler/ir/opt/inline.iyi \
-  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || moved) # loop-site-handed' \
   'return false unless loops.include?(block, home) && cost <= 120 + 2 * handed # loop-site-handed' \
   -- mutation_check IN4 inline loop_site_moved inline || fail 'IN4 was not caught'
 mutation_result IN4
 prove_mutation 'IN5: a call outside every loop takes the larger callee' src/compiler/ir/opt/inline.iyi \
-  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
-  'return false unless cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || moved) # loop-site-handed' \
+  'return false unless cost <= 120 + 2 * handed || moved # loop-site-handed' \
   -- mutation_check IN5 inline loop_site_handed inline || fail 'IN5 was not caught'
 mutation_result IN5
 prove_mutation 'IN6: a callee of one caller handed numbers alone is moved as one handed a struct' src/compiler/ir/opt/inline.iyi \
-  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
-  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && cost <= 800)) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || moved) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || only_site) # loop-site-handed' \
   -- mutation_check IN6 inline loop_site_moved inline || fail 'IN6 was not caught'
 mutation_result IN6
+prove_mutation 'IN11: a moved callee is held to the caller limit of a copied one' src/compiler/ir/opt/inline.iyi \
+  '  return false if instruction_count(fn) + growth > (moved ? 4000 : 3000) # caller-limit' \
+  '  return false if instruction_count(fn) + growth > 3000 # caller-limit' \
+  -- mutation_check IN11 inline loop_site_moved_far inline || fail 'IN11 was not caught'
+mutation_result IN11
+prove_mutation "IN12: the module's budget keeps a moved callee out" src/compiler/ir/opt/inline.iyi \
+  '  return true if moved                                                   # moved-over-budget' \
+  '  nil # moved-over-budget' \
+  -- mutation_check IN12 inline loop_site_moved_far inline || fail 'IN12 was not caught'
+mutation_result IN12
 prove_mutation 'IN7: a recursive function takes the larger callee' src/compiler/ir/opt/inline.iyi \
   '    return false if may_recurse?(fn, graph) # loop-site-recursive' \
   '    nil # loop-site-recursive' \
   -- mutation_check IN7 inline loop_site_recursive inline || fail 'IN7 was not caught'
 mutation_result IN7
 prove_mutation 'IN8: a recursive function takes a callee that took one' src/compiler/ir/opt/inline.iyi \
-  '  return false if grown && may_recurse?(fn, graph)                                                                                     # loop-site-grown' \
-  '  nil                                                                                     # loop-site-grown' \
+  '  return false if grown && may_recurse?(fn, graph) # loop-site-grown' \
+  '  nil # loop-site-grown' \
   -- mutation_check IN8 inline loop_site_recursive inline || fail 'IN8 was not caught'
 mutation_result IN8
 prove_mutation 'IN9: a call through a pointer is no recursion' src/compiler/ir/opt/inline.iyi \
@@ -4083,8 +4155,8 @@ prove_mutation 'IN9: a call through a pointer is no recursion' src/compiler/ir/o
   -- mutation_check IN9 inline loop_site_recursive inline || fail 'IN9 was not caught'
 mutation_result IN9
 prove_mutation 'IN10: a struct handed by value takes nothing off a call outside a loop' src/compiler/ir/opt/inline.iyi \
-  '    unless cost <= 52 + handed                                                                                                  # call-site-handed' \
-  '    unless cost <= 52                                                                                                           # call-site-handed' \
+  '    unless cost <= 52 + handed                                                               # call-site-handed' \
+  '    unless cost <= 52 # call-site-handed' \
   -- mutation_check IN10 inline call_site_handed inline || fail 'IN10 was not caught'
 mutation_result IN10
 prove_mutation 'TH15: a block inside a run is asked for the way into the run' src/compiler/ir/opt/thread.iyi \

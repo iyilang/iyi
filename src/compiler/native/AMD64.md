@@ -285,13 +285,16 @@ sub  index, low                the value less the lowest case
 cmp  index, span - 1
 ja   default                   unsigned: below the lowest case is above
 lea  base, [rip + table]       LeaTable
-jmp  [base + index * 8]        JmpTable
+movsxd entry, [base + index*4] LoadIdx
+add  entry, base
+jmp  entry                     JmpTable
 ```
 
-The entries are the 8-byte block addresses the shared driver writes (the
-function's symbol plus the block's offset), in `.data.rel.ro`: they are
-relocated addresses, so the section is writable until the loader, or the
-start code, has slid them. A hole in the range is an entry for the default.
+The entries are 4 bytes, each the block's distance from the table's start, as
+LLVM writes them (a PcRel32 relocation the linker settles), so no loader
+relocates one and a Windows image has no `.reloc` entry for a table. They lie
+in `.rdata` (COFF) and `.data.rel.ro` (ELF). A hole in the range is an entry
+for the default.
 
 ## Inline asm and naked functions
 

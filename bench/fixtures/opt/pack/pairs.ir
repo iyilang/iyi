@@ -1,0 +1,68 @@
+; iyi-ir 1
+source_filename = "pack-pairs"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%body = type { double, double, double, double, double }
+
+; Two doubles side by side, made alike: one register of two, and the lanes read alone are taken out of it.
+define external double @kick(ptr %a, ptr %b, double %dt) {
+entry:
+  %ax = getelementptr inbounds %body, ptr %a, i32 0, i32 0
+  %ay = getelementptr inbounds %body, ptr %a, i32 0, i32 1
+  %bx = getelementptr inbounds %body, ptr %b, i32 0, i32 0
+  %by = getelementptr inbounds %body, ptr %b, i32 0, i32 1
+  %x0 = load double, ptr %ax, align 8
+  %x1 = load double, ptr %bx, align 8
+  %dx = fsub double %x0, %x1
+  %y0 = load double, ptr %ay, align 8
+  %y1 = load double, ptr %by, align 8
+  %dy = fsub double %y0, %y1
+  %xx = fmul double %dx, %dx
+  %yy = fmul double %dy, %dy
+  %d = fadd double %xx, %yy
+  %avx = getelementptr inbounds %body, ptr %a, i32 0, i32 2
+  %avy = getelementptr inbounds %body, ptr %a, i32 0, i32 3
+  %u = load double, ptr %avx, align 8
+  %p = fmul double %dx, %dt
+  %u1 = fsub double %u, %p
+  store double %u1, ptr %avx, align 8
+  %v = load double, ptr %avy, align 8
+  %q = fmul double %dy, %dt
+  %v1 = fsub double %v, %q
+  store double %v1, ptr %avy, align 8
+  ret double %d
+}
+
+; A pair asked for again in the other order is not that pair: the second stores read its lanes one at a time.
+define external void @turned(ptr %a, ptr %b, double %m) {
+entry:
+  %ay = getelementptr inbounds %body, ptr %a, i32 0, i32 1
+  %x = load double, ptr %a, align 8
+  %y = load double, ptr %ay, align 8
+  %p = fdiv double %x, %m
+  %q = fdiv double %y, %m
+  %by = getelementptr inbounds %body, ptr %b, i32 0, i32 1
+  store double %p, ptr %b, align 8
+  store double %q, ptr %by, align 8
+  %s = fsub double %q, %m
+  %t = fsub double %p, %m
+  %b2 = getelementptr inbounds %body, ptr %b, i32 0, i32 2
+  %b3 = getelementptr inbounds %body, ptr %b, i32 0, i32 3
+  store double %s, ptr %b2, align 8
+  store double %t, ptr %b3, align 8
+  ret void
+}
+
+; A sum allows its operands to cross from one lane to the other.
+define external void @crossed(ptr %a, ptr %b, double %m) {
+entry:
+  %ay = getelementptr inbounds %body, ptr %a, i32 0, i32 1
+  %x = load double, ptr %a, align 8
+  %y = load double, ptr %ay, align 8
+  %s = fadd double %x, %m
+  %t = fadd double %m, %y
+  %by = getelementptr inbounds %body, ptr %b, i32 0, i32 1
+  store double %s, ptr %b, align 8
+  store double %t, ptr %by, align 8
+  ret void
+}

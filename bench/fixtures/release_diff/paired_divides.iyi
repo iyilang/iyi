@@ -1,0 +1,67 @@
+module paired_divides
+
+import std/int
+
+# A quotient and a remainder of the same two numbers are one divide (amd64/isel.iyi, plan_divides): with a checked sum
+# between them, in either order, of both signs and widths, and beside what only looks like a pair. No divisor is a
+# constant, whose divide is a multiply.
+
+@[NoInline]
+def digits(n : UInt64, d : UInt64) : UInt64
+  h = 0_u64
+  count = 0
+  while n > 0_u64
+    q = n.unsafe_div(d)
+    count = count + 1
+    r = n.unsafe_mod(d)
+    h = h &* 31_u64 &+ r
+    n = q
+  end
+  h &+ count.to_u64
+end
+
+@[NoInline]
+def remainder_first(a : Int64, b : Int64) : Int64
+  r = a.unsafe_mod(b)
+  s = r + a
+  q = a.unsafe_div(b)
+  s &* 1000_i64 &+ q &* 7_i64 &+ a.unsafe_mod(b)
+end
+
+@[NoInline]
+def narrow(a : Int32, b : Int32, c : UInt32, d : UInt32) : Int64
+  q = a.unsafe_div(b)
+  r = a.unsafe_mod(b)
+  u = c.unsafe_div(d)
+  v = c.unsafe_mod(d)
+  q.to_i64 &* 1000003_i64 &+ r.to_i64 &* 10007_i64 &+ u.to_i64 &* 101_i64 &+ v.to_i64
+end
+
+# Other operands, and one way in that does not divide: nothing here is taken from another.
+@[NoInline]
+def unpaired(a : UInt64, b : UInt64, c : UInt64, early : Bool) : UInt64
+  x = 0_u64
+  if early
+    x = a.unsafe_div(b)
+  end
+  y = a.unsafe_mod(b)
+  z = a.unsafe_div(c)
+  w = b.unsafe_mod(a | 1_u64)
+  x &* 1000003_u64 &+ y &* 10007_u64 &+ z &* 101_u64 &+ w
+end
+
+k = Program.args.size
+n = 0
+while n < 40
+  m = n + k
+  a = 0x9e3779b97f4a7c15_u64 &* (m.to_u64 &+ 1_u64)
+  d = (m % 17 + 2).to_u64
+  i = 0x123456789ab_i64 &* (m.to_i64 - 20_i64)
+  j = (m.to_i64 % 13_i64) + 2_i64
+  j = 0_i64 - j if m % 3 == 0
+  puts digits(a, d)
+  puts remainder_first(i, j)
+  puts narrow((m - 20) &* 12345, (m % 7) + 1, 0xffffff00_u32 &+ m.to_u32, m.to_u32 &+ 3_u32)
+  puts unpaired(a, d &+ 11_u64, d, m % 2 == 0)
+  n = n + 1
+end

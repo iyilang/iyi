@@ -22,6 +22,7 @@ import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name, packed_pla
 import compiler/native/amd64/regs::{rsp, rbp}
 import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, shld_imm, shrd_imm, bswap, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc8, jcc32, jmp8, jmp32, jmp_sym, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse, packed_digit, with_imm, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att, att_name}
+import compiler/native/target::{invert_branch}
 
 # A displacement field of *size* bytes, 1 or 4, the encoder must write once the target block is placed.
 class BranchFixup
@@ -432,7 +433,7 @@ pub class FnEncoder
       end
       put(with_mem(lea(reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::PcRel32, @table_syms[inst.table], 0_i64)))
     elsif op == XOp::JmpTable
-      put(with_mem(jmp_ind(0), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), 8, 0_i64))) # table-entry-scale
+      put(jmp_ind(reg(inst.uses[0])))
     elsif op == XOp::Ret || op == XOp::CatchRet || op == XOp::CleanupRet
       put(ret)
     elsif op == XOp::TailJmp
@@ -582,6 +583,32 @@ pub class FnEncoder
   end
 end
 
+# A block that ends in a branch to where the next block begins and a jump says the same with the branch turned to the
+# jump's target, and a jump to where the next block begins says nothing: control falls there. An empty block begins
+# where the block after it does.
+def drop_jumps_to_next(fn : MFunction) : Nil
+  jump = XOp::Jmp.value.to_i32
+  branch = XOp::Jcc.value.to_i32
+  fn.blocks.each_with_index do |b, at|
+    insts = b.insts
+    next if insts.empty? || insts[insts.size - 1].opcode != jump
+    last = insts[insts.size - 1]
+    after = at + 1
+    while after + 1 < fn.blocks.size && fn.blocks[after].insts.empty?
+      after = after + 1
+    end
+    if last.target > at && last.target <= after # jump-to-next
+      insts.pop
+    elsif insts.size > 1
+      over = insts[insts.size - 2]
+      if over.opcode == branch && over.target > at && over.target <= after && invert_branch(fn.isa, over) # branch-over-jump
+        over.target = last.target
+        insts.pop
+      end
+    end
+  end
+end
+
 # The blocks a jump from themselves or from a later one goes to, as the blocks are laid out.
 def loop_heads(fn : MFunction) : Array(Bool)
   heads = [] of Bool
@@ -634,7 +661,9 @@ end
 # exception funclets also records each call: where it starts and ends, its state (MInst#eh_state) and its funclet.
 # And there a call is never the last instruction before an epilogue: the unwinder takes a return address at `add
 # rsp`, a `pop` or `ret` for one inside the epilogue, and then calls no handler for the frame, so a `nop` stands
-# between them, as LLVM writes one for the target.
+# between them, as LLVM writes one for the target. The `ud2` behind a call that never returns is left out of a
+# function with no exception tables where code of the function follows, as the return address then names that; a
+# trace looks a caller up by the byte before it.
 pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   long = [] of Bool
   while true
@@ -663,6 +692,10 @@ def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeEr
   cfa = 8_i64
   body_cfa = 8_i64
   epilogue = false
+  # The `ud2` after the last call left out, and where: put back if nothing follows it.
+  trap = nil.as(MInst?)
+  trap_at = -1_i64
+  ud2_code = XOp::Ud2.value.to_i32
   push_code = XOp::PushFp.value.to_i32
   set_code = XOp::MovFp.value.to_i32
   pop_code = XOp::PopFp.value.to_i32
@@ -670,12 +703,20 @@ def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeEr
   jump_code = XOp::TailJmp.value.to_i32
   save_code = XOp::SpStore.value.to_i32
   adjust_code = XOp::SpAdjust.value.to_i32
+  drop_jumps_to_next(fn)
   heads = loop_heads(fn)
   fn.blocks.each_with_index do |b, at|
     put_nops(enc.bytes, ((16_i64 - (enc.here & 15_i64)) & 15_i64).to_i32) if heads[at] # loop-head-aligned
     enc.offsets << enc.here
     enc.in_funclet = b.funclet >= 0
+    called = false # whether this block's last instruction with code was a call
     b.insts.each do |inst|
+      if called && eh.nil? && inst.opcode == ud2_code && inst.imm == 1_i64 # trap-after-call
+        trap = inst
+        trap_at = enc.here
+        starts << trap_at.to_i32 unless fn.debug_homes.nil?
+        next
+      end
       if eh && after_call
         op = amd64_op(inst.opcode)
         if (op == XOp::SpAdjust && inst.imm > 0_i64) || op == XOp::Pop || op == XOp::PopFp || op == XOp::Ret # call-epilogue-nop
@@ -684,7 +725,10 @@ def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeEr
       end
       start = enc.here
       enc.emit(inst)
-      after_call = inst.call if enc.here > start
+      if enc.here > start
+        after_call = inst.call
+        called = inst.call # trap-block-call
+      end
       calls << {start, enc.here, inst.eh_state, b.funclet} if eh && inst.call
       starts << start.to_i32 unless fn.debug_homes.nil?
       rows << {start.to_i32, inst.loc} if inst.loc != -1
@@ -720,6 +764,7 @@ def encode_once(fn : MFunction, long : Array(Bool)) : EncodedFunction | EncodeEr
       end
     end
   end
+  enc.emit(trap) if trap && trap_at == enc.here # trap-ends-function
   reached = enc.finish
   if msg = enc.failure
     return EncodeError.new(msg)

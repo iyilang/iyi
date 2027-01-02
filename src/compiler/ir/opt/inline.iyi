@@ -456,17 +456,21 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   # A call inside a loop runs more often than the function around it, so a callee a little over the usual size is
   # still worth its copy there. A struct handed by value is read and placed a field at a time at each such call, and
   # the copy reads where the struct lies, the fields it asks for alone: `was[i] == now[j]` mostly reads one of each.
-  # A callee handed a struct that nothing else calls, which a copy moves rather than doubles, is worth it twice as far.
+  # A callee handed a struct that nothing else calls is moved by a copy rather than doubled: in a loop it is taken as far
+  # as the caller may grow. kilim's `wrap_row`, handed a font and called for every row, costs 2,000, and a relayout of
+  # 10,000 paragraphs took 1.4 times 0.22.0's time while it was a call.
   # A function that may be on the stack many times over takes none of these, and none of a function that took one: the
   # copy's slots are in every one of its frames, and the recursion it ran before would overflow.
   grown = budget.grown?(callee)
-  return false if grown && may_recurse?(fn, graph)                                                                                     # loop-site-grown
+  return false if grown && may_recurse?(fn, graph) # loop-site-grown
+  moved = false
   unless match_helper || cost <= 52 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit
     handed = handed_fields(call)
+    moved = only_site && handed > 0 && loops.include?(block, home)
     # A struct by value is stored and loaded a field at a time at each call, in a loop or not: a callee over the usual size by
     # no more than that many is copied, as the modular add takes the subtraction it hands two numbers of six words.
-    unless cost <= 52 + handed                                                                                                  # call-site-handed
-      return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed
+    unless cost <= 52 + handed                                                               # call-site-handed
+      return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || moved) # loop-site-handed
     end
     return false if may_recurse?(fn, graph) # loop-site-recursive
     grown = true
@@ -475,7 +479,10 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   # Removing the call and adding the entry branch cancel; cloning preserves
   # the body's instruction count, plus a result phi for non-void calls.
   growth = instruction_count(callee) + (call.type.void? ? 0 : 1)
-  return false if instruction_count(fn) + growth > 3000
+  # A callee moved into its one caller adds nothing to the module, so the caller may be the larger for it, and the module's
+  # budget, spent late in a large program, does not keep it out.
+  return false if instruction_count(fn) + growth > (moved ? 4000 : 3000) # caller-limit
+  return true if moved                                                   # moved-over-budget
   # Less than the call it replaces is no growth, wherever the budget stands: the functions looked at last are those that call the others.
   # What only a raise runs costs little and is copied all the same, so the copy is to be short too.
   return true if cost < 10 && growth <= 24 # inline-as-the-call

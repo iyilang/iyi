@@ -1,0 +1,112 @@
+module compiler/ir/opt/tables
+
+# A constant table of addresses that mostly holds one of them, read an entry at a time, is two smaller ones: a byte
+# for each entry, naming an address, and the addresses named. The runtime type ids' class names are such a table
+# (lower/primitives.iyi, define_cast_class_names): one pointer and one loader's slide for every type, nearly all of
+# them "(unnamed type)".
+#
+#   load (gep [N x ptr] @t, 0, i)   =>   load (gep [D x ptr] @t.names, 0, zext (load (gep [N x i8] @t.index, 0, i)))
+
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, GepAux, MemAux}
+import compiler/ir/function::{Function, Global, Linkage}
+import compiler/ir/module::{Module}
+import compiler/ir/builder::{Builder}
+import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/analysis::{KeptTables}
+
+# Fewer entries than this leave little to save.
+LEAST_ENTRIES = 64
+# The addresses a byte can name.
+MOST_NAMED = 256
+
+# The table *value* is, where this pass takes it: constant, nobody's but this module's, an array of addresses.
+def table_of(value : Value) : Global?
+  return nil unless value.is_a?(Global)
+  g = value.as(Global)
+  return nil unless g.constant && g.linkage == Linkage::Internal && g.value_type.array? && g.value_type.element_type.pointer? # table-constant
+  return nil if g.value_type.array_length < LEAST_ENTRIES
+  init = g.initializer
+  return nil unless init && init.is_a?(Inst) && init.as(Inst).op == Op::ConstAggregate
+  g
+end
+
+# The two tables *g* splits into, made once; nil where its entries name more addresses than a byte can.
+def split_table(mod : Module, g : Global) : Tuple(Global, Global)?
+  if index = mod.get_global?(g.name + ".index")
+    return {index, mod.get_global(g.name + ".names")}
+  end
+  entries = g.initializer.as(Inst).args
+  named = [] of Value
+  which = Array(Int32).new(entries.size)
+  entries.each do |entry|
+    at = named.size - 1
+    while at >= 0 && named[at] != entry
+      at = at - 1
+    end
+    if at < 0
+      return nil if named.size == MOST_NAMED # table-byte-names
+      at = named.size
+      named << entry
+    end
+    which << at
+  end
+  # Smaller only where the entries repeat: a byte each and an address for each named, against an address each.
+  return nil unless entries.size + 8 * named.size < 8 * entries.size // 2 # table-worth-splitting
+  build = Builder.new(mod)
+  types = mod.types
+  bytes = Array(Value).new(which.size)
+  which.each { |at| bytes << build.const_int(types.int8, at.to_i64) } # table-entry-named
+  index = mod.add_global(g.name + ".index", types.array_of(types.int8, which.size.to_i64))
+  names = mod.add_global(g.name + ".names", types.array_of(types.ptr, named.size.to_i64))
+  index.initializer = build.const_array(types.int8, bytes)
+  names.initializer = build.const_array(types.ptr, named)
+  [index, names].each do |made|
+    made.linkage = Linkage::Internal
+    made.constant = true
+    made.unnamed_addr = true
+  end
+  {index, names}
+end
+
+pub def run_tables(mod : Module, fn : Function) : Bool
+  types = mod.types
+  changed = false
+  build = nil.as(Builder?)
+  fn.blocks.each do |block|
+    next unless block.insts.any? { |inst| inst.op == Op::Gep && inst.args[0].is_a?(Global) }
+    kept = [] of Inst
+    block.insts.each do |inst|
+      address = inst.op == Op::Load ? inst.args[0] : nil
+      if address && address.is_a?(Inst) && address.as(Inst).op == Op::Gep && address.as(Inst).args.size == 3
+        gep = address.as(Inst)
+        table = table_of(gep.args[0])
+        if table && int_zero?(gep.args[1]) && (split = split_table(mod, table))
+          index = split[0]
+          names = split[1]
+          b = build || Builder.new(mod)
+          build = b
+          zero = b.const_int(types.int32, 0_i64)
+          at = new_inst(Op::Gep, types.ptr, [index, zero, gep.args[2]] of Value, 0_i64, GepAux.new(index.value_type, true))
+          byte = new_inst(Op::Load, types.int8, [at] of Value, 0_i64, MemAux.plain(1))
+          wide = new_inst(Op::ZExt, types.int32, [byte] of Value) # table-byte-unsigned
+          to = new_inst(Op::Gep, types.ptr, [names, zero, wide] of Value, 0_i64, GepAux.new(names.value_type, true))
+          [at, byte, wide, to].each do |made|
+            made.loc = inst.loc
+            kept << made
+          end
+          inst.args[0] = to
+          changed = true
+        end
+      end
+      kept << inst
+    end
+    block.insts = kept
+  end
+  KeptTables.forget(fn) if changed
+  changed
+end
+
+def int_zero?(v : Value) : Bool
+  v.is_a?(Inst) && v.as(Inst).op == Op::ConstInt && v.as(Inst).aux_int == 0_i64
+end

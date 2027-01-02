@@ -1,0 +1,41 @@
+; iyi-ir 1
+source_filename = "float_range"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@"~float64:-4476578029604175872" = private constant double 0xc3e0000000000000, align 8
+@"~float64:4746794007248502784" = private constant double 0x43e0000000000000, align 8
+
+declare external i32 @printf(ptr, ...)
+
+define external i64 @inside(double %x) {
+entry:
+  %0 = load double, ptr @"~float64:-4476578029604175872", align 8
+  %1 = fcmp ogt double %x, %0
+  %2 = load double, ptr @"~float64:4746794007248502784", align 8
+  %3 = fcmp olt double %x, %2
+  %4 = and i1 %1, %3
+  br i1 %4, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+
+define i32 @main() {
+entry:
+  %v0 = call i64 (double) @inside(double 0xc3e158e460913d00)
+  %p0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v0)
+  %v1 = call i64 (double) @inside(double 0xc3e0000000000000)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v1)
+  %v2 = call i64 (double) @inside(double 0xc004000000000000)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v2)
+  %v3 = call i64 (double) @inside(double 0x0000000000000000)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v3)
+  %v4 = call i64 (double) @inside(double 0x43e0000000000000)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v4)
+  %v5 = call i64 (double) @inside(double 0x43e158e460913d00)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v5)
+  ret i32 0
+}

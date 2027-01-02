@@ -278,7 +278,8 @@ def check(path, naked, want_tls):
     text_index = by_name[".text"]
     text = sections[text_index]["bytes"]
     for s in sections:
-        allowed = {".text": (REL_REL32, REL_SECREL), ".pdata": (REL_ADDR32NB,)}.get(s["name"], (REL_ADDR64,))
+        # A jump table's entry is its block's distance from the table: REL32, in .rdata.
+        allowed = {".text": (REL_REL32, REL_SECREL), ".pdata": (REL_ADDR32NB,), ".rdata": (REL_ADDR64, REL_REL32)}.get(s["name"], (REL_ADDR64,))
         for off, sym, kind in s["relocs"]:
             if kind not in allowed:
                 raise Wrong("%s has a relocation of type %d at %d" % (s["name"], kind, off))

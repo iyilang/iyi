@@ -810,7 +810,7 @@ class Array(T)
     value.hash
   end
 
-  private def grow : Nil
+  @[NoInline]; private def grow : Nil
     reserve(@size + 1)
   end
 

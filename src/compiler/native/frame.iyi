@@ -21,11 +21,43 @@ module compiler/native/frame
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, Role, fpr_id?}
 import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs, frame_pair, isa_amd64, isa_aarch64}
-import compiler/native/regalloc_linear::{block_successors}
+import compiler/native/regalloc_linear::{block_successors, sort_by_key}
 import std/env::{ENV}
 
 def round_up(n : Int64, to : Int64) : Int64
   ((n + to - 1_i64) // to) * to
+end
+
+# Gives each slot its offset, from *start* up, and answers where the last one ends. x86-64 writes an offset of at most
+# 127 in one byte and any other in four, so a frame that reaches past that is filled by use: the slots the code names
+# most for each byte they take come first, and a large one last.
+pub def place_slots(fn : MFunction, start : Int64) : Int64
+  f = fn.frame
+  order = Array(Int32).new(f.slots.size)
+  whole = start
+  f.slots.each_with_index do |slot, k|
+    order << k
+    whole = round_up(whole, slot[1].to_i64) + slot[0]
+  end
+  if fn.isa == isa_amd64 && whole > 128_i64 # short-displacement-reach
+    named = Array(Int64).new(f.slots.size, 0_i64)
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        inst.uses.each { |op| named[op.reg] = named[op.reg] + 1_i64 if op.kind == OperandKind::FrameSlot && op.reg >= 0 && op.reg < named.size }
+        inst.defs.each { |op| named[op.reg] = named[op.reg] + 1_i64 if op.kind == OperandKind::FrameSlot && op.reg >= 0 && op.reg < named.size }
+      end
+    end
+    f.slots.each_with_index { |slot, k| named[k] = named[k] * 4096_i64 // (slot[0] > 0_i64 ? slot[0] : 1_i64) } # slot-by-density
+    order = sort_by_key(order, named)
+  end
+  f.offsets = Array(Int64).new(f.slots.size, 0_i64)
+  offset = start
+  order.each do |k|
+    offset = round_up(offset, f.slots[k][1].to_i64) # slot-alignment
+    f.offsets[k] = offset
+    offset = offset + f.slots[k][0]
+  end
+  offset
 end
 
 # The frame of a function without a record: at entry the return address alone lies above a boundary of the stack's
@@ -82,13 +114,7 @@ pub def lay_out(fn : MFunction, stack_align : Int64) : Nil
   offset = round_up(f.outgoing_bytes, 8_i64)
   f.saves_offset = offset
   offset = offset + 8_i64 * f.callee_saved.size.to_i64
-  f.offsets = [] of Int64
-  f.slots.each do |slot|
-    align = slot[1].to_i64
-    offset = round_up(offset, align)
-    f.offsets << offset
-    offset = offset + slot[0]
-  end
+  offset = place_slots(fn, offset)
   f.frame_size = round_up(offset, stack_align)
   f.frame_size = recordless_size(fn, offset, stack_align) if fn.no_frame_record
   return if frameless_leaf?(fn)

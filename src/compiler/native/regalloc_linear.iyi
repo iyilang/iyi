@@ -1209,7 +1209,7 @@ pub def block_coldness(fn : MFunction, succs : Array(Array(Int32)), depths : Arr
 end
 
 # The values by falling key, the lower number first among equals: a merge sort, bottom up.
-def sort_by_key(list : Array(Int32), keys : Array(Int64)) : Array(Int32)
+pub def sort_by_key(list : Array(Int32), keys : Array(Int64)) : Array(Int32)
   from = list
   width = 1
   while width < from.size

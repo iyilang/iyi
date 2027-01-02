@@ -339,6 +339,10 @@ class Iyi::CodeGenVisitor
   # ones; `raise` would only fill a callstack that is nil, and it is not.
   # Invoked, not called, so an enclosing handler catches it.
   private def codegen_rethrow_caught(node, exception_slot)
+    # An `ensure` that does not return has ended the block. `void_ptr_throwinfo`
+    # visits the main module for a unit of its own, and the builder comes back
+    # no longer marked as ended: the throw would follow the terminator.
+    return if builder.end
     args = [cast_to_void_pointer(exception_slot), cast_to_void_pointer(void_ptr_throwinfo)]
     codegen_call_or_invoke(node, nil, nil, windows_throw_fun, args, true, @program.no_return)
   end

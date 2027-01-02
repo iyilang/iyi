@@ -2647,7 +2647,12 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   and signs RFC 9881 ML-DSA-44, -65 and -87 certificates and PKCS #8
   private keys. `std/tls` offers and verifies their CertificateVerify
   schemes and presents ML-DSA identities in TLS 1.3, including mutual TLS.
-  ML-DSA is not used in TLS 1.2.
+  ML-DSA is not used in TLS 1.2. **Upgrading:** the public-key union has a
+  fourth type: `Certificate#public_key` and `SigningKey#public_key` are now
+  `RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey`. An
+  exhaustive `case` over one needs an `in MlDsaCertKey` branch, and a
+  parameter of your own restricted to the three earlier types has to name the
+  fourth; without that the program no longer compiles.
 
 - **std/tls: RFC 10024 P-curve and ML-KEM hybrid groups.**
   TLS 1.3 clients and servers support SecP256r1MLKEM768 and

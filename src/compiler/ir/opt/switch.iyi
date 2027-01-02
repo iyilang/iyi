@@ -213,7 +213,7 @@ def gets_to?(arm : Block, arm_from : Block, chain : TestChain, value : Value, co
   while steps < 6
     steps = steps + 1
     return arm_from == from || reads_alike?(arm, arm_from, from) if block == arm # settled-reads-alike
-    return false if chain.from.includes?(block) || chain.again.includes?(block) # settled-not-round
+    return false if chain.from.includes?(block) || chain.again.includes?(block)  # settled-not-round
     return false unless block.terminated? && block.insts[0].op != Op::Phi && block.loop_id == 0 && block.terminator.loop_mark == 0
     return false unless block.insts.all? { |inst| inst == block.insts[-1] || pure?(inst) } # settled-quiet
     from = block

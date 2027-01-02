@@ -64,15 +64,15 @@ if ! build_driver "$DRV"; then
 fi
 
 echo "== 2. the prelude and the standard library"
-# Left to the loader: a text that writes a place, two whose later half reads a local of the first, and one that names a
-# parameter after a keyword past its first piece.
+# Left to the loader: two texts that write a place (array.iyi's `__iyi_index_fail` takes its caller's `__LINE__`), two
+# whose later half reads a local of the first, and one that names a parameter after a keyword past its first piece.
 library_check() {
   local threads left
   for threads in 2 8; do
     read_ahead "$1" "$threads" src/iyi/*.iyi src/std/*.iyi || return 1
     grep '^differs' "$WORK/run.out" && return 1
     left=$(tr -d '\r' <"$WORK/run.out" | sed -n 's/^left //p' | tr '\n' ' ')
-    [ "$left" = "src/std/eiy.iyi src/std/float.iyi src/std/int.iyi src/std/io.iyi " ] ||
+    [ "$left" = "src/iyi/array.iyi src/std/eiy.iyi src/std/float.iyi src/std/int.iyi src/std/io.iyi " ] ||
       { echo "at $threads threads the loader is left: $left"; return 1; }
     grep -q '^read ' "$WORK/run.out" || return 1
   done

@@ -2133,14 +2133,14 @@ overdue_copy() {
   mkdir -p "overdue-$1/iyi"
   cp "$REPO"/src/iyi/*.iyi "overdue-$1/iyi/"
   awk -v copy="$1" '/^      MARK_OVERDUE_NS = 10000000000_u64$/ { sub(/10000000000/, "500000000"); looks++ }
-    copy == "slow" && /^            black = black \+ 1_u64$/ {
+    copy == "slow" && /^              black = black \+ 1_u64$/ {
       print
-      print "            if black & 63_u64 == 0_u64"
-      print "              slow_until = now_ns &+ 640000_u64"
-      print "              while now_ns < slow_until"
-      print "                spin_pause"
+      print "              if black & 63_u64 == 0_u64"
+      print "                slow_until = now_ns &+ 640000_u64"
+      print "                while now_ns < slow_until"
+      print "                  spin_pause"
+      print "                end"
       print "              end"
-      print "            end"
       changed++; next
     }
     copy == "stuck" && /^          open_mark_permits\(helpers\)$/ { print; armed = 1; next }
@@ -3117,6 +3117,36 @@ if [ "$code" -ne 1 ] || ! grep -Fxq 'FAIL: crowded: the first collection waited 
   echo "the post-release readiness wait was not caught (exit $code):"; tail -3 crowded-ready-after-release.txt; fail_for_status "$code" crowded-ready-after-release.txt
 fi
 printf '  exits 1 at "%s"\n' 'FAIL: crowded: the first collection waited for a held helper'
+# The index of the layouts and the clearing of chunks, compared with the slow way as the program runs (bench/lib/mark_checked.py). A
+# broken one of these keeps or frees the wrong object long after, so the checks in the copy name it where it happens.
+PY=""
+for candidate in python3 python; do
+  if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)' >/dev/null 2>&1; then PY="$candidate"; break; fi
+done
+checked_run() {
+  local name="$1" flags="$2" expected="$3" code wanted=1
+  [ "$name" = intact ] && wanted=0
+  mkdir -p "checked-$name/iyi"
+  cp "$REPO"/src/iyi/*.iyi "checked-$name/iyi/"
+  "$PY" "$REPO/bench/lib/mark_checked.py" "$REPO/src/iyi/prelude.iyi" "$name" "checked-$name/iyi/prelude.iyi" || exit 76
+  if ! IYI_PATH="$WORK/checked-$name${PSEP}$REPO/src" "$IYI" build $flags "$REPO/bench/concurrent_mark_checked.iyi" -o "checked-$name/run" > "build-checked-$name.log" 2>&1; then
+    fail_build "build-checked-$name.log"
+  fi
+  timeout -k 5 300 "./checked-$name/run" > "checked-$name.txt" 2>&1
+  code=$?
+  if [ "$code" -ne "$wanted" ] || ! grep -Fxq "$expected" "checked-$name.txt"; then
+    echo "the checked prelude ($name $flags) did not end with \"$expected\" (exit $code):"; tail -3 "checked-$name.txt"; fail_for_status "$code" "checked-$name.txt"
+  fi
+  printf '  %s %s: exits %s at "%s"\n' "$name" "$flags" "$code" "$expected"
+}
+step "the index of the layouts and the clearing of chunks, checked as the program runs"
+checked_run intact "" "checked: every list and block read back whole"
+step "failure proofs: a place in the index one off, a block's fourth word not cleared, and a carved page's worth linked past its end or numbered wrongly"
+checked_run index-one-off "" "CHECK: the index and the search give two layouts for one type"
+checked_run fourth-word-kept "" "CHECK: a cleared block has old bytes in it"
+checked_run last-link-kept "" "CHECK: a carved list leaves its page's worth"
+checked_run carved-place-off "" "CHECK: a carved chunk has another's place"
+
 # Four proofs and the failed-query control follow. They exist only where the
 # wake boost in thread.iyi and the helper cap and thread counts in prelude.iyi
 # are compiled, so off Windows this exit names them rather than passing silently.

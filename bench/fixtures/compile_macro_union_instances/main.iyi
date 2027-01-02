@@ -32,6 +32,7 @@ read(Both)
 # The same where the program prints it: before it makes an instance, and in a def of it.
 puts {{ Union(G(B), G(C)).stringify }}
 puts {{ Union(G(B), G(C), Nil).union_types.stringify }}
+puts {{ G(B) <= G }}
 
 def made
   {% puts Union(G(B), G(C)), Union(G(B), G(C)).union_types %}

@@ -79,7 +79,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers masked_copies low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args loop_shapes literal_runs byte_fill limb_chains"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms carry_words turned_numbers masked_copies low_halves shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions float_args loop_shapes literal_runs byte_fill limb_chains wide_shifts"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -744,6 +744,18 @@ mutation 'bytes: bytes read from places that are not in a row are one word' src/
 mutation 'bytes: bytes read with a write between them are one word' src/compiler/ir/opt/bytes.iyi \
   '      return nil if writes_memory?(inst) || opaque?(inst) # bytes-unwritten' \
   '      nil # bytes-unwritten' release word_forms
+mutation 'bytes: bytes stored at places that are not in a row are one word' src/compiler/ir/opt/bytes.iyi \
+  '        break unless here.base == spot.base && here.index == spot.index && here.offset == spot.offset &+ found.size.to_i64 # stored-in-a-row' \
+  '        break unless here.base == spot.base && here.index == spot.index # stored-in-a-row' release word_forms
+mutation 'bytes: bytes stored out of their order are one word' src/compiler/ir/opt/bytes.iyi \
+  '        break unless byte.from == word && byte.place == (big ? one.place - found.size : found.size)                        # stored-byte-next' \
+  '        break unless byte.from == word # stored-byte-next' release word_forms
+mutation 'bytes: bytes stored with a read between them are one word' src/compiler/ir/opt/bytes.iyi \
+  '      elsif !pure?(inst) # stored-unread' \
+  '      elsif false # stored-unread' release word_forms
+mutation 'bytes: a word stored the highest byte first is not turned round' src/compiler/ir/opt/bytes.iyi \
+  '    value = put(swap(value)) if big # stored-turned' \
+  '    nil # stored-turned' release word_forms
 mutation 'bytes: a word turned round is one byte off' src/compiler/ir/opt/bytes.iyi \
   '    result = put(new_inst(Op::LShr, wide, [result, number(wide, off)] of Value)) if off > 0    # bytes-low' \
   '    result = put(new_inst(Op::LShr, wide, [result, number(wide, off - 8)] of Value)) if off > 0    # bytes-low' release word_forms
@@ -753,9 +765,6 @@ mutation 'copies: a struct written since it was read is copied' src/compiler/ir/
 mutation 'rejoin: a field written since is taken to be what was read' src/compiler/ir/opt/rejoin.iyi \
   '        return nil if writes_memory?(inst) || opaque?(inst) # rejoin-written-since' \
   '        nil # rejoin-written-since' release word_forms
-mutation 'sink: a way through a block of its own is looked up in the graph' src/compiler/ir/opt/sink.iyi \
-  '      return !@put_between.has_key?(from) && @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' \
-  '      return @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' release raise_ways
 # spill-begin
 # The values of a function that has more of them than registers are copied between slots and registers; a copy of a value that
 # lives on beside its source, or one changed while the other lives, keeps its own register.

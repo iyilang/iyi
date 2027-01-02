@@ -2,7 +2,7 @@
 """Random edits of a program, each built over the machine code the builds before it left, and alone.
 
     code_cache_edits.py --iyi IYI [--iyi-path PATH] [--edits N] [--seed S] --work DIR [--damage P] [--library] [--other IYI]
-                        [--cache DIR [--full]] [PROGRAM ...]
+                        [--cache DIR [--full]] [--record] [PROGRAM ...]
 
 Every edit is made to one of the program's own files: a number, a string, a line of its own, a comment, two lines the
 other way round, a line twice, a line gone, a parameter or a definition more, a field more or one of another type, an
@@ -20,6 +20,9 @@ The variables a macro of the program asks for, and now and then a switch of the 
   --other IYI      one turn in 8 another compiler builds the program over the same cache first (--other-path: its library)
   --cache DIR      the shared cache directory; with --full a file system of its own, of some forty megabytes, which is filled
                    before one warm build in 4 to where the code finds little room or none: every build succeeds all the same
+  --record         every turn is a --release build, and the warm one is a plain `build` over the output and the record its
+                   last one left, which may write that one's files again (Compiler#output_memo); the memo and the output are
+                   spoiled where the kept code is. At least one build has to be written again.
 Prints the kinds of edits that were compared and how much was reused; the exit status is 1 when that is under half, and for a
 build that differs, which stays in the work directory with its sources.
 """
@@ -412,8 +415,36 @@ def imported(text, rng):
 KINDS = [number, number, string, statement, statement, comment, comment, blank, gone, twice, swapped, operator, operator, parameter, definition, field, imported]
 
 
+# A `fun` whose symbol is written: its own name is the one a backtrace tells, and nothing else of the code.
+RECORD_PROGRAMS = {
+    "named": {
+        "main.iyi": '''@[Unsafe("a fun of a symbol that is written")]
+import std/int
+
+fun alpha = "shared_symbol"(x : Int32) : Int32
+  x &+ 1
+end
+
+puts 41
+''',
+    },
+}
+
+
+def renamed(text, rng):
+    for old, new in (("fun alpha =", "fun beta ="), ("fun beta =", "fun alpha =")):
+        if old in text:
+            return text.replace(old, new, 1)
+    return None
+
+
 # The edits of a library file: what is written there is in every program, and at its end stands no statement.
 LIBRARY_KINDS = [number, number, comment, blank, operator, parameter]
+
+
+# A constant nothing reads, after the code: the edit whose build may be the last one's.
+def unused(text, rng):
+    return text.rstrip("\n") + "\nUNUSED%d = %d\n" % (rng.randrange(1000000), rng.randrange(1000))
 
 
 def written(directory):
@@ -433,6 +464,7 @@ def main():
     parser.add_argument("--other-path", default="")
     parser.add_argument("--cache")
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--record", action="store_true")
     parser.add_argument("programs", nargs="*", default=[])
     options = parser.parse_args()
     rng = random.Random(options.seed)
@@ -459,14 +491,24 @@ def main():
     compared = collections.Counter()
     refused = 0
     taken = [0, 0]
+    flag_sets = [["--release"], ["--release"], ["--release", "-Dspare"], ["--release", "--no-debug"]] if options.record else FLAGS
+    kinds = KINDS + [unused] * 8 + [renamed] * 6 if options.record else KINDS
+    if options.record and not options.programs:
+        programs.update(RECORD_PROGRAMS)
 
     def build(name, warm, flags, into=out, compiler=iyi, path=None):
-        shutil.rmtree(into, ignore_errors=True)
-        into.mkdir()
+        over = options.record and warm
+        if over:
+            into = work / ("record-" + name)
+        else:
+            shutil.rmtree(into, ignore_errors=True)
+        into.mkdir(exist_ok=True)
         # Dot-less names: a Windows build names its .pdb after the program.
-        command = [compiler, "build", "--force", "--stats", *flags, "-o", str(into / "program"), "main.iyi"]
-        # The record of an up-to-date check is no part of this.
-        env = dict(os.environ, IYI_CACHE_DIR=str(cache), IYI_DISABLE_BUILD_RECORD="1", **asked)
+        command = [compiler, "build", "--stats", *([] if over else ["--force"]), *flags, "-o", str(into / "program"), "main.iyi"]
+        # The record of an up-to-date check is no part of this, but with --record.
+        env = dict(os.environ, IYI_CACHE_DIR=str(cache), **asked)
+        if not over:
+            env["IYI_DISABLE_BUILD_RECORD"] = "1"
         if path or options.iyi_path:
             env["IYI_PATH"] = path or options.iyi_path
         env.pop("IYI_DISABLE_CODE_CACHE", None)
@@ -503,6 +545,26 @@ def main():
         else:
             pack.write_bytes(data)
         return how
+
+    def spoil_record(name):
+        memos = sorted(cache.glob("up-to-date-*.whole"))
+        made = work / ("record-" + name) / "program"
+        targets = memos + ([made] if made.exists() else [])
+        if not targets:
+            return "nothing"
+        target = rng.choice(targets)
+        data = bytearray(target.read_bytes())
+        if not data:
+            return "nothing"
+        how = rng.choice(["byte", "cut", "empty"])
+        if how == "byte":
+            data[rng.randrange(len(data))] ^= rng.randrange(1, 256)
+        elif how == "cut":
+            data = data[:rng.randrange(len(data))]
+        else:
+            data = b""
+        target.write_bytes(data)
+        return "%s of the %s" % (how, "output" if target == made else "memo")
 
     filler = cache / "filler"
 
@@ -541,6 +603,7 @@ def main():
         return 1
     done = 0
     turn = 0
+    last = {}
     while done < options.edits:
         turn += 1
         name = rng.choice(names)
@@ -556,18 +619,23 @@ def main():
         elif rng.random() < 0.03:
             kind, after = "nothing", before
         else:
-            made = rng.choice(KINDS)
+            made = rng.choice(kinds)
             kind, after = made.__name__, made(before, rng)
         if after is None:
             continue
         target = work / ("library" if in_library else name) / path
         target.write_text(after)
         asked = {**rng.choice(WORDS), **rng.choice(COUNTS), **rng.choice(SWITCHES)}
-        flags = rng.choice(FLAGS)
+        flags = rng.choice(flag_sets)
+        # Mostly with what the last turn's build was, or nothing could be written again.
+        if options.record and (kind == "unused" or rng.random() < 0.75):
+            flags, asked = last.get(name, (flags, asked))
+        last[name] = (flags, asked)
         damaged = options.damage and rng.randrange(options.damage) == 0
         if damaged:
-            compared["spoiled: " + spoil()] += 1
-        together = rng.randrange(25) == 0
+            compared["spoiled: " + (spoil_record(name) if options.record and rng.random() < 0.7 else spoil())] += 1
+        # One record is one output's: two builds of it wait for each other.
+        together = rng.randrange(25) == 0 and not options.record
         if options.other and rng.randrange(8) == 0:
             build(name, True, flags, work / "out3", str(pathlib.Path(options.other).resolve()), options.other_path or None).communicate()
             compared["after another compiler"] += 1
@@ -579,7 +647,9 @@ def main():
         second = build(name, True, flags, work / "out2") if together else None
         told = first.communicate()[0]
         reused = re.search(r" - (\d+)/(\d+) functions were reused", told)
-        warm = written(out)
+        warm = written(work / ("record-" + name) if options.record else out)
+        if options.record and "its executable is kept" in told:
+            compared["written again"] += 1
         if second:
             second.communicate()
             compared["two at once"] += 1
@@ -622,7 +692,10 @@ def main():
             for file, text in state[name].items():
                 (work / name / file).write_text(text)
     share = 100 * taken[0] // max(taken[1], 1)
-    if share < (50 if not options.full and not options.library else 20):
+    if options.record and not compared["written again"]:
+        print("no build was written from the last one's")
+        return 1
+    if share < (50 if not options.full and not options.library else 20) and not options.record:
         print("only %d %% of the functions came from the kept code" % share)
         return 1
     left = [p.name for p in cache.iterdir() if p.name.endswith(".tmp")]

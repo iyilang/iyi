@@ -14,11 +14,30 @@
 # The bound is Perl's alarm, set in the child before exec, so SIGALRM ends the
 # program itself after SECONDS. Perl is on every host the gates run on; GNU
 # timeout is not on macOS. An alarm is told apart from a program that exits
-# 142 by the signal in its wait status.
+# 142 by the signal in its wait status. On Windows an alarm, like any signal of
+# Git bash's to a native program, ends more than that program (end_process.sh),
+# so the bound is watched by this shell, which ends the program by its own pid.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/end_process.sh" || exit 1
+
 bounded_run() {
   local seconds=$1 exe=$2 prefix=$3 status
   shift 3
   rm -f "$prefix.timeout" "$prefix.exec-error" "$prefix.done" || return 2
+  if [ "$END_PROCESS_WINDOWS" = yes ]; then
+    _bounded_run_watched "$seconds" "$exe" "$prefix" "$@"
+  else
+    _bounded_run_alarm "$seconds" "$exe" "$prefix" "$@"
+  fi
+  status=$?
+  echo "$status" >"$prefix.status" || return 2
+  [ -e "$prefix.done" ] && [ ! -e "$prefix.exec-error" ] || return 2
+  [ ! -e "$prefix.timeout" ] || return 1
+  return 0
+}
+
+_bounded_run_alarm() {
+  local seconds=$1 exe=$2 prefix=$3
+  shift 3
   perl -e '
     my ($seconds, $timeout, $error, $done, $exe, @args) = @ARGV;
     my $pid = fork();
@@ -42,9 +61,25 @@ bounded_run() {
     close $fh or die "completion marker: $!";
     exit (($status & 127) ? 128 + ($status & 127) : $status >> 8);
   ' "$seconds" "$prefix.timeout" "$prefix.exec-error" "$prefix.done" "$exe" "$@" </dev/null >"$prefix.out" 2>"$prefix.err"
+}
+
+_bounded_run_watched() {
+  local seconds=$1 exe=$2 prefix=$3 pid status deadline
+  shift 3
+  command -v "$exe" >/dev/null || return 127
+  "$exe" "$@" </dev/null >"$prefix.out" 2>"$prefix.err" &
+  pid=$!
+  deadline=$((SECONDS + seconds))
+  while kill -0 "$pid" 2>/dev/null; do
+    # An end that fails is of a program that has just ended: the next look says so.
+    if [ "$SECONDS" -ge "$deadline" ] && end_process "$pid" KILL; then
+      : >"$prefix.timeout"
+      break
+    fi
+    sleep 0.1
+  done
+  wait "$pid"
   status=$?
-  echo "$status" >"$prefix.status" || return 2
-  [ -e "$prefix.done" ] && [ ! -e "$prefix.exec-error" ] || return 2
-  [ ! -e "$prefix.timeout" ] || return 1
-  return 0
+  : >"$prefix.done"
+  return "$status"
 }

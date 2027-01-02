@@ -126,6 +126,9 @@ PY
     if [ "$label" = TH13 ] && grep -Fq 'BUG: operand use already registered' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
+    if [ "$label" = SK21 ] && grep -Fq 'BUG: block sink is not in' "$WORK/mut-actual.err"; then
+      printf '1\n' >"$status"; return 1
+    fi
     if [ "$label" = UW7 ] && grep -Fq 'a value is used but not defined' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
@@ -382,6 +385,8 @@ fixture_check simplify one_compare_keep keep
 # read from a block asked for with a global's address is left as it is.
 fixture_check simplify size_of changed
 fixture_check simplify size_of_keep keep
+fixture_check simplify place_behind changed
+fixture_check simplify place_behind_keep keep
 # An unsigned compare of a value whose own instruction bounds it (a logical shift right, an and with a constant, a zero
 # extension) against a constant that settles it is that constant.
 fixture_check simplify fold_bounded changed
@@ -405,9 +410,16 @@ fixture_check idiom constant_run changed
 fixture_check idiom constant_run_keep keep
 # The run copied where another rule of the pass has asked who uses what, and one behind asks again.
 fixture_check idiom constant_run_uses changed
+# The bytes of a word stored one after the other are one store; with a gap, out of their order, a read between them, a volatile one
+# or too few of them they stay. Two words that share a byte are each read whole.
+fixture_check idiom store_bytes changed
+fixture_check idiom store_bytes_keep keep
+fixture_check idiom shared_bytes changed
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 fixture_check entry constant changed
 fixture_check entry keep keep
+fixture_check entry headed changed
+fixture_check entry headed_keep keep
 fixture_check release entry_after_escape changed
 for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$name" changed; done
 for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_call_unreachable keep_atomic; do fixture_check dce "$name" keep; done
@@ -1605,6 +1617,16 @@ prove_mutation 'GZ1: any constant index is zero' src/compiler/ir/opt/simplify.iy
   '      return false if int_value(gep.args[k]).nil?' \
   -- mutation_check GZ1 simplify gep_nonzero_keep || fail 'GZ1 was not caught'
 mutation_result GZ1
+prove_mutation 'PB1: a sum of a base and an index loses its constant to a second one' src/compiler/ir/opt/simplify.iyi \
+  ' || (from.is_a?(Inst) && from.as(Inst).op == Op::Add) # place-sum-stays' \
+  ' # place-sum-stays' \
+  -- mutation_check PB1 simplify place_behind_keep || fail 'PB1 was not caught'
+mutation_result PB1
+prove_mutation 'PB2: a pointer is moved on the wrong way' src/compiler/ir/opt/simplify.iyi \
+  '@builder.const_int(sum.type, offset.as(Int64))]' \
+  '@builder.const_int(sum.type, 0_i64 - offset.as(Int64))]' \
+  -- mutation_check PB2 simplify place_behind || fail 'PB2 was not caught'
+mutation_result PB2
 prove_mutation 'NR1: the range check one past the upper edge is taken for the narrowing check' src/compiler/ir/opt/simplify.iyi \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range' \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) # narrow-range' \
@@ -1725,6 +1747,31 @@ prove_mutation 'CR4: the uses held before a run was copied are read after it' sr
   '  # constant-run-forget' \
   -- unsaid_mutation_check CR4 idiom constant_run_uses || fail 'CR4 was not caught'
 mutation_result CR4
+prove_mutation 'SB1: bytes stored at places that are not in a row are one word' src/compiler/ir/opt/bytes.iyi \
+  '        break unless here.base == spot.base && here.index == spot.index && here.offset == spot.offset &+ found.size.to_i64 # stored-in-a-row' \
+  '        break unless here.base == spot.base && here.index == spot.index # stored-in-a-row' \
+  -- mutation_check SB1 idiom store_bytes_keep || fail 'SB1 was not caught'
+mutation_result SB1
+prove_mutation 'SB2: bytes stored out of their order are one word' src/compiler/ir/opt/bytes.iyi \
+  '        break unless byte.from == word && byte.place == (big ? one.place - found.size : found.size)                        # stored-byte-next' \
+  '        break unless byte.from == word # stored-byte-next' \
+  -- mutation_check SB2 idiom store_bytes_keep || fail 'SB2 was not caught'
+mutation_result SB2
+prove_mutation 'SB3: a read between the stores does not break their run' src/compiler/ir/opt/bytes.iyi \
+  '      elsif !pure?(inst) # stored-unread' \
+  '      elsif false # stored-unread' \
+  -- mutation_check SB3 idiom store_bytes_keep || fail 'SB3 was not caught'
+mutation_result SB3
+prove_mutation 'SB4: a volatile byte is stored with its neighbours' src/compiler/ir/opt/bytes.iyi \
+  '    return nil unless inst.op == Op::Store && !opaque?(inst) && inst.args[0].type.int? && inst.args[0].type.bits == 8' \
+  '    return nil unless inst.op == Op::Store && inst.args[0].type.int? && inst.args[0].type.bits == 8' \
+  -- mutation_check SB4 idiom store_bytes_keep || fail 'SB4 was not caught'
+mutation_result SB4
+prove_mutation 'SB5: a widening two words share hides their byte' src/compiler/ir/opt/bytes.iyi \
+  '    if v.is_a?(Inst) && deep < MOST_DEEP && (root || v.as(Inst).op == Op::ZExt || @uses.use_count(v) == 1)' \
+  '    if v.is_a?(Inst) && deep < MOST_DEEP && (root || @uses.use_count(v) == 1)' \
+  -- mutation_check SB5 idiom shared_bytes || fail 'SB5 was not caught'
+mutation_result SB5
 prove_mutation 'SF1: traps that hand another line to the same call are one' src/compiler/ir/opt/layout.iyi \
   '  return false unless a.op == b.op && a.type == b.type && a.aux_int == b.aux_int && a.arg_count == b.arg_count' \
   '  return false unless a.op == b.op && a.type == b.type && a.arg_count == b.arg_count' \
@@ -2101,6 +2148,11 @@ prove_mutation 'ID15: a copy of bytes between addresses of words is a call where
   -- mutation_check ID15 idiom copy_bytes || fail 'ID15 was not caught'
 mutation_result ID15
 
+prove_mutation 'WC1: a number below zero is extended to 128 bits by zeros' src/compiler/ir/opt/fold.iyi \
+  '    return b.const_wide(dest, op == Op::SExt && low < 0_i64 ? -1_i64 : 0_i64, low) # cast-wide-sign' \
+  '    return b.const_wide(dest, 0_i64, low) # cast-wide-sign' \
+  -- mutation_check WC1 simplify fold_cast || fail 'WC1 was not caught'
+mutation_result WC1
 prove_mutation 'ID21: a short copy of a known length has turns' src/compiler/ir/opt/idiom.iyi \
   '    short = wide_registers? && !known.nil? && known.as(Int64) <= written_out // size # idiom-written-out' \
   '    short = false # idiom-written-out' \
@@ -2440,15 +2492,55 @@ prove_mutation 'NW4: an unsigned sum that passes the signed top carries nsw' src
   -- mutation_check NW4 prove nsw_unsigned || fail 'NW4 was not caught'
 mutation_result NW4
 prove_mutation 'SW1: a chain of two tests is a switch' src/compiler/ir/opt/switch.iyi \
-  '  return nil unless links.size >= 3 &&' \
-  '  return nil unless links.size >= 2 &&' \
+  '  return false unless chain.links.size >= 3' \
+  '  return false unless chain.links.size >= 2' \
   -- mutation_check SW1 switch chain_to_switch_keep || fail 'SW1 was not caught'
 mutation_result SW1
-prove_mutation 'SW2: two arms of a chain may share a block' src/compiler/ir/opt/switch.iyi \
-  '    break if seen_values.includes?(next_link.constant) || seen_targets.includes?(next_link.equal)' \
-  '    break if seen_values.includes?(next_link.constant)' \
+prove_mutation 'SW2: an arm of two tests may read another value from each' src/compiler/ir/opt/switch.iyi \
+  '    return false if known.nil? || known != int_value(second) # chain-phis-alike' \
+  '    nil # chain-phis-alike' \
   -- mutation_check SW2 switch chain_to_switch_keep || fail 'SW2 was not caught'
 mutation_result SW2
+prove_mutation 'SW8: a constant tested twice goes to its second arm' src/compiler/ir/opt/switch.iyi \
+  '    if seen_values.includes?(next_link.constant)      # chain-constant-again' \
+  '    if false # chain-constant-again' \
+  -- mutation_check SW8 switch chain_again || fail 'SW8 was not caught'
+mutation_result SW8
+prove_mutation 'SW9: what stops a chain begins none' src/compiler/ir/opt/switch.iyi \
+  '      heads << stop if continues_chain?(stop, link) && !heads.includes?(stop) # chain-behind-a-chain' \
+  '      nil # chain-behind-a-chain' \
+  -- mutation_check SW9 switch chain_again || fail 'SW9 was not caught'
+mutation_result SW9
+prove_mutation 'SW10: a test is settled whatever the end reads for its constant' src/compiler/ir/opt/switch.iyi \
+  '    return arm_from == from || reads_alike?(arm, arm_from, from) if block == arm # settled-reads-alike' \
+  '    return true if block == arm # settled-reads-alike' \
+  -- mutation_check SW10 switch settled_keep || fail 'SW10 was not caught'
+mutation_result SW10
+prove_mutation 'SW11: a test is settled past work done behind it' src/compiler/ir/opt/switch.iyi \
+  '    return false unless block.insts.all? { |inst| inst == block.insts[-1] || pure?(inst) } # settled-quiet' \
+  '    nil # settled-quiet' \
+  -- mutation_check SW11 switch settled_keep || fail 'SW11 was not caught'
+mutation_result SW11
+prove_mutation 'SW12: the ways of the end are exchanged' src/compiler/ir/opt/switch.iyi \
+  '      block = block.terminator.targets[way == 0_i64 ? 1 : 0] # settled-way' \
+  '      block = block.terminator.targets[way == 0_i64 ? 0 : 1] # settled-way' \
+  -- mutation_check SW12 switch settled_keep || fail 'SW12 was not caught'
+mutation_result SW12
+prove_mutation 'SW14: a test met again sees the constant of one that went' src/compiler/ir/opt/switch.iyi \
+  '      chain.again.each { |from| drop_test(mod, from) } # settled-again' \
+  '      nil # settled-again' \
+  -- mutation_check SW14 switch settled || fail 'SW14 was not caught'
+mutation_result SW14
+prove_mutation 'SW15: a way that comes round to the tests settles them' src/compiler/ir/opt/switch.iyi \
+  '    return false if chain.from.includes?(block) || chain.again.includes?(block)  # settled-not-round' \
+  '    nil # settled-not-round' \
+  -- mutation_check SW15 switch settled_keep || fail 'SW15 was not caught'
+mutation_result SW15
+prove_mutation 'SW13: settled tests go where a table is left' src/compiler/ir/opt/switch.iyi \
+  '  chain.links.size - settled.size < 4 ? settled : [] of Int32 # settled-few-left' \
+  '  settled # settled-few-left' \
+  -- mutation_check SW13 switch settled_table || fail 'SW13 was not caught'
+mutation_result SW13
 prove_mutation 'SW3: a chain test read elsewhere is a switch case' src/compiler/ir/opt/switch.iyi \
   '    break unless (uses[next_link.compare]? || 0) == 1 # a chain test read elsewhere stays' \
   '    break unless true # a chain test read elsewhere stays' \
@@ -2505,8 +2597,8 @@ prove_mutation 'EN1: an entry that calls twice is written at its call' src/compi
   -- mutation_check EN1 entry keep || fail 'EN1 was not caught'
 mutation_result EN1
 prove_mutation 'EN2: an entry that counts is written at its call' src/compiler/ir/opt/entry.iyi \
-  '    return false unless inst.op == Op::Call || pure?(inst) # entry-touches-memory' \
-  '    nil # entry-touches-memory' \
+  '      return false if @given.nil? # entry-touches-memory' \
+  '      nil # entry-touches-memory' \
   -- mutation_check EN2 entry keep || fail 'EN2 was not caught'
 mutation_result EN2
 prove_mutation 'EN3: an unknown way is the second one' src/compiler/ir/opt/entry.iyi \
@@ -2531,6 +2623,21 @@ prove_mutation 'EN6: the first way in answers every phi' src/compiler/ir/opt/ent
 ' \
   -- mutation_check EN6 entry constant || fail 'EN6 was not caught'
 mutation_result EN6
+prove_mutation 'EN8: the word before an object may be below zero' src/compiler/ir/opt/entry.iyi \
+  '      inst.aux_int == 0_i64 ? args[0] : @builder.const_int(inst.type, 0_i64) # entry-difference' \
+  '      inst.aux_int == 0_i64 ? args[0] : @builder.const_int(inst.type, 1_i64) # entry-difference' \
+  -- mutation_check EN8 entry headed || fail 'EN8 was not caught'
+mutation_result EN8
+prove_mutation 'EN10: the number is written over the lower half' src/compiler/ir/opt/entry.iyi \
+  '@builder.const_int(less.type, 4_i64 - bytes)]' \
+  '@builder.const_int(less.type, 0_i64 - bytes)]' \
+  -- mutation_check EN10 entry headed || fail 'EN10 was not caught'
+mutation_result EN10
+prove_mutation 'EN9: a word is put together at the call' src/compiler/ir/opt/entry.iyi \
+  '        return @left.size <= ENTRY_LEFT # entry-left' \
+  '        return true # entry-left' \
+  -- mutation_check EN9 entry headed_keep || fail 'EN9 was not caught'
+mutation_result EN9
 prove_mutation 'EN7: the entries are written out before escape analysis' src/compiler/ir/opt/pipeline.iyi \
   '   PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \
   '   PassId::Entry, PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \
@@ -3915,6 +4022,11 @@ prove_mutation 'SK20: a word updated where it stands is read ahead of the other 
   'false # late-back' \
   -- mutation_check SK20 sink second_load || fail 'SK20 was not caught'
 mutation_result SK20
+prove_mutation 'SK21: a way through a block of its own is looked up in the graph' src/compiler/ir/opt/sink.iyi \
+  '      return !@put_between.has_key?(from) && @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' \
+  '      return @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' \
+  -- mutation_check SK21 sink between || fail 'SK21 was not caught'
+mutation_result SK21
 prove_mutation 'SK14: a load read besides the phi is joined' src/compiler/ir/opt/sink.iyi \
   ' && @uses.use_count(load) == 1 # join-alone' \
   ' # join-alone' \

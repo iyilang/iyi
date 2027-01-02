@@ -3675,16 +3675,15 @@ IYI
         END { if (roots != 1 || capture != 1 || bounded != 1 || snapshot != 1 || (mode == "forced" && decision != 1)) exit 3 }
       ' "$REPO/src/iyi/thread.iyi" > "$2"
     }
-    # The copy of prelude.iyi: the fast paths of `take` and of `take_object`, which a small object with pointers takes
-    # instead, call the hook after their stamp.
+    # The copy of prelude.iyi: the hook is after the stamp of `take_object`'s fast
+    # path, which is what allocates a `Node`.
     early_prelude() {
       awk '
-        /^      (@\[Effect\([a-z_:]+\)\]; )?def self\.take\(size : UInt64, clear : Bool, bits : UInt64, type_id : UInt64\) : UInt64$/ { declarations++; intake = 1; print; next }
         /^      (@\[Effect\([a-z_:]+\)\]; )?def self\.take_object\(index : Int32, chunk : UInt64, size : UInt64, type_id : UInt64\) : UInt64$/ { declarations++; intake = 1; print; next }
         intake && /^      end$/ { intake = 0; closures++; print; next }
-        intake && /^ *stamp\(table, index, head, (bits|0_u64), type_id\)$/ { ind = substr($0, 1, match($0, /[^ ]/) - 1); print; print ind "IyiThread.early_take_hook"; stamps++; next }
+        intake && /^ *stamp\(table, index, head, 0_u64, type_id\)$/ { ind = substr($0, 1, match($0, /[^ ]/) - 1); print; print ind "IyiThread.early_take_hook"; stamps++; next }
         { print }
-        END { if (declarations != 2 || closures != 2 || stamps != 2) exit 3 }
+        END { if (declarations != 1 || closures != 1 || stamps != 1) exit 3 }
       ' "$REPO/src/iyi/prelude.iyi" > "$1"
     }
     cat > early.iyi <<'IYI'

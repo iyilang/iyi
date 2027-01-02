@@ -233,9 +233,22 @@ def saturated(low : Lowerer, family : String, x : Value, y : Value) : Inst
   b.select(wrong, b.binop(Op::Xor, b.ashr(x, top), largest), made)
 end
 
-# The bits of *x* from the last to the first: the halves change places, then the halves of each, down to single bits.
+# The bits of *x* from the last to the first: its bytes change places, which the processors do in one instruction, then
+# the halves of each byte, down to single bits. A width with no byte swap of its own does all of it by halves.
 def reversed_bits(low : Lowerer, x : Value) : Inst
-  swapped_halves(low, x, 1)
+  width = x.type.bits
+  return swapped_halves(low, x, 1) unless width == 32 || width == 64
+  bytes = low.builder.intrinsic(IntrinsicId::Bswap, [x.type] of IrType, [x] of Value)
+  b = low.builder
+  x = bytes.as(Value)
+  half = 4
+  while half >= 1
+    mask = lower_halves(low, x.type, half)
+    by = b.const_int(x.type, half)
+    x = b.binop(Op::Or, b.shl(b.binop(Op::And, x, mask), by), b.binop(Op::And, b.lshr(x, by), mask))
+    half = half // 2
+  end
+  x.as(Inst)
 end
 
 # The halves of *x* in each other's place, then the halves of each half, down to pieces of *least* bits.

@@ -1,10 +1,15 @@
-# What hosted leaves to the next overload: a generic's argument, a metaclass of an argument that is no metaclass.
+# What hosted leaves to the next overload: a generic's argument, a metaclass of an argument that is no metaclass, a
+# generic nothing names.
 def pick(x : Pointer(Misspelled)) : Int32
   1
 end
 
 def pick(x : Misspelled.class) : Int32
   2
+end
+
+def pick(x : Misspelled(Int32)) : Int32
+  4
 end
 
 def pick(x) : Int32

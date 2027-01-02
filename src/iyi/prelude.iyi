@@ -3787,18 +3787,22 @@ require "./file"
         left = read64(arena + OFF_LEFT)
         count = left if count > left
         if count > 1_u64
-          first_slot = chunk_index(arena, cursor)
+          slot = chunk_index(arena, cursor)
+          entry = byte
+          state = CARVED_FLAG | FREE_FLAG | epoch
           listed = cursor &+ chunk
           table[index] = listed
-          taken = 1_u64
-          while taken < count
-            entry = byte &+ taken &* META_ENTRY
-            write8(entry, CARVED_FLAG | FREE_FLAG | epoch)
-            write64(listed + OFF_LINK, taken &+ 1_u64 < count ? listed &+ chunk : 0_u64)
-            write64(listed + OFF_INDEX, first_slot &+ taken)
-            listed = listed &+ chunk
-            taken = taken &+ 1_u64
+          stop = cursor &+ count &* chunk
+          while listed < stop
+            entry = entry &+ META_ENTRY
+            slot = slot &+ 1_u64
+            following = listed &+ chunk
+            write8(entry, state)
+            write64(listed &+ OFF_LINK, following)
+            write64(listed &+ OFF_INDEX, slot)
+            listed = following
           end
+          write64(stop &- chunk &+ OFF_LINK, 0_u64)
         end
         write64(arena + OFF_CURSOR_BYTE, byte &+ count &* META_ENTRY)
         following = cursor &+ count &* chunk
@@ -4303,22 +4307,28 @@ require "./file"
           slot = slot + 1_u64
         end
         return {0_u64, 0_u64} if slot * 64_u64 >= pages || page >= pages
-        stop = page + 1_u64
-        while stop < pages && page_idle?(arena, arena + stop * PAGE) && page_cold?(arena, arena + stop * PAGE) != warm
-          stop = stop + 1_u64
-        end
         chunk = read64(arena + OFF_CHUNK)
         first = arena_first(arena)
+        # Where `most` cuts the run: the page of the first chunk at or past
+        # it. The walk ends one page past that, which is all the cut reads;
+        # walked to the run's end first, a thread's sixteen pages cost a
+        # test of each of the 850 pages of binary trees' runs.
+        most_cut = 0xFFFFFFFFFFFFFFFF_u64
+        if most != 0_u64
+          target = arena + (page + most) * PAGE
+          cut = (first + (target - first + chunk - 1_u64).unsafe_div(chunk) * chunk - arena).unsafe_shr(PAGE_SHIFT)
+          most_cut = cut
+        end
+        stop = page + 1_u64
+        while stop < pages && stop <= most_cut && page_idle?(arena, arena + stop * PAGE) && page_cold?(arena, arena + stop * PAGE) != warm
+          stop = stop + 1_u64
+        end
         if capped && stop == pages && page_idle?(arena, arena + stop * PAGE) && page_cold?(arena, arena + stop * PAGE) != warm
           cut = (first + (arena + (stop + 1_u64) * PAGE - first - 1_u64).unsafe_div(chunk) * chunk - arena).unsafe_shr(PAGE_SHIFT)
           return {0_u64, 0_u64} if cut <= page
           stop = cut
         end
-        if most != 0_u64 && stop - page > most
-          target = arena + (page + most) * PAGE
-          cut = (first + (target - first + chunk - 1_u64).unsafe_div(chunk) * chunk - arena).unsafe_shr(PAGE_SHIFT)
-          stop = cut if cut < stop
-        end
+        stop = most_cut if most != 0_u64 && stop - page > most && most_cut < stop
         low = arena + page * PAGE
         high = arena + stop * PAGE
         set_idle(arena, low, high, false)
@@ -4523,6 +4533,12 @@ require "./file"
       @@arena_dir : UInt64 = 0_u64
 
       @[Effect(:collector)]; def self.arena_dir : UInt64
+        return map_arena_dir if @@arena_dir == 0
+        @@arena_dir
+      end
+
+      @[NoInline]
+      @[Effect(:collector)]; def self.map_arena_dir : UInt64
         if @@arena_dir == 0
           {% if flag?(:win32) %}
             # MEM_RESERVE, then the table of held pages committed.
@@ -5155,11 +5171,19 @@ require "./file"
       end
 
       def self.clear_block(start : UInt64, count : UInt64) : Nil
-        words = Pointer(UInt64).new(start)
+        # Four words at a time: every class above 128 bytes is a multiple
+        # of thirty-two.
         filled = 0_u64
+        while filled &+ 32_u64 <= count
+          block = start &+ filled
+          write64(block, 0_u64)
+          write64(block &+ 8_u64, 0_u64)
+          write64(block &+ 16_u64, 0_u64)
+          write64(block &+ 24_u64, 0_u64)
+          filled = filled &+ 32_u64
+        end
         while filled &+ 8_u64 <= count
-          words.value = 0_u64
-          words = words + 1_i64
+          write64(start &+ filled, 0_u64)
           filled = filled &+ 8_u64
         end
         bytes = Pointer(UInt8).new(start &+ filled)
@@ -6352,7 +6376,6 @@ require "./file"
       #   +0   the stack's mapping     +8   its length in entries
       #   +16  bytes this worker blackened
       #   +24  which slots of the live table hold a count
-      #   +40  the type id whose layout entry is cached   +48  the entry
       #   +88  the stack's capacity in entries
       #   +3072  the live table, to the page's end
       @[ThreadLocal]
@@ -6362,8 +6385,6 @@ require "./file"
       W_LEN = 8_u64
       W_BYTES = 16_u64
       W_LIVE_MASK = 24_u64
-      W_LAST_TYPE = 40_u64
-      W_LAST_ENTRY = 48_u64
       W_BLACK = 56_u64
       W_SINCE = 64_u64
 
@@ -6440,6 +6461,8 @@ require "./file"
       POOL_OVERDUE_AT = 1280_u64
       # What the mark had done at the last look (`mark_work`).
       POOL_WORK_SEEN = 1344_u64
+      # The layout table by type id, once made (`index_layouts`).
+      POOL_LAYOUTS = 1408_u64
       NO_PERMIT = 0xFFFFFFFFFFFFFFFF_u64
 
       # A mark's permit, or NO_PERMIT: the slot is the order of taking,
@@ -6606,7 +6629,13 @@ require "./file"
       # the first concurrent collection hung that way, its helpers ready
       # on a page the collector never read.
       @[Effect(:collector)]; def self.pool : UInt64
-        @@pool = __iyi_mmap(4096_u64).address if @@pool == 0
+        return map_pool if @@pool == 0
+        @@pool
+      end
+
+      @[NoInline]
+      @[Effect(:collector)]; def self.map_pool : UInt64
+        @@pool = __iyi_mmap(4096_u64).address
         @@pool
       end
 
@@ -6689,7 +6718,9 @@ require "./file"
       # report on the mark is put together - the collector writes no
       # line from its own heap (`say_mark`).
       W_ASSISTS = 96_u64
+      W_RING = 1024_u64
       W_LINE = 2048_u64
+      RING = 8_u64
       @@worker_pages : UInt64 = 0_u64
 
       @[Effect(:collector)]; def self.worker : UInt64
@@ -6946,7 +6977,10 @@ require "./file"
 
       DONATE_EVERY = 256_u64
 
-      # BATCH entries off the top of this stack into the pool.
+      # BATCH entries off the top of this stack into the pool. Out of line,
+      # as is all a push does seldom: inlined, their loops and system calls
+      # took the registers of the loop that reads an object's words.
+      @[NoInline]
       @[Effect(:collector)]; def self.spill(w : UInt64) : Nil
         stack = IyiHeap.read64(w + W_STACK)
         len = IyiHeap.read64(w + W_LEN) - BATCH
@@ -6955,6 +6989,7 @@ require "./file"
       end
 
       # The bottom half of this stack into the pool, the rest shifted down.
+      @[NoInline]
       def self.donate(w : UInt64) : Nil
         stack = IyiHeap.read64(w + W_STACK)
         len = IyiHeap.read64(w + W_LEN)
@@ -7108,13 +7143,38 @@ require "./file"
       # The entry's address for a type id, or zero: zero id, no table, and
       # an id the table does not carry all answer zero, and every zero means
       # the same thing to `scan` — word-scan conservatively.
-      def self.layout_entry(w : UInt64, type_id : UInt64) : UInt64
+      #
+      # By the index when it is made: a load for the entry's place. A search
+      # of the table took up to twelve steps among the 3,100 types of the
+      # compiler, for each object of another type than the one before.
+      def self.layout_entry(type_id : UInt64) : UInt64
         return 0_u64 if type_id == 0
-        return IyiHeap.read64(w + W_LAST_ENTRY) if type_id == IyiHeap.read64(w + W_LAST_TYPE)
-        entry = layout_search(type_id)
-        IyiHeap.write64(w + W_LAST_TYPE, type_id)
-        IyiHeap.write64(w + W_LAST_ENTRY, entry)
-        entry
+        index = IyiHeap.read64(pool &+ POOL_LAYOUTS)
+        return layout_search(type_id) if index == 0
+        return 0_u64 if type_id > IyiHeap.read64(index)
+        place = Pointer(Int32).new(index &+ 8_u64 &+ type_id &* 4_u64).value.to_u64
+        place == 0 ? 0_u64 : layouts_table &+ place
+      end
+
+      # The index `layout_entry` reads: the last type id in its first word,
+      # then four bytes an id, its entry's distance from the table's start,
+      # 0 for an id with none. Made in the stop that begins the first mark,
+      # before a helper wakes, and stored behind what it holds, so whoever
+      # reads its address reads it whole.
+      @[Effect(:collector)]; def self.index_layouts : Nil
+        table = layouts_table
+        return if table == 0 || IyiHeap.read64(table) == 0 || pool_word(POOL_LAYOUTS).value.get != 0
+        count = IyiHeap.read64(table)
+        last = IyiHeap.read64(table &+ 8_u64 &+ (count &- 1_u64) &* ENTRY)
+        index = __iyi_mmap(8_u64 &+ (last &+ 1_u64) &* 4_u64).address
+        IyiHeap.write64(index, last)
+        place = 8_u64
+        while count > 0
+          Pointer(Int32).new(index &+ 8_u64 &+ IyiHeap.read64(table &+ place) &* 4_u64).value = place.to_i32
+          place = place &+ ENTRY
+          count = count &- 1_u64
+        end
+        pool_word(POOL_LAYOUTS).value.set(index)
       end
 
       def self.layout_search(type_id : UInt64) : UInt64
@@ -7173,7 +7233,7 @@ require "./file"
             entry = 0_u64
           else
             type_id = bits & IyiHeap::HEADED_FLAG != 0 || byte == 0 ? IyiHeap.read64(base - 8_u64).unsafe_shr(IyiHeap::TYPE_SHIFT) : IyiHeap.read16(byte &+ 1_u64)
-            entry = layout_entry(w, type_id)
+            entry = layout_entry(type_id)
           end
           size = byte == 0 ? IyiHeap.size_of(base) : (bits & IyiHeap::HEADED_FLAG != 0 ? IyiHeap.arena_chunk(arena) - IyiHeap::HEADER : IyiHeap.arena_chunk(arena))
           if entry == 0
@@ -7393,14 +7453,19 @@ require "./file"
         black = 0_u64
         active = pool_word(POOL_ACTIVE)
         active.value.add(1_u64) unless counted
+        alone = @@workers <= 1_u64
         while true
-          while (len = IyiHeap.read64(w + W_LEN)) > 0_u64
-            len = len - 1_u64
-            IyiHeap.write64(w + W_LEN, len)
-            # The stack read each time: a push inside `scan` may have
-            # grown and moved it (`grow_stack`).
-            scan(w, IyiHeap.read64(IyiHeap.read64(w + W_STACK) + len * 8_u64))
-            black = black + 1_u64
+          if alone
+            black = black + drain_ahead(w)
+          else
+            while (len = IyiHeap.read64(w + W_LEN)) > 0_u64
+              len = len - 1_u64
+              IyiHeap.write64(w + W_LEN, len)
+              # The stack read each time: a push inside `scan` may have
+              # grown and moved it (`grow_stack`).
+              scan(w, IyiHeap.read64(IyiHeap.read64(w + W_STACK) + len * 8_u64))
+              black = black + 1_u64
+            end
           end
           next if take_batch(w)
           count_out(w)
@@ -7419,6 +7484,56 @@ require "./file"
             watch_overdue(w) if spins & (OVERDUE_SPINS - 1_u64) == 0_u64
           end
         end
+      end
+
+      # This worker's own stack scanned empty, each object asked into the
+      # cache as it comes off and scanned RING objects later: popped and
+      # scanned at once, its first word was a load the whole mark waited
+      # on. The ring is work like the stack, and is empty on return.
+      # Answers the objects scanned. A mark alone takes this way; beside
+      # helpers it shortened no mark and took up to 5% more of their
+      # processor time.
+      def self.drain_ahead(w : UInt64) : UInt64
+        ring = w + W_RING
+        at = 0_u64
+        held = 0_u64
+        scanned = 0_u64
+        while true
+          len = IyiHeap.read64(w + W_LEN)
+          if len > 0_u64
+            len = len - 1_u64
+            IyiHeap.write64(w + W_LEN, len)
+            # The stack read each time: a push inside `scan` may have
+            # grown and moved it (`grow_stack`).
+            base = IyiHeap.read64(IyiHeap.read64(w + W_STACK) + len * 8_u64)
+            prefetch(base)
+            if held < RING
+              IyiHeap.write64(ring &+ ((at &+ held) & (RING &- 1_u64)) &* 8_u64, base)
+              held = held &+ 1_u64
+              next
+            end
+            oldest = IyiHeap.read64(ring &+ at &* 8_u64)
+            IyiHeap.write64(ring &+ at &* 8_u64, base)
+          elsif held > 0_u64
+            oldest = IyiHeap.read64(ring &+ at &* 8_u64)
+            held = held &- 1_u64
+          else
+            return scanned
+          end
+          at = (at &+ 1_u64) & (RING &- 1_u64)
+          scan(w, oldest)
+          scanned = scanned + 1_u64
+        end
+      end
+
+      # The cache asked for `address`'s line, without waiting for it.
+      @[AlwaysInline]
+      @[Effect(:collector)]; def self.prefetch(address : UInt64) : Nil
+        {% if flag?(:x86_64) %}
+          asm("prefetcht0 ($0)" :: "r"(address) :: "volatile")
+        {% elsif flag?(:aarch64) %}
+          asm("prfm pldl1keep, [$0]" :: "r"(address) :: "volatile")
+        {% end %}
       end
 
       # This worker's own stack and then the pool, up to `limit` objects:
@@ -7478,6 +7593,7 @@ require "./file"
 
       # A mark's clock started, inside the stop that begins it.
       def self.mark_begins : Nil
+        index_layouts
         began = now_ns
         IyiStat.set(IyiStat::MARK_BEGAN_NS, began)
         # No work is all ones, so the first look only remembers.
@@ -12945,8 +13061,8 @@ end
   def exit(status : Int32 = 0) : NoReturn
     {% if flag?(:wasm32) && !flag?(:wasi) %}
       if current = IyiWasmFibers.current
-        IyiScheduler.exiting = true
         fiber = current.call
+        IyiScheduler.begin_exit(fiber, status)
         while true
           node = fiber.defers
           break unless node.is_a?(IyiDeferNode)

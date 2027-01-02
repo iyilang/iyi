@@ -125,6 +125,23 @@ repaired (see Fixed).
 
 ### Changed
 
+- **The collector does less for the same program.** A mark that runs alone asks
+  for an object's memory eight objects before it scans it (a binary-trees run on
+  one core pauses about 8% less), an object's layout is read from an index by
+  type instead of searched for, a chunk of a large size class is cleared four
+  words at a time, and a warm run taken off an arena is walked no further than
+  it is cut. The compiler, built with this runtime, runs 9% fewer instructions
+  building a small program.
+- **A shift by a variable count is copied into its caller.** `<<` and `>>` did a
+  negative count by calling each other, so neither was; each does both itself
+  now. The answers are the same for every width and count.
+- **A 128-bit shift by a number is one instruction in `--release`.** The number
+  is an extension of a constant there, and was not known to be one, so the shift
+  took the form that takes any count.
+- **The self-hosted compiler builds a very long function faster.** Where to save
+  registers in a `--release` build was found with a search that grew with the
+  cube of the function's length. A function of 3,500 lines took the native back
+  end 14.6 s; it takes 5.0 s.
 - **`--release` on x86-64 Linux and macOS keeps a `Float32` or `Float64` that a loop
   updates in a register** across the loop's calls. A sum or a position carried
   through a loop with calls on some of its ways waited at every turn for memory:
@@ -146,6 +163,10 @@ repaired (see Fixed).
   1.39 times the size 0.22.0 made of it and is 1.27 times now, iyi-metric 1.28
   and now 1.17, `hello` 1.11 and now the same size; kilim's Markdown relayout
   runs 5 to 7 % faster there. The compiler itself is 7 % smaller.
+- **`--release` turns a long chain of class tests into a switch and makes an
+  object that carries its type's number with one call of the heap.** The
+  compiler, built so, checks iyi-web's examples and kilim's programs with about
+  3 % fewer instructions.
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
   than 0.22.0's did; on Linux `hello` is a quarter smaller than 0.22.0's, with
   `--release` half its size.
@@ -160,6 +181,16 @@ repaired (see Fixed).
   63% smaller in iyi-metric.
   A program carries the class names a failed `.as` can print, those its source
   types allow, and no longer every type's (#486, @jwaldrip).
+- **A `--release` build after an edit that changes no code takes a third to
+  two thirds less.** An unused constant, or any edit that leaves the lowered
+  program as it was, writes the last build's executable again instead of
+  optimizing, generating and linking it: iyi-web's hello 6.8 to 2.5 s, a
+  program of `std/json` 1.16 to 0.43 s. The bytes are a full build's; `--force`
+  compiles. A program another linker links is always compiled.
+- **A `--release` build of a large program needs less memory and processor
+  time.** A function's optimizer form is given up when its machine code is made:
+  the compiler building itself peaks at 6.4 GB for 6.8, with 7 % less processor
+  time, and writes the same program.
 - **A `--release` build runs the last part of the optimizer on the code
   generator's threads** (#476, @jwaldrip). The passes after escape analysis run
   on a copy of each function where its code is made, and a rebuild takes an
@@ -228,6 +259,13 @@ repaired (see Fixed).
   and of counted loops with a product by a constant, in programs that run tasks
   on threads too: `std/http2`'s checks take 1.04 times 0.22.0's instructions,
   where they took 1.58 times.
+- **`--release` stores a word written a byte at a time at once, and keeps 64-bit
+  numbers in registers.** Four or eight bytes of one value stored in a row are
+  one store, two words that share a byte are each read whole, a number too wide
+  for an instruction is built once for a loop or a straight run of code, and
+  `llvm.bitreverse` swaps the bytes first. `std/aead`'s GHASH reverses its words
+  with it: `std/tls`'s ciphers (`bench/tls_speed`) take 1.12 times 0.22.0's
+  instructions, where they took 1.23.
 - **JSON numbers of 16 to 18 digits are read without a copy of their text.** A
   double written in full has seventeen: reading such a document with
   `PullParser` or `from_json` takes a fifth fewer instructions, and nothing is
@@ -266,6 +304,25 @@ repaired (see Fixed).
   prerelease identifiers took seconds. A `Regex` now refuses a pattern past
   1,048,576 states, 16,777,216 states times capture positions or 4,194,304
   class ranges, and an `XPath` one nested more than 64 deep.
+- **`exit` in a task ends no other task's group early.** While the exiting
+  task's `defer` waited, every other group's end let go at once, tasks or no
+  tasks: a loop round a group went on to its next turn, the tasks of the last
+  one read what the loop had written since, and the program could crash or end
+  with a wrong status. Only the groups the exiting task has open itself end
+  without a wait now, and an owner of the exiting task, whose group cannot end
+  any more, lets go of what it holds and runs nothing after it. A group a
+  cleanup opens after `exit` waits for its tasks, so what it saves is saved.
+- **An `exit` whose cleanup wants a lock held round a group ends the program.**
+  `defer LOCK.lock { ... }; exit 5` in a task of a group opened inside a
+  `LOCK.lock` block waited for as long as any other task slept, and ended in a
+  "deadlock" panic when none did, where the owner had reached the end of its
+  group before the `exit`. A task that holds such a lock at the end of any group
+  lets go of it now, its own cleanups run, and nothing after them. A cleanup
+  that waits for anything else such a task would have done, a value it would
+  have sent on a channel, waits as before.
+- **A panic in a cleanup that `exit` runs in a task ends the program with status
+  1**, as in the main task. The panic ended the task alone, and the program went
+  on.
 - **`std/x509` and `std/ocsp` answer an error where they panicked or wrote what
   they cannot read.** A certificate or an OCSP response whose version is
   `2^63 - 1` is refused instead of panicking with an arithmetic overflow, and
@@ -33189,7 +33246,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,805-line library and nothing else. Every other
+  written against iyi's own 39,079-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

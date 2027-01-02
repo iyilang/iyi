@@ -410,6 +410,11 @@ for source in "$REPO"/src/std/*.iyi; do
     # `asm(` in std/digest is still named.
     grep -nE '^\s*(lib [A-Z]|fun [a-z_]|asm\(|@\[Link)' "$source" \
       | grep -vE 'asm\("" : "=r"\(x\) : "0"\(x\)\)' > "$WORK/reach.$name" || true
+  elif [ "$name" = aead ]; then
+    # GHASH's `llvm.bitreverse` is an instruction the compiler writes, with no
+    # symbol behind it. Any other `lib` or `fun` in std/aead is still named.
+    grep -nE '^\s*(lib [A-Z]|fun [a-z_]|asm\(|@\[Link)' "$source" \
+      | grep -vE ':lib LibGhashBits$|= "llvm\.bitreverse\.' > "$WORK/reach.$name" || true
   else
     grep -nE '^\s*(lib [A-Z]|fun [a-z_]|asm\(|@\[Link)' "$source" > "$WORK/reach.$name" || true
   fi

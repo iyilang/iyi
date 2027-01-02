@@ -1566,6 +1566,10 @@ fi
 if ! "$PY" "$REPO/bench/code_cache_edits.py" --iyi "$STAGE1" --iyi-path "$REPO_NATIVE/src" --edits 40 --work "$WORK_NATIVE/edits"; then
   status=1
 fi
+# And the --release executable written again from the last build's: after each edit it is what a build without it writes.
+if ! "$PY" "$REPO/bench/code_cache_edits.py" --iyi "$STAGE1" --iyi-path "$REPO_NATIVE/src" --record --edits 25 --seed 2 --work "$WORK_NATIVE/whole"; then
+  status=1
+fi
 
 echo
 if [ "$status" -eq 0 ]; then

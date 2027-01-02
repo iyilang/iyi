@@ -114,3 +114,17 @@ bound(Low.new.as(Low | Nil))
 compared(1.as(Int32 | Nil))
 classes
 module_class
+
+# A def's body may ask for a name declared below it.
+def below : Nil
+  {% if parse_type("Below | Nil").resolve? %}
+    puts "known"
+  {% else %}
+    puts "unknown"
+  {% end %}
+end
+
+class Below
+end
+
+below

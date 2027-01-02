@@ -61,8 +61,18 @@ def built(x : ReferenceStorage(Plain)) : Int32
   x.to_reference.id
 end
 
+# A storage handed to a union that writes the other type looks the union up whole: what cannot be built is not one.
+def held(x : ReferenceStorage(Int32) | Char) : Int32
+  30
+end
+
+def held(x) : Int32
+  40
+end
+
 storage = uninitialized ReferenceStorage(Plain)
 Plain.unsafe_construct(pointerof(storage))
 puts pick(5)
 puts built(storage)
+puts held(storage)
 puts "built"

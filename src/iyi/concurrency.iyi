@@ -666,6 +666,15 @@ class IyiFiber
   # The innermost group this fiber has open, the rest through
   # `IyiGroup#outer`: what a cancel of the fiber reaches (`cancel`).
   property open_group : IyiGroup?
+  # `exit` was called on it, with this status: it ends the process and never
+  # at its boundary. And whether it runs its cleanups for the end alone, as
+  # that task does and an owner that lets go of what it holds.
+  property exit_status : Int32?
+  property ending : Bool
+  # The lock it waits for meanwhile, by the word that names the holder, and
+  # the next such waiter (`IyiScheduler.want_lock`).
+  property wants : Pointer(Atomic(UInt64))
+  property next_wanting : IyiFiber?
   # Woken to report a deadlock on its own stack (`IyiScheduler.deadlock`).
   property deadlocked : Bool
 
@@ -849,6 +858,10 @@ class IyiFiber
     @joining = nil
     @once_walk = 0_u64
     @open_group = nil
+    @exit_status = nil
+    @ending = false
+    @wants = Pointer(Atomic(UInt64)).new(0_u64)
+    @next_wanting = nil
     @deadlocked = false
     @deadline = 0_i64
     @io_timed = false
@@ -1986,16 +1999,122 @@ class IyiChanLock
 end
 
 class IyiScheduler
-  # Set by `exit`: the process is ending, and a group's join owes it no
-  # wait (`IyiGroup#join`).
+  # Set by `exit`: the process is ending.
   @@exiting = false
 
   def self.exiting? : Bool
     @@exiting
   end
 
-  def self.exiting=(value : Bool) : Nil
-    @@exiting = value
+  # `exit` in *fiber*, before its cleanups run: the groups it has open owe
+  # it no wait, and those it is a task of never end (`IyiGroup#join`).
+  def self.begin_exit(fiber : IyiFiber, status : Int32) : Nil
+    @@exiting = true
+    fiber.exit_status = status
+    leave_groups(fiber)
+    IyiSchedLock.lock
+    group = fiber.group
+    while group.is_a?(IyiGroup)
+      group.unending = true
+      group = group.owner.group
+    end
+    IyiSchedLock.unlock
+  end
+
+  # *fiber* runs its cleanups and nothing else from here on: the groups it
+  # has open are joined without a wait.
+  def self.leave_groups(fiber : IyiFiber) : Nil
+    fiber.ending = true
+    group = fiber.open_group
+    while group.is_a?(IyiGroup)
+      group.left_open = true
+      group = group.outer
+    end
+  end
+
+  @[UnsafeReach("the tasks a cleanup of the end waits with for a lock, read and written under IyiSchedLock; every IyiFiber is born in the shared heap")]
+  @@wanting : IyiFiber? = nil
+
+  # The current task is about to wait for the lock whose holder is named at
+  # *holder*, and the process is ending. Where one of the cleanups that the
+  # end waits for wants it, a holder at the end of a group lets go of it: it
+  # would wait there for tasks nobody will see end. One that is parked there
+  # is woken, and one that comes there reads this list. Another task's wait
+  # is no reason: the holder would leave its lock block half way.
+  def self.want_lock(holder : Pointer(Atomic(UInt64))) : Nil
+    me = current
+    return unless for_the_end?(me)
+    while true
+      id = holder.value.get
+      found = fiber_named(id)
+      IyiSchedLock.lock
+      break if holder.value.get == id
+      IyiSchedLock.unlock
+    end
+    if me.wants.address == 0_u64
+      me.next_wanting = @@wanting
+      @@wanting = me
+    end
+    me.wants = holder
+    group = found.joining if found.is_a?(IyiFiber)
+    group.wake_owner_locked if group.is_a?(IyiGroup)
+    IyiSchedLock.unlock
+  end
+
+  # It has the lock, or was cancelled.
+  def self.stop_wanting : Nil
+    me = current
+    return if me.wants.address == 0_u64
+    IyiSchedLock.lock
+    me.wants = Pointer(Atomic(UInt64)).new(0_u64)
+    before : IyiFiber? = nil
+    fiber = @@wanting
+    while fiber.is_a?(IyiFiber) && fiber.object_id != me.object_id
+      before = fiber
+      fiber = fiber.next_wanting
+    end
+    if before.is_a?(IyiFiber)
+      before.next_wanting = me.next_wanting
+    else
+      @@wanting = me.next_wanting
+    end
+    me.next_wanting = nil
+    IyiSchedLock.unlock
+  end
+
+  # Whether *fiber* is told to let go, asked by itself at the end of a group
+  # under the scheduler's lock: only it lets go of a lock it is named at.
+  # The task that called `exit` ends the process instead.
+  def self.wanted_locked?(fiber : IyiFiber) : Bool
+    return false unless @@exiting && fiber.exit_status.nil?
+    waiter = @@wanting
+    while waiter.is_a?(IyiFiber)
+      return true if waiter.wants.value.get == fiber.object_id
+      waiter = waiter.next_wanting
+    end
+    false
+  end
+
+  # Whether *fiber* runs a cleanup of the end, or a task of a group one of
+  # those cleanups opened.
+  private def self.for_the_end?(fiber : IyiFiber) : Bool
+    until fiber.ending
+      group = fiber.group
+      return false unless group.is_a?(IyiGroup) && !group.left_open
+      fiber = group.owner
+    end
+    true
+  end
+
+  # The fiber of that id, from the registry.
+  private def self.fiber_named(id : UInt64) : IyiFiber?
+    IyiRuntimeLock.lock
+    fiber = @@all_head
+    while fiber.is_a?(IyiFiber) && fiber.object_id != id
+      fiber = fiber.next_fiber
+    end
+    IyiRuntimeLock.unlock
+    fiber
   end
 
   @[ThreadLocal]
@@ -5672,8 +5791,12 @@ class IyiScheduler
 
     drain_defers(fiber)
 
+    # `exit` was called: the process ends here, as where the main fiber
+    # panics. At its boundary the task counted itself out of a group that
+    # never ends, and the owner, which had let go of its lock for this
+    # task's cleanup, went on in its lock block beside the next holder.
     body = fiber.proc
-    if body.is_a?(Nil)
+    if body.is_a?(Nil) || fiber.exit_status
       __iyi_flush_std
       __iyi_exit(1)
     end
@@ -5731,6 +5854,10 @@ class IyiScheduler
     fiber = current
     IyiOnce.abandon(fiber)
     drain_defers(fiber)
+    if status = fiber.exit_status
+      __iyi_flush_std
+      __iyi_exit(status)
+    end
     g = fiber.group
     IyiSchedLock.lock
     if g.is_a?(IyiGroup)
@@ -7438,7 +7565,7 @@ end
 # runtime's own `__iyi_exit`, which skipped the cleanups too.
 def exit(status : Int32 = 0) : NoReturn
   fiber = IyiScheduler.current
-  IyiScheduler.exiting = true
+  IyiScheduler.begin_exit(fiber, status)
   IyiScheduler.drain_defers(fiber)
   __iyi_flush_std
   __iyi_exit(status)
@@ -7747,6 +7874,10 @@ class IyiGroup
   # cancelled: one spawned 10 ms after a sibling's failure had cancelled
   # the group slept its full 2000 ms, and the group's join with it.
   @cancelled : Bool
+  # Its owner runs nothing after it (`IyiScheduler.leave_groups`), and one
+  # of its tasks, or of a group under it, is ending the process.
+  property left_open : Bool = false
+  property unending : Bool = false
 
   def initialize
     @live = 0
@@ -8123,14 +8254,32 @@ class IyiGroup
     # An `exit` runs this task's cleanups and ends the process, the other
     # tasks with it: a group's join is one of those cleanups, and it waited
     # for every task - `exit(4)` beside a sibling's minute-long sleep took
-    # the minute.
-    return if IyiScheduler.exiting?
+    # the minute. Its own groups alone: while one of its cleanups waits,
+    # another task's scope is as good as ever, and the next turn of its loop
+    # wrote the variables the tasks of the last one were still reading.
+    return if @left_open
     me = IyiScheduler.current
+    let_go = false
     # The count and the joiner under the scheduler's lock, which a task
     # finishing on another thread takes to count itself out (III.4.13).
     IyiSchedLock.lock
-    cancel_children_locked if early
-    while @live > 0
+    cancel_children_locked if early && !@unending
+    while @live > 0 || let_go
+      # The exiting task counts as live to the end, so its owner is past
+      # going on, and so is one that holds a lock the end waits for. What it
+      # holds is let go and it stays here, whether its tasks end or not:
+      # behind the group stands code that takes the lock for its own.
+      # Nothing is cancelled in a group of the exiting task, that task least
+      # of all. Read under the lock: an owner that parks has not been told,
+      # and `want_lock` finds it parked.
+      if !let_go && (@unending || IyiScheduler.wanted_locked?(me))
+        let_go = true
+        IyiSchedLock.unlock
+        IyiScheduler.leave_groups(me)
+        IyiScheduler.drain_defers(me)
+        IyiSchedLock.lock
+        next
+      end
       @joiner = me
       me.joining = self
       me.state = IyiFiberState::Joining
@@ -8170,6 +8319,15 @@ class IyiGroup
     end
     IyiSchedLock.unlock
     raise "a task panicked: " + owed.panic_message if owed.is_a?(IyiFiber) && !me.panicked
+  end
+
+  # :nodoc: — the owner, parked in this join, goes on to let go of what it
+  # holds (`IyiScheduler.want_lock`).
+  def wake_owner_locked : Nil
+    joiner = @joiner
+    return unless joiner.is_a?(IyiFiber)
+    @joiner = nil
+    IyiScheduler.ready(joiner)
   end
 
   # :nodoc: — the owner taken out of this join by a deadlock

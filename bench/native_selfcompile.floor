@@ -391,6 +391,7 @@ src/compiler/semantic/type_node_host.iyi verify
 src/compiler/semantic/type_nodes.iyi verify
 src/compiler/semantic/typed.iyi verify
 src/compiler/semantic/unsafe_check.iyi verify
+src/compiler/semantic/written_names.iyi link
 src/compiler/stage1.iyi verify
 src/compiler/syntax/ast.iyi verify
 src/compiler/syntax/lexer.iyi verify

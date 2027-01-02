@@ -160,7 +160,7 @@ end
 
 # Literal hoisting and rematerialization are enabled only for targets that implement them.
 pub def hoists_literals?(isa : Int32) : Bool
-  isa == isa_aarch64
+  isa == isa_aarch64 || isa == isa_amd64
 end
 
 # The number of instructions required to build a literal on the target.

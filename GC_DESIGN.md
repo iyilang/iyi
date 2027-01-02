@@ -971,10 +971,15 @@ the old free put back that copy failed by name in 200 runs of 200, plain
 and release alike, before the copy was forced; the gate now catches it on one run.
 
 Two more levers on that garbage were tried in the second cycle and
-are not in the tree. A prefetch of a shaded object's line at its push:
+were left out. A prefetch of a shaded object's line at its push:
 a million-node tree marked in 14.2 ms alone against 14.5 with it, the
 tree and the probe's list both allocated in the order they are
-walked, which the hardware prefetches already. And Go's pacer - the
+walked, which the hardware prefetches already. (The pop is where it
+pays: at the push, the object scanned next is the one just pushed, and
+the request has no time to land. The drain now asks for a line as it
+takes the object off the stack and scans the object eight later, when
+it marks alone (`IyiMark.drain`): a binary-trees run on one core pauses
+7% less and is done 5% sooner. Beside helpers it did neither.) And Go's pacer - the
 mark started early by what the last mark saw allocated beside it, so
 the heap peaks at the budget: the trigger already charges a mark's
 allocation to the next epoch (`allocated_word` starts the epoch at

@@ -744,6 +744,17 @@ pub class BuildInputs
     @record + ".lock"
   end
 
+  # Where the memo of the output's bytes is kept (OutputMemo), beside the record and rotated with it, when *output* is the
+  # file this is the record of.
+  def memo_path(output : String) : String?
+    !@verdict && BuildInputs.path(output) == @output ? @record + ".whole" : nil
+  end
+
+  # The compiler, the working directory, the command line, the environment and the files it stands for (`head`), as one text.
+  def made_with : String
+    head.join("\n")
+  end
+
   # A competing build can already have removed the record.
   def forget : Bool
     removed = __iyi_unlink((@record + "\u0000").to_unsafe)

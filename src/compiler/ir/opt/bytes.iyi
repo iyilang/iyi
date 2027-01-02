@@ -8,15 +8,17 @@ import compiler/ir/module::{Module}
 import compiler/ir/builder::{Builder}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/opt/analysis::{DefUse, KeptTables}
-import compiler/ir/opt/effects::{opaque?, writes_memory?}
+import compiler/ir/opt/effects::{opaque?, writes_memory?, pure?}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
 
-# A word put together a byte at a time, by shifts, masks and ors.
+# A word put together a byte at a time, by shifts, masks and ors, or stored a byte at a time.
 #
 #   (w & 0xff) << 40 | ((w >> 8) & 0xff) << 32 | ... | (w >> 40) & 0xff     =>  bswap(w) >> 16
 #   p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]                              =>  bswap(the 32 bits at p)
 #   p[0] | p[1] << 8 | p[2] << 16 | p[3] << 24                              =>  the 32 bits at p
+#   p[0] = w >> 24; p[1] = w >> 16; p[2] = w >> 8; p[3] = w                 =>  the 32 bits at p = bswap(w)
+#   p[0] = w; p[1] = w >> 8; p[2] = w >> 16; p[3] = w >> 24                 =>  the 32 bits at p = w
 #
 # Each byte of the word is followed to where it comes from: byte `place` of a value, or nothing.
 struct OneByte
@@ -55,7 +57,9 @@ class Bytes
       k = block.insts.size - 1
       while k >= 0
         inst = block.insts[k]
-        if inst.op == Op::Or && inst.type.int? && (inst.type.bits == 32 || inst.type.bits == 64) && !@inner.has_key?(inst)
+        if inst.op == Op::Or && inst.type.int? && (inst.type.bits == 32 || inst.type.bits == 64) && @uses.use_count(inst) == 0
+          keep_inner(inst) # bytes-unread
+        elsif inst.op == Op::Or && inst.type.int? && (inst.type.bits == 32 || inst.type.bits == 64) && !@inner.has_key?(inst)
           @made.clear
           word = turned(inst) || read_whole(inst, block, k)
           if word
@@ -71,17 +75,91 @@ class Bytes
         k = k - 1
       end
     end
-    return false if @instead.empty?
+    unless @instead.empty?
+      @fn.blocks.each do |block|
+        block.insts.each do |inst|
+          k = 0
+          while k < inst.args.size
+            inst.args[k] = @instead[inst.args[k]]? || inst.args[k]
+            k = k + 1
+          end
+        end
+      end
+    end
+    stored = false
     @fn.blocks.each do |block|
-      block.insts.each do |inst|
-        k = 0
-        while k < inst.args.size
-          inst.args[k] = @instead[inst.args[k]]? || inst.args[k]
+      k = 0
+      while k < block.insts.size
+        after = store_whole(block, k)
+        if after
+          stored = true
+          k = after
+        else
           k = k + 1
         end
       end
     end
-    true
+    stored || !@instead.empty?
+  end
+
+  # The byte of a word an instruction stores and the place it stores it in, nil where it is no plain store of a byte.
+  def byte_store(inst : Inst) : {OneByte, Spot}?
+    return nil unless inst.op == Op::Store && !opaque?(inst) && inst.args[0].type.int? && inst.args[0].type.bits == 8
+    one = bytes_of(inst.args[0], 0, true)[0]
+    return nil if one.from.nil?
+    {one, place(inst.args[1], 0)}
+  end
+
+  # Four or eight bytes of a word stored one after the other at places in a row, the lowest byte or the highest first, with nothing
+  # read or written meanwhile: one store of them all where the last one stood. Answers the instruction behind it, nil where the
+  # one at *at* begins no such run.
+  def store_whole(block : Block, at : Int32) : Int32?
+    first = byte_store(block.insts[at])
+    return nil if first.nil?
+    one, spot = first.as({OneByte, Spot})
+    word = one.from.as(Value)
+    return nil unless word.type.int? && (word.type.bits == 32 || word.type.bits == 64)
+    big = one.place != 0
+    most = big ? one.place + 1 : word.type.bits // 8
+    return nil unless (most == 4 || most == 8) && most <= word.type.bits // 8 # stored-whole-word
+    found = [at]
+    k = at + 1
+    while found.size < most && k < block.insts.size
+      inst = block.insts[k]
+      if inst.op == Op::Store
+        following = byte_store(inst)
+        break if following.nil?
+        byte, here = following.as({OneByte, Spot})
+        break unless byte.from == word && byte.place == (big ? one.place - found.size : found.size)                        # stored-byte-next
+        break unless here.base == spot.base && here.index == spot.index && here.offset == spot.offset &+ found.size.to_i64 # stored-in-a-row
+        found << k
+      elsif !pure?(inst) # stored-unread
+        break
+      end
+      k = k + 1
+    end
+    count = found.size == most ? most : 4
+    return nil unless found.size >= count && (count == most || !big)
+    type = count == 4 ? @types.int32 : @types.int64
+    last = found[count - 1]
+    @made.clear
+    value = word
+    value = put(new_inst(Op::Trunc, type, [value] of Value)) if value.type.bits > type.bits
+    value = put(swap(value)) if big # stored-turned
+    store = new_inst(Op::Store, @types.void, [value, block.insts[at].args[1]] of Value, 0_i64, MemAux.new(1))
+    store.loc = block.insts[last].loc
+    put(store)
+    j = count - 1
+    while j >= 0
+      block.insts.delete_at(found[j])
+      j = j - 1
+    end
+    behind = last - (count - 1)
+    @made.each do |made|
+      block.insts.insert(behind, made)
+      behind = behind + 1
+    end
+    behind
   end
 
   # The ors a word was made of are not asked again.
@@ -93,10 +171,11 @@ class Bytes
     end
   end
 
-  # The bytes of a value, the lowest first. A value something else reads as well is not looked into: it is made anyway.
+  # The bytes of a value, the lowest first. A value something else reads as well is not looked into: it is made anyway. A widening
+  # costs nothing and is looked through whoever reads it: a byte two words share, as the limbs of Poly1305 do, is widened once.
   def bytes_of(v : Value, deep : Int32, root : Bool = false) : Array(OneByte)
     size = v.type.bits // 8
-    if v.is_a?(Inst) && deep < MOST_DEEP && (root || @uses.use_count(v) == 1)
+    if v.is_a?(Inst) && deep < MOST_DEEP && (root || v.as(Inst).op == Op::ZExt || @uses.use_count(v) == 1)
       found = made_of(v.as(Inst), size, deep + 1)
       return found.as(Array(OneByte)) unless found.nil?
     end
@@ -235,10 +314,10 @@ class Bytes
     Builder.new(@mod).const_int(type, value.to_i64)
   end
 
-  # The place of a byte that a load of its own reads.
+  # The place of a byte that a load of its own reads. A load something else reads too stays, and the word is read beside it.
   def spot_of(one : OneByte) : Spot?
     load = one.from
-    return nil unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.bits == 8 && !opaque?(load.as(Inst)) && @uses.use_count(load) == 1
+    return nil unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.bits == 8 && !opaque?(load.as(Inst))
     place(load.as(Inst).args[0], 0)
   end
 
@@ -272,7 +351,7 @@ class Bytes
 end
 
 pub def words_from_bytes(mod : Module, fn : Function) : Bool
-  return false unless fn.blocks.any? { |block| block.insts.any? { |inst| inst.op == Op::Or && inst.type.int? && inst.type.bits >= 32 } }
+  return false unless fn.blocks.any? { |block| block.insts.any? { |inst| (inst.op == Op::Or && inst.type.int? && inst.type.bits >= 32) || (inst.op == Op::Store && inst.args[0].type.int? && inst.args[0].type.bits == 8) } }
   return false unless Bytes.new(mod, fn).run
   fn.relink
   KeptTables.forget(fn)

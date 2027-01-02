@@ -1,0 +1,82 @@
+# Run by bench/concurrent_mark.sh with the preludes bench/lib/mark_checked.py makes: threads that come and go beside marks and between
+# them, lists of theirs and of the program's read back, and blocks that cross threads with what they hold.
+class Knot
+  property number : Int32
+  property text : String
+  property rest : Knot? = nil
+
+  def initialize(@number : Int32)
+    @text = "n#{number}"
+  end
+end
+
+def chain(size : Int32) : Knot
+  head = Knot.new(0)
+  k = 1
+  while k < size
+    knot = Knot.new(k)
+    knot.rest = head
+    head = knot
+    k += 1
+  end
+  head
+end
+
+def whole?(head : Knot, size : Int32) : Bool
+  knot = head.as(Knot?)
+  k = size - 1
+  while knot
+    return false if knot.number != k || knot.text != "n#{k}"
+    knot = knot.rest
+    k -= 1
+  end
+  k == -1
+end
+
+lost = Atomic(Int32).new(0)
+kept = chain(60000)
+round = 0
+while round < 10
+  threads = [] of IyiThread
+  (round % 4).times do
+    threads << IyiThread.start do
+      k = 0
+      while k < 4
+        lost.add(1) unless whole?(chain(3000 &+ k), 3000 &+ k)
+        k += 1
+      end
+    end
+  end
+  6.times { lost.add(1) unless whole?(chain(4000), 4000) }
+  IyiMark.collect if round % 3 == 1
+  threads.each { |thread| thread.join }
+  # Rows of 160 to 1,600 bytes, full of ones and dropped: the next ones are made where they lay.
+  400.times do |n|
+    row = Array(Int64).new(20 + n % 180)
+    (20 + n % 180).times { row << -1_i64 }
+    lost.add(1) if row.size != 20 + n % 180
+  end
+  lost.add(1) unless whole?(kept, 60000)
+  round += 1
+end
+
+group do |g|
+  4.times do |k|
+    g.spawn(unit: :new) do
+      knots = [] of Knot
+      1000.times { |n| knots << Knot.new(n) }
+      size = ->(more : Int32) { knots.size + more }
+      lost.add(1) if size.call(k) != 1000 + k
+      IyiMark.collect
+      lost.add(1) if size.call(k) != 1000 + k
+      nil
+    end
+  end
+end
+IyiMark.collect
+
+if lost.get != 0
+  puts "FAIL: #{lost.get} lists or blocks were not read back whole"
+  exit 1
+end
+puts "checked: every list and block read back whole"

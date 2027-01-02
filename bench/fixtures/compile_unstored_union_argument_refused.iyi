@@ -1,0 +1,14 @@
+# Two overloads are compared as they are declared, and a union written out takes no bare generic, though nothing calls
+# either def or makes the class they are in.
+class Box(T)
+end
+
+class Holder(T)
+  def f(x : Union(Box, Int32)) : Nil
+  end
+
+  def f(x : Char) : Nil
+  end
+end
+
+puts 1

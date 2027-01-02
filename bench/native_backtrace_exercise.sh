@@ -134,12 +134,14 @@ case "$HOST_ID" in
     ;;
 esac
 # The frames of a stderr, comparable between two builds: on macOS, the address and the binary's name of each frame are left out.
+# `__iyi_index_fail` ends in its call of `raise`, so the return address of hosted's program, which LLVM lays out with
+# nothing after that call, is the next function's first byte and is named for it: frame 0 is held to its file and line.
 frames_of() { # frames_of < stderr
   if [ "$HOST_ID" = darwin-arm64 ]; then
     sed -E 's/0x[0-9a-f]+/0xADDR/g; s/^([0-9]+ +)[^ ]+( +0xADDR)/\1BIN\2/'
   else
     cat
-  fi
+  fi | sed -E 's/^(0 +).* at /\1at /'
 }
 
 echo '== 4. a panic prints the same frames, hosted and native'

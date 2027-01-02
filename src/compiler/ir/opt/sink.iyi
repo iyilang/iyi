@@ -330,6 +330,7 @@ def read_late(fn : Function) : Bool
         end
         if insts[at] == user
           at = at - 1 if second_in_place?(user, load, insts[at - 1], uses) # late-second
+          at = at - 1 if first_in_place?(user, load, insts[at - 1], uses)  # late-first
           if at > k + 1
             from = k
             while from + 1 < at
@@ -352,6 +353,11 @@ end
 # read it: that is one operation on the memory itself, which wants the first operand's load next to it.
 def second_in_place?(user : Inst, load : Inst, ahead : Inst, uses : DefUse) : Bool
   user.args[1] != load && user.args[1] == ahead && ahead.op == Op::Load && uses.use_count(ahead) == 1 && !stored_back?(user, load, uses)
+end
+
+# Its turn where the result does go back: the first operand's load keeps its place ahead of the operation, the second's before it.
+def first_in_place?(user : Inst, load : Inst, ahead : Inst, uses : DefUse) : Bool
+  user.args.size > 1 && user.args[1] == load && user.args[0] == ahead && ahead.op == Op::Load && uses.use_count(ahead) == 1 && stored_back?(user, ahead, uses)
 end
 
 def stored_back?(user : Inst, load : Inst, uses : DefUse) : Bool

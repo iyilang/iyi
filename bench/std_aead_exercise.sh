@@ -97,7 +97,7 @@ echo "== std/aead reaches nothing"
 # it declares, transitively through std; this is that rule for std/aead:
 # what it imports, and what those import, declare no C and call no
 # runtime hook, so a package that seals reaches no clock, entropy or
-# file.
+# file. A `fun` that names an `llvm.` intrinsic is the compiler's, not C.
 reached="std/aead"
 todo="std/aead"
 while [ -n "$todo" ]; do
@@ -114,7 +114,8 @@ while [ -n "$todo" ]; do
 done
 bound=""
 for module in $reached; do
-  if grep -nE '^\s*(lib [A-Z]|fun [a-z_]|asm\(|@\[Link)|__iyi_' "$REPO/src/$module.iyi" >/dev/null; then
+  if grep -vE '^\s*fun [a-z_0-9]+ *= *"llvm\.' "$REPO/src/$module.iyi" |
+    grep -E '^\s*(fun [a-z_]|\$[a-z_]|asm\(|@\[Link)|__iyi_' >/dev/null; then
     bound="$bound $module"
   fi
 done

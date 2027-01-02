@@ -351,7 +351,8 @@ prove_mutation "Pointer#malloc falls back to the other program allocator kind wh
   '  callee = prog_alloc.nil? ? c_malloc_function(low) : prog_alloc.as(Function)' '  callee = prog_alloc.nil? ? (program_allocator(low, "malloc64") || c_malloc_function(low)) : prog_alloc.as(Function)' -- program_allocator_check || status=1
 if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: fallback-to-other-kind mutant failed to build"; status=1; fi
 # A virtual struct asks its subtypes (hosted VirtualType#subtypes): the port's lookup walk keeps the generic SG(T),
-# which answers pointerful, and a generic struct instance answers by its instance variables, not pointerful as a class.
+# which answers pointerful when a variable of its is a parameter's, and a generic struct instance answers by its
+# instance variables, not pointerful as a class.
 rm -f "$WORK/alloc_mut_built"
 prove_mutation "has_inner_pointers? of a virtual struct asks the generic class too" "$REPO/src/compiler/lower/layouts.iyi" \
   'type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' 'type.as(VirtualType).subtypes.any? { |t| has_inner_pointers?(t) }' -- program_allocator_check || status=1

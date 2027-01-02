@@ -184,6 +184,17 @@ pub class Function < Value
     @blocks.empty? && !@released
   end
 
+  def released? : Bool
+    @released
+  end
+
+  # `release_body` while other threads ask this function whether it is a declaration: *husk*, blocks made before they
+  # started, takes the body's place in one write, so that at no moment and on no processor does it have none.
+  def give_up_body(husk : Array(Block)) : Nil
+    @released = true
+    @blocks = husk
+  end
+
   def param_count : Int32
     @params.size
   end

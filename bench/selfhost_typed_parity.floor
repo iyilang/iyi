@@ -167,7 +167,7 @@ src/compiler/ir/opt/sink.iyi 92
 src/compiler/ir/opt/sroa.iyi 105
 src/compiler/ir/opt/stack_share.iyi 87
 src/compiler/ir/opt/switch.iyi 52
-src/compiler/ir/opt/tailrec.iyi 115
+src/compiler/ir/opt/tailrec.iyi 117
 src/compiler/ir/opt/thread.iyi 41
 src/compiler/ir/opt/unroll.iyi 57
 src/compiler/ir/parser.iyi 141

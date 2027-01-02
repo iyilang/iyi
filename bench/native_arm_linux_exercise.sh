@@ -264,7 +264,7 @@ fi
 if [ "$status" -eq 0 ]; then
   static_roots "$PORT" || fail 'a musl program loses what its variables hold'
   prove_mutation 'a variable that starts as zero lies in .data, where a musl program looks for no root' "$REPO/src/compiler/native/driver.iyi" \
-    '    zero_variable = desc.object_format == ObjFormat::Elf && !g.constant && zero_initializer?(g.initializer) # zero-variables-in-bss' \
+    '    zero_variable = (desc.object_format == ObjFormat::Elf || desc.object_format == ObjFormat::Coff) && !g.constant && zero_initializer?(g.initializer) # zero-variables-in-bss' \
     '    zero_variable = false' -- broken_roots || status=1
   prove_mutation 'the page an adrp names is written without asking whether it reaches' "$REPO/src/compiler/native/link/elf_exe.iyi" \
     '      unless fits_signed?(imm, 21_i64)' '      if false' -- broken_far_data || status=1

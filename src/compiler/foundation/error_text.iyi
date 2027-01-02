@@ -99,6 +99,38 @@ pub class ErrorFrame
     end
     @message
   end
+
+  # The innermost frame's message with the place it is about: what two frames of one error share.
+  def deepest_said : String
+    if frame = @inner
+      return frame.deepest_said
+    end
+    place = @location
+    place ? "#{place.filename}:#{place.line_number}:#{place.column_number}:#{@message}" : @message
+  end
+
+  # *frames* with each error once and without what only follows from a name that is nothing: a definition typed with
+  # such a name goes on, and what it then says of `<unresolved Name>` is the same fault told again.
+  def self.own_errors(frames : Array(ErrorFrame)) : Array(ErrorFrame)
+    consequences = [] of String
+    frames.each do |frame|
+      said = frame.deepest_message
+      next unless said.starts_with?("undefined constant ")
+      line = said.split('\n')[0]
+      consequences << "<unresolved #{line[19, line.bytesize - 19]}>"
+    end
+    told = Set(String).new
+    kept = [] of ErrorFrame
+    frames.each do |frame|
+      said = frame.deepest_message
+      next if consequences.any? { |name| said.includes?(name) }
+      place = frame.deepest_said
+      next if told.includes?(place)
+      told.add(place)
+      kept << frame
+    end
+    kept
+  end
 end
 
 pub class ErrorText

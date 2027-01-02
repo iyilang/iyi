@@ -1124,7 +1124,7 @@ pub class Compiler
       end
       i -= 1
     end
-    write_frames(frames)
+    write_frames(frames.size > 1 ? ErrorFrame.own_errors(frames) : frames)
   end
 
   # The phases whose refusal is about no node of the program: hosted's back end and linker tell theirs with no word of a trace.

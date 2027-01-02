@@ -494,6 +494,7 @@ unroll_fixture_check inline loop_site_large inline
 # takes a callee it hands a struct at twice that size.
 unroll_fixture_check inline loop_site_handed inline
 unroll_fixture_check inline loop_site_moved inline
+unroll_fixture_check inline loop_site_moved_far inline
 # A struct handed by value takes a callee by its fields over the usual size in any call.
 unroll_fixture_check inline call_site_handed inline
 # None of that in a function that leads back to itself or calls through a pointer, nor of a function that took such a copy.
@@ -4080,33 +4081,43 @@ prove_mutation 'SK17: the joined phi is named where it stood' src/compiler/ir/op
   -- mutation_check SK17 sink load_join || fail 'SK17 was not caught'
 mutation_result SK17
 prove_mutation 'IN3: the fields handed by value take nothing off' src/compiler/ir/opt/inline.iyi \
-  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
-  'return false unless loops.include?(block, home) && (only_site && handed > 0 && cost <= 800) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || moved) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && moved # loop-site-handed' \
   -- mutation_check IN3 inline loop_site_handed inline || fail 'IN3 was not caught'
 mutation_result IN3
 prove_mutation 'IN4: a callee of one caller handed a struct stays a call in a loop' src/compiler/ir/opt/inline.iyi \
-  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || moved) # loop-site-handed' \
   'return false unless loops.include?(block, home) && cost <= 120 + 2 * handed # loop-site-handed' \
   -- mutation_check IN4 inline loop_site_moved inline || fail 'IN4 was not caught'
 mutation_result IN4
 prove_mutation 'IN5: a call outside every loop takes the larger callee' src/compiler/ir/opt/inline.iyi \
-  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
-  'return false unless cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || moved) # loop-site-handed' \
+  'return false unless cost <= 120 + 2 * handed || moved # loop-site-handed' \
   -- mutation_check IN5 inline loop_site_handed inline || fail 'IN5 was not caught'
 mutation_result IN5
 prove_mutation 'IN6: a callee of one caller handed numbers alone is moved as one handed a struct' src/compiler/ir/opt/inline.iyi \
-  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed' \
-  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && cost <= 800)) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || moved) # loop-site-handed' \
+  'return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || only_site) # loop-site-handed' \
   -- mutation_check IN6 inline loop_site_moved inline || fail 'IN6 was not caught'
 mutation_result IN6
+prove_mutation 'IN11: a moved callee is held to the caller limit of a copied one' src/compiler/ir/opt/inline.iyi \
+  '  return false if instruction_count(fn) + growth > (moved ? 4000 : 3000) # caller-limit' \
+  '  return false if instruction_count(fn) + growth > 3000 # caller-limit' \
+  -- mutation_check IN11 inline loop_site_moved_far inline || fail 'IN11 was not caught'
+mutation_result IN11
+prove_mutation "IN12: the module's budget keeps a moved callee out" src/compiler/ir/opt/inline.iyi \
+  '  return true if moved                                                   # moved-over-budget' \
+  '  nil # moved-over-budget' \
+  -- mutation_check IN12 inline loop_site_moved_far inline || fail 'IN12 was not caught'
+mutation_result IN12
 prove_mutation 'IN7: a recursive function takes the larger callee' src/compiler/ir/opt/inline.iyi \
   '    return false if may_recurse?(fn, graph) # loop-site-recursive' \
   '    nil # loop-site-recursive' \
   -- mutation_check IN7 inline loop_site_recursive inline || fail 'IN7 was not caught'
 mutation_result IN7
 prove_mutation 'IN8: a recursive function takes a callee that took one' src/compiler/ir/opt/inline.iyi \
-  '  return false if grown && may_recurse?(fn, graph)                                                                                     # loop-site-grown' \
-  '  nil                                                                                     # loop-site-grown' \
+  '  return false if grown && may_recurse?(fn, graph) # loop-site-grown' \
+  '  nil # loop-site-grown' \
   -- mutation_check IN8 inline loop_site_recursive inline || fail 'IN8 was not caught'
 mutation_result IN8
 prove_mutation 'IN9: a call through a pointer is no recursion' src/compiler/ir/opt/inline.iyi \
@@ -4115,8 +4126,8 @@ prove_mutation 'IN9: a call through a pointer is no recursion' src/compiler/ir/o
   -- mutation_check IN9 inline loop_site_recursive inline || fail 'IN9 was not caught'
 mutation_result IN9
 prove_mutation 'IN10: a struct handed by value takes nothing off a call outside a loop' src/compiler/ir/opt/inline.iyi \
-  '    unless cost <= 52 + handed                                                                                                  # call-site-handed' \
-  '    unless cost <= 52                                                                                                           # call-site-handed' \
+  '    unless cost <= 52 + handed                                                               # call-site-handed' \
+  '    unless cost <= 52 # call-site-handed' \
   -- mutation_check IN10 inline call_site_handed inline || fail 'IN10 was not caught'
 mutation_result IN10
 prove_mutation 'TH15: a block inside a run is asked for the way into the run' src/compiler/ir/opt/thread.iyi \

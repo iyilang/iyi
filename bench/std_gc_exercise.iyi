@@ -14,6 +14,9 @@
 #     refilled it for three collections and a second (`IyiMark.class_idle?`),
 #     so the figure can fall below an earlier reading; the check stands under
 #     134 ms into the run on Linux.
+#   * `committed_bytes` grows by what a large chunk maps and falls when it is
+#     freed; on Windows an arena counts only what of it is committed, and
+#     elsewhere whole.
 #   * `disable` holds the trigger through allocation that would have
 #     collected; `enable` lets it run again; `collect` works while disabled.
 #   * `stats` and `is_heap_ptr` take the runtime lock: held by another
@@ -50,6 +53,35 @@ def churn(rounds : Int32) : Int32
   end
   kept
 end
+
+{% if flag?(:win32) %}
+  # What Windows has committed of the heap's mappings, by `VirtualQuery`.
+  def asked_committed : UInt64
+    buffer = uninitialized UInt64[6]
+    info = pointerof(buffer).as(UInt64*)
+    total = 0_u64
+    IyiHeap.lock
+    arena = IyiHeap.first_arena
+    while arena != 0_u64
+      at = arena
+      while at < arena + IyiHeap::MAP
+        LibC.VirtualQuery(Pointer(Void).new(at), info.as(Void*), 48_u64)
+        past = info[0] + info[3]
+        past = arena + IyiHeap::MAP if past > arena + IyiHeap::MAP
+        total += past - at if (info[4] & 0xffff_ffff_u64) == 0x1000_u64
+        at = past
+      end
+      arena = IyiHeap.arena_next(arena)
+    end
+    large = IyiHeap.first_large
+    while large != 0_u64
+      total += IyiHeap.large_mapped(large)
+      large = IyiHeap.large_next(large)
+    end
+    IyiHeap.unlock
+    total
+  end
+{% end %}
 
 # A failure proof's program, in a copy only: `-Dstats_force` or `-Dis_heap_force`
 # runs this block alone. It arms one large chunk and starts a second thread that
@@ -182,6 +214,25 @@ check(s2.bytes_since_collection == 0_u64, "bytes_since_collection is zero right 
 check(s2.bytes_freed_by_last_sweep > 0_u64, "the sweep after churn freed bytes (#{s2.bytes_freed_by_last_sweep})")
 check(s2.bytes_kept_by_last_sweep > 0_u64, "the sweep kept the live program (#{s2.bytes_kept_by_last_sweep})")
 check(s2.to_s.includes?("collections=#{s2.collections}"), "to_s names the fields")
+before = GC.stats.committed_bytes
+check(before > 0_u64, "something is committed")
+block = GC.malloc(3_000_000)
+held = GC.stats
+check(held.committed_bytes >= before + 3_000_000_u64, "a large chunk is committed whole (#{before} -> #{held.committed_bytes})")
+{% if flag?(:win32) %}
+  check(held.committed_bytes < held.mapped_bytes, "an arena is committed as it is carved (#{held.committed_bytes} of #{held.mapped_bytes})")
+  # Asked of Windows before and after: a slab may be opened between the two.
+  low = asked_committed
+  told = GC.stats.committed_bytes
+  high = asked_committed
+  check(low <= told && told <= high, "the figure is what Windows holds committed (#{told}, and Windows says #{low} to #{high})")
+{% else %}
+  check(held.committed_bytes == held.mapped_bytes, "a mapping counts whole (#{held.committed_bytes} of #{held.mapped_bytes})")
+{% end %}
+# Short of the chunk's own size: the lines between may open a slab.
+full = GC.stats.committed_bytes
+GC.free(block)
+check(GC.stats.committed_bytes < full - 2_000_000_u64, "a freed large chunk is committed no more")
 puts "  #{s2.to_s}"
 puts "  bytes_since_collection climbs and resets, collections count, the sweep reports freed and kept"
 

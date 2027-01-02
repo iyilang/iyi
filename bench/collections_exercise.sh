@@ -299,7 +299,7 @@ prove_fails() { # prove_fails <label> <dir> <file> <phrase> <sed script>
 # the message read above.
 mkdir -p "$WORK/swapped/iyi"
 cp -R "$REPO/src/iyi/." "$WORK/swapped/iyi/"
-sed -e 's/^  raise("index #{index} out of range for #{size} elements", __FILE__, line)$/  raise("index #{size} out of range for #{index} elements", __FILE__, line)/' \
+sed -e 's/^  raise("index #{index} out of range for #{size} elements", line: line)$/  raise("index #{size} out of range for #{index} elements", line: line)/' \
   "$REPO/src/iyi/array.iyi" > "$WORK/swapped/iyi/array.iyi"
 printf 'module main\n\nputs ([1, 2][5]).to_s\n' > "$WORK/swapped.iyi"
 if cmp -s "$REPO/src/iyi/array.iyi" "$WORK/swapped/iyi/array.iyi"; then

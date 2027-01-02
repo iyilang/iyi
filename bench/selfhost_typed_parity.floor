@@ -545,7 +545,7 @@ src/compiler/types/type_system.iyi 69
 # file shrank: the file holds 371 nodes and every one matches; this row was 376 while the file held more
 src/compiler/types/types.iyi 386
 src/compiler/types/unification.iyi 20
-src/iyi/array.iyi 125
+src/iyi/array.iyi 127
 src/iyi/atomic.iyi 11
 src/iyi/chaos.iyi 0
 src/iyi/chaos_points.iyi 0

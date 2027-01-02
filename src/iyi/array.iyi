@@ -935,9 +935,9 @@ class Array(T)
   end
 end
 
-# Out of line: an index site passes numbers, not a message built in place.
-@[NoInline]; def __iyi_index_fail(index : Int32, size : Int32, line : Int32 = __LINE__) : NoReturn
-  raise("index #{index} out of range for #{size} elements", __FILE__, line)
+# Out of line. Untyped, or it is checked uncalled with no interpolation; no `__FILE__`, which leaves the file unparsed ahead.
+@[NoInline]; def __iyi_index_fail(index, size, line = __LINE__)
+  raise("index #{index} out of range for #{size} elements", line: line)
 end
 
 # Array's buffer reads and writes, tagged as an element's (codegen/array_tbaa.cr).

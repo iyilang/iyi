@@ -541,7 +541,7 @@ src/compiler/types/type_system.iyi 34
 # file shrank: the file holds 315 declarations and every one agrees; this row was 316 while the file held more
 src/compiler/types/types.iyi 351
 src/compiler/types/unification.iyi 8
-src/iyi/array.iyi 107
+src/iyi/array.iyi 109
 src/iyi/atomic.iyi 9
 src/iyi/chaos.iyi 65
 src/iyi/chaos_points.iyi 7

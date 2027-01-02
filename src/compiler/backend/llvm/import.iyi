@@ -7,7 +7,7 @@ import compiler/ir/inst::{Op, Inst, Block, CallConv, Ordering, Attribute, CallAu
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout, LayoutError}
-import compiler/ir/intrinsics::{intrinsic_match, intrinsic_signature}
+import compiler/ir/intrinsics::{IntrinsicId, intrinsic_match, intrinsic_signature}
 import compiler/platform/target::{Target}
 import compiler/llvm/lib_llvm::{string_from_c, to_c_str, string_and_dispose}
 
@@ -550,6 +550,8 @@ class ModuleImporter
     @err = nil
     @values = Hash(UInt64, Value).new
     @blocks = Hash(UInt64, Block).new
+    # What an instruction the IR has no one name for is written with, placed ahead of it.
+    @leading = Hash(UInt64, Array(Inst)).new
     @types = Hash(UInt64, IrType).new
     @llvm_functions = [] of LibLLVM::ValueRef
     @llvm_globals = [] of LibLLVM::ValueRef
@@ -1169,6 +1171,9 @@ class ModuleImporter
       while inst.address != 0
         built = value_of(inst)
         return if failed?
+        if lead = @leading[inst.address]?
+          lead.each { |i| block.insts << i }
+        end
         block.insts << built.as(Inst)
         inst = LibLLVM.get_next_instruction(inst)
       end
@@ -1617,6 +1622,7 @@ class ModuleImporter
 
   def intrinsic_call(ref : LibLLVM::ValueRef, callee_ref : LibLLVM::ValueRef, name : String) : Inst?
     llvm_name = string_from_c(LibLLVM.get_value_name(callee_ref))
+    return reversed_bits_call(ref, name) if llvm_name == "llvm.bitreverse.i32" || llvm_name == "llvm.bitreverse.i64"
     found = intrinsic_match(llvm_name, @ir.types)
     unless found
       refuse("the intrinsic #{llvm_name} is not in the IR's closed set")
@@ -1636,6 +1642,34 @@ class ModuleImporter
     return nil if failed?
     signature = intrinsic_signature(found.id, found.overload, @ir.types)
     Inst.new(Op::Intrinsic, signature[0], args, 0_i64, IntrinsicAux.new(found.id, found.overload, param_attrs), [] of Block, [] of Int64, name)
+  end
+
+  # `llvm.bitreverse` is not in the IR's closed set: a word of 32 or 64 bits is reversed as the port lowers a lib's
+  # (lower/lib_intrinsics.iyi `reversed_bits`), its bytes swapped, then each byte's nibbles, pairs and bits.
+  def reversed_bits_call(ref : LibLLVM::ValueRef, name : String) : Inst?
+    args = call_arguments(ref)
+    return nil if failed?
+    ty = args[0].type
+    factory = ConstantFactory.new(@ir)
+    swap = IntrinsicAux.new(IntrinsicId::Bswap, [ty] of IrType, [[] of Attribute] of Array(Attribute))
+    x = Inst.new(Op::Intrinsic, ty, [args[0]] of Value, 0_i64, swap, [] of Block, [] of Int64)
+    lead = [x] of Inst
+    half = 4
+    {0x0F0F_0F0F_0F0F_0F0F_i64, 0x3333_3333_3333_3333_i64, 0x5555_5555_5555_5555_i64}.each do |low_bits|
+      mask = factory.integer(ty, ty.bits == 32 ? low_bits & 0xFFFF_FFFF_i64 : low_bits)
+      by = factory.integer(ty, half.to_i64)
+      kept = Inst.new(Op::And, ty, [x, mask] of Value, 0_i64, nil, [] of Block, [] of Int64)
+      up = Inst.new(Op::Shl, ty, [kept, by] of Value, 0_i64, nil, [] of Block, [] of Int64)
+      down = Inst.new(Op::LShr, ty, [x, by] of Value, 0_i64, nil, [] of Block, [] of Int64)
+      other = Inst.new(Op::And, ty, [down, mask] of Value, 0_i64, nil, [] of Block, [] of Int64)
+      x = Inst.new(Op::Or, ty, [up, other] of Value, 0_i64, nil, [] of Block, [] of Int64)
+      lead << kept << up << down << other << x
+      half = half // 2
+    end
+    lead.pop
+    x.name = name
+    @leading[ref.address] = lead
+    x
   end
 end
 

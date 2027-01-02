@@ -6158,6 +6158,27 @@ check_refusal() {
     compile_untyped_block_refused.iyi)
       expected="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says"
       ;;
+    compile_raising_default_refused.iyi)
+      expected="can't restrict NoReturn to Int32"
+      ;;
+    compile_private_raising_default_refused.iyi)
+      expected="private constant Main::Shelf::Inn referenced"
+      ;;
+    compile_typeof_restriction_refused.iyi)
+      expected="can't use typeof in type restrictions"
+      ;;
+    compile_value_union_refused.iyi)
+      expected="can't use Float as the type of a variable yet, use a more specific type"
+      ;;
+    compile_value_union_generic_refused.iyi)
+      expected="can't declare variable of generic non-instantiated type Main::Box(T)"
+      ;;
+    compile_uninitialized_ivar_refused.iyi)
+      expected="can't use Value as the type of an instance variable yet, use a more specific type"
+      ;;
+    compile_free_union_local_refused.iyi)
+      expected="can't use Float in unions yet, use a more specific type"
+      ;;
     *) echo "INVALID PROOF: unknown refusal fixture" >&2; return 2 ;;
   esac
   message=$(port_message "$WORK/mut_refusal.log")
@@ -13266,37 +13287,37 @@ mutate_compiler_source "a default that never returns is taken whatever its restr
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return refuse_raising_default(node, restriction, defining.as(ModuleType), names, val_type) if val_type.is_a?(NoReturnType)' \
   '    return val_type if val_type.is_a?(NoReturnType)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_raising_default_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_raising_default_refused.iyi" --prelude
 mutate_compiler_source "a default that never returns meets no private name" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        if CallMatch.private_path_message?(found.message) || found.message.starts_with?("undefined constant ")' \
   '        if false' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_private_raising_default_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_private_raising_default_refused.iyi" --prelude
 mutate_compiler_source "a def with a typeof in its signature is not typed" \
   "$REPO/src/compiler/semantic/definition_typing.iyi" \
   '      if typeof_written?(lookup_scope, written)' \
   '      if false' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typeof_restriction_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typeof_restriction_refused.iyi" --prelude
 mutate_compiler_source "a variable written uninitialized holds a root type" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '  unless node.declared_type.is_a?(Metaclass) || type_node_lookup(visitor).can_be_stored?(named)' \
   '  unless true' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_value_union_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_value_union_refused.iyi" --prelude
 mutate_compiler_source "uninitialized self of a bare generic is a variable" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
   $'  named = named.generic_type if named.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(named)\n' \
   '' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_value_union_generic_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_value_union_generic_refused.iyi" --prelude
 mutate_compiler_source "an instance variable written uninitialized holds a root type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if declared_instance.is_a?(GenericModuleType) || !(node.declared_type.is_a?(Metaclass) || TypeLookup.new(type_node_system(@program).instances).can_be_stored?(declared_instance))' \
   '    if declared_instance.is_a?(GenericModuleType)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_uninitialized_ivar_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_uninitialized_ivar_refused.iyi" --prelude
 mutate_compiler_source "a union a free variable writes holds a root type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        if member_type && !member_type.is_a?(GenericClassType) && !member_type.is_a?(GenericModuleType) && !' \
   '        if false && !' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_free_union_local_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_free_union_local_refused.iyi" --prelude
 mutate_compiler_source "a def written again stays beside the first" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        if same_def_signature?(l[i], a_def)' \

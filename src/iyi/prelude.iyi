@@ -7161,7 +7161,7 @@ require "./file"
       # 0 for an id with none. Made in the stop that begins the first mark,
       # before a helper wakes, and stored behind what it holds, so whoever
       # reads its address reads it whole.
-      def self.index_layouts : Nil
+      @[Effect(:collector)]; def self.index_layouts : Nil
         table = layouts_table
         return if table == 0 || IyiHeap.read64(table) == 0 || pool_word(POOL_LAYOUTS).value.get != 0
         count = IyiHeap.read64(table)
@@ -7528,7 +7528,7 @@ require "./file"
 
       # The cache asked for `address`'s line, without waiting for it.
       @[AlwaysInline]
-      def self.prefetch(address : UInt64) : Nil
+      @[Effect(:collector)]; def self.prefetch(address : UInt64) : Nil
         {% if flag?(:x86_64) %}
           asm("prefetcht0 ($0)" :: "r"(address) :: "volatile")
         {% elsif flag?(:aarch64) %}

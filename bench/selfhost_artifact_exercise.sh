@@ -221,8 +221,8 @@ as_written_alone() {
 if as_written_alone "$PORT"; then echo "  and a library writes a type's names as its file does"; else fail "a build from artifacts whose library writes with as_written"; fi
 # as_written_placed TOOL: what is wrong in what a library wrote of a type is reported at the type's own line.
 as_written_placed() {
-  (cd "$WORK/whole" && ! "$1" build -o "$WORK/none" app/written_placed.iyi) >"$WORK/placed" 2>&1 || return 1
-  grep -q '^In .*app/posted\.iyi:' "$WORK/placed"
+  (cd "$WORK/whole" && ! "$1" build -o "$WORK/none" app/written_placed.iyi) >"$WORK/placed.said" 2>&1 || return 1
+  grep -q '^In .*app/posted\.iyi:' "$WORK/placed.said"
 }
 if as_written_placed "$PORT"; then echo "  and an error in what it wrote names the writer's line"; else fail "the place of an error in what a library wrote"; fi
 # mixed_alone TOOL: the modules an exported type includes, which the bodies of its module ask for.
@@ -255,7 +255,10 @@ marks_alone() {
   printf '8 ["a", "n7", "m"] nil\n9 ["a", "n7", "m", "m"] "last"\n8 ["a", "n7", "m"] nil\n9 ["a", "n7", "m", "m"] "last"\n8 ["a", "n7", "m"] nil\n[4, 5] nil\n[4, 5, 5] "told"\n7\n' >"$WORK/marks"
   "$WORK/first" 2>&1 | diff "$WORK/marks" - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/marked" -o "$WORK/second" app/marks.iyi) || return 1
-  "$WORK/second" 2>&1 | diff "$WORK/marks" -
+  "$WORK/second" 2>&1 | diff "$WORK/marks" - || return 1
+  # An artifact of declarations alone holds no bodies, and its first values are no more written on the taker.
+  (cd "$WORK/whole" && "$1" build --no-codegen --target "$TRIPLE" --emit-iyimod "$WORK/marked.said" app/marks.iyi) || return 1
+  (cd "$WORK/alone" && "$1" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/marked.said" app/marks.iyi)
 }
 if marks_alone "$PORT"; then echo "  and a type has the variables of the trait it takes"; else fail "a build from an artifact whose trait has class variables"; fi
 # kinds_alone TOOL: a def that asks for `@type` is copied for each class a call reaches, the class object of a hierarchy among

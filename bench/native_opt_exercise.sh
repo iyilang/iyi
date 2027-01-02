@@ -2532,7 +2532,7 @@ prove_mutation 'SW14: a test met again sees the constant of one that went' src/c
   -- mutation_check SW14 switch settled || fail 'SW14 was not caught'
 mutation_result SW14
 prove_mutation 'SW15: a way that comes round to the tests settles them' src/compiler/ir/opt/switch.iyi \
-  '    return false if chain.from.includes?(block) || chain.again.includes?(block) # settled-not-round' \
+  '    return false if chain.from.includes?(block) || chain.again.includes?(block)  # settled-not-round' \
   '    nil # settled-not-round' \
   -- mutation_check SW15 switch settled_keep || fail 'SW15 was not caught'
 mutation_result SW15

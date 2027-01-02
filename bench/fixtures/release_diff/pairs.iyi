@@ -55,6 +55,21 @@ def between(a : Body, b : Body) : Nil
   b.vy = y
 end
 
+@[NoInline]
+def aside(v : Float64) : Float64
+  Math.sqrt(v * v + 1.0) - 2.0
+end
+
+# A pair made ahead of a call and read behind it, in a register the call does not keep.
+@[NoInline]
+def across(a : Body, b : Body, m : Float64) : Nil
+  x = a.x - m
+  y = a.y - m
+  c = aside(x + y)
+  b.vx = x * c
+  b.vy = y * c
+end
+
 # The lanes of a pair asked for in the other order.
 @[NoInline]
 def swapped(a : Body, b : Body, c : Float64) : Nil
@@ -103,6 +118,9 @@ while i < bodies.size
   between(a, i % 2 == 0 ? a : b)
   puts a.y
   puts b.y
+  puts b.vx
+  puts b.vy
+  across(a, b, sum)
   puts b.vx
   puts b.vy
   swapped(a, b, sum)

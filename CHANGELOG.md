@@ -157,6 +157,15 @@ repaired (see Fixed).
   `--json` and the named cases included. A test that reads the clock, files or
   the network, or starts processes, always runs; `--no-cached` runs every test,
   and Windows runs every test unless `--cached` is given.
+- **A `--release` program for Windows is 4 to 7 % smaller again.** A spilled
+  value copied into another takes its slot where the two never live at once, a
+  jump table's entry is 4 bytes that no loader relocates, only a loop's head is
+  aligned, a large frame puts the slots it names most where an offset is one
+  byte, a variable that starts as zero takes no bytes of the file, the type
+  ids' class names are a byte each and the names, a call that never returns has
+  no `ud2` behind it, a write barrier's slow way is one call, and `Slice`,
+  `List`, `Deque` and `Indexable` refuse an index out of line. Against 0.22.0
+  iyi-metric and kilim are still 5 to 10 % larger.
 - **x86-64 programs are about a tenth smaller, and a little faster.** A jump
   whose target is near is written in its two-byte form. With that and a zero as
   `xor` (below), on Windows a `--release` kilim benchmark was

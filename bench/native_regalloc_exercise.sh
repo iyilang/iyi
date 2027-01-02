@@ -926,6 +926,83 @@ else
   cat "$WORK/spill_share.pristine.log"
 fi
 
+# A spilled value copied into another, where the two never live at once, shares its slot and the copy is nothing.
+check_spill_join() {
+  local ignored=$1 exe="$WORK/spill-join-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_join.iyi")" >"$WORK/spill-join.log" 2>&1; then
+    cat "$WORK/spill-join.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "aarch64 0 6 amd64 0 11" ]; then
+    echo "a copy between spilled values that never live together moves one, or values that do share a slot: $line"
+    return 1
+  fi
+  echo "spill joins: a copy between spilled values that never live together is nothing, on aarch64 and amd64"
+}
+if ! check_spill_join "$DRV" >"$WORK/spill_join.pristine.log" 2>&1; then
+  cat "$WORK/spill_join.pristine.log"
+  fail "spill slot joining fixture"
+else
+  cat "$WORK/spill_join.pristine.log"
+fi
+
+# x86-64's layout: no jump to where the next block begins, padding at a loop's head alone, and the slot named most
+# where its offset is one byte.
+check_x86_layout() {
+  local ignored=$1 exe="$WORK/x86-layout-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/x86_layout.iyi")" >"$WORK/x86-layout.log" 2>&1; then
+    cat "$WORK/x86-layout.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "2 0 true false true" ]; then
+    echo "a jump to the next block is written, padding is put where no loop begins, or a hot slot lies far: $line"
+    return 1
+  fi
+  echo "x86-64 layout: jumps to the next block gone, loop heads alone aligned, the hot slot within one byte"
+}
+if ! check_x86_layout "$DRV" >"$WORK/x86_layout.pristine.log" 2>&1; then
+  cat "$WORK/x86_layout.pristine.log"
+  fail "x86-64 layout fixture"
+else
+  cat "$WORK/x86_layout.pristine.log"
+fi
+
+# On Windows a variable that starts as zero lies in .bss, which takes no bytes of the image's file.
+check_coff_bss() {
+  local drv=$1 obj="$WORK/coff-bss-$RANDOM.obj" section
+  if ! "$drv" obj "$(native_path "$REPO/bench/fixtures/native_x86_size/bss.ir")" "$(native_path "$obj")" >"$WORK/coff-bss.log" 2>&1; then
+    cat "$WORK/coff-bss.log"
+    return 2
+  fi
+  section=$("$PY" - "$(native_path "$obj")" <<'PY'
+import struct, sys
+b = open(sys.argv[1], "rb").read()
+symbols, count = struct.unpack_from("<II", b, 8)
+i = 0
+while i < count:
+    at = symbols + 18 * i
+    if b[at : at + 8].rstrip(b"\0") == b"held":
+        number = struct.unpack_from("<h", b, at + 12)[0]
+        print(b[20 + 40 * (number - 1) : 28 + 40 * (number - 1)].rstrip(b"\0").decode())
+    i += 1 + b[at + 17]
+PY
+  )
+  section=${section%$'\r'}
+  if [ "$section" != .bss ]; then
+    echo "a variable that starts as zero is in '$section' of a COFF object"
+    return 1
+  fi
+  echo "coff: a variable that starts as zero lies in .bss"
+}
+if ! check_coff_bss "$DRV" >"$WORK/coff_bss.pristine.log" 2>&1; then
+  cat "$WORK/coff_bss.pristine.log"
+  fail "COFF zero variable fixture"
+else
+  cat "$WORK/coff_bss.pristine.log"
+fi
+
 # On x86_64 the two scratch registers serve spill reloads only: a function that spills nothing allocates them like the others,
 # and one that spills keeps them for its reloads.
 check_scratch_free() {
@@ -2514,6 +2591,36 @@ prove_mutation "spill slots: values share across unwind edges" \
   src/compiler/native/regalloc_linear.iyi check_spill_share \
   '    alone = !@fn.eh.nil? || @fn.blocks.any? { |block| !block.eh_succs.empty? } # spill-share-unwind' \
   '    alone = false # spill-share-unwind'
+prove_mutation "spill joins: no value joins the one copied into it" \
+  src/compiler/native/regalloc_linear.iyi check_spill_join \
+  '    leader = alone ? nil : join_spilled(kept)' \
+  '    leader = nil.as(Array(Int32)?)'
+prove_mutation "spill joins: values whose spans meet share a slot" \
+  src/compiler/native/regalloc_linear.iyi check_spill_join \
+  '      return nil if !acc.empty? && lo <= acc[acc.size - 1]' \
+  '      return nil if !acc.empty? && lo < 0'
+prove_mutation "x86-64 layout: a jump to the next block is written" \
+  src/compiler/native/amd64/encode_fn.iyi check_x86_layout \
+  '    if last.target > at && last.target <= after # jump-to-next' \
+  '    if false # jump-to-next'
+prove_mutation "x86-64 layout: a branch over a jump to the next block is kept" \
+  src/compiler/native/amd64/encode_fn.iyi check_x86_layout \
+  '      if over.opcode == branch && over.target > at && over.target <= after && invert_branch(fn.isa, over) # branch-over-jump' \
+  '      if false # branch-over-jump'
+prove_mutation "x86-64 layout: every block a later one jumps back to is aligned" \
+  src/compiler/native/amd64/encode_fn.iyi check_x86_layout \
+  '  block_loop_nest(ways).header # loop-head-natural' \
+  '  heads = fn.blocks.map { |_| false }
+  ways.each_with_index { |way, at| way.each { |to| heads[to] = true if to <= at } }
+  heads # loop-head-natural'
+prove_mutation "x86-64 layout: slots keep the order they were made in" \
+  src/compiler/native/frame.iyi check_x86_layout \
+  '    order = sort_by_key(order, named)' \
+  '    order = sort_by_key(order, named) if false'
+prove_mutation "coff: a variable that starts as zero lies in .data" \
+  src/compiler/native/driver.iyi check_coff_bss \
+  'desc.object_format == ObjFormat::Coff) && !g.constant' \
+  'false) && !g.constant'
 prove_mutation "spill copies: a copy between two spilled values of different slots is dropped" \
   src/compiler/native/regalloc_linear.iyi check_spill_copy_slots \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' \

@@ -861,7 +861,7 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
 echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
-for pass in bounds pack sink reduce pool unroll reload; do
+for pass in bounds pack sink reduce pool tables unroll reload; do
   for file in "$FIXTURES/$pass/"*.ir; do
     case "$file" in *.out.ir) continue ;; esac
     name=$(basename "$file" .ir)
@@ -3649,6 +3649,16 @@ prove_mutation 'FN2: a float less a zero below zero is itself' src/compiler/ir/o
   '              when Op::FSub then below # float-less-zero' \
   -- mutation_check FN2 simplify float_neutral_keep || fail 'FN2 was not caught'
 mutation_result FN2
+prove_mutation 'TB1: every entry names the first address' src/compiler/ir/opt/tables.iyi \
+  'build.const_int(types.int8, at.to_i64) } # table-entry-named' \
+  'build.const_int(types.int8, 0_i64) } # table-entry-named' \
+  -- mutation_check TB1 tables split || fail 'TB1 was not caught'
+
+prove_mutation 'TB2: a table something writes is split' src/compiler/ir/opt/tables.iyi \
+  'return nil unless g.constant && g.linkage == Linkage::Internal' \
+  'return nil unless g.linkage == Linkage::Internal' \
+  -- mutation_check TB2 tables keep || fail 'TB2 was not caught'
+
 prove_mutation 'PL1: a NaN is no operand like another' src/compiler/ir/opt/pool.iyi \
   ' ? nil : value.as(Inst) # pool-nan' \
   ' ? value.as(Inst) : value.as(Inst) # pool-nan' \

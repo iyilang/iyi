@@ -500,6 +500,10 @@ def main():
         over = options.record and warm
         if over:
             into = work / ("record-" + name)
+            # A --no-debug build writes no debug file, and an earlier turn's stays beside the program.
+            if "--no-debug" in flags:
+                for left in ("program.dwarf", "program.pdb"):
+                    (into / left).unlink(missing_ok=True)
         else:
             shutil.rmtree(into, ignore_errors=True)
         into.mkdir(exist_ok=True)

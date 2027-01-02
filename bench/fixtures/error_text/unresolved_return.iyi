@@ -1,0 +1,19 @@
+# A return type that names nothing is one error. The definition is typed on with the name unknown, and what it then says
+# of `<unresolved Nope>` is not told beside it.
+module unresolved_return
+
+class Bad
+end
+
+def parse(text : String) : Int64 | Nope
+  return Bad.new if text.empty?
+  text.size.to_i64
+end
+
+def use(s : String) : Bool
+  n = parse(s)
+  return false if n.is_a?(Bad)
+  n <= 0
+end
+
+puts use("x")

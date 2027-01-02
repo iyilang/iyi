@@ -678,6 +678,10 @@ prove_mutation "a class that hides a library's of its name is not told" "$SEMANT
   '    return nil unless shadow.as(ModuleType).all_instance_vars.empty?' \
   '    return nil' \
   -- told_only shadowing_class shadowing_class || status=1
+prove_mutation "what follows from a name that is nothing is told as its own error" "$REPO/src/compiler/compiler.iyi" \
+  'write_frames(frames.size > 1 ? ErrorFrame.own_errors(frames) : frames)' \
+  'write_frames(frames)' \
+  -- told_the_same unresolved_return || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

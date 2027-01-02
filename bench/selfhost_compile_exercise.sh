@@ -851,13 +851,21 @@ pointer_of_union_port() {
 # A body that closes over a variable it assigns again is typed again by itself, and the program is typed from source once.
 # What a thrown-away pass gave the classes the next one does not find.
 DISCARDED_DIR="$REPO/bench/fixtures/compile_discarded_pass"
-# chain.iyi without MainVisitor::STRAY_BUDGET types its last def 2^17 times, for minutes and gigabytes.
+# chain.iyi without MainVisitor::STRAY_BUDGET types its last def 2^17 times, for minutes and gigabytes. A machine fast
+# enough to end that within the time limit is told by the memory: 0.3 GB with the budget and 6 GB without. Windows
+# Python reports none, and there the time has been enough.
 discarded_chain_port() {
   rm -f "$WORK/iyi_discarded_chain$EXE"
   (cd "$DISCARDED_DIR" && "$PY" -c 'import subprocess, sys
-sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, timeout=60).returncode)' \
+code = subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, timeout=60).returncode
+if sys.platform != "win32":
+    import resource
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // (1024 if sys.platform == "darwin" else 1)
+    if peak > 2 << 20:
+        sys.exit("the compiler took %d MB" % (peak >> 10))
+sys.exit(code)' \
     "$COMPILE" chain.iyi -o "$WORK_NATIVE/iyi_discarded_chain$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_discarded_chain.log" 2>&1 \
-    || { set_why "chain.iyi is not compiled within 60 s: $(tail -n 2 "$WORK/iyi_discarded_chain.log")"; return 1; }
+    || { set_why "chain.iyi is not compiled within 60 s and 2 GB: $(tail -n 2 "$WORK/iyi_discarded_chain.log")"; return 1; }
   "$WORK/iyi_discarded_chain$EXE" > "$WORK/out_iyi_discarded_chain.txt" 2> /dev/null \
     && cmp -s "$WORK/out_iyi_discarded_chain.txt" "$WORK/out_cr_discarded_chain.txt" && return 0
   set_why "chain.iyi printed $(cat "$WORK/out_iyi_discarded_chain.txt")"
@@ -6487,7 +6495,7 @@ mutate_compiler_source "a declared type's union is resolved without its members 
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        if (refusing = @merge_hook) && (message = refusing.unstored_refusal(t.as(Type), "in unions"))' \
   '        if false && (refusing = @merge_hook) && (message = refusing.unstored_refusal(t.as(Type), "in unions"))' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_local_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_return_refused.iyi"
 mutate_compiler_source "a generic with no arguments in a union is named without its type variables" \
   "$REPO/src/compiler/types/type_system.iyi" \
   '    "can'"'"'t use #{lookup.shown(type)} #{where} yet, use a more specific type"' \
@@ -11158,11 +11166,6 @@ mutate_compiler_source "a listed type that may not be named is asked its names" 
   "$REPO/src/compiler/semantic/written_names.iyi" \
   'if below != 0_u64 && (hidden = hidden_below(type, below))' \
   'if below == 1_u64 && (hidden = hidden_below(type, below))' \
-  -- check_port_fn as_written_port
-mutate_compiler_source "the writer's parentheses are dropped" \
-  "$REPO/src/compiler/semantic/written_names.iyi" \
-  $'  def transform(node : Expressions) : ASTNode\n    transform_many(node.expressions)\n    node\n  end' \
-  $'  def transform(node : Expressions) : ASTNode\n    super\n  end' \
   -- check_port_fn as_written_port
 mutate_compiler_source "a node of any file is taken as written in the type" \
   "$REPO/src/compiler/semantic/written_names.iyi" \

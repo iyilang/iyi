@@ -601,10 +601,10 @@ class IyiChaos
   # the pool takes turns with its thread's others only at parks.
   private def self.thread_point : Nil
     return unless draw % @@odds == @@odds &- 1_u64
+    return if IyiScheduler.exiting? || IyiSchedLock.held_here? || IyiRuntimeLock.held? # before the state, made under the heap's lock
     st = IyiScheduler.state
     fiber = IyiScheduler.current
     return unless fiber.state == IyiFiberState::Running
-    return if IyiScheduler.exiting? || IyiSchedLock.held_here? || IyiRuntimeLock.held?
     root = st.root
     if st.worker && fiber.unit.is_a?(IyiUnit) && !fiber.homebound && !(root.is_a?(IyiFiber) && root.object_id == fiber.object_id)
       IyiWorkers.chaos_give_up(st, fiber)

@@ -111,7 +111,7 @@ src/compiler/foundation/call_marks.iyi 7
 src/compiler/foundation/compile_stop.iyi 7
 src/compiler/foundation/entry_source.iyi 12
 src/compiler/foundation/enums.iyi 8
-src/compiler/foundation/error_text.iyi 79
+src/compiler/foundation/error_text.iyi 81
 src/compiler/foundation/errors.iyi 28
 src/compiler/foundation/location.iyi 97
 src/compiler/foundation/named_key.iyi 5
@@ -279,7 +279,7 @@ src/compiler/macros/coverage.iyi 19
 # file shrank: the file holds 60 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/macros/engine.iyi 62
 src/compiler/macros/interpreter.iyi 206
-src/compiler/macros/interpreter.iyi@windows 196
+src/compiler/macros/interpreter.iyi@windows 207
 # file shrank: the file holds 50 declarations and every one agrees; this row was 54 while the file held more
 src/compiler/macros/methods.iyi 57
 src/compiler/macros/nodes.iyi 22
@@ -365,8 +365,8 @@ src/compiler/native/link/wasi_link.iyi 12
 src/compiler/native/lower.iyi 48
 src/compiler/native/mir.iyi 367
 src/compiler/native/mir.iyi@darwin 410
-src/compiler/native/mir.iyi@linux 400
-src/compiler/native/mir.iyi@windows 398
+src/compiler/native/mir.iyi@linux 410
+src/compiler/native/mir.iyi@windows 410
 src/compiler/native/mir_clean.iyi 6
 src/compiler/native/mir_const.iyi 9
 src/compiler/native/obj/codeview.iyi 3
@@ -548,9 +548,9 @@ src/iyi/array.iyi 109
 src/iyi/atomic.iyi 9
 src/iyi/chaos.iyi 65
 src/iyi/chaos_points.iyi 7
-src/iyi/concurrency.iyi 744
-src/iyi/concurrency.iyi@darwin 763
-src/iyi/concurrency.iyi@windows 770
+src/iyi/concurrency.iyi 764
+src/iyi/concurrency.iyi@darwin 764
+src/iyi/concurrency.iyi@windows 790
 src/iyi/enum.iyi 16
 src/iyi/file.iyi 10
 src/iyi/file.iyi@windows 12
@@ -567,9 +567,9 @@ src/iyi/io.iyi@windows 49
 src/iyi/macros.iyi 1
 src/iyi/number.iyi 69
 src/iyi/object.iyi 28
-src/iyi/prelude.iyi 774
+src/iyi/prelude.iyi 781
 src/iyi/prelude.iyi@darwin 793
-src/iyi/prelude.iyi@windows 884
+src/iyi/prelude.iyi@windows 891
 src/iyi/primitives.iyi 587
 src/iyi/range.iyi 16
 src/iyi/set.iyi 13

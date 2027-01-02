@@ -1,0 +1,21 @@
+# A chaos point on a thread that holds the heap's lock (SPEC.md III.4.17).
+# The thread is the program's own, so it has no scheduler state until
+# something makes it one; a point must not, an allocation waiting for the
+# lock the thread holds. std_gc_exercise's holder deadlocked so.
+#
+#   IYI_CHAOS=1 IYI_WORKERS=2 ./chaos_heap_lock
+#
+# bench/chaos_exercise.sh runs it under seeds.
+
+@[Unsafe("takes the runtime's heap lock to hold it across chaos points, as bench/std_gc_exercise does")]
+module bench/chaos_heap_lock
+
+passed = Atomic(Int32).new(0)
+holder = IyiThread.start do
+  IyiHeap.lock
+  64.times { passed.add(1) }
+  IyiHeap.unlock
+  nil
+end
+holder.join
+puts "#{passed.get} points passed under the heap's lock"

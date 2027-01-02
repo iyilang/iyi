@@ -1,6 +1,7 @@
 # The locals of a constant's, a class variable's and an instance variable's initializer and of a fun's body are stored as
 # the union of what each is given, and one that is read where nothing gave it a value is nil.
 @[Unsafe("a fun is written here")]
+import std/static_array
 
 class Setup
   @width : Int32 = (value = 1; value = "wide" if Setup.on?; value.is_a?(String) ? value.size : value)
@@ -33,6 +34,19 @@ struct Item
   end
 end
 
+# Leaves words that are no nil where the frames of the next call will be, so that a local an initializer reads before
+# anything wrote it is seen to be nil only because the initializer made it so.
+@[NoInline]
+def soil : UInt64
+  words = uninitialized UInt64[512]
+  i = 0
+  while i < 512
+    words[i] = 0x0101_0101_0101_0101_u64
+    i = i &+ 1
+  end
+  words[511]
+end
+
 STEPS = (step = 1; while step.is_a?(Int32)
   step = "step#{step}"
 end; step)
@@ -46,6 +60,7 @@ fun fixture_mixed(x : Int32) : Int32
 end
 
 2.times do
+  soil
   setup = Setup.new
   puts setup.width, setup.given, setup.missed, setup.last
 end

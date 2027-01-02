@@ -153,7 +153,7 @@ def extras(rng):
                        [rng.choice(["Int64", "Float64"]) for _ in range(rng.randint(2, 9))]])
 
 
-def cycle(rng, k):
+def cycle(rng, k, windows=False):
     """Functions that call each other: as `function` returns it, `start` calling the first of them."""
     count = rng.choice([2, 2, 3])
     kind = rng.choice(["int", "int", "int", "pair", "wide", "maybe", "union", "bool", "nil", "narrow"])
@@ -164,6 +164,11 @@ def cycle(rng, k):
     signatures = [shared if same else extras(rng) for _ in range(count)]
     # Beyond the registers a jump hands over only what arrived in as many places.
     deep = same or all(len(s) <= 1 and "Float64" not in s for s in signatures)
+    if windows and not same:
+        # Four argument registers and not six: the words a signature leaves on the stack, a result in memory's address
+        # among them, must be as many in every function of the cycle for each jump round it to have the room.
+        ahead = 3 + method + pointer + (kind in ("pair", "wide", "maybe", "union"))
+        deep = deep and len({max(0, ahead + len(s) - 4) for s in signatures}) == 1
     names = [f"f{k}_{i}" for i in range(count)]
     result = {"int": "Int64", "pair": "{Int64, Int64}", "wide": "{" + ", ".join(["Int64"] * WIDE) + "}", "maybe": "Int64 | Nil",
               "union": "Int64 | String", "bool": "Bool", "nil": "Nil", "narrow": "Int32"}[kind]
@@ -239,12 +244,12 @@ def cycle(rng, k):
     return source, start, more, deep, head
 
 
-def program(seeds):
+def program(seeds, windows=False):
     sources, runs, deeps = [], [], []
     for seed in seeds:
         rng = random.Random(seed)
         if seed % 3 == 2:
-            source, start, more, deep, ready = cycle(rng, seed)
+            source, start, more, deep, ready = cycle(rng, seed, windows)
             if ready:
                 runs.append(f"  {ready.strip()}")
         else:
@@ -273,7 +278,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         for start in range(first, last, PER_PROGRAM):
             seeds = range(start, min(last, start + PER_PROGRAM))
-            text, deeps = program(seeds)
+            text, deeps = program(seeds, "windows" in target)
             path = Path(work) / "flow.iyi"
             path.write_text(text, encoding="utf-8", newline="\n")
             binaries = []

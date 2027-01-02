@@ -314,7 +314,7 @@ puts memory_sums(longs, n)
 puts taken_before_store(longs, 77_i64, n.to_i64)
 puts taken_before_store(longs, n.to_i64 &* 3_i64, 5_i64)
 puts longs[0]
-8.times { |i| puts read_then_moved(longs, i.to_i64, 1000_i64), read_then_masked((longs + i).address, 99_i64), read_then_added(longs, i.to_i64, 7_i64 &- i.to_i64, 3_i64) }
+8.times { |i| puts read_then_moved(longs, i.to_i64, 1000_i64 &+ i.to_i64), read_then_masked((longs + i).address, 99_i64 &+ i.to_i64), read_then_added(longs, i.to_i64, 7_i64 &- i.to_i64, 3_i64 &+ i.to_i64) }
 puts walked(longs, n.to_i64)
 puts float_sums(floats, n, 1.5)
 puts quotient128(170141183460469231731687303715884105727_i128, 12345678901_i128)

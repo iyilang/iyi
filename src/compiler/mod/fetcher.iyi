@@ -82,8 +82,8 @@ pub class Fetcher
     held = ModCache.held_path(path, version.to_s)
     if File.file?(File.join(held, "iyi.mod"))
       staging = Fetcher.staging("fetch", parent)
-      File.rename(held, staging)
-      return {staging, nil}
+      # Another build may take the held clone first: then this one clones its own.
+      return {staging, nil} if File.rename_new?(held, staging).nil?
     end
     {Fetcher.clone(path, version, parent), nil}
   end
@@ -163,14 +163,18 @@ pub class Fetcher
     if problem = ModFile.major_problem(path, version)
       mod_fail(problem)
     end
+    # A held clone is another build's to take at any moment: it is read at once or not at all, and this build's own
+    # clone is read before it goes to wait there.
     held = ModCache.held_path(path, version.to_s)
-    unless File.file?(File.join(held, "iyi.mod"))
+    fetched = File.read?(File.join(held, "iyi.mod"))
+    unless fetched.is_a?(String)
       Dir.mkdir_p(File.dirname(held))
       staging = Fetcher.clone(path, version, File.dirname(held))
-      Fetcher.settle(staging, held)
+      fetched = Fetcher.read_text(File.join(staging, "iyi.mod"))
+      # A clone that waits there already is as good: then this one goes.
+      File.rename_new?(staging, held)
       ModErrors.discard(staging)
     end
-    fetched = Fetcher.read_text(File.join(held, "iyi.mod"))
     yield fetched
     Fetcher.store_download(cached, fetched)
     fetched

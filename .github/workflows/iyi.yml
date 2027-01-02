@@ -2366,6 +2366,17 @@ jobs:
       - name: Packages resolve by minimal version selection
         run: bash bench/packages_resolve.sh
 
+      # The same with the self-hosted compiler, which alone is also held to two builds at once taking a manifest clone
+      # from each other: strace holds one of them in its rename.
+      - name: Packages resolve, with the self-hosted compiler
+        run: |
+          command -v strace > /dev/null || { apt-get update -qq && apt-get install -y -qq strace; }
+          mkdir -p .build/port/bin .build/port/share/iyi/src
+          ln -sfn "$PWD/src/iyi" .build/port/share/iyi/src/iyi
+          ln -sfn "$PWD/src/std" .build/port/share/iyi/src/std
+          ./bin/iyi build -o .build/port/bin/iyi src/compiler/stage1.iyi
+          IYI="$PWD/.build/port/bin/iyi" bash bench/packages_resolve.sh
+
       # The same pinned package and bytes are hashed on Linux, macOS and
       # Windows, so the JSON can be compared across the three native hosts.
       - name: Package doc JSON for iyilang/db v0.5.0
@@ -6492,8 +6503,9 @@ jobs:
     needs: [plan, selfhost-ir-oracle, selfhost-build-windows]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-windows') }}
     runs-on: windows-2025
-    # 300 since error_text alone takes 159 to 190 minutes here and grows with train 23: run 52025384177's shard 8 took 198.
-    timeout-minutes: 300
+    # 360, the most a hosted job may have, since a third of the compile gate takes 226 to 234 minutes here and more:
+    # run 53239829559's selfhost_compile_3_exercise was killed at 254, in its last mutation proofs.
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -6569,9 +6581,9 @@ jobs:
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           # What a gate may take is its own limit (bench/selfhost_gates.sh gate_limit), no more than what the job has left:
-          # 300 minutes, less the setup before the gates (a generous 40) is 15,600 s. A gate that hangs is killed, named and
+          # 360 minutes, less the setup before the gates (a generous 40) is 19,200 s. A gate that hangs is killed, named and
           # its log printed, before the job's own limit cancels it and loses every log.
-          SELFHOST_JOB_SECONDS: "15600"
+          SELFHOST_JOB_SECONDS: "19200"
           SELFHOST_GATE_LIMIT: ${{ inputs.gate_limit }}
         run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15
 

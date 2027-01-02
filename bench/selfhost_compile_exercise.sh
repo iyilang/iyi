@@ -851,13 +851,21 @@ pointer_of_union_port() {
 # A body that closes over a variable it assigns again is typed again by itself, and the program is typed from source once.
 # What a thrown-away pass gave the classes the next one does not find.
 DISCARDED_DIR="$REPO/bench/fixtures/compile_discarded_pass"
-# chain.iyi without MainVisitor::STRAY_BUDGET types its last def 2^17 times, for minutes and gigabytes.
+# chain.iyi without MainVisitor::STRAY_BUDGET types its last def 2^17 times, for minutes and gigabytes. A machine fast
+# enough to end that within the time limit is told by the memory: 0.3 GB with the budget and 6 GB without. Windows
+# Python reports none, and there the time has been enough.
 discarded_chain_port() {
   rm -f "$WORK/iyi_discarded_chain$EXE"
   (cd "$DISCARDED_DIR" && "$PY" -c 'import subprocess, sys
-sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, timeout=60).returncode)' \
+code = subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, timeout=60).returncode
+if sys.platform != "win32":
+    import resource
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // (1024 if sys.platform == "darwin" else 1)
+    if peak > 2 << 20:
+        sys.exit("the compiler took %d MB" % (peak >> 10))
+sys.exit(code)' \
     "$COMPILE" chain.iyi -o "$WORK_NATIVE/iyi_discarded_chain$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_discarded_chain.log" 2>&1 \
-    || { set_why "chain.iyi is not compiled within 60 s: $(tail -n 2 "$WORK/iyi_discarded_chain.log")"; return 1; }
+    || { set_why "chain.iyi is not compiled within 60 s and 2 GB: $(tail -n 2 "$WORK/iyi_discarded_chain.log")"; return 1; }
   "$WORK/iyi_discarded_chain$EXE" > "$WORK/out_iyi_discarded_chain.txt" 2> /dev/null \
     && cmp -s "$WORK/out_iyi_discarded_chain.txt" "$WORK/out_cr_discarded_chain.txt" && return 0
   set_why "chain.iyi printed $(cat "$WORK/out_iyi_discarded_chain.txt")"

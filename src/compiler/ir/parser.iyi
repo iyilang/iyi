@@ -1546,7 +1546,8 @@ class IrParser
       end
       return fields[index]
     end
-    return agg.element_type if agg.array?
+    # A vector too: a lane taken out of its register (ir/opt/pairs.iyi).
+    return agg.element_type if agg.array? || agg.vector?
     c.fail("extractvalue needs an aggregate, not #{agg}")
     agg
   end

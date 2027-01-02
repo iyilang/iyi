@@ -1,0 +1,509 @@
+module compiler/ir/opt/pairs
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, InstAux, GepAux, MemAux}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/opt/analysis::{KeptTables}
+import compiler/ir/opt/effects::{ordered_memory?, reads_memory?, writes_memory?, opaque?, has_side_effects?}
+import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/edit::{new_inst}
+
+# Pairs of doubles: two stores of a block to neighbouring fields, whose values are made alike, are made as one.
+#
+#   p.vx = p.vx - dx * m     v = <dx, dy>   (from p.x - q.x, p.y - q.y, each two loads of one register)
+#   p.vy = p.vy - dy * m     <p.vx, p.vy> = <p.vx, p.vy> - v * <m, m>
+#
+# Each lane does the operation its number did, on the same numbers, so the results are the same to the bit: nothing is
+# regrouped and nothing is fused. A lane read by an instruction that is not paired is taken out of its register again.
+#
+# The instructions of the block are put in an order in which each follows what it reads, and every two accesses of memory of which
+# one writes, and that may touch the same bytes, stay in the order they had. Where no such order exists, the block stays as it was.
+
+# The most a block may be for its instructions to be put in another order.
+PAIRS_BLOCK_MOST = 400
+
+# What two lanes are: two loads of neighbouring doubles, one operation on two pairs, one value in both, or two stores of them.
+enum PairKind
+  Load
+  Arith
+  Splat
+  Store
+end
+
+class Pairing
+  getter kind : PairKind
+  getter first : Value
+  getter second : Value
+  getter parts : Array(Pairing)
+  property made : Value?
+  # Of a pair: where its later instruction stood, and its place among what is ordered.
+  property key : Int64
+  property unit : Int32
+
+  def initialize(@kind : PairKind, @first : Value, @second : Value, @parts : Array(Pairing))
+    @made = nil
+    @key = 0_i64
+    @unit = -1
+  end
+end
+
+class Spot
+  getter base : Value
+  getter offset : Int64
+
+  def initialize(@base : Value, @offset : Int64)
+  end
+end
+
+class Lane
+  getter pairing : Pairing
+  getter at : Int32
+
+  def initialize(@pairing : Pairing, @at : Int32)
+  end
+end
+
+class Pairs
+  def initialize(@mod : Module, @fn : Function)
+    @changed = false
+    # The instructions that read a value, of the whole function; of the block looked at, each one's position.
+    @users = Hash(Value, Array(Inst)).new
+    @position = Hash(Value, Int32).new
+    @lanes = Hash(Value, Lane).new
+    @splats = Hash(Value, Pairing).new
+    @made = [] of Pairing
+    # Of every block paired: what the pairs' numbers are read as from now on, and the addresses the pairs no longer use.
+    @taken = Hash(Value, Value).new
+    @dropped = [] of Inst
+  end
+
+  def run : Bool
+    @fn.blocks.each do |block|
+      block.insts.each do |inst|
+        inst.args.each do |arg|
+          next unless arg.is_a?(Inst)
+          @users[arg] = [] of Inst unless @users.has_key?(arg)
+          @users[arg] << inst
+        end
+      end
+    end
+    @fn.blocks.each { |block| try_block(block) }
+    return false unless @changed
+    finish
+    true
+  end
+
+  def try_block(block : Block) : Nil
+    return if block.insts.size > PAIRS_BLOCK_MOST
+    stores = [] of Inst
+    block.insts.each do |inst|
+      stores << inst if inst.op == Op::Store && inst.args[0].type.double? && !ordered_memory?(inst)
+    end
+    return if stores.size < 2
+    @position.clear
+    block.insts.each_with_index { |inst, k| @position[inst] = k }
+    @lanes.clear
+    @splats.clear
+    @made.clear
+    spots = stores.map { |s| spot(s.args[1]) }
+    # The lowest first, so that three fields in a row pair the first two; a store whose pair is refused may still be the
+    # lower one of the next.
+    ascending(spots).each do |k|
+      next if @lanes.has_key?(stores[k])
+      other = next_store(stores, spots, k)
+      try_seed(stores[k], stores[other]) unless other < 0
+    end
+    return if @made.empty?
+    reorder(block)
+  end
+
+  # Where an address points: the value the constant steps of a chain of getelementptr start from, and the bytes they add.
+  def spot(address : Value) : Spot
+    at = address
+    offset = 0_i64
+    while at.is_a?(Inst) && at.as(Inst).op == Op::Gep
+      more = step_of(at.as(Inst))
+      break unless more
+      offset = offset + more
+      at = at.as(Inst).args[0]
+    end
+    Spot.new(at, offset)
+  end
+
+  def step_of(gep : Inst) : Int64?
+    return nil unless gep.aux.is_a?(GepAux)
+    type = gep.aux.as(GepAux).source_type
+    offset = 0_i64
+    k = 1
+    while k < gep.args.size
+      return nil if gep.args[k].type.bits < 8
+      n = int_value(gep.args[k])
+      return nil if n.nil?
+      n = n.as(Int64)
+      return nil if n < -65536_i64 || n > 65536_i64
+      if k > 1
+        if type.struct?
+          return nil if n < 0_i64 || n >= type.fields.size.to_i64
+          offset = offset + @mod.layout.offset_of(type, n.to_i32)
+          type = type.fields[n.to_i32]
+          k = k + 1
+          next
+        end
+        return nil unless type.array?
+        type = type.element_type
+      end
+      size = @mod.layout.alloc_size(type)
+      return nil if size > 65536_i64
+      offset = offset + n * size
+      k = k + 1
+    end
+    offset
+  end
+
+  def beside?(one : Spot, other : Spot) : Bool
+    one.base == other.base && other.offset == one.offset + 8_i64 # pairs-beside
+  end
+
+  # The positions of the spots in the order of their offsets, those of one offset as they stood.
+  def ascending(spots : Array(Spot)) : Array(Int32)
+    order = [] of Int32
+    spots.each_with_index do |spot, k|
+      at = order.size
+      while at > 0 && spots[order[at - 1]].offset > spot.offset
+        at = at - 1
+      end
+      order.insert(at, k)
+    end
+    order
+  end
+
+  def next_store(stores : Array(Inst), spots : Array(Spot), k : Int32) : Int32
+    stores.each_with_index do |other, j|
+      return j if !@lanes.has_key?(other) && beside?(spots[k], spots[j])
+    end
+    -1
+  end
+
+  # Pairs what two neighbouring stores write, and keeps the pairs when they are fewer instructions than what they replace.
+  def try_seed(store : Inst, other : Inst) : Nil
+    mark = @made.size
+    value = build(store.args[0], other.args[0])
+    return unless value
+    seed = Pairing.new(PairKind::Store, store, other, [value])
+    enter_pair(seed, store, other)
+    rollback(mark) unless gains?(mark)
+  end
+
+  def enter_pair(pairing : Pairing, first : Value, second : Value) : Nil
+    @lanes[first] = Lane.new(pairing, 0)
+    @lanes[second] = Lane.new(pairing, 1)
+    @made << pairing
+  end
+
+  def rollback(mark : Int32) : Nil
+    while @made.size > mark
+      gone = @made.pop
+      if gone.kind == PairKind::Splat
+        @splats.delete(gone.first)
+      else
+        @lanes.delete(gone.first)
+        @lanes.delete(gone.second)
+      end
+    end
+  end
+
+  # Whether the pairs made since `mark` are fewer instructions than the ones they stand for: each is one, and so is every second
+  # number taken out again for a reader that is not paired. Pairs that only copy are left, whose loads may read what narrow
+  # stores have just written.
+  def gains?(mark : Int32) : Bool
+    gone = 0
+    added = 0
+    arithmetic = false
+    k = mark
+    while k < @made.size
+      one = @made[k]
+      k = k + 1
+      added = added + 1
+      next if one.kind == PairKind::Splat
+      gone = gone + 2
+      arithmetic = true if one.kind == PairKind::Arith
+      added = added + 1 if one.kind != PairKind::Store && read_alone?(one.second)
+    end
+    arithmetic && gone > added # pairs-gain
+  end
+
+  def read_alone?(v : Value) : Bool
+    users = @users[v]?
+    return false unless users
+    users.any? { |user| !@lanes.has_key?(user) }
+  end
+
+  def here?(v : Value) : Bool
+    v.is_a?(Inst) && @position.has_key?(v) && v.as(Inst).op != Op::Phi
+  end
+
+  # Two numbers as the lanes of one register, or nil: one value twice, or two instructions of the block that are alike.
+  def build(a : Value, b : Value) : Pairing?
+    return nil unless a.type.double? && b.type.double?
+    if a == b
+      return nil if @lanes.has_key?(a)
+      return @splats[a] if @splats.has_key?(a)
+      splat = Pairing.new(PairKind::Splat, a, a, [] of Pairing)
+      @splats[a] = splat
+      @made << splat
+      return splat
+    end
+    return nil unless here?(a) && here?(b)
+    if @lanes.has_key?(a)
+      lane = @lanes[a]
+      return nil unless lane.at == 0 && lane.pairing.second == b # pairs-lane-order
+      return lane.pairing
+    end
+    return nil if @lanes.has_key?(b) || @splats.has_key?(a) || @splats.has_key?(b)
+    one = a.as(Inst)
+    other = b.as(Inst)
+    return nil unless one.op == other.op
+    if one.op == Op::Load
+      return nil if ordered_memory?(one) || ordered_memory?(other) || !beside?(spot(one.args[0]), spot(other.args[0]))
+      loads = Pairing.new(PairKind::Load, one, other, [] of Pairing)
+      enter_pair(loads, one, other)
+      return loads
+    end
+    op = one.op
+    return nil unless op == Op::FAdd || op == Op::FSub || op == Op::FMul || op == Op::FDiv
+    mark = @made.size
+    x = build(one.args[0], other.args[0])
+    y = x ? build(one.args[1], other.args[1]) : nil
+    if y.nil? && (op == Op::FAdd || op == Op::FMul) # pairs-swaps
+      rollback(mark)
+      x = build(one.args[0], other.args[1])
+      y = x ? build(one.args[1], other.args[0]) : nil
+    end
+    if x.nil? || y.nil? || @lanes.has_key?(a) || @lanes.has_key?(b) || @splats.has_key?(a) || @splats.has_key?(b)
+      rollback(mark)
+      return nil
+    end
+    alike = Pairing.new(PairKind::Arith, one, other, [x, y])
+    enter_pair(alike, one, other)
+    alike
+  end
+
+  # Whether two instructions must stay in the order they have.
+  def ordered?(one : Inst, other : Inst) : Bool
+    first = barrier?(one)
+    second = barrier?(other)
+    return false unless (first || reads_memory?(one) || writes_memory?(one)) && (second || reads_memory?(other) || writes_memory?(other))
+    return true if first || second
+    return false unless writes_memory?(one) || writes_memory?(other) # pairs-writes
+    !apart?(one, other)
+  end
+
+  def barrier?(inst : Inst) : Bool
+    return true if opaque?(inst) || (inst.op != Op::Store && has_side_effects?(inst))
+    inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem
+  end
+
+  # Whether two plain accesses of one base touch no byte in common.
+  def apart?(one : Inst, other : Inst) : Bool
+    return false unless (one.op == Op::Load || one.op == Op::Store) && (other.op == Op::Load || other.op == Op::Store)
+    a = spot(one.op == Op::Load ? one.args[0] : one.args[1])
+    b = spot(other.op == Op::Load ? other.args[0] : other.args[1])
+    return false unless a.base == b.base # pairs-one-base
+    size = @mod.layout.store_size(one.op == Op::Load ? one.type : one.args[0].type)
+    other_size = @mod.layout.store_size(other.op == Op::Load ? other.type : other.args[0].type)
+    a.offset + size <= b.offset || b.offset + other_size <= a.offset
+  end
+
+  # The block in its new order: a unit is an instruction that stays, a pair, or a number taken out of one.
+  def reorder(block : Block) : Nil
+    units = [] of Inst
+    keys = [] of Int64
+    after = [] of Array(Int32)
+    waits = [] of Int32
+    # The unit each instruction of the block became, -1 for a phi and the terminator; and the numbers taken out again.
+    unit_of = Hash(Value, Int32).new
+    extracts = Hash(Value, Value).new
+    extract_unit = Hash(Value, Int32).new
+    term = block.terminator
+    @made.each { |one| one.key = one.kind == PairKind::Splat ? -1_i64 : @position[one.second].to_i64 * 4_i64 }
+    @made.each do |one|
+      next if one.kind == PairKind::Splat
+      if @position[one.first] * 4 > one.key
+        one.key = @position[one.first].to_i64 * 4_i64
+      end
+      # A splat stands just ahead of the first pair that reads it.
+      one.parts.each do |part|
+        part.key = one.key - 1_i64 if part.kind == PairKind::Splat && (part.key < 0_i64 || part.key > one.key - 1_i64)
+      end
+    end
+    vector = @mod.types.vector_of(@mod.types.double, 2)
+    @made.each do |one|
+      made = case one.kind
+             when PairKind::Splat then new_inst(Op::Splat, vector, [one.first] of Value)
+             when PairKind::Load
+               load = one.first.as(Inst)
+               new_inst(Op::Load, vector, [load.args[0]] of Value, 0_i64, MemAux.plain(8))
+             when PairKind::Store
+               store = one.first.as(Inst)
+               new_inst(Op::Store, store.type, [one.parts[0].made.as(Value), store.args[1]] of Value, 0_i64, MemAux.plain(8))
+             else
+               arith = one.first.as(Inst)
+               new_inst(arith.op, vector, [one.parts[0].made.as(Value), one.parts[1].made.as(Value)] of Value)
+             end
+      made.loc = one.first.as(Inst).loc if one.kind != PairKind::Splat
+      one.made = made
+      one.unit = units.size
+      units << made
+      keys << one.key
+      after << [] of Int32
+      waits << 0
+      if one.kind != PairKind::Splat
+        unit_of[one.first] = one.unit
+        unit_of[one.second] = one.unit
+      end
+      next if one.kind == PairKind::Store || one.kind == PairKind::Splat
+      [one.first, one.second].each_with_index do |number, k|
+        next unless read_alone?(number)
+        taken = new_inst(Op::ExtractValue, @mod.types.double, [made] of Value, k.to_i64) # pairs-which-lane
+        taken.loc = number.as(Inst).loc
+        extracts[number] = taken
+        extract_unit[number] = units.size
+        units << taken
+        keys << one.key + 1_i64
+        after << [] of Int32
+        waits << 0
+        link(after, waits, one.unit, units.size - 1)
+      end
+    end
+    block.insts.each_with_index do |inst, k|
+      next if inst == term || inst.op == Op::Phi || @lanes.has_key?(inst)
+      unit_of[inst] = units.size
+      units << inst
+      keys << k.to_i64 * 4_i64
+      after << [] of Int32
+      waits << 0
+    end
+    # What reads what.
+    block.insts.each do |inst|
+      next if inst == term || inst.op == Op::Phi || @lanes.has_key?(inst)
+      inst.args.each do |arg|
+        if extract_unit.has_key?(arg)
+          link(after, waits, extract_unit[arg], unit_of[inst])
+        elsif unit_of.has_key?(arg)
+          link(after, waits, unit_of[arg], unit_of[inst])
+        end
+      end
+    end
+    @made.each do |one|
+      one.parts.each { |part| link(after, waits, part.unit, one.unit) }
+      read = case one.kind
+             when PairKind::Splat then one.first
+             when PairKind::Load  then one.first.as(Inst).args[0]
+             when PairKind::Store then one.first.as(Inst).args[1]
+             else                      nil.as(Value?)
+             end
+      next unless read
+      if extract_unit.has_key?(read)
+        link(after, waits, extract_unit[read], one.unit)
+      elsif unit_of.has_key?(read)
+        link(after, waits, unit_of[read], one.unit)
+      end
+    end
+    # What must stay in order.
+    memory = [] of Inst
+    block.insts.each do |inst|
+      next if inst == term || inst.op == Op::Phi
+      next unless barrier?(inst) || reads_memory?(inst) || writes_memory?(inst)
+      memory.each do |before|
+        next unless ordered?(before, inst)
+        from = unit_of[before]
+        to = unit_of[inst]
+        link(after, waits, from, to) if from != to
+      end
+      memory << inst
+    end
+    order = schedule(keys, after, waits)
+    return unless order # pairs-no-order
+    rest = [] of Inst
+    block.insts.each { |inst| rest << inst if inst.op == Op::Phi }
+    order.each { |u| rest << units[u] }
+    rest << term
+    block.insts.clear
+    rest.each { |inst| block.insts << inst }
+    @made.each do |one|
+      next unless one.kind == PairKind::Load || one.kind == PairKind::Store
+      address = one.second.as(Inst).args[one.kind == PairKind::Load ? 0 : 1]
+      @dropped << address.as(Inst) if address.is_a?(Inst) && address.as(Inst).op == Op::Gep
+    end
+    extracts.each { |number, taken| @taken[number] = taken }
+    @changed = true
+  end
+
+  def link(after : Array(Array(Int32)), waits : Array(Int32), from : Int32, to : Int32) : Nil
+    after[from] << to
+    waits[to] = waits[to] + 1
+  end
+
+  # The units in an order that follows every link, the one that stood first where there is a choice; nil when the links go round.
+  def schedule(keys : Array(Int64), after : Array(Array(Int32)), waits : Array(Int32)) : Array(Int32)?
+    ready = [] of Int32
+    waits.each_with_index { |n, u| ready << u if n == 0 }
+    order = [] of Int32
+    until ready.empty?
+      best = 0
+      ready.each_with_index { |u, k| best = k if keys[u] < keys[ready[best]] }
+      u = ready[best]
+      ready[best] = ready[ready.size - 1]
+      ready.pop
+      order << u
+      after[u].each do |v|
+        waits[v] = waits[v] - 1
+        ready << v if waits[v] == 0
+      end
+    end
+    order.size == keys.size ? order : nil
+  end
+
+  # Every read of a number of a pair reads what was taken out of its register, and the second addresses of the pairs go.
+  def finish : Nil
+    read = Hash(Value, Bool).new
+    @fn.blocks.each do |block|
+      block.insts.each do |inst|
+        k = 0
+        while k < inst.args.size
+          arg = inst.args[k]
+          if @taken.has_key?(arg)
+            arg = @taken[arg]
+            inst.args[k] = arg
+          end
+          read[arg] = true
+          k = k + 1
+        end
+      end
+    end
+    dead = Hash(Value, Bool).new
+    @dropped.each { |gep| dead[gep] = true unless read.has_key?(gep) }
+    return if dead.empty?
+    @fn.blocks.each do |block|
+      k = 0
+      while k < block.insts.size
+        if dead.has_key?(block.insts[k])
+          block.insts.delete_at(k)
+        else
+          k = k + 1
+        end
+      end
+    end
+  end
+end
+
+# x86_64 alone: its back end takes a number out of a register of two (native/amd64/isel.iyi).
+pub def run_pairs(mod : Module, fn : Function) : Bool
+  return false if fn.declaration? || mod.target.architecture != "x86_64"
+  return false unless Pairs.new(mod, fn).run
+  fn.relink
+  KeptTables.forget(fn)
+  true
+end

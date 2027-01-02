@@ -1,0 +1,141 @@
+module pairs
+
+import std/float
+import std/math::{Math}
+
+# Two doubles stored side by side and made alike are made as one register of two (ir/opt/pairs.iyi): a kernel of bodies,
+# which also meets itself, so a store writes what a later load of the same pair reads; operands that cross from one lane to
+# the other; a store between the two loads of a pair; and a lane read alone, the upper one as well as the lower.
+
+class Body
+  property x : Float64
+  property y : Float64
+  property vx : Float64
+  property vy : Float64
+  property m : Float64
+
+  def initialize(@x : Float64, @y : Float64, @vx : Float64, @vy : Float64, @m : Float64)
+  end
+end
+
+@[NoInline]
+def kick(a : Body, b : Body, dt : Float64) : Float64
+  dx = a.x - b.x
+  dy = a.y - b.y
+  d = Math.sqrt(dx * dx + dy * dy + 0.25)
+  mag = dt / (d * d * d)
+  am = a.m * mag
+  bm = b.m * mag
+  a.vx = a.vx - dx * bm
+  a.vy = a.vy - dy * bm
+  b.vx = b.vx + dx * am
+  b.vy = b.vy + dy * am
+  a.x = a.x + dt * a.vx
+  a.y = a.y + dt * a.vy
+  dy
+end
+
+# The second lane takes its operands the other way round: a sum allows it, a difference does not.
+@[NoInline]
+def crossed(a : Body, b : Body) : Nil
+  m = b.m
+  a.vx = a.x + m
+  a.vy = m + a.y
+  b.vx = a.x - m
+  b.vy = m - a.y
+end
+
+# What is stored between the two loads may be what the second reads.
+@[NoInline]
+def between(a : Body, b : Body) : Nil
+  x = a.x + 1.5
+  b.y = a.y * 3.0
+  y = a.y + 1.5
+  b.vx = x
+  b.vy = y
+end
+
+@[NoInline]
+def aside(v : Float64) : Float64
+  Math.sqrt(v * v + 1.0) - 2.0
+end
+
+# A pair made ahead of a call and read behind it, in a register the call does not keep.
+@[NoInline]
+def across(a : Body, b : Body, m : Float64) : Nil
+  x = a.x - m
+  y = a.y - m
+  c = aside(x + y)
+  b.vx = x * c
+  b.vy = y * c
+end
+
+# The lanes of a pair asked for in the other order.
+@[NoInline]
+def swapped(a : Body, b : Body, c : Float64) : Nil
+  x = a.x / b.m
+  y = a.y / b.m
+  b.vx = x + c
+  b.vy = y + c
+  a.vx = y - c
+  a.vy = x - c
+end
+
+k = Program.args.size
+bodies = [] of Body
+n = 0
+while n < 5
+  f = (n + k).to_f64
+  bodies << Body.new(1.0 + f * 1.7, 2.0 - f * 0.9, 0.1 * f, 0.0 - 0.2 * f, 1.0 + f * 0.25)
+  n = n + 1
+end
+
+step = 0
+sum = 0.0
+while step < 200
+  i = 0
+  while i < bodies.size
+    j = i
+    while j < bodies.size
+      sum = sum + kick(bodies[i], bodies[j], 0.01)
+      j = j + 1
+    end
+    i = i + 1
+  end
+  step = step + 1
+end
+puts sum
+
+i = 0
+while i < bodies.size
+  a = bodies[i]
+  b = bodies[(i + 1) % bodies.size]
+  crossed(a, b)
+  puts a.vx
+  puts a.vy
+  puts b.vx
+  puts b.vy
+  between(a, i % 2 == 0 ? a : b)
+  puts a.y
+  puts b.y
+  puts b.vx
+  puts b.vy
+  across(a, b, sum)
+  puts b.vx
+  puts b.vy
+  swapped(a, b, sum)
+  puts a.vx
+  puts a.vy
+  puts b.vx
+  puts b.vy
+  i = i + 1
+end
+
+z = Body.new(0.0, -0.0, 0.0, 0.0, 0.0)
+swapped(z, z, -0.0)
+puts z.vx
+puts z.vy
+bodies.each do |body|
+  puts body.x
+  puts body.y
+end

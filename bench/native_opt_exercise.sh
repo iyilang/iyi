@@ -3947,6 +3947,30 @@ prove_mutation 'PK11: a check that asks for a word of the turn is taken with the
   'return nil if home == @header # pack-check-apart' 'next if home == @header # pack-check-apart' \
   -- mutation_check PK11 pack counted_keep || fail 'PK11 was not caught'
 mutation_result PK11
+prove_mutation 'PA1: two fields of two bodies are taken to lie apart' src/compiler/ir/opt/pairs.iyi \
+  'return false unless a.base == b.base # pairs-one-base' 'return true unless a.base == b.base # pairs-one-base' \
+  -- mutation_check PA1 pack pairs_keep || fail 'PA1 was not caught'
+mutation_result PA1
+prove_mutation 'PA2: a pair asked for in the other order is taken for the one asked' src/compiler/ir/opt/pairs.iyi \
+  'return nil unless lane.at == 0 && lane.pairing.second == b # pairs-lane-order' 'return nil unless lane.pairing.second == b || lane.pairing.first == b # pairs-lane-order' \
+  -- mutation_check PA2 pack pairs || fail 'PA2 was not caught'
+mutation_result PA2
+prove_mutation 'PA3: the operands of a difference cross from one lane to the other' src/compiler/ir/opt/pairs.iyi \
+  'if y.nil? && (op == Op::FAdd || op == Op::FMul) # pairs-swaps' 'if y.nil? # pairs-swaps' \
+  -- mutation_check PA3 pack pairs_keep || fail 'PA3 was not caught'
+mutation_result PA3
+prove_mutation 'PA4: pairs that only copy are made' src/compiler/ir/opt/pairs.iyi \
+  'arithmetic && gone > added # pairs-gain' 'gone > added # pairs-gain' \
+  -- mutation_check PA4 pack pairs_keep || fail 'PA4 was not caught'
+mutation_result PA4
+prove_mutation 'PA5: the lanes taken out of a pair change places' src/compiler/ir/opt/pairs.iyi \
+  '[made] of Value, k.to_i64) # pairs-which-lane' '[made] of Value, 1_i64 - k.to_i64) # pairs-which-lane' \
+  -- mutation_check PA5 pack pairs || fail 'PA5 was not caught'
+mutation_result PA5
+prove_mutation 'PA6: fields a double apart are taken to be side by side' src/compiler/ir/opt/pairs.iyi \
+  'other.offset == one.offset + 8_i64 # pairs-beside' 'other.offset == one.offset + 16_i64 # pairs-beside' \
+  -- mutation_check PA6 pack pairs_keep || fail 'PA6 was not caught'
+mutation_result PA6
 prove_mutation 'TM1: a limit is divided towards zero' src/compiler/ir/opt/bounds.iyi \
   'ahead(Op::Add, i64, [cut, below] of Value)' 'cut' \
   -- mutation_check TM1 bounds times || fail 'TM1 was not caught'

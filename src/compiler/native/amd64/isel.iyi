@@ -3472,10 +3472,29 @@ class X64Isel
   end
 
   def lower_extract(i : Inst) : Nil
+    return lower_lane(i) if i.args[0].type.vector?
     src = materialize(i.args[0])
     start = leaf_offset(i.args[0].type, i.aux_int.to_i32)
     count = leaf_count(i.type)
     bind_result(i, copy_all(src[start, count]))
+  end
+
+  # A double out of a register of two (ir/opt/pairs.iyi): the lower one by a copy, the upper one by a shuffle that puts it
+  # down (pshufd, which ties no register). The copy is as wide as the register and says so, which keeps the allocator from
+  # making one value of the two: it coalesces copies of 64 bits.
+  def lower_lane(i : Inst) : Nil
+    d = fpr
+    m = xop(XOp::MovF)
+    if i.aux_int == 1_i64 # lane-upper
+      m = xop(XOp::PackedShuffle)
+      m.imm = 0xEE_i64
+    end
+    m.fp = true
+    m.size = 128
+    m.defs << vop(d)
+    m.uses << vop(first_leaf(i.args[0]))
+    emit(m)
+    bind_result(i, [d])
   end
 
   def lower_insert(i : Inst) : Nil

@@ -18,6 +18,7 @@ import compiler/ir/opt/ifconv::{run_ifconv, returns_bit_tests?}
 import compiler/ir/opt/licm::{run_licm}
 import compiler/ir/opt/bounds::{run_bounds}
 import compiler/ir/opt/pack::{run_pack}
+import compiler/ir/opt/pairs::{run_pairs}
 import compiler/ir/opt/sink::{run_sink}
 import compiler/ir/opt/reduce::{run_reduce}
 import compiler/ir/opt/pool::{run_pool}
@@ -246,6 +247,12 @@ pub class TailFacts
   end
 end
 
+# The pack pass: loops taken several turns at a time (pack.iyi), then the pairs of doubles in what is left (pairs.iyi).
+def run_vectors(mod : Module, fn : Function) : Bool
+  packed = run_pack(mod, fn)
+  run_pairs(mod, fn) || packed
+end
+
 # One pass of the release tier's tail, which reads nothing of the module but its types, its layout and *facts*. It names them
 # itself: what these reach is all that threads may meet in.
 def run_tail_pass(mod : Module, fn : Function, id : PassId, facts : TailFacts) : Bool
@@ -267,7 +274,7 @@ def run_tail_pass(mod : Module, fn : Function, id : PassId, facts : TailFacts) :
   when PassId::Thread      then run_thread(mod, fn)
   when PassId::Reduce      then run_reduce(mod, fn)
   when PassId::Entry       then follow_entries(mod, fn, facts.entries, facts.bodies)
-  when PassId::Pack        then run_pack(mod, fn)
+  when PassId::Pack        then run_vectors(mod, fn)
   when PassId::Sink        then run_sink(mod, fn)
   when PassId::Pool        then run_pool(mod, fn)
   when PassId::Layout      then run_layout(mod, fn)
@@ -344,7 +351,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Thread       then run_thread(mod, fn)
   when PassId::Divide       then run_divide(mod, fn)
   when PassId::Bounds       then run_bounds(mod, fn)
-  when PassId::Pack         then run_pack(mod, fn)
+  when PassId::Pack         then run_vectors(mod, fn)
   when PassId::Sink         then run_sink(mod, fn)
   when PassId::Reduce       then run_reduce(mod, fn)
   when PassId::Pool         then run_pool(mod, fn)

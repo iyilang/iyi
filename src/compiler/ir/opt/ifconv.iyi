@@ -4,12 +4,13 @@ import std/indexable
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, IntPredicate, GepAux, MemAux, Ordering}
 import compiler/ir/intrinsics::{IntrinsicId}
-import compiler/ir/function::{Function}
+import compiler/ir/function::{Function, thread_local_operand?}
 import compiler/ir/types::{IrType}
 import compiler/ir/module::{Module}
 import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DefUse, SparePlace}
 import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/prove::{inverse}
 import compiler/ir/opt/fold::{canonical, int_value, unsigned_value}
 
 # Hoist a checked step of one by making its operand the condition, zero on the bypass edge. The overflow
@@ -533,8 +534,7 @@ def choose_flag(head : Block, cond : Value, yes : Value, no : Value) : Value
   known = (constant ? yes : no).as(Inst).aux_int != 0_i64
   other = constant ? no : yes
   if constant != known # flag-side
-    cond = new_inst(Op::Xor, cond.type, [cond, new_inst(Op::ConstInt, cond.type, [] of Value, 1_i64)] of Value)
-    head.insts << cond.as(Inst)
+    cond = complement(head, cond)
   end
   value = new_inst(known ? Op::Or : Op::And, cond.type, [cond, other] of Value) # flag-operation
   head.insts << value
@@ -547,13 +547,30 @@ def choose(head : Block, cond : Value, yes : Inst, no : Inst) : Value
     return flag_at(head, cond, type, shift)
   end
   if yes.aux_int == 0_i64 && (shift = single_bit(no))
-    inverted = new_inst(Op::Xor, cond.type, [cond, new_inst(Op::ConstInt, cond.type, [] of Value, 1_i64)] of Value) # choice-inverted
-    head.insts << inverted
-    return flag_at(head, inverted, type, shift)
+    return flag_at(head, complement(head, cond), type, shift)
   end
   value = new_inst(Op::Select, type, [cond, yes, no] of Value) # choice-select
   head.insts << value
   value
+end
+
+# The opposite truth of `cond`. A compare of integers is asked again with the opposite predicate: each reader fuses its own
+# compare with its flags, where an xor keeps the first compare's truth in a register and chains a setcc, an xor and a mask
+# through every loop that carries it (a borrow).
+def complement(head : Block, cond : Value) : Value
+  if cond.is_a?(Inst) && cond.as(Inst).op == Op::ICmp
+    test = cond.as(Inst)
+    other = inverse(test.aux_int)
+    # Asked again, a thread-local's address could be another thread's.
+    if other >= 0_i64 && !test.args.any? { |arg| thread_local_operand?(arg) }             # complement-thread-local
+      asked = new_inst(Op::ICmp, cond.type, [test.args[0], test.args[1]] of Value, other) # complement-compare
+      head.insts << asked
+      return asked
+    end
+  end
+  inverted = new_inst(Op::Xor, cond.type, [cond, new_inst(Op::ConstInt, cond.type, [] of Value, 1_i64)] of Value) # choice-inverted
+  head.insts << inverted
+  inverted
 end
 
 def flag_at(head : Block, cond : Value, type : IrType, shift : Int32) : Value

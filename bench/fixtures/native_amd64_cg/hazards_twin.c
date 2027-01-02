@@ -312,6 +312,36 @@ static long in_frame(long n) {
   return a[n & 7];
 }
 
+static long shared_element(long n) {
+  long a[8]; unsigned long i, k; unsigned long acc = 0;
+  for (k = 0; k < 8; k++) a[k] = (long)k * n;
+  for (i = 0; i < 6; i++) {
+    unsigned long j = 7 - i;
+    long x = a[i], y = a[j];
+    a[i] = y; a[j] = x;
+    acc = acc * 31 + (unsigned long)a[i] * 2;
+  }
+  return (long)acc;
+}
+
+static long marks[4] = {11, 22, 33, 44};
+
+static long bool_index(const long *a, long x, long y) { return a[(x == y) - 1]; }
+
+static __thread long per_thread[8];
+
+static long tls_element(long i, long n) {
+  long seen = in_frame(n);
+  per_thread[i] += seen;
+  return per_thread[i];
+}
+
+static long tls_constant(long n) {
+  long seen = in_frame(n);
+  per_thread[5] += seen;
+  return per_thread[5];
+}
+
 int main(void) {
   printf("%ld\n", sub_shift(1000, 7, -123456789, 45));
   printf("%ld\n", sub_shift(-5, 9000000000ll, 77, -3));
@@ -344,5 +374,12 @@ int main(void) {
   printf("%ld\n", spilled_checked(-987654321987654ll));
   printf("%ld\n", in_frame(5));
   printf("%ld\n", in_frame(1002));
+  printf("%ld\n", shared_element(5));
+  printf("%ld\n", shared_element(1002));
+  printf("%ld\n", bool_index(marks + 1, 3, 9));
+  printf("%ld\n", tls_element(3, 5));
+  printf("%ld\n", tls_element(3, 1002));
+  printf("%ld\n", tls_constant(5));
+  printf("%ld\n", tls_constant(1002));
   return 0;
 }

@@ -239,10 +239,13 @@ end
 assert_int(grown.size, 500, "array: five hundred pops")
 assert_int(grown[499], 499, "array: the new last")
 
-# ---- String::Builder: an unsigned 64-bit integer appended as its digits
+# ---- String::Builder: integers and characters appended in place
 
 assert_str(String.build { |b| b << 0_u64 << ',' << 10_u64 << ',' << 18446744073709551615_u64 },
   "0,10,18446744073709551615", "builder: a UInt64 is appended as its digits")
+
+assert_str(String.build { |b| b << -1 << ',' << -2147483648 << ',' << -9223372036854775808_i64 << ',' << 7_i64 },
+  "-1,-2147483648,-9223372036854775808,7", "builder: an integer is appended as its digits")
 
 assert_str(String.build(1) { |b| 10.times { b << 'x' }; b << '\u{7f}' << '\u{80}' << 'é' << '€' << '😀' },
   "xxxxxxxxxx\u{7f}\u{80}é€😀", "builder: a character is appended as its UTF-8 bytes")

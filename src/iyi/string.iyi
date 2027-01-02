@@ -626,9 +626,8 @@ class String
 end
 
 # `Char`'s own, here rather than in `primitives.iyi` because the string it
-# builds needs `String.new`. Without `to_s`, `puts s[0]` printed `Char`, the
-# type's name; UTF-8 in one to four bytes, where it wrote the low byte
-# alone and `puts 'é'` printed one invalid byte.
+# builds needs `String.new`. Without `to_s`, `puts s[0]` printed the type's name,
+# `Char`; UTF-8 in one to four bytes, where the low byte alone made `'é'` invalid.
 struct Char
   def to_s : String
     at = 0
@@ -640,8 +639,7 @@ struct Char
     end
   end
 
-  # `0x10FFFF` is the last code point there is; past it a `'?'` goes out
-  # rather than a sequence no reader can decode. `String::Builder` writes these.
+  # Past `0x10FFFF`, the last code point, a `'?'` goes out. `String::Builder` writes these.
   def each_byte(& : UInt8 -> Nil) : Nil
     point = ord
     if point < 0x80 || point > 0x10FFFF
@@ -695,10 +693,9 @@ struct Char
       (o >= 0xE000 && o <= 0xF8FF) || (o >= 0xF0000 && (o & 0xFFFF) < 0xFFFE))
   end
 
-  # The classes a word counter asks about, ASCII's: a letter is one of the
-  # fifty-two, a digit one of the ten. Whitespace is the other library's:
-  # the space and `\t` to `\r`, and above ASCII Unicode's Zs, Zl and Zp, so
-  # U+00A0 and U+3000 are and U+0085, a control, is not. It was ASCII's.
+  # A word counter's classes: a letter is one of ASCII's fifty-two, a digit one of the
+  # ten. Whitespace is the other library's: the space and `\t` to `\r`, and above ASCII
+  # Unicode's Zs, Zl and Zp, so U+00A0 and U+3000 are and the control U+0085 is not.
   def letter? : Bool
     (self >= 'a' && self <= 'z') || (self >= 'A' && self <= 'Z')
   end
@@ -717,10 +714,9 @@ struct Char
   end
 end
 
-# Text built a piece at a time, as the other library's `String.build`: one
-# buffer that doubles when it fills, copied into the string once, at the
-# end. `result = result + piece` copies all written so far on every piece:
-# `Array#join` and `String#tr` built that way did not finish on 130 MB.
+# Text built a piece at a time, as the other library's `String.build`: one buffer that
+# doubles when full, copied into the string once. `result = result + piece` copies all
+# written so far on every piece: `Array#join` built that way did not finish on 130 MB.
 class String::Builder
   @buffer : Pointer(UInt8)
   @bytesize : Int32
@@ -745,43 +741,23 @@ class String::Builder
     self
   end
 
-  # A character's UTF-8 bytes, written in place rather than through a
-  # string of its own.
+  # A character's UTF-8 bytes, written in place; an ASCII one's in the caller.
   def <<(char : Char) : self
-    point = char.ord
-    if point < 0x80
-      write_byte(point.to_u8)
-    else
-      write_wide(char)
-    end
+    char.ord < 0x80 ? write_byte(char.ord.to_u8) : write_wide(char)
     self
   end
 
-  # Out of line, as `grow` is: what is left of `<<` for an ASCII character and
-  # of `reserve` while there is room is copied into their callers.
-  @[NoInline]
-  private def write_wide(char : Char) : Nil
+  @[NoInline]; private def write_wide(char : Char) : Nil
     char.each_byte { |byte| write_byte(byte) }
   end
 
-  # An integer's digits written in place, not through a string of its own.
-  def <<(number : Int32 | Int64) : self
-    wide = number.to_i64
-    negative = wide < 0_i64
-    magnitude = negative ? 0_u64 &- wide.unsafe_to_u64 : wide.unsafe_to_u64
+  # An integer's digits written in place, an `object_id`'s too.
+  def <<(number : Int32 | Int64 | UInt64) : self
+    negative = number < 0
+    magnitude = negative ? 0_u64 &- number.unsafe_to_u64 : number.unsafe_to_u64
     length = magnitude.__iyi_length(10_u64, negative)
     reserve(length)
     magnitude.__iyi_write(@buffer + @bytesize.to_i64, length, 10_u64, negative)
-    @bytesize = @bytesize + length
-    self
-  end
-
-  # The same for the unsigned 64-bit integer, which an `object_id` is: a key
-  # made of ids allocated a string for each one.
-  def <<(number : UInt64) : self
-    length = number.__iyi_length(10_u64, false)
-    reserve(length)
-    number.__iyi_write(@buffer + @bytesize.to_i64, length, 10_u64, false)
     @bytesize = @bytesize + length
     self
   end
@@ -816,8 +792,7 @@ class String::Builder
     grow(needed, extra) if needed > @capacity.to_i64
   end
 
-  @[NoInline]
-  private def grow(needed : Int64, extra : Int32) : Nil
+  @[NoInline]; private def grow(needed : Int64, extra : Int32) : Nil
     raise "a string of #{@bytesize} bytes and #{extra} more is past the " \
           "2147483647 bytes a string holds" if needed > 2147483647_i64
     capacity = @capacity.to_i64
@@ -839,9 +814,8 @@ class String
 end
 
 struct Pointer(T)
-  # Bytes, not elements: every caller here is copying string contents. A
-  # million a run (`copy_run`, prelude.iyi), and a check for preemption
-  # between runs (SPEC.md III.4.13, part 9); one run or less, none.
+  # Bytes, not elements, of strings. A million a run (`copy_run`, prelude.iyi) and a
+  # check for preemption between runs (SPEC.md III.4.13, part 9); one run or less, none.
   def copy_from(source : Pointer(T), count : Int32) : Nil
     return copy_run(source, count) if count <= 1048576
     index = 0

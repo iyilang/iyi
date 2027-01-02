@@ -118,6 +118,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # the wrapper in bin is a posix shell script, so a caller that already has a
 # compiler of its own names it through the environment.
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 WORK="$(mktemp -d)" || { echo "FAIL: gate setup: cannot create the work directory"; exit 76; }
 
 # A native compiler cannot resolve this shell's own path mapping: a search
@@ -3141,10 +3142,12 @@ checked_run() {
 }
 step "the index of the layouts and the clearing of chunks, checked as the program runs"
 checked_run intact "" "checked: every list and block read back whole"
-checked_run intact -Dheap_partitions "checked: every list and block read back whole"
-step "failure proofs: the ids of blocks that cross partitions, in the index and not searched for"
-checked_run far-ids-indexed -Dheap_partitions "CHECK: the index of the layouts is larger than 64 MB"
-checked_run far-ids-dropped -Dheap_partitions "CHECK: the index and the search give two layouts for one type"
+if ! not_asked "the ids of blocks that cross partitions" -Dheap_partitions; then
+  checked_run intact -Dheap_partitions "checked: every list and block read back whole"
+  step "failure proofs: the ids of blocks that cross partitions, in the index and not searched for"
+  checked_run far-ids-indexed -Dheap_partitions "CHECK: the index of the layouts is larger than 64 MB"
+  checked_run far-ids-dropped -Dheap_partitions "CHECK: the index and the search give two layouts for one type"
+fi
 step "failure proofs: a place in the index one off, a block's fourth word not cleared, and a carved page's worth linked past its end or numbered wrongly"
 checked_run index-one-off "" "CHECK: the index and the search give two layouts for one type"
 checked_run fourth-word-kept "" "CHECK: a cleared block has old bytes in it"

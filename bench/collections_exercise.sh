@@ -319,6 +319,43 @@ else
   fi
 fi
 
+# Growth stays out of line, so `<<` is small enough for a release build to copy
+# into its caller. Inlined into `<<`, it made every append a call that saved the
+# registers growing needs, 20,000 a relayout in kilim's MarkdownView.
+NM=""
+for candidate in nm llvm-nm "/c/Program Files/LLVM/bin/llvm-nm.exe"; do
+  if command -v "$candidate" >/dev/null 2>&1; then NM="$candidate"; break; fi
+done
+printf 'module main\n\nlist = [] of Int32\ni = 0\nwhile i < 1000\n  list << i\n  i += 1\nend\nlist << 7\nputs list.size\n' > "$WORK/grows.iyi"
+grows_apart() { # grows_apart <prelude path> <object name>: 0 if growth is a def of its own, 2 if that cannot be read
+  rm -f "$WORK/$2".o*
+  IYI_PATH="$1" "$IYI" build --release --cross-compile -o "$WORK/$2" "$WORK/grows.iyi" > "$WORK/$2.build" 2>&1 || return 2
+  "$NM" "$WORK/$2".o* > "$WORK/$2.symbols" || return 2
+  grep -q 'Int32.*grow' "$WORK/$2.symbols"
+}
+mkdir -p "$WORK/nooutline/iyi"
+cp -R "$REPO/src/iyi/." "$WORK/nooutline/iyi/"
+sed -e 's/^  @\[NoInline\]; private def grow : Nil$/  private def grow : Nil/' \
+  "$REPO/src/iyi/array.iyi" > "$WORK/nooutline/iyi/array.iyi"
+if [ -z "$NM" ]; then
+  echo "  an array's growth out of line: neither nm nor llvm-nm is here to read it"
+  status=1
+elif ! grows_apart "$REPO/src" kept; then
+  echo "  an array's growth out of line: FAIL, no \`grow\` of its own in a release build"
+  sed -n '1,10p' "$WORK/kept.build"
+  status=1
+else
+  echo "  an array's growth out of line: kept"
+  rc=0
+  grows_apart "$WORK/nooutline${PSEP}$REPO/src" inlined || rc=$?
+  if [ "$rc" -ne 1 ]; then
+    echo "  growth without NoInline: the check did not see it go into <<, so it proves nothing (rc $rc)"
+    status=1
+  else
+    echo "  growth without NoInline: caught, no \`grow\` left"
+  fi
+fi
+
 # 1. `concat` reading the other array's size as it grows, which is the defect.
 prove_fails "a default is ignored" no_default hash.iyi \
   'no such key "z"' \

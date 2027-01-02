@@ -282,6 +282,9 @@ repaired (see Fixed).
 - **`--release` moves a function into the one loop that calls it**, where it is
   handed a struct and the caller stays under 4,000 instructions: laying out a
   Markdown view again is not a call for every row (@jwaldrip).
+- **An array's growth stays out of line**, so `--release` copies `<<` into its
+  caller and an append saves no registers: kilim's `.text` is 2.7% smaller on
+  Windows (@jwaldrip).
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.

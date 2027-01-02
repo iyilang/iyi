@@ -797,7 +797,7 @@ mutation 'isel: the halves of a splat that counts change places' "$ISEL" \
   'made = packed(0x4EC03800_i64, high, low) # packed-counting-halves' release byte_fill
 
 [ "$HOST_ARCH" = arm64 ] || mutation 'isel: the upper lane of a register of two is not brought down' src/compiler/native/amd64/isel.iyi \
-  'from = packed(0x15_i64, from, from) if i.aux_int == 1_i64 # lane-upper' 'from = packed(0x15_i64, from, from) if i.aux_int == 2_i64 # lane-upper' release pairs
+  'if i.aux_int == 1_i64 # lane-upper' 'if i.aux_int == 2_i64 # lane-upper' release pairs
 
 mutation 'peephole: a loop test whose other way does not follow is left to fall through' "$PEEP" \
   'return if follows && other == after # loop-test-falls' 'return if follows # loop-test-falls' release loop_shapes

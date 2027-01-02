@@ -3463,17 +3463,20 @@ class X64Isel
     bind_result(i, copy_all(src[start, count]))
   end
 
-  # A double out of a register of two (ir/opt/pairs.iyi): the upper one is brought down first. The copy is as wide as the
-  # register and says so, which keeps the allocator from making one value of the two: it coalesces copies of 64 bits.
+  # A double out of a register of two (ir/opt/pairs.iyi): the lower one by a copy, the upper one by a shuffle that puts it
+  # down (pshufd, which ties no register). The copy is as wide as the register and says so, which keeps the allocator from
+  # making one value of the two: it coalesces copies of 64 bits.
   def lower_lane(i : Inst) : Nil
-    from = first_leaf(i.args[0])
-    from = packed(0x15_i64, from, from) if i.aux_int == 1_i64 # lane-upper
     d = fpr
     m = xop(XOp::MovF)
+    if i.aux_int == 1_i64 # lane-upper
+      m = xop(XOp::PackedShuffle)
+      m.imm = 0xEE_i64
+    end
     m.fp = true
     m.size = 128
     m.defs << vop(d)
-    m.uses << vop(from)
+    m.uses << vop(first_leaf(i.args[0]))
     emit(m)
     bind_result(i, [d])
   end

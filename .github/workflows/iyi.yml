@@ -6183,7 +6183,7 @@ jobs:
   # of its host's job limit (bench/selfhost_gates.weights), the parts' from the
   # last run alone: by them no Windows lane holds two gates of more than 4,000
   # s and the longest shard is 139 minutes on Linux and 134 on Windows.
-  # The limits here are 240 minutes on Linux, 300 on Windows and 330 on darwin.
+  # The limits here are 360 minutes on Linux and Windows and 330 on darwin.
   # At 240 the longest shards projected above, 139 minutes on Linux and 134 on
   # Windows, had 1.7 and 1.8 times their time. Those runs had master's limits
   # of 180 minutes on Linux and 150 on Windows.
@@ -6191,11 +6191,13 @@ jobs:
   # more; at fifteen shards the longest Windows lane is 192 minutes, error_text's alone, of the 255 the gates of a
   # Windows job may use now (SELFHOST_JOB_SECONDS), and every other one at most 184 by the largest seconds of nine runs.
   # ci_plan_exercise holds each host to the driver's one shard count.
+  # Since rc2's gates the 240 minutes Linux had no longer held: run 53239829559's shard 13 was cancelled there with
+  # selfhost_tools at 137 minutes and selfhost_artifact at 46 in one lane.
   selfhost:
     needs: [plan, build, selfhost-build-linux]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
@@ -6260,6 +6262,8 @@ jobs:
           # and each gate's largest process at the end, which is what bench/selfhost_gates.memory's rows are.
           SELFHOST_MEMORY_LOG: "30"
           SELFHOST_GATE_PEAKS: "1"
+          # What a gate may take is no more than what the job has left, as on Windows: 360 minutes less the setup is 19,200 s.
+          SELFHOST_JOB_SECONDS: "19200"
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15

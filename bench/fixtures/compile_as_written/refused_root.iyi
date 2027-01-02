@@ -1,0 +1,4 @@
+import gate::{root}
+import users::{User}
+
+root(User.new)

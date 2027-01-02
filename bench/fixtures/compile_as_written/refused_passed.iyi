@@ -1,0 +1,6 @@
+import gate::{passed}
+import users::{User}
+import faces
+import people
+
+passed(User.new)

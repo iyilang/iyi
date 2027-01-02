@@ -1,0 +1,27 @@
+module users
+
+import kinds::{Status}
+
+pub def few : Status
+  Status::Live
+end
+
+pub class User
+  def initialize
+  end
+
+  def go(status : Status = few) : Nil
+  end
+end
+
+pub class Selfish
+  def initialize
+  end
+
+  def few : Status
+    Status::Draft
+  end
+
+  def go(status : Status = self.few) : Nil
+  end
+end

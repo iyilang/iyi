@@ -1,0 +1,5 @@
+import gate::{named}
+import users::{User}
+import posts
+
+named(User.new)

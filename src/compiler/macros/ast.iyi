@@ -86,6 +86,17 @@ pub class TypeNode < ASTNode
   property member_facts : Array(MacroTypeFacts) = [] of MacroTypeFacts
   # The instance an alias stands for, as code: the program that is asked for the name holds its generic alone.
   property written : ASTNode? = nil
+  # A type the code was given and did not name: what a type parameter or `@type` is, and what such a type's own
+  # declaration gives (its relatives, `type_vars`, `union_types`, `class`, `instance`, the `resolve` of an `as_written`
+  # answer). `as_written` is asked of these alone: a library that could ask it of a type it names would write whatever
+  # that type's signatures name, with no import.
+  property given : Bool = false
+  # A type a given one listed as a relative: `T.ancestors`, `T.superclass`, `T.includers`, `T.subclasses`. No name the
+  # macro wrote led to it, so `as_written` takes it.
+  property relative : Bool = false
+  # For a type listed as below another (`subclasses`, `all_subclasses`, and the relatives of one so listed): that type's
+  # key. `as_written` names it only when it is `pub` or of that type's module.
+  property below : UInt64 = 0_u64
 
   def initialize(@name : String, @type_args : Array(String) = [] of String, @sized : Bool = false)
   end
@@ -102,6 +113,9 @@ pub class TypeNode < ASTNode
     copy = TypeNode.new(@name, @type_args.dup, @sized)
     copy.facts = @facts
     copy.member_facts = @member_facts
+    copy.given = @given
+    copy.relative = @relative
+    copy.below = @below
     copy
   end
 

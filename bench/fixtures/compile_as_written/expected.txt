@@ -1,0 +1,144 @@
+with_status
+  status : Kinds::Status
+    enum true
+    = Live
+  -> String
+on
+  day : Kinds::Day
+    enum false
+    = monday
+  -> (Kinds::Day | Nil)
+many
+  all : Array(Kinds::Status)
+    enum false
+  one : (Kinds::Day | Kinds::Status)
+    enum false
+  maybe : (Kinds::Status | Nil)
+    enum false
+  -> Kinds::Box(Kinds::Status)
+hidden
+  h : Posts::Hidden
+    enum true
+    = Unseen
+  most : Int32
+    enum false
+    = 7
+  deep : Array(Kinds::Box(Posts::Hidden))
+    enum false
+    = []
+  -> Posts::Hidden
+me
+  -> Posts::Post
+nodes
+  first : (Posts::Hidden | Nil)
+    enum false
+  -> Array(Posts::Hidden)
+go
+  kind : Kinds::Status.class
+    enum false
+    = Kinds::Status
+  made : (Proc(Kinds::Status, Kinds::Day) | Nil)
+    enum false
+  named : NamedTuple(s: Kinds::Status)
+    enum false
+    = {s: Live}
+  sum : Int32
+    enum false
+    = 8
+  letter : Char
+    enum false
+    = c
+  yes : Bool
+    enum false
+    = true
+  draft : Kinds::Status
+    enum true
+    = draft
+  pattern : Std::Regex::Regex
+    enum false
+    = (?-imsx:d7)
+  said : String
+    enum false
+    = at 7
+  none : Array(Kinds::Status)
+    enum false
+    = []
+  empty : Hash(String, Kinds::Status)
+    enum false
+    = {}
+  list : Array(Kinds::Status)
+    enum false
+    = [Draft]
+  map : Hash(String, Kinds::Status)
+    enum false
+    = {"a" => Live}
+  span : Range(Int32, Int32)
+    enum false
+    = 1..7
+  pair : Tuple(Kinds::Status, Int32)
+    enum false
+    = {Live, 7}
+  flat : Tuple(Int32, Int32)
+    enum false
+    = {1, 7}
+  no : Bool
+    enum false
+    = false
+  both : Bool
+    enum false
+    = true
+  either : Bool
+    enum false
+    = true
+  grouped : Bool
+    enum false
+    = false
+  held : Int32
+    enum false
+    = 7
+  text : String
+    enum false
+    = t
+  -> Nil
+positional Posts::Post
+positional Kinds::Day
+added Posts::Secret
+added Kinds::Box(Kinds::Status)
+none
+adds Kinds::Status
+adds Array(Kinds::Status)
+under People::Hid
+sub People::Dog
+sub Pets::Cat
+below People::Dog
+below Pets::Cat
+deep Posts::Post
+spread String
+spread Posts::Post
+a = Open
+b = {s: Open}
+c = {"x" => Open}
+d = 10
+e = "at 7"
+kind = Kinds::Status
+made = nil
+named = {s: Live}
+sum = 8
+letter = 'c'
+yes = true
+draft = Draft
+pattern = /d7/
+said = "at 7"
+none = []
+empty = {}
+list = [Draft]
+map = {"a" => Live}
+span = 1..7
+pair = {Live, 7}
+flat = {1, 7}
+no = false
+both = true
+either = true
+grouped = false
+held = 7
+text = "t"

@@ -1,0 +1,41 @@
+# T.as_written (SPEC.md II.11): a library writes what a program's types wrote, private and imported names included,
+# without importing any of it.
+import lib::{read, dispatch}
+import kinds
+import posts::{Post, Every, Search, secret, page}
+import near::{adds, under, below, deep, spread, values, Obj}
+import faces::{Named}
+import people::{Animal}
+import pets
+import kinds::{Status, LIMIT}
+
+# The annotation stands outside Order, so its `Status` is the imported one.
+@[Obj(adds: [Status, Array(Status)])]
+class Order
+  TOP = 3
+  enum Status
+    Open
+  end
+
+  def initialize
+  end
+
+  def go(a : Status = :open, b : {s: Status} = {s: Status::Open}, c : Hash(String, Status) = {"x" => Status::Open}, d : Int32 = LIMIT + TOP, e : String = "at #{LIMIT}") : Nil
+  end
+end
+
+read(Post.new)
+read(page)
+read(Every.new)
+puts dispatch(Post.new, Search)
+puts dispatch(Kinds::Day.new("x"), Search)
+puts dispatch(secret, Search)
+puts dispatch(Kinds::Box.new(Kinds::Status::Live), Search)
+puts dispatch(1, Search)
+adds(Order)
+under(Named)
+below(Animal)
+deep(Search)
+spread(Kinds::LIMIT > 0 ? Post.new : Kinds::Day.new("x"))
+values(Order)
+values(Every)

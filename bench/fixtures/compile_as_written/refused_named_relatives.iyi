@@ -1,0 +1,6 @@
+import gate::{named_relatives}
+import users::{User}
+import faces
+import people
+
+named_relatives(User.new)

@@ -1805,6 +1805,22 @@ atomic_float_port() {
   prelude_port atomic_float "$REPO/bench/fixtures/compile_atomic_float" main.iyi \
     && prelude_port atomic_float "$REPO/bench/fixtures/compile_atomic_float" main.iyi --release
 }
+# T.as_written (SPEC.md II.11): a library's macro writes what a program's types wrote. The hosted compiler has no such
+# method, so what the program prints, and each refusal's words (refused.txt, a name and a sentence a line), are written down.
+AW_DIR="$REPO/bench/fixtures/compile_as_written"
+as_written_refusals() {
+  local name said
+  while IFS=$'\t' read -r name said <&3; do
+    printf '%s\n' "$said" > "$WORK/msg_cr_as_written_$name.txt"
+    refusal_port "as_written_$name" "$AW_DIR" "refused_$name.iyi" prelude || return 1
+  done 3< <(tr -d '\r' < "$AW_DIR/refused.txt")
+}
+as_written_port() {
+  tr -d '\r' < "$AW_DIR/expected.txt" > "$WORK/out_cr_as_written.txt"
+  prelude_port as_written "$AW_DIR" main.iyi \
+    && prelude_port as_written "$AW_DIR" main.iyi --release \
+    && as_written_refusals
+}
 # A proc given to C or taken from it is a function pointer, a `fun`'s argument a def's.
 c_procs_port() {
   prelude_port c_procs "$REPO/bench/fixtures/compile_c_procs" main.iyi \
@@ -4226,6 +4242,13 @@ if atomic_float_port; then
   echo "  compile_atomic_float: $(tr -d '\r' < "$WORK/out_iyi_atomic_float.txt" | tr '\n' ' ')"
 else
   echo "  FAIL: an atomic operation on a float: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if as_written_port; then
+  echo "  compile_as_written: $(wc -l < "$AW_DIR/expected.txt" | tr -d ' ') lines of a program's own names written by a library, and $(wc -l < "$AW_DIR/refused.txt" | tr -d ' ') refusals"
+else
+  echo "  FAIL: a name a macro read from a signature: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -9524,6 +9547,76 @@ mutate_compiler_source "an addition to an atomic float answers what it wrote" \
   $'  b.position_at_end(done)\n  b.bit_cast(held, operand.type)' \
   $'  b.position_at_end(done)\n  made' \
   -- check_port_fn atomic_float_port
+mutate_compiler_source "the parser reads no mark of a name as_written wrote" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  $'    path.iyi_synthetic = named\n    path.iyi_written = named' \
+  '    path.iyi_written = false' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a written name is looked up with the macro's imports" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  '    @program.current_imports = @program.file_imports[file]? || @program.file_imports[normalize_path(file)]? || Hash(String, Type).new' \
+  '    @program.current_imports = saved' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a name in an annotation above a type is looked up inside it" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  '    above ? (outer.is_a?(ModuleType) ? outer : @program) : @holder' \
+  '    @holder' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a generic's named arguments keep the macro's meaning" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  '      named.each { |one| one.value = one.value.transform(self) }' \
+  '      named.size' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "the writer's parentheses are dropped" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  $'  def transform(node : Expressions) : ASTNode\n    transform_many(node.expressions)\n    node\n  end' \
+  $'  def transform(node : Expressions) : ASTNode\n    super\n  end' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a node of any file is taken as written in the type" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  'if place.nil? || !written_here?(place)' \
+  'if place.nil?' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a type the macro named is written out" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  'if relative.nil? || !node.relative' \
+  'if relative.nil?' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a subclass is written out wherever it is declared" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  'if node.below != 0_u64 && (hidden' \
+  'if node.below == 1_u64 && (hidden' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a subclass its module does not export is written out" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  '      return false if current.private?' \
+  '      nil' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a private subclass of the listed class's own module is refused" \
+  "$REPO/src/compiler/semantic/written_names.iyi" \
+  'exported?(declared(type)) || same_module?(declared(type), declared(base))' \
+  'exported?(declared(type))' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "the subclasses of a root are relatives" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return if name == "Object" || name == "Reference" || name == "Value" || name == "Struct" || name == "Enum"' \
+  '      nil' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "a type the macro names is asked what its file writes" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    unless type.given' \
+  '    if false' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "the relatives of a type the macro names are given" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  'receiver.is_a?(TypeNode) && receiver.given' \
+  'receiver.is_a?(TypeNode)' \
+  -- check_port_fn as_written_port
+mutate_compiler_source "the type an answer resolves to is none the program gave" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  'if AnswerPaths.answer?(receiver)' \
+  'if false' \
+  -- check_port_fn as_written_port
 mutate_compiler_source "a proc pointer on an instance variable is not expanded" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \

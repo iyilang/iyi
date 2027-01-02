@@ -405,6 +405,32 @@ raise "tables: #{arenas} arenas hold #{ahead // 1048576_u64} MB of header and ta
 puts "tables: #{arenas} arenas hold #{each} KB of header and tables each"
 puts "tables and done"
 EOF
+    # prelude_broken PROBE LABEL DIR WANTED AWK: the probe against a copy of
+    # the prelude the awk script changed has to fail, with WANTED in what it
+    # says.
+    prelude_broken() {
+      local probe="$1"; shift
+      mkdir -p "$WORK/$2/iyi"
+      cp -R "$REPO/src/iyi/." "$WORK/$2/iyi/"
+      awk "$4" "$REPO/src/iyi/prelude.iyi" > "$WORK/$2/iyi/prelude.iyi"
+      if cmp -s "$REPO/src/iyi/prelude.iyi" "$WORK/$2/iyi/prelude.iyi"; then
+        echo "  $1: the patch changed nothing"
+        status=1
+      elif ! IYI_PATH="$WORK/$2${PSEP}$REPO/src" "$IYI" build --release -o "$WORK/$2/$probe.exe" "$WORK/$probe.iyi" > "$WORK/$2/build.log" 2>&1; then
+        echo "  $1: the patched prelude did not build"
+        sed -n '1,12p' "$WORK/$2/build.log"
+        status=1
+      elif "$WORK/$2/$probe.exe" > "$WORK/$2/out" 2>&1; then
+        echo "  $1: the probe still passed, so it does not test this"
+        status=1
+      elif ! grep -q "$3" "$WORK/$2/out"; then
+        echo "  $1: the probe failed some other way:"
+        sed -n '1,4p' "$WORK/$2/out"
+        status=1
+      else
+        echo "  failure proof: $1"
+      fi
+    }
     BOUND='return if \(word &- first\) >= IyiHeap.read64\(arena &\+ IyiHeap::OFF_TABLE_END\)'
     if ! "$IYI" build --release -o "$WORK/tables.exe" "$WORK/tables.iyi" > "$WORK/tables.log" 2>&1; then
       echo "  the arena-table probe did not build"
@@ -416,36 +442,11 @@ EOF
       status=1
     else
       sed -n 's/^\(stray words\|tables\): /  &/p' "$WORK/tables.out" | tr -d '\r'
-      # tables_broken LABEL DIR WANTED AWK: the probe against a copy of the
-      # prelude the awk script changed has to fail, with WANTED in what it
-      # says.
-      tables_broken() {
-        mkdir -p "$WORK/$2/iyi"
-        cp -R "$REPO/src/iyi/." "$WORK/$2/iyi/"
-        awk "$4" "$REPO/src/iyi/prelude.iyi" > "$WORK/$2/iyi/prelude.iyi"
-        if cmp -s "$REPO/src/iyi/prelude.iyi" "$WORK/$2/iyi/prelude.iyi"; then
-          echo "  $1: the patch changed nothing"
-          status=1
-        elif ! IYI_PATH="$WORK/$2${PSEP}$REPO/src" "$IYI" build --release -o "$WORK/$2/tables.exe" "$WORK/tables.iyi" > "$WORK/$2/build.log" 2>&1; then
-          echo "  $1: the patched prelude did not build"
-          sed -n '1,12p' "$WORK/$2/build.log"
-          status=1
-        elif "$WORK/$2/tables.exe" > "$WORK/$2/out" 2>&1; then
-          echo "  $1: the probe still passed, so it does not test this"
-          status=1
-        elif ! grep -q "$3" "$WORK/$2/out"; then
-          echo "  $1: the probe failed some other way:"
-          sed -n '1,4p' "$WORK/$2/out"
-          status=1
-        else
-          echo "  failure proof: $1"
-        fi
-      }
-      tables_broken "tables committed whole are over the bar" tables-whole "over the 64 KB bar" \
+      prelude_broken tables "tables committed whole are over the bar" tables-whole "over the 64 KB bar" \
         '{ if ($0 ~ /^ +high = to\.unsafe_div\(chunk\)$/) sub(/to\.unsafe_div\(chunk\)/, "(MAP - HEAD).unsafe_div(chunk)"); print }'
-      tables_broken "a write barrier without its bound reads past the tables" tables-nobarrier "memory fault" \
+      prelude_broken tables "a write barrier without its bound reads past the tables" tables-nobarrier "memory fault" \
         "{ if (\$0 ~ /$BOUND/ && ++seen == 1) sub(/return if .*/, \"return if word < first\"); print }"
-      tables_broken "a mark without its bound reads past the tables" tables-noshade "memory fault" \
+      prelude_broken tables "a mark without its bound reads past the tables" tables-noshade "memory fault" \
         "{ if (\$0 ~ /$BOUND/ && ++seen == 2) sub(/return if .*/, \"return if word < first\"); print }"
     fi
 
@@ -541,6 +542,181 @@ END { if (n_def != 1 || n_lock != 1 || n_unlock != 1 || n_free != 1 || n_try != 
       else
         echo "  failure proof: without the lock the two take each other's range 64 times running"
       fi
+    fi
+
+    # 2a'++. A page the sweep handed back is not charged. Windows charges a
+    # page for being committed, and a cold run was decommitted and committed
+    # again in one call, so an arena was charged for the most it ever held
+    # until it was empty (iyilang/iyi#390). A cold run is left decommitted
+    # now (`IyiHeap.release_cold`), but for the pages the chunk below it
+    # reaches into, and taking it up again commits it (`IyiHeap.take_run`).
+    #
+    # One program: three classes whose chunks do not divide a page, sixteen
+    # megabytes each with a survivor every 128 KB, dropped, collected and
+    # trimmed three times over, the pages of one round handed out in the
+    # next, and every survivor read back. Then it counts, by `VirtualQuery`,
+    # how much of the cold pages is still charged. And it takes a run up as
+    # a sweep in flight would have it cut, under a chunk that reaches past
+    # the cut, and asks for that chunk's tail.
+    #
+    # Four copies of the prelude have to fail it: the run committed again
+    # whole, over the bar; the pages the chunk below reaches into left out,
+    # and a run taken up without a commit, a memory fault each; and the
+    # commit stopped at the run's end, the tail missing.
+    echo
+    echo "== A page handed back is not charged, and comes back committed =="
+    cat > "$WORK/cold.iyi" <<'EOF'
+@[Unsafe("reads the collector's arenas through raw pointers and VirtualQuery, and takes a cold run as a sweep in flight would leave it")]
+module cold
+import std/gc::{GC}
+
+PAGE = IyiHeap::PAGE
+
+# Committed bytes in [low, high), by VirtualQuery.
+def committed(info : Pointer(UInt64), low : UInt64, high : UInt64) : UInt64
+  total = 0_u64
+  address = low
+  while address < high
+    LibC.VirtualQuery(Pointer(Void).new(address), info.as(Void*), 48_u64)
+    stop = info[0] + info[3]
+    stop = high if stop > high
+    total = total + (stop - address) if info[4] & 0xFFFFFFFF_u64 == 0x1000_u64
+    address = stop
+  end
+  total
+end
+
+def write(block : Pointer(UInt64), words : Int32) : Nil
+  i = 0
+  while i < words
+    block[i] = block.address ^ i.to_u64
+    i += 1
+  end
+end
+
+def whole(block : Pointer(UInt64), words : Int32, where : String) : Nil
+  i = 0
+  while i < words
+    raise "cold: #{where}: word #{i} of a #{words * 8}-byte block does not read as written" if block[i] != block.address ^ i.to_u64
+    i += 1
+  end
+end
+
+# `count` blocks written end to end, one in `every` kept.
+def fill(count : Int32, words : Int32, every : Int32, kept : Array(Pointer(UInt64))) : Nil
+  i = 0
+  while i < count
+    block = GC.malloc(words * 8).as(Pointer(UInt64))
+    write(block, words)
+    kept << block if i % every == 0
+    i += 1
+  end
+end
+
+def rest : Nil
+  3.times { IyiMark.collect; IyiMark.sweep }
+  raise "cold: the idle trim was refused" unless IyiMark.trim_idle
+end
+
+# A run taken while a sweep is on the word above it ends at that word, and
+# its last chunk's tail is on a page that stays cold: that page has to be
+# committed with it. The run goes back as it was found.
+def cut(info : Pointer(UInt64), words : Int32) : Bool
+  arena = IyiHeap.class_first(IyiHeap.class_index((words * 8).to_u64))
+  while arena != 0_u64
+    word = 64_u64
+    while word < 4032_u64
+      bound = arena + (word - 1_u64) * PAGE
+      if IyiHeap.page_cold?(arena, bound - PAGE) && IyiHeap.page_cold?(arena, bound) && IyiHeap.page_cold?(arena, bound + PAGE)
+        sweeping = IyiHeap.read64(arena + IyiHeap::OFF_SWEEPING)
+        cursor = IyiHeap.read64(arena + IyiHeap::OFF_SWEEP_CURSOR)
+        IyiHeap.write64(arena + IyiHeap::OFF_SWEEPING, IyiMark.epoch)
+        IyiHeap.write64(arena + IyiHeap::OFF_SWEEP_CURSOR, arena + word * PAGE)
+        low = 0_u64
+        high = 1_u64
+        tail = 0_u64
+        # The runs below the word, the lowest first, until the one it cuts.
+        while high != 0_u64 && tail == 0_u64
+          run = IyiHeap.take_run(arena, false, 0_u64)
+          low = run[0]
+          high = run[1]
+          first = IyiHeap.arena_first(arena)
+          chunk = IyiHeap.arena_chunk(arena)
+          ends = high == 0_u64 ? 0_u64 : first + (high - first + chunk - 1_u64) // chunk * chunk
+          tail = ends - high if high != 0_u64 && ends > high && IyiHeap.page_cold?(arena, high)
+          if tail != 0_u64 && committed(info, high, high + tail) != tail
+            raise "cold: a run cut at a sweep's word was taken without its last chunk's tail"
+          end
+        end
+        IyiHeap.write64(arena + IyiHeap::OFF_SWEEPING, sweeping)
+        IyiHeap.write64(arena + IyiHeap::OFF_SWEEP_CURSOR, cursor)
+        return true if tail != 0_u64
+      end
+      word += 64_u64
+    end
+    arena = IyiHeap.class_next(arena)
+  end
+  false
+end
+
+IyiMark.auto = false
+info = Pointer(UInt64).malloc(6_u64)
+# A chunk of 48 bytes, one of 1,280 and one longer than a page: none a
+# divisor of a page, so runs begin under a chunk from the page before.
+SIZES = [6, 150, 875]
+kept = [[] of Pointer(UInt64), [] of Pointer(UInt64), [] of Pointer(UInt64)]
+round = 0
+while round < 3
+  # Sixteen megabytes a class, a survivor every 128 KB, so no arena is
+  # empty; the next round is handed the pages this one gives back.
+  SIZES.each_with_index { |words, i| fill(16777216 // (words * 8), words, 131072 // (words * 8), kept[i]) }
+  SIZES.each_with_index { |words, i| kept[i].each { |block| whole(block, words, "round #{round}, before the trim") } }
+  rest
+  SIZES.each_with_index { |words, i| kept[i].each { |block| whole(block, words, "round #{round}, after the trim") } }
+  round += 1
+end
+
+pages = 0_u64
+charged = 0_u64
+IyiHeap.lock
+arena = IyiHeap.first_arena
+while arena != 0_u64
+  page = arena
+  while page < arena + IyiHeap::MAP
+    if IyiHeap.page_idle?(arena, page) && IyiHeap.page_cold?(arena, page)
+      pages += 1_u64
+      charged += committed(info, page, page + PAGE)
+    end
+    page += PAGE
+  end
+  arena = IyiHeap.arena_next(arena)
+end
+IyiHeap.unlock
+raise "cold: #{pages} cold pages, too few to say anything" if pages < 4096_u64
+part = charged * 100_u64 // (pages * PAGE)
+raise "cold: #{part}% of #{pages} cold pages are still charged, over the 25% bar" if part >= 25_u64
+puts "cold: #{pages} pages handed back, #{part}% of them still charged"
+raise "cold: no run was cut under a chunk, so the cut was never at stake" unless cut(info, SIZES[2])
+puts "cold and done"
+EOF
+    if ! "$IYI" build --release -o "$WORK/cold.exe" "$WORK/cold.iyi" > "$WORK/cold.log" 2>&1; then
+      echo "  the cold-page probe did not build"
+      tail -5 "$WORK/cold.log"
+      status=1
+    elif ! "$WORK/cold.exe" > "$WORK/cold.out" 2>&1 || ! grep -q "cold and done" "$WORK/cold.out"; then
+      echo "  the cold-page probe failed:"
+      sed -n '1,4p' "$WORK/cold.out"
+      status=1
+    else
+      sed -n 's/^cold: /  &/p' "$WORK/cold.out" | tr -d '\r'
+      prelude_broken cold "a run committed again whole is still charged" cold-whole "over the 25% bar" \
+        '{ sub(/commit\(low, stop < low \+ length \? stop : low \+ length\) if stop > low/, "commit(low, low + length)"); print }'
+      prelude_broken cold "a run without the pages the chunk below reaches into" cold-reach "memory fault" \
+        '!/commit\(low, stop < low \+ length \? stop : low \+ length\) if stop > low/'
+      prelude_broken cold "a run taken up without a commit" cold-taken "memory fault" \
+        '!/commit\(low, chunk_end\(arena, high\)\) unless warm/'
+      prelude_broken cold "a run committed to its end and not its last chunk's" cold-tail "without its last chunk's tail" \
+        '{ sub(/commit\(low, chunk_end\(arena, high\)\) unless warm/, "commit(low, high) unless warm"); print }'
     fi
 
     # 2a''. A program past its job's memory limit ends. A failed arena

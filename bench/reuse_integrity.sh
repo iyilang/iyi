@@ -364,7 +364,7 @@ inside && $0 == "        return if LibC.mmap(Pointer(Void).new(address), length,
   print
   next
 }
-$0 == "        __iyi_release_pages(address, length)" { print "        advice_release(address, length)"; n_call++; next }
+/^          (__iyi_release_pages|release_cold)\(address, length\)$/ { print "          advice_release(address, length)"; n_call++; next }
 { print }
 END {
   if (n_arm != 3) { print "advice: the release arms matched " n_arm " times, not 3" > "/dev/stderr"; exit 3 }
@@ -373,7 +373,7 @@ END {
   if (n_commit != 1) { print "advice: the Windows recommit edit matched " n_commit " times, not once" > "/dev/stderr"; exit 3 }
   if (n_mmap != 1) { print "advice: the darwin mmap edit matched " n_mmap " times, not once" > "/dev/stderr"; exit 3 }
   if (n_keep != 1) { print "advice: the release_run anchor matched " n_keep " times, not once" > "/dev/stderr"; exit 3 }
-  if (n_call != 1) { print "advice: the release call matched " n_call " times, not once" > "/dev/stderr"; exit 3 }
+  if (n_call != 2) { print "advice: the release calls matched " n_call " times, not 2" > "/dev/stderr"; exit 3 }
 }
 '
 

@@ -723,7 +723,7 @@ and the waste is capped at eight bytes below 128 and a fifth above. A
 Then the pages. A collector that frees chunks but never pages has a
 resident size that is its high-water mark. The sweep hands runs of dead
 pages back to the kernel with `madvise(MADV_DONTNEED)` (darwin: a fresh
-`mmap(MAP_FIXED)` laid over the run; Windows: decommit and commit), a bit per page in the arena's first page saying
+`mmap(MAP_FIXED)` laid over the run; Windows: a decommit), a bit per page in the arena's first page saying
 so, and the carve takes a run up again as its bump region before it
 touches the frontier - which it now carves a slab at a time, 64 KB, so
 that the heap fills from its low addresses and the frontier stays cold.
@@ -740,6 +740,23 @@ threads with 36 MB live held 510 MB of arena commit with the tables
 whole, 364 MB of it tables, and hold 158 MB (iyilang/iyi#390). A
 partition's arena (`-Dheap_partitions`) still commits its tables whole,
 and its bound is its whole grid.
+A cold run is left decommitted on Windows (`IyiHeap.release_cold`) and
+committed when the carve takes it up (`IyiHeap.take_run`). Committed again
+as it was released, it gave back its memory and none of its charge, and an
+arena was charged for the most it ever held until it was empty. Two edges
+of a run are a chunk's whose head is not in it. The chunk that reaches into
+it from below may be on a list, or go on one, so the pages it reaches are
+committed again, zero, as the whole run was; and a run cut at a slice's
+word is committed as far as its last chunk goes, onto a page that stays
+cold. So a decommitted page holds bytes only of chunks whose head is on a
+cold page, and nothing reads those. Eight tasks that each built 60,000
+strings and kept one in 2,000 held 65-72 MB of private bytes after two
+collections and three seconds idle, and hold 36. What is left of #390's
+own program, 131-141 MB of arena commit for 33 MB of chunks in use, is
+84-92 MB of pages with one of those chunks on them, which a collector that
+does not move objects cannot hand back, 19-20 MB of slabs opened and not
+yet carved, one a thread and class, and some 30 MB of tables, warm pages
+and runs too short to release.
 A chunk is on a released page when its head is; such a chunk is on no
 list, reads as zero, and the mark, the sweep and the root walk refuse it
 by the bit. Three things the build found. Every free list is dropped at
@@ -2327,7 +2344,7 @@ Each stage is independently verifiable; the tree is never left broken between th
 
 1. **Windows Integration:** (Completed for x86_64)
    - STW: `SuspendThread()` and `GetThreadContext()` for register capture.
-   - Allocator: `VirtualAlloc()` / `VirtualFree()` arenas, MAP-aligned via reserve/release/commit loop; `PAGE_READWRITE`, and a page release that decommits and commits again, so a released page reads zero the way `MADV_DONTNEED` leaves one (`MEM_RESET` did not: `bench/reuse_integrity.sh`).
+   - Allocator: `VirtualAlloc()` / `VirtualFree()` arenas, MAP-aligned via reserve/release/commit loop; `PAGE_READWRITE`, and a page release that decommits, the page committed again before it is next used, so it reads zero the way one `MADV_DONTNEED` released does (`MEM_RESET` did not: `bench/reuse_integrity.sh`).
    - Root discovery: PE header parsing for `.data` and `.bss` ranges (omitting `.rdata` to avoid scanning read-only constants); TEB stack bounds (`StackBase` at `gs:0x08`, `StackLimit` at `gs:0x10`); callee-saved registers (rbx, rbp, rdi, rsi, r12-r15) via `spill_registers` (64 bytes).
    - Test: `bench/windows_exercise.iyi` and `bench/windows_exercise.sh`, executed in CI on `windows-2022` (`windows-collector` job).
 

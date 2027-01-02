@@ -4920,6 +4920,24 @@
   @deAYS, whose program that draws with Direct2D crashed in 2 of 400 runs
   and in 0 of 1,000 with it. `bench/windows_exercise.sh` refuses each stop
   103 times, and its copy that answers 0 again dies.
+- **Windows: memory the collector hands back is no longer charged
+  (#390, @Tuntii).** Windows charges a page for being committed, and the
+  sweep and the idle trim decommitted a run of dead pages and committed it
+  again in one call: the memory went back and the charge stayed, so a
+  program's private bytes stood at the most it had ever held while each
+  arena kept one object alive. A run is left decommitted now
+  (`IyiHeap.release_cold`) and committed when the carve takes it up
+  (`IyiHeap.take_run`); only the pages the chunk below it reaches into are
+  committed again at once, its owner being free to write them. Measured on
+  three Windows Server 2025 runners, release, after two collections and
+  three seconds idle: eight tasks that each built 60,000 strings and kept
+  one in 2,000, private bytes 65-72 MB to 36; #390's own program, which
+  keeps one string in 64, 182-197 MB to 162-170.
+  `bench/windows_exercise.sh` counts the charge on cold pages by
+  `VirtualQuery`, 2% of them where it was all, and four copies of the
+  prelude fail it: the run committed again whole, the reached pages left
+  out, a run taken up without a commit, and one committed short of its last
+  chunk's tail. Linux and macOS compile the code they did.
 - **Windows: an arena's tables are committed with its slabs, not whole
   (#390, #393, @Tuntii).** An arena committed four bytes for every chunk its 16 MiB could
   hold when it was mapped - 4 MiB for the 16-byte class - because the mark
@@ -35095,7 +35113,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,328-line library and nothing else. Every other
+  written against iyi's own 38,367-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

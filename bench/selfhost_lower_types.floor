@@ -88,6 +88,7 @@ src/compiler/ir/function.iyi 8
 src/compiler/ir/inst.iyi 19
 src/compiler/ir/intrinsics.iyi 3
 src/compiler/ir/layout.iyi 5
+src/compiler/ir/lib_intrinsics.iyi 2
 src/compiler/ir/module.iyi 2
 src/compiler/ir/numbering.iyi 8
 src/compiler/ir/numbers.iyi 3
@@ -129,7 +130,7 @@ src/compiler/ir/opt/simplify.iyi 2
 src/compiler/ir/opt/sink.iyi 4
 src/compiler/ir/opt/sroa.iyi 5
 src/compiler/ir/opt/stack_share.iyi 5
-src/compiler/ir/opt/switch.iyi 3
+src/compiler/ir/opt/switch.iyi 4
 src/compiler/ir/opt/tailrec.iyi 4
 src/compiler/ir/opt/thread.iyi 2
 src/compiler/ir/opt/unroll.iyi 2
@@ -173,7 +174,8 @@ src/compiler/lower/headed.iyi 1
 src/compiler/lower/helpers.iyi 4
 src/compiler/lower/instance_var.iyi 2
 src/compiler/lower/layouts.iyi 3
-src/compiler/lower/lib_intrinsics.iyi 2
+# file shrank: the file declares 1 types and every one is identical; this row was 2 while the file declared more
+src/compiler/lower/lib_intrinsics.iyi 1
 src/compiler/lower/locals.iyi 2
 src/compiler/lower/lower.iyi 2
 # file shrank: the file declares 2 types and every one is identical; this row was 3 while the file declared more
@@ -184,7 +186,7 @@ src/compiler/lower/primitives.iyi 3
 src/compiler/lower/proc.iyi 2
 src/compiler/lower/proc_cast.iyi 1
 # file shrank: the file declares 5 types and every one is identical; this row was 6 while the file declared more
-src/compiler/lower/program.iyi 6
+src/compiler/lower/program.iyi 7
 src/compiler/lower/run_effects.iyi 2
 src/compiler/lower/survey.iyi 3
 # file shrank: the file declares 1 types and every one is identical; this row was 2 while the file declared more
@@ -221,7 +223,7 @@ src/compiler/macros/confinement.iyi 4
 src/compiler/macros/coverage.iyi 4
 src/compiler/macros/engine.iyi 6
 # file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
-src/compiler/macros/interpreter.iyi 6
+src/compiler/macros/interpreter.iyi 7
 # file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
 src/compiler/macros/methods.iyi 3
 src/compiler/macros/nodes.iyi 2
@@ -233,7 +235,7 @@ src/compiler/macros/site_scan.iyi 5
 src/compiler/macros/strings.iyi 2
 src/compiler/macros/target_flags.iyi 4
 src/compiler/macros/trace.iyi 3
-src/compiler/macros/type_facts.iyi 9
+src/compiler/macros/type_facts.iyi 10
 src/compiler/mod/cache.iyi 2
 src/compiler/mod/fetcher.iyi 2
 src/compiler/mod/installer.iyi 2
@@ -267,8 +269,8 @@ src/compiler/native/amd64/asm_table.iyi 3
 src/compiler/native/amd64/encode.iyi 5
 src/compiler/native/amd64/encode_fn.iyi 3
 src/compiler/native/amd64/isel.iyi 5
-src/compiler/native/amd64/opcodes.iyi 2
-src/compiler/native/amd64/peephole.iyi 1
+src/compiler/native/amd64/opcodes.iyi 3
+src/compiler/native/amd64/peephole.iyi 2
 src/compiler/native/amd64/regs.iyi 4
 src/compiler/native/amd64/win64.iyi 1
 src/compiler/native/amd64/win64_eh.iyi 6
@@ -277,7 +279,7 @@ src/compiler/native/asm/inventory.iyi 9
 src/compiler/native/asm/rows.iyi 4
 src/compiler/native/code_cache.iyi 11
 src/compiler/native/const_expr.iyi 3
-src/compiler/native/dead_registers.iyi 3
+src/compiler/native/dead_registers.iyi 4
 src/compiler/native/debug_places.iyi 3
 src/compiler/native/driver.iyi 5
 src/compiler/native/emit.iyi 4
@@ -368,7 +370,7 @@ src/compiler/semantic/closures.iyi 14
 src/compiler/semantic/constant_cycles.iyi 3
 src/compiler/semantic/cover.iyi 3
 src/compiler/semantic/default_arguments.iyi 2
-src/compiler/semantic/definition_typing.iyi 3
+src/compiler/semantic/definition_typing.iyi 4
 src/compiler/semantic/deprecations.iyi 2
 src/compiler/semantic/error_hints.iyi 8
 src/compiler/semantic/error_report.iyi 6
@@ -404,11 +406,12 @@ src/compiler/semantic/spawn_placement.iyi 19
 # file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
 src/compiler/semantic/std_hints.iyi 3
 src/compiler/semantic/thread_locals.iyi 2
-src/compiler/semantic/top_level.iyi 88
+src/compiler/semantic/top_level.iyi 90
 src/compiler/semantic/type_node_host.iyi 2
 src/compiler/semantic/type_nodes.iyi 1
 src/compiler/semantic/typed.iyi 4
 src/compiler/semantic/unsafe_check.iyi 5
+src/compiler/semantic/written_names.iyi 3
 # file shrank: the file declares 1 types and every one is identical; this row was 2 while the file declared more
 src/compiler/stage1.iyi 1
 src/compiler/syntax/ast.iyi 120

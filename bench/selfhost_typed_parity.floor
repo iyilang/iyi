@@ -164,7 +164,7 @@ src/compiler/ir/opt/reduce.iyi 45
 src/compiler/ir/opt/rejoin.iyi 32
 src/compiler/ir/opt/reload.iyi 85
 src/compiler/ir/opt/simplify.iyi 92
-src/compiler/ir/opt/sink.iyi 94
+src/compiler/ir/opt/sink.iyi 95
 src/compiler/ir/opt/sroa.iyi 109
 src/compiler/ir/opt/stack_share.iyi 87
 src/compiler/ir/opt/switch.iyi 72

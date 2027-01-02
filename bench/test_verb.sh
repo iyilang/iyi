@@ -115,7 +115,7 @@ printf 'module calc/add\n\npub def add(a : Int32, b : Int32) : Int32\n  a + b\ne
 printf 'module main\n\nimport calc/add::{add}\n\nraise "bad" if add(1, 2) != 3\n' > add_test.iyi
 printf 'module main\n\nputs "lonely"\n' > lonely_test.iyi
 "$IYI" test --affected calc/add.iyi . > sel.txt 2>&1
-grep -qE '1 passed, 0 failed, [0-9]+ skipped' sel.txt ||
+grep -qE '1 passed( \([0-9]+ from receipts\))?, 0 failed, [0-9]+ skipped' sel.txt ||
   { echo "the selection is not exact:"; cat sel.txt; exit 1; }
 # The same file under another spelling, where the file system says it is
 # one: in upper case, and on Windows with the drive letter an editor
@@ -123,28 +123,28 @@ grep -qE '1 passed, 0 failed, [0-9]+ skipped' sel.txt ||
 # nothing - "0 to run, 1 skipped", a clean verdict about no tests.
 if [ CALC/ADD.IYI -ef calc/add.iyi ]; then
   "$IYI" test --affected CALC/ADD.IYI . > sel_case.txt 2>&1
-  grep -qE '1 passed, 0 failed, [0-9]+ skipped' sel_case.txt ||
+  grep -qE '1 passed( \([0-9]+ from receipts\))?, 0 failed, [0-9]+ skipped' sel_case.txt ||
     { echo "another case of the changed file selected otherwise:"; cat sel_case.txt; exit 1; }
 fi
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
     lower="$(echo "$WORK" | cut -c1 | tr 'A-Z' 'a-z')$(echo "$WORK" | cut -c2-)/calc/add.iyi"
     "$IYI" test --affected "$lower" . > sel_drive.txt 2>&1
-    grep -qE '1 passed, 0 failed, [0-9]+ skipped' sel_drive.txt ||
+    grep -qE '1 passed( \([0-9]+ from receipts\))?, 0 failed, [0-9]+ skipped' sel_drive.txt ||
       { echo "a lower-case drive letter selected otherwise:"; cat sel_drive.txt; exit 1; }
     # And the 8.3 short name, which a CI runner's temporary directory is
     # spelled in (`RUNNER~1`) while the working directory is the long one:
     # the lower-case drive above selected nothing there for that reason.
     short="$(cygpath -d "$WORK/calc/add.iyi")"
     "$IYI" test --affected "$short" . > sel_short.txt 2>&1
-    grep -qE '1 passed, 0 failed, [0-9]+ skipped' sel_short.txt ||
+    grep -qE '1 passed( \([0-9]+ from receipts\))?, 0 failed, [0-9]+ skipped' sel_short.txt ||
       { echo "the 8.3 short name selected otherwise ($short):"; cat sel_short.txt; exit 1; }
     # And spelled verbatim, `\\?\C:\...` or `\\.\C:\...`, the form Rust's
     # `fs::canonicalize` hands over: the prefix stayed in the key, no
     # closure held `\\?\c:\...`, and it was "0 to run, 1 skipped".
     for prefix in '\\?\' '\\.\'; do
       "$IYI" test --affected "$prefix$(cygpath -w "$WORK/calc/add.iyi")" . > sel_verbatim.txt 2>&1
-      grep -qE '1 passed, 0 failed, [0-9]+ skipped' sel_verbatim.txt ||
+      grep -qE '1 passed( \([0-9]+ from receipts\))?, 0 failed, [0-9]+ skipped' sel_verbatim.txt ||
         { echo "the changed file spelled $prefix selected otherwise:"; cat sel_verbatim.txt; exit 1; }
     done
     ;;
@@ -152,7 +152,7 @@ esac
 "$IYI" test --affected nope.iyi . > off.txt 2>&1
 grep -q 'nope.iyi is not there, so every test ran' off.txt ||
   { echo "the discount turned off in silence:"; cat off.txt; exit 1; }
-grep -qE '[0-9]+ passed, 0 failed$' off.txt ||
+grep -qE '[0-9]+ passed( \([0-9]+ from receipts\))?, 0 failed$' off.txt ||
   { echo "the full run did not happen:"; cat off.txt; exit 1; }
 "$IYI" test --json --affected nope.iyi . > off.json 2>&1
 grep -q '"affected_not_found":\["nope.iyi"\]' off.json ||
@@ -166,7 +166,7 @@ printf 'hello <%%= 1 + 1 %%>\n' > page.eiy
 printf 'import std/eiy::{Eiy}\n\nassert Eiy.render("page.eiy") == "hello 2\\n", "rendered"\n' > page_test.iyi
 "$IYI" test --affected page.eiy . > tmpl.txt 2>&1
 grep -q 'page.eiy is not a module an import can name, so every test ran' tmpl.txt &&
-  grep -qE '[0-9]+ passed, 0 failed$' tmpl.txt ||
+  grep -qE '[0-9]+ passed( \([0-9]+ from receipts\))?, 0 failed$' tmpl.txt ||
   { echo "a changed template discounted the run:"; cat tmpl.txt; exit 1; }
 "$IYI" test --json --affected "$REPO/src/iyi/prelude.iyi" . > prelude.json 2>&1
 grep -q '"affected_not_imported":\[' prelude.json && grep -Eq '"skipped": ?0' prelude.json ||

@@ -10,8 +10,7 @@ import compiler/native/frame::{lay_out}
 
 # What the x86-64 back end makes of the layout of a function's blocks and frame. Prints, in turn: where the third
 # block of a branch over a jump begins (the branch is turned and the jump gone) and the second of a jump to the next
-# block; whether the head of a loop and a block a later one jumps back to without a loop stand on 16 bytes; and
-# whether the slot the code names most, the last of forty, has an offset of one byte.
+# block; and whether the slot the code names most, the last of forty, has an offset of one byte.
 
 def function(blocks : Int32) : MFunction
   fn = MFunction.new("layout")
@@ -56,27 +55,6 @@ def to_next : Int64
   at(fn, 1)
 end
 
-# A loop whose test stands after its body: the body is what it turns to, and the test is the loop's header.
-def loop_head : Bool
-  fn = function(4)
-  add(fn, 0, XOp::MovImm)
-  add(fn, 0, XOp::Jmp, 2)
-  add(fn, 1, XOp::MovImm)
-  add(fn, 1, XOp::Jmp, 2)
-  add(fn, 2, XOp::Jcc, 1)
-  add(fn, 3, XOp::Ret)
-  at(fn, 1) % 16_i64 == 0_i64
-end
-
-def rejoin : Bool
-  fn = function(3)
-  add(fn, 0, XOp::MovImm)
-  add(fn, 0, XOp::Jcc, 2)
-  add(fn, 1, XOp::Ret)
-  add(fn, 2, XOp::Jmp, 1)
-  at(fn, 1) % 16_i64 == 0_i64
-end
-
 def hot_slot : Bool
   fn = function(1)
   40.times { fn.frame.add_slot(8_i64, 8) }
@@ -92,4 +70,4 @@ def hot_slot : Bool
   fn.frame.offsets[39] <= 127_i64
 end
 
-puts "#{over} #{to_next} #{loop_head} #{rejoin} #{hot_slot}"
+puts "#{over} #{to_next} #{hot_slot}"

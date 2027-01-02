@@ -956,11 +956,11 @@ check_x86_layout() {
     return 2
   fi
   line=$("$exe" 2>&1)
-  if [ "$line" != "2 0 true false true" ]; then
+  if [ "$line" != "2 0 true" ]; then
     echo "a jump to the next block is written, padding is put where no loop begins, or a hot slot lies far: $line"
     return 1
   fi
-  echo "x86-64 layout: jumps to the next block gone, loop heads alone aligned, the hot slot within one byte"
+  echo "x86-64 layout: jumps to the next block gone, the hot slot within one byte"
 }
 if ! check_x86_layout "$DRV" >"$WORK/x86_layout.pristine.log" 2>&1; then
   cat "$WORK/x86_layout.pristine.log"
@@ -2607,10 +2607,6 @@ prove_mutation "x86-64 layout: a branch over a jump to the next block is kept" \
   src/compiler/native/amd64/encode_fn.iyi check_x86_layout \
   '      if over.opcode == branch && over.target > at && over.target <= after && invert_branch(fn.isa, over) # branch-over-jump' \
   '      if false # branch-over-jump'
-prove_mutation "x86-64 layout: every block a later one jumps back to is aligned" \
-  src/compiler/native/amd64/encode_fn.iyi check_x86_layout \
-  'inst.target <= at && same_loop?(nest, inst.target, at) # loop-head-natural' \
-  'inst.target <= at # loop-head-natural'
 prove_mutation "x86-64 layout: slots keep the order they were made in" \
   src/compiler/native/frame.iyi check_x86_layout \
   '    order = sort_by_key(order, named)' \

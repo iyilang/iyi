@@ -336,6 +336,12 @@ static long tls_element(long i, long n) {
   return per_thread[i];
 }
 
+static long tls_constant(long n) {
+  long seen = in_frame(n);
+  per_thread[5] += seen;
+  return per_thread[5];
+}
+
 int main(void) {
   printf("%ld\n", sub_shift(1000, 7, -123456789, 45));
   printf("%ld\n", sub_shift(-5, 9000000000ll, 77, -3));
@@ -373,5 +379,7 @@ int main(void) {
   printf("%ld\n", bool_index(marks + 1, 3, 9));
   printf("%ld\n", tls_element(3, 5));
   printf("%ld\n", tls_element(3, 1002));
+  printf("%ld\n", tls_constant(5));
+  printf("%ld\n", tls_constant(1002));
   return 0;
 }

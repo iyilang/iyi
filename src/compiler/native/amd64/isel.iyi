@@ -3963,6 +3963,8 @@ class X64Isel
     shape = plan.as(GepPlan)
     return unless shape.const_off >= -1073741824_i64 && shape.const_off <= 1073741824_i64
     return if @held.held?(gep) # held-address
+    # Each access would make a thread-local's address again, and a store past a call could reach another thread's.
+    return if !single && thread_local_operand?(gep.args[0]) # element-thread-local
     if shape.terms.empty?
       @deferred[gep] = DeferredKind::Address
       return
@@ -3973,8 +3975,6 @@ class X64Isel
     # Past those, an element that only loads and stores read is named by each of them: a lea of its own would put one more
     # instruction before the load that follows it, and a swap's element is read and written.
     return unless (single || in_frame || only_accessed?(v)) && shape.terms.size == 1
-    # Each access would make a thread-local's address again, and a store past a call could reach another thread's.
-    return if !single && thread_local_operand?(base) # element-thread-local
     stride = shape.terms[0][1]
     return unless stride == 1_i64 || stride == 2_i64 || stride == 4_i64 || stride == 8_i64
     index = gep.args[shape.terms[0][0]]

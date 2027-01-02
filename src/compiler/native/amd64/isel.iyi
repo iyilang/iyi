@@ -113,6 +113,9 @@ enum DeferredKind
   IndexSum
   # the mask and the shifted one of `x & (1 << n) != 0`, which the compare tests as one bit of x
   BitTest
+  # a read of a float constant that one of a branch's several compares takes: read where that compare is made, so the
+  # compare reads it from memory where it would take a register that every turn of a loop then loads
+  PoolRead
 end
 
 # What an inttoptr's integer arithmetic comes to: base + index * scale + disp. The index is nil when there is none.
@@ -3588,6 +3591,9 @@ class X64Isel
 
   # To `target` when the compare is what `holds` says.
   def branch_on(test : Inst, holds : Bool, target : Int32) : Nil
+    test.args.each do |arg|
+      lower_load(arg.as(Inst)) if arg.is_a?(Inst) && @deferred[arg.as(Inst)]? == DeferredKind::PoolRead
+    end
     if test.op == Op::FCmp && !fcmp_single?(test.aux_int)
       # Two floats are unequal, or not to be compared: an equality is asked for its opposite alone.
       ucomi(first_leaf(test.args[0]), first_leaf(test.args[1]), test.args[0].type.bits)
@@ -4264,6 +4270,7 @@ class X64Isel
       tests = [] of Inst
       return unless gather_tests(producer, producer.op, block, tests) && tests.any? { |test| test.op == Op::FCmp }
       tests.each { |test| @deferred[test] = test.op == Op::FCmp ? DeferredKind::FloatCompare : DeferredKind::Compare }
+      tests.each { |test| plan_pool_reads(test, block) }
       @branch_tests[producer] = tests
       @deferred[producer] = DeferredKind::BranchTests
     elsif producer.op == Op::ExtractValue && producer.aux_int == 1_i64 && single_local_use?(producer, block) && plan_overflow(producer, branch, hint, block)
@@ -4293,6 +4300,16 @@ class X64Isel
       else
         false
       end
+    end
+  end
+
+  # The reads of constants a float compare of several takes (ir/opt/pool.iyi), which it alone takes.
+  def plan_pool_reads(test : Inst, block : Int32) : Nil
+    return unless test.op == Op::FCmp
+    test.args.each do |arg|
+      next unless arg.is_a?(Inst) && arg.as(Inst).op == Op::Load && single_local_use?(arg, block)
+      from = arg.as(Inst).args[0]
+      @deferred[arg.as(Inst)] = DeferredKind::PoolRead if from.is_a?(Global) && from.as(Global).name.starts_with?("~float") # pool-read-at-compare
     end
   end
 

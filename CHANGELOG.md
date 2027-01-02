@@ -24,6 +24,12 @@ the answer.
 [Moving from 0.22.0](doc/migrating-0.23.0.md) has every case with the line to
 write, what answers differently, what is left out, and the known faults.
 
+**A counted loop's limit waits for less.** Where `--release` runs a loop up to
+the nearest of several limits, it chooses the limit by branches, so the loop's
+test no longer waits for the limits that do not bind (metric's Fannkuchredux on
+x86-64). A float compared with two constants, as a conversion to an integer
+checks its range, reads each constant where it compares it (x86-64).
+
 **What is slower than 0.22.0.** `iyi check` takes up to 1.4 times as long on
 what was measured: 1.05 to 1.15 times on a hello and on iyi-web's examples, 1.3
 times on a 618-line program and 1.25 to 1.4 on kilim's (`smoke_access`

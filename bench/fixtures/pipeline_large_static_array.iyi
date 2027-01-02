@@ -1,5 +1,5 @@
 # Large static arrays: in a variable that is nil in one branch, in a struct, handed on, and as the value the program ends with,
-# which nothing reads. None of them is written out element by element: the gate holds the executable under a megabyte.
+# which nothing reads. None of them is written out element by element: the gate holds the executable under 600 KB.
 @[Unsafe("reads static arrays it wrote")]
 
 import std/static_array

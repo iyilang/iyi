@@ -2953,10 +2953,8 @@ prove_mutation 'CH1: a choice takes the constants the wrong way round' src/compi
   -- mutation_check CH1 ifconv choice || fail 'CH1 was not caught'
 mutation_result CH1
 prove_mutation 'CH2: the complement of a flag is the flag' src/compiler/ir/opt/ifconv.iyi \
-  '    head.insts << inverted
-    return flag_at(head, inverted, type, shift)' \
-  '    head.insts << inverted
-    return flag_at(head, cond, type, shift)' \
+  '    return flag_at(head, complement(head, cond), type, shift)' \
+  '    return flag_at(head, cond, type, shift)' \
   -- mutation_check CH2 ifconv choice || fail 'CH2 was not caught'
 mutation_result CH2
 prove_mutation 'CH3: a choice with a third way in is made on two' src/compiler/ir/opt/ifconv.iyi \
@@ -2984,6 +2982,16 @@ prove_mutation 'CH7: a known truth value is taken on the other side' src/compile
   '  if constant == known # flag-side' \
   -- mutation_check CH7 ifconv choice || fail 'CH7 was not caught'
 mutation_result CH7
+prove_mutation 'CH11: a complement is the compare itself' src/compiler/ir/opt/ifconv.iyi \
+  'other = inverse(test.aux_int)' \
+  'other = test.aux_int' \
+  -- mutation_check CH11 ifconv choice || fail 'CH11 was not caught'
+mutation_result CH11
+prove_mutation "CH12: a thread-local's address is asked again" src/compiler/ir/opt/ifconv.iyi \
+  'if other >= 0_i64 && !test.args.any? { |arg| thread_local_operand?(arg) }' \
+  'if other >= 0_i64' \
+  -- mutation_check CH12 ifconv choice || fail 'CH12 was not caught'
+mutation_result CH12
 prove_mutation 'CH8: a choice made of a later one keeps what is gone' src/compiler/ir/opt/ifconv.iyi \
   '      head.insts.each_with_index { |inst, k| inst.args.each_index { |n| du.add(inst, n) } if k >= made } # choice-of-choice' \
   '      nil # choice-of-choice' \

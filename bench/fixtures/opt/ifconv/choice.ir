@@ -129,6 +129,57 @@ join:
   ret i1 %out
 }
 
+; A borrow: a number stored either way, and the complement of the compare as the bit carried on. The complement asks
+; the compare again with the opposite predicate, so each reader has a compare of its own.
+define external i64 @borrow(ptr %p, i64 %x, i64 %y, i64 %a, i64 %b) {
+entry:
+  %c = icmp uge i64 %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  store i64 %a, ptr %p, align 8
+  br label %join
+no:
+  store i64 %b, ptr %p, align 8
+  br label %join
+join:
+  %bit = phi i64 [ 0, label %yes ], [ 1, label %no ]
+  ret i64 %bit
+}
+
+; The same borrow where the compare reads a thread-local's address, as a global and inside a constant: asked again it
+; could be another thread's, so the bit is the flag inverted.
+@mine = thread_local(localexec) global i64 0, align 8
+
+define external i64 @borrow_thread(ptr %p, ptr %q, i64 %a, i64 %b) {
+entry:
+  %c = icmp eq ptr %q, @mine
+  br i1 %c, label %yes, label %no
+yes:
+  store i64 %a, ptr %p, align 8
+  br label %join
+no:
+  store i64 %b, ptr %p, align 8
+  br label %join
+join:
+  %bit = phi i64 [ 0, label %yes ], [ 1, label %no ]
+  ret i64 %bit
+}
+
+define external i64 @borrow_thread_number(ptr %p, i64 %x, i64 %a, i64 %b) {
+entry:
+  %c = icmp eq i64 %x, ptrtoint (ptr @mine to i64)
+  br i1 %c, label %yes, label %no
+yes:
+  store i64 %a, ptr %p, align 8
+  br label %join
+no:
+  store i64 %b, ptr %p, align 8
+  br label %join
+join:
+  %bit = phi i64 [ 0, label %yes ], [ 1, label %no ]
+  ret i64 %bit
+}
+
 ; A choice reads one made in a block that stands behind it.
 define external i32 @choice_of_choice(i32 %a, i32 %b) {
 entry:

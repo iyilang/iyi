@@ -125,6 +125,9 @@ repaired (see Fixed).
 
 ### Changed
 
+- **`--release` on x86-64 divides once for a quotient and a remainder** of the
+  same two numbers, where it divided twice. Writing a `Float64` as text takes
+  one such pair for each digit before its point.
 - **The collector does less for the same program.** A mark that runs alone asks
   for an object's memory eight objects before it scans it (a binary-trees run on
   one core pauses about 8% less), an object's layout is read from an index by
@@ -198,6 +201,15 @@ repaired (see Fixed).
 - **An arm64 function with a small frame makes it in one step** (#477,
   @jwaldrip): the pair that saves the frame record moves the stack pointer down
   for the slots too.
+- **An element of an array that is read and written is named by each access on
+  x86-64**, base, index and size, where a `lea` made its address first: a swap's
+  loop reads each element one instruction sooner.
+- **A `--release` loop that carries a borrow is shorter.** Where a branch picks
+  a number and the opposite of its test, as a subtraction of long numbers does
+  for the borrow, the test is compared again with the opposite predicate
+  instead of keeping its first answer in a register and flipping it: the
+  per-limb loops of `BigInt`'s subtraction and division wait 3 instructions for
+  the borrow of the limb before, where they waited 5.
 - **Reversing and translating ASCII text is faster** (#485, @jwaldrip): `String#reverse` copies an
   ASCII byte without looking back for the character it ends, and `tr` with two
   ASCII sets reads each byte through a table of bytes.

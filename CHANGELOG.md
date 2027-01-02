@@ -318,6 +318,14 @@ repaired (see Fixed).
   prerelease identifiers took seconds. A `Regex` now refuses a pattern past
   1,048,576 states, 16,777,216 states times capture positions or 4,194,304
   class ranges, and an `XPath` one nested more than 64 deep.
+- **A task that had not started could wait for ever on a busy worker.** A
+  worker looked at the queues of unstarted tasks and of tasks woken from the
+  main thread only once its own run queue was empty, and it is never empty
+  while its tasks keep one another runnable: two that yield, two ends of a
+  channel, two `wait_for`s on one `Mutex`. With one worker, which is what a
+  one-core machine has, the program hung; with two, four such tasks were
+  enough (0.22.0 has it too). A worker now takes from those queues every 61st
+  look as well, what came from the main thread first.
 - **On Windows a `defer` that raises or exits builds** (0.22.0 has it too):
   the build ended with "Terminator found in the middle of a basic block".
 - **`exit` in a task ends no other task's group early.** While the exiting
@@ -389,6 +397,11 @@ repaired (see Fixed).
 - **A module's `lib ::X` can be used from its artifact.** The artifact did not
   hold it ("undefined constant"), nor a lib's `type`, and a lib with a constant
   was refused when read. 0.22.0 cannot read such a module back either.
+
+- **Builds at once into a cold module cache both finish.** One could stop with
+  "cannot read .../mod/cache/vcs/.../iyi.mod: no such file or directory" when
+  another took the clone it had made to read a manifest (`iyi test -p` on a
+  fresh machine). 0.22.0 fails there too, with "Directory not empty".
 
 ### Known
 
@@ -33262,7 +33275,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 39,094-line library and nothing else. Every other
+  written against iyi's own 39,104-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

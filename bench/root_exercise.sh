@@ -627,10 +627,11 @@ esac
 # the loader left (21,696 bytes deep on macos-15, 5,352 on Linux x86_64),
 # and reads zero; the prelude without the clear leaves the loader's words
 # in it. On Windows a frame of more than a page calls `__chkstk` from its
-# prologue before its `sub rsp`, and that call's return address and saved
-# register are the frame's top two words, the array's last two there (an
-# address in `__iyi_main`'s prologue and one on the stack): the program's
-# own, so the probe reads the 4,094 under them.
+# prologue before its `sub rsp`, and that call's return address and the two
+# registers `__chkstk` pushes are the frame's top three words, the array's
+# last three there (an address in `__iyi_main`'s prologue, one on the stack
+# and the frame's size): the program's own, so the probe reads the 4,093
+# under them.
 echo
 echo "== the stack the loader left under main is zeroed"
 cat > "$WORK/loader.iyi" <<'IYI'
@@ -647,7 +648,7 @@ def loader_words(words : Pointer(UInt64), count : Int32) : Int32
 end
 
 untouched = uninitialized UInt64[4096]
-read = {% if flag?(:win32) %}4094{% else %}4096{% end %}
+read = {% if flag?(:win32) %}4093{% else %}4096{% end %}
 found = loader_words(pointerof(untouched).as(Pointer(UInt64)), read)
 puts "loader words: #{found} of #{read} in a top-level array the program never wrote"
 __iyi_exit(found == 0 ? 0 : 1)

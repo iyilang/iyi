@@ -210,8 +210,9 @@ mutation 'copy_run: what is left behind the last eight bytes is left out' "$PREL
   '        last = count &- 8' $'        last = count &- 8\n        count = count &- (count & 7)' default,O0 copy_words
 mutation 'copy_run: the last eight bytes begin inside the run and end behind it' "$PRELUDE" \
   '        last = count &- 8' '        last = count &- 1' default,O0 copy_words
+# `simplify` puts a compare's number on the right, so the selector meets one on the left only where no pass ran.
 mutation 'isel: a compare with the constant on the left keeps its condition' "$ISEL" \
-  '  return cc_g if cc == cc_l' '  return cc_l if cc == cc_l' default isel_edges
+  '  return cc_g if cc == cc_l' '  return cc_l if cc == cc_l' default,O0 isel_edges
 mutation 'isel: an unsigned narrow compare keeps its constant wider than the type' "$ISEL" \
   '        c = c & ((1_i64 << w) - 1_i64)' '        c = c & 4294967295_i64' default isel_edges
 mutation 'isel: a multiply by 3 is an lea of the wrong scale' "$ISEL" \

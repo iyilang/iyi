@@ -320,6 +320,14 @@ for build in plain release; do
     echo "the exercise scheduled a finished fiber:"; cat "answers-$build.txt"; exit 1
   fi
   grep -v '^iyi: panic: parallel boom' "answers-$build.txt" | sed 's/^/  /'
+  # On a pool of one, what waits behind the lock beside a ring never empty.
+  timeout -k 5 600 "./exercise-$build" queued > "queued-$build.txt" 2>&1
+  code=$?
+  child_progress_status queued "$code" "queued-$build.txt"
+  if [ "$code" -ne 0 ] || ! grep -q 'every property held' "queued-$build.txt"; then
+    echo "the queued step failed (exit $code):"; cat "queued-$build.txt"; exit 1
+  fi
+  sed 's/^/  /' "queued-$build.txt"
 done
 
 # ── 2. What a move keeps, twice ───────────────────────────────────────────
@@ -1488,7 +1496,7 @@ DUP_COMMON='/^  private def self.steal_unstarted\(st : IyiSchedulerState\) : Iyi
 insteal && /^  end$/ { insteal = 0; n_steal_end++ }
 insteal && /^        fiber = victim.pool_head$/ { print; print "        force_dup_look(victim, fiber)"; n_look++; at_look = NR; next }
 insteal && /^        if fiber.is_a\?\(IyiFiber\)$/ { n_if++; at_if = NR }
-/^  def self.take_queued\(st : IyiSchedulerState\) : IyiFiber\?$/ { intake = 1; n_take++ }
+/^  def self.take_queued\(st : IyiSchedulerState, outside_first : Bool = false\) : IyiFiber\?$/ { intake = 1; n_take++ }
 intake && /^  end$/ { intake = 0; n_take_end++ }
 intake && /^    unless fiber.home.is_a\?\(Nil\)$/ { n_guard++; at_guard = NR }
 intake && /^      __iyi_exit\(1\)$/ { n_exit++; at_exit = NR }
@@ -1565,6 +1573,13 @@ broken duplicate "$DUP_BUG" concurrency.iyi parallel_exercise -Dduplicate_force
 caught_line duplicate 'iyi: panic: the pool handed one parallel task to a worker twice: two threads would run one stack' steal
 broken duplicate_hook "$DUP_HOOK" concurrency.iyi parallel_exercise -Dduplicate_force
 verdict_held duplicate_hook "steal: a second steal found the task the first took gone from its victim's queue" steal
+
+step "failure proof: a worker that looks behind the lock only once its ring is empty"
+QUEUED_LOOK='^        fiber = looks % PREEMPTED_TURN == QUEUED_TURN \? IyiWorkers\.take_queued\(st, true\) : nil$'
+broken queuedlast "/$QUEUED_LOOK/"' { print "        fiber = nil.as(IyiFiber?)"; n++; next } { print } END { if (n != 1) exit 3 }'
+verdict_caught queuedlast 'queued: a task the main thread spawned never started beside two that yield' queued
+broken queuedownfirst "/$QUEUED_LOOK/"' { print "        fiber = looks % PREEMPTED_TURN == QUEUED_TURN ? IyiWorkers.take_queued(st) : nil"; n++; next } { print } END { if (n != 1) exit 3 }'
+verdict_caught queuedownfirst 'queued: a task the main thread spawned never started while worker tasks spawned at every turn' queued
 
 step "failure proof: a cancel never delivered to a sleeping task's thread"
 # The sleeper is registered on another worker before the program arms its

@@ -2366,6 +2366,17 @@ jobs:
       - name: Packages resolve by minimal version selection
         run: bash bench/packages_resolve.sh
 
+      # The same with the self-hosted compiler, which alone is also held to two builds at once taking a manifest clone
+      # from each other: strace holds one of them in its rename.
+      - name: Packages resolve, with the self-hosted compiler
+        run: |
+          command -v strace > /dev/null || { apt-get update -qq && apt-get install -y -qq strace; }
+          mkdir -p .build/port/bin .build/port/share/iyi/src
+          ln -sfn "$PWD/src/iyi" .build/port/share/iyi/src/iyi
+          ln -sfn "$PWD/src/std" .build/port/share/iyi/src/std
+          ./bin/iyi build -o .build/port/bin/iyi src/compiler/stage1.iyi
+          IYI="$PWD/.build/port/bin/iyi" bash bench/packages_resolve.sh
+
       # The same pinned package and bytes are hashed on Linux, macOS and
       # Windows, so the JSON can be compared across the three native hosts.
       - name: Package doc JSON for iyilang/db v0.5.0

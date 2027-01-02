@@ -324,6 +324,10 @@ prove_fails "a default is ignored" no_default hash.iyi \
   'no such key "z"' \
   's/^      if default = @default$/      if default = nil/'
 
+prove_fails "a UInt64 is appended a byte too long" long_id string.iyi \
+  "builder: a UInt64 is appended as its digits" \
+  's/^    length = number\.__iyi_length(10_u64, false)$/    length = number.__iyi_length(10_u64, true)/'
+
 prove_fails "the fill form fills nothing" no_fill array.iyi \
   "array: filled has the size asked" \
   's/^    new(size) { |index| value }$/    Array(T).new(0)/'

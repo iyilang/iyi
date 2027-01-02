@@ -764,6 +764,16 @@ class String::Builder
     self
   end
 
+  # The same for the unsigned 64-bit integer, which an `object_id` is: a key
+  # made of ids allocated a string for each one.
+  def <<(number : UInt64) : self
+    length = number.__iyi_length(10_u64, false)
+    reserve(length)
+    number.__iyi_write(@buffer + @bytesize.to_i64, length, 10_u64, false)
+    @bytesize = @bytesize + length
+    self
+  end
+
   # Anything else as its `to_s`.
   def <<(value) : self
     self << value.to_s

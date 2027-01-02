@@ -279,6 +279,8 @@ repaired (see Fixed).
   allocation entry of its own, its size class worked out while the program is
   compiled, and a chunk taken back off a list is cleared two words at a time
   (#485, @jwaldrip).
+- **A `String::Builder` writes a `UInt64` in place**, as it does an `Int32`: a
+  key made of `object_id`s allocated a string for every id in it (@jwaldrip).
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.

@@ -239,6 +239,11 @@ end
 assert_int(grown.size, 500, "array: five hundred pops")
 assert_int(grown[499], 499, "array: the new last")
 
+# ---- String::Builder: an unsigned 64-bit integer appended as its digits
+
+assert_str(String.build { |b| b << 0_u64 << ',' << 10_u64 << ',' << 18446744073709551615_u64 },
+  "0,10,18446744073709551615", "builder: a UInt64 is appended as its digits")
+
 # ---- Range, whose walk used to step past its own end
 # `value <= @end` meant the last step left the type on the checked `+`, so a
 # range ending at the type's maximum panicked at the value it was asked to

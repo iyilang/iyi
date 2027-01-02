@@ -194,7 +194,7 @@ last release that takes `.cr` files, `--crystal` and shards.
 ## What is young, and what is not here
 
 - **The syntax is not stable.** iyi is a language still moving; SPEC.md marks what will move as PROPOSED.
-- **The library is small on purpose.** iyi's own library is 39,086 lines, and that library is 1,652 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
+- **The library is small on purpose.** iyi's own library is 39,096 lines, and that library is 1,653 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
 - **No registry.** Dependencies resolve from git tags (`iyi get`, `iyi.mod`, `iyi.sum`).
 - **Concurrency** runs on Linux, macOS arm64 and Windows x86-64, not on wasm32-wasi.
 
@@ -203,7 +203,7 @@ last release that takes `.cr` files, `--crystal` and shards.
 | | |
 |---|---|
 | [`samples/iyi`](samples/iyi) | twenty-eight programs: twenty documenting a part of it, seven being a first hour, and `calc`, a language |
-| [`src/iyi`](src/iyi) | iyi's own library, 39,086 lines |
+| [`src/iyi`](src/iyi) | iyi's own library, 39,096 lines |
 | [`src/compiler`](src/compiler) | the compiler, written in iyi. The `.cr` files beside it are the one it was translated from: the gates compare the two, and it is in no release |
 
 The design is [SPEC.md](SPEC.md), the agent runs [AI_FIRST.md](AI_FIRST.md), the

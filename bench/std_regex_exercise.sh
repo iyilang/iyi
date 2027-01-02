@@ -197,7 +197,7 @@ fi
 
 echo
 echo "== every regex section reported"
-for phrase in "== match" "== leftmost-first" "== an empty match costs no text" "== the syntax the header lists" "== linear time" "== against Python's re" "== groups and flags against Python's re" "== a regex literal" "== captures" "== flags" "== Unicode" "== escape and union" "== the text side with groups" "== anchored at an offset"; do
+for phrase in "== match" "== leftmost-first" "== an empty match costs no text" "== the syntax the header lists" "== linear time" "== against Python's re" "== groups and flags against Python's re" "== a regex literal" "== captures" "== flags" "== Unicode" "== escape and union" "== the text side with groups" "== anchored at an offset" "== a run of one length"; do
   if ! grep -q "$phrase" "$WORK/regex-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -464,6 +464,10 @@ mutate "nested counts that do not multiply" 'if @copies * times > 1000' 'if fals
 # Groups: a save records the position into the thread it follows, and puts
 # the old one back for the branches after it; a count's copies are one
 # group, not one each.
+# The scan of runs of one length, two bytes a turn: the second byte's match
+# placed wrong, and the state carried two bytes without the first byte's mask.
+mutate "a run's second byte placed a byte late" '        return {i - @width + 2, i + 2}' '        return {i - @width + 3, i + 3}' "a run of one length"
+mutate "a run carried past its first byte's mask" '(first_mask.unsafe_shl(1_u64) & second_mask)' 'second_mask' "a run of one length"
 mutate "a save that records nothing" '          work[slot] = pos' '          work[slot] = -1'
 mutate "a save the closure does not undo" '        work[-t - 2] = undo[top]' '        work[-t - 2] = work[-t - 2]'
 mutate "a count whose copies are new groups" '      @groups = groups_at' '' "a counted group is one group"

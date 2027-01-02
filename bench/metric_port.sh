@@ -115,7 +115,7 @@ broken "a BigInt sum that drops its carry" big Pidigits \
 broken "a base64 pair written backwards" base64 Base64Encode \
   'chars[k.unsafe_shr(6)].to_i32 | chars[k & 63].to_i32.unsafe_shl(8)' 'chars[k & 63].to_i32 | chars[k.unsafe_shr(6)].to_i32.unsafe_shl(8)'
 broken "a regex automaton that keeps every bit" regex RegexDna \
-  'state = (state.unsafe_shl(1_u64) | heads) & masks[src[i].to_i32]' 'state = state.unsafe_shl(1_u64) | heads'
+  '& (first_mask.unsafe_shl(1_u64) & second_mask)) |' ') |'
 broken "a derive that reads no field's key" json JsonParseSerializable \
   '              when \{{ json_key_{{ field[:name][1..].id }} }}
 ' '              when \{{ json_key_{{ field[:name][1..].id }} }} + "?"

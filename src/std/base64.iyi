@@ -395,7 +395,13 @@ pub struct Base64
     stop = src.address &+ n.to_u64
     q = buf
     while p.address &+ 4_u64 <= stop
-      group = firsts[p[0].to_i32] | seconds[p[1].to_i32] | thirds[p[2].to_i32] | values[p[3].to_i32]
+      # Four names and not one expression, which a build with no flags ran
+      # 4% slower on Windows; --release makes the same of both.
+      v0 = firsts[p[0].to_i32]
+      v1 = seconds[p[1].to_i32]
+      v2 = thirds[p[2].to_i32]
+      v3 = values[p[3].to_i32]
+      group = v0 | v1 | v2 | v3
       break if group < 0
       q[0] = group.unsafe_shr(16).unsafe_to_u8
       q[1] = group.unsafe_shr(8).unsafe_to_u8

@@ -309,11 +309,16 @@ prove_mutation 'an MSVC handler rethrows with no throw info' "$REPO/src/compiler
   '  args = [slot, info] of Value' '  args = [slot, low.builder.const_null_pointer] of Value' -- cross_core_check lowcross_defer_overflow || status=1
 prove_mutation 'the void* type descriptor is named for another type' "$REPO/src/compiler/lower/ensure.iyi" \
   'low.builder.const_string(".PEAX")' 'low.builder.const_string(".PEAH")' -- cross_module_check lowcross_defer_overflow || status=1
-# A rethrow after a cleanup that never returns, with an outer handler open: the `invoke_out` block hosted still writes,
-# in a def the ensure makes NoReturn.
-prove_mutation "an MSVC target's rethrow after a cleanup that ended writes no invoke_out block" "$REPO/src/compiler/lower/ensure.iyi" \
-  '  ended = at_terminator?(low)' '  return if at_terminator?(low)
-  ended = false' -- cross_core_check lowcross_defer_rethrow_end || status=1
+# No rethrow after a cleanup that never returns: with an outer handler open, the mutant writes the `invoke_out` block
+# of one, with no predecessor, in a def the ensure makes NoReturn.
+prove_mutation "an MSVC target's cleanup that ended is followed by an invoke_out block" "$REPO/src/compiler/lower/ensure.iyi" \
+  '  return if at_terminator?(low)' '  if at_terminator?(low)
+    if low.rescue_block
+      low.builder.position_at_end(low.new_block("invoke_out"))
+      low.builder.unreachable
+    end
+    return
+  end' -- cross_core_check lowcross_defer_rethrow_end || status=1
 prove_mutation "a handler whose ensure never returns keeps its body's type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'type = cleanup_type if cleanup_type.is_a?(NoReturnType)' 'nil' -- cross_core_check lowcross_defer_rethrow_end || status=1
 # A call whose target raises, inside an MSVC handler's body (hosted codegen_call_or_invoke, `target_def.raises?`).

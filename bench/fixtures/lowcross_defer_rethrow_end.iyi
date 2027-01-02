@@ -5,9 +5,8 @@ lib LibC
 end
 
 # Compared for x86_64-pc-windows-msvc only (bench/selfhost_lower_core_1_exercise.sh, section 2w). The inner cleanup never
-# returns, so the def is NoReturn (hosted ExceptionHandler#map_type), and the inner handler's rethrow has no block to
-# go in: the hosted module still declares the throw and its info, and with the outer handler open writes an
-# `invoke_out` block with no predecessor, ending in `unreachable`.
+# returns, so the def is NoReturn (hosted ExceptionHandler#map_type), and the inner handler has no rethrow: its
+# cleanup ended the block, so no `invoke_out` block is written although the outer handler is open.
 def ends(x : Int32) : Int32
   outer = LibC.malloc(8_u64)
   defer LibC.free(outer)

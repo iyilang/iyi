@@ -186,22 +186,19 @@ def lower_msvc_catch(low : Lowerer, node : ExceptionHandler, rescue_at : Block, 
   rethrow_caught(low, slot)
 end
 
-# Hosted codegen_rethrow_caught (exception.cr:335-344): `_CxxThrowException` of the slot the catchpad stored the
+# Hosted codegen_rethrow_caught (exception.cr:335-350): `_CxxThrowException` of the slot the catchpad stored the
 # object to, with `void*`'s throw info, as `raise` throws it. Invoked into the enclosing handler's `rescue:` block
-# when there is one, so that handler's ensure runs too; the call does not return. A cleanup that ended its block
-# still declares the throw and its info, and with an enclosing handler still gets the `invoke_out` block, with no
-# predecessor, ending in `unreachable`: the hosted codegen_call_or_invoke makes both when its builder has ended.
+# when there is one, so that handler's ensure runs too; the call does not return. Where the cleanup ended its block
+# there is no rethrow, and the throw and its info are not asked for here: the hosted compiler returns first.
 def rethrow_caught(low : Lowerer, slot : Value) : Nil
+  return if at_terminator?(low)
   info = void_ptr_throwinfo(low)
   throw = windows_throw_fun(low)
   args = [slot, info] of Value
-  ended = at_terminator?(low)
   if outer = low.rescue_block
     out_block = low.new_block("invoke_out")
-    low.builder.invoke(throw.fn_type, throw, args, out_block, outer) unless ended
+    low.builder.invoke(throw.fn_type, throw, args, out_block, outer)
     low.builder.position_at_end(out_block)
-  elsif ended
-    return
   else
     low.builder.call(throw.fn_type, throw, args)
   end

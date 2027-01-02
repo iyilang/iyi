@@ -748,8 +748,20 @@ class String::Builder
   # A character's UTF-8 bytes, written in place rather than through a
   # string of its own.
   def <<(char : Char) : self
-    char.each_byte { |byte| write_byte(byte) }
+    point = char.ord
+    if point < 0x80
+      write_byte(point.to_u8)
+    else
+      write_wide(char)
+    end
     self
+  end
+
+  # Out of line, as `grow` is: what is left of `<<` for an ASCII character and
+  # of `reserve` while there is room is copied into their callers.
+  @[NoInline]
+  private def write_wide(char : Char) : Nil
+    char.each_byte { |byte| write_byte(byte) }
   end
 
   # An integer's digits written in place, not through a string of its own.
@@ -801,7 +813,11 @@ class String::Builder
   # 1 GiB panicked a 1.2 GB build with "arithmetic overflow".
   private def reserve(extra : Int32) : Nil
     needed = @bytesize.to_i64 + extra.to_i64
-    return if needed <= @capacity.to_i64
+    grow(needed, extra) if needed > @capacity.to_i64
+  end
+
+  @[NoInline]
+  private def grow(needed : Int64, extra : Int32) : Nil
     raise "a string of #{@bytesize} bytes and #{extra} more is past the " \
           "2147483647 bytes a string holds" if needed > 2147483647_i64
     capacity = @capacity.to_i64

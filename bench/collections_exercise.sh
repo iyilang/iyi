@@ -328,6 +328,10 @@ prove_fails "a UInt64 is appended a byte too long" long_id string.iyi \
   "builder: a UInt64 is appended as its digits" \
   's/^    length = number\.__iyi_length(10_u64, false)$/    length = number.__iyi_length(10_u64, true)/'
 
+prove_fails "a character past ASCII is appended as one byte" wide_char string.iyi \
+  "builder: a character is appended as its UTF-8 bytes" \
+  's/^    if point < 0x80$/    if point < 0x100/'
+
 prove_fails "the fill form fills nothing" no_fill array.iyi \
   "array: filled has the size asked" \
   's/^    new(size) { |index| value }$/    Array(T).new(0)/'

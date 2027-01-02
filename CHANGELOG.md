@@ -285,6 +285,9 @@ repaired (see Fixed).
   steps of `sin` and `cos`: the question whether the processor fuses and the
   software arm are out of line, so what is left is a test and one instruction
   (@jwaldrip).
+- **Appending a character or a few bytes to a `String::Builder` is copied into
+  its caller**: the path with room in the buffer and an ASCII character is a few
+  instructions, and growing and encoding are out of line (@jwaldrip).
 - **The compiler takes less time and memory**: `iyi check` of an application does
   a twentieth less work, a quarter less on kilim's `smoke_access`, and a build
   without a flag of a 618-line program peaks at two thirds of the memory.

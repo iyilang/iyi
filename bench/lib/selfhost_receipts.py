@@ -248,6 +248,9 @@ def main():
                  ("under a read-only one", dict(unset, IYI_CACHE_DIR=os.path.join(sealed, "cc")), checks.project),
                  ("a read-only one", dict(unset, IYI_CACHE_DIR=os.path.join(sealed, "there")), checks.project),
                  ("no candidate", dict(unset, HOME=sealed), sealed)]
+        # Root writes a read-only directory all the same, as a container's job runs: nothing is sealed to ask of.
+        if os.geteuid() == 0:
+            asked = [one for one in asked if one[0] not in ("under a read-only one", "a read-only one", "no candidate")]
         try:
             for label, env, cwd in asked:
                 plain, off = [subprocess.run([checks.iyi, "test", *flags, os.path.join(checks.project, "uncached_test.iyi")], cwd=cwd, env=env, capture_output=True, timeout=600)

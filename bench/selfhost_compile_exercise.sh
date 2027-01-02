@@ -1776,9 +1776,15 @@ constant_cycle_port() {
       printf '%s\n' "$name is refused: $(port_message "$WORK/iyi_cycle_$name.log")" > "$WORK/why"
       return 1
     }
+    # A compiler that lets a task wait for its maker leaves the program waiting for good. Not GNU timeout, whose signal to
+    # a native program on Windows ends the step's shell with it (bench/end_process.sh).
     rc=0
-    # A compiler that lets a task wait for its maker leaves the program waiting for good.
-    timeout -k 5 20 "$WORK/iyi_cycle_$name$EXE" > "$WORK/iyi_cycle_$name.out" 2> "$WORK/iyi_cycle_$name.err" || rc=$?
+    bounded_run 20 "$WORK/iyi_cycle_$name$EXE" "$WORK/iyi_cycle_$name" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      printf '%s\n' "$name did not end within 20 s, or did not start, and said: $(cat "$WORK/iyi_cycle_$name.out" 2>/dev/null)" > "$WORK/why"
+      return 1
+    fi
+    rc="$(cat "$WORK/iyi_cycle_$name.status")"
     want=1
     case "$name" in
       main | tasks) want=0 ;;

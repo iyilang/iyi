@@ -396,3 +396,12 @@ pub class Global < Value
     @constant = constant
   end
 end
+
+# Whether `value` is a thread-local global, or a constant made of one. Written as an operand it is made afresh at each
+# use, and a fiber that made a call in between may be on another thread, whose variable has another address.
+pub def thread_local_operand?(value : Value) : Bool
+  return value.as(Global).tls != TlsModel::None if value.is_a?(Global)
+  return false unless value.is_a?(Inst)
+  made = value.as(Inst)
+  (made.op == Op::GlobalAddr || made.op == Op::ConstExpr) && made.args.any? { |arg| thread_local_operand?(arg) }
+end

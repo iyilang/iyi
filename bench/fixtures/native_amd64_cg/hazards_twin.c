@@ -324,6 +324,18 @@ static long shared_element(long n) {
   return (long)acc;
 }
 
+static long marks[4] = {11, 22, 33, 44};
+
+static long bool_index(const long *a, long x, long y) { return a[(x == y) - 1]; }
+
+static __thread long per_thread[8];
+
+static long tls_element(long i, long n) {
+  long seen = in_frame(n);
+  per_thread[i] += seen;
+  return per_thread[i];
+}
+
 int main(void) {
   printf("%ld\n", sub_shift(1000, 7, -123456789, 45));
   printf("%ld\n", sub_shift(-5, 9000000000ll, 77, -3));
@@ -358,5 +370,8 @@ int main(void) {
   printf("%ld\n", in_frame(1002));
   printf("%ld\n", shared_element(5));
   printf("%ld\n", shared_element(1002));
+  printf("%ld\n", bool_index(marks + 1, 3, 9));
+  printf("%ld\n", tls_element(3, 5));
+  printf("%ld\n", tls_element(3, 1002));
   return 0;
 }

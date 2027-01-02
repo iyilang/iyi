@@ -849,6 +849,35 @@ done:
   ret i64 %acc1
 }
 
+; An index that is a sum of truth values, sign-extended: true is 1 in a register and -1 as a number, so the sum does not
+; go into the address's displacement.
+@marks = internal global [4 x i64] [i64 11, i64 22, i64 33, i64 44], align 16
+
+define external i64 @bool_index(ptr %a, i64 %x, i64 %y) {
+entry:
+  %f = icmp eq i64 %x, %y
+  %s = add nsw i1 %f, true
+  %i = sext i1 %s to i64
+  %p = getelementptr inbounds i64, ptr %a, i64 %i
+  %v = load i64, ptr %p, align 8
+  ret i64 %v
+}
+
+; An element of a thread-local array, read before a call and written after it: the address is made once, at the gep, so
+; the write goes where the read came from though the fiber may be on another thread by then.
+@per_thread = internal thread_local(localexec) global [8 x i64] zeroinitializer, align 16
+
+define external i64 @tls_element(i64 %i, i64 %n) {
+entry:
+  %p = getelementptr inbounds [8 x i64], ptr @per_thread, i64 0, i64 %i
+  %v = load i64, ptr %p, align 8
+  %seen = call i64 (i64) @in_frame(i64 %n)
+  %s = add i64 %v, %seen
+  store i64 %s, ptr %p, align 8
+  %r = load i64, ptr %p, align 8
+  ret i64 %r
+}
+
 define i32 @main() {
 entry:
   %a1 = call i64 (i64, i64, i64, i64) @sub_shift(i64 1000, i64 7, i64 -123456789, i64 45)
@@ -917,5 +946,12 @@ entry:
   %py0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %y0)
   %y1 = call i64 (ptr, i64) @shared_element(ptr @shelf, i64 1002)
   %py1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %y1)
+  %mid = getelementptr inbounds i64, ptr @marks, i64 1
+  %m0 = call i64 (ptr, i64, i64) @bool_index(ptr %mid, i64 3, i64 9)
+  %pm0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %m0)
+  %t0 = call i64 (i64, i64) @tls_element(i64 3, i64 5)
+  %pt0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %t0)
+  %t1 = call i64 (i64, i64) @tls_element(i64 3, i64 1002)
+  %pt1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %t1)
   ret i32 0
 }

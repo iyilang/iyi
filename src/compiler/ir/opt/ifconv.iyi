@@ -4,7 +4,7 @@ import std/indexable
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, IntPredicate, GepAux, MemAux, Ordering}
 import compiler/ir/intrinsics::{IntrinsicId}
-import compiler/ir/function::{Function}
+import compiler/ir/function::{Function, thread_local_operand?}
 import compiler/ir/types::{IrType}
 import compiler/ir/module::{Module}
 import compiler/ir/rows::{refill}
@@ -561,7 +561,8 @@ def complement(head : Block, cond : Value) : Value
   if cond.is_a?(Inst) && cond.as(Inst).op == Op::ICmp
     test = cond.as(Inst)
     other = inverse(test.aux_int)
-    if other >= 0_i64
+    # Asked again, a thread-local's address could be another thread's.
+    if other >= 0_i64 && !test.args.any? { |arg| thread_local_operand?(arg) } # complement-thread-local
       asked = new_inst(Op::ICmp, cond.type, [test.args[0], test.args[1]] of Value, other) # complement-compare
       head.insts << asked
       return asked

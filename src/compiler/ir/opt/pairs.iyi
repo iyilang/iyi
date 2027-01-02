@@ -108,11 +108,12 @@ class Pairs
     @splats.clear
     @made.clear
     spots = stores.map { |s| spot(s.args[1]) }
-    stores.each_with_index do |store, k|
-      next if @lanes.has_key?(store) || stored_below?(stores, spots, k)
+    # The lowest first, so that three fields in a row pair the first two; a store whose pair is refused may still be the
+    # lower one of the next.
+    ascending(spots).each do |k|
+      next if @lanes.has_key?(stores[k])
       other = next_store(stores, spots, k)
-      next if other < 0
-      try_seed(store, stores[other])
+      try_seed(stores[k], stores[other]) unless other < 0
     end
     return if @made.empty?
     reorder(block)
@@ -165,11 +166,17 @@ class Pairs
     one.base == other.base && other.offset == one.offset + 8_i64 # pairs-beside
   end
 
-  def stored_below?(stores : Array(Inst), spots : Array(Spot), k : Int32) : Bool
-    stores.each_with_index do |other, j|
-      return true if !@lanes.has_key?(other) && beside?(spots[j], spots[k])
+  # The positions of the spots in the order of their offsets, those of one offset as they stood.
+  def ascending(spots : Array(Spot)) : Array(Int32)
+    order = [] of Int32
+    spots.each_with_index do |spot, k|
+      at = order.size
+      while at > 0 && spots[order[at - 1]].offset > spot.offset
+        at = at - 1
+      end
+      order.insert(at, k)
     end
-    false
+    order
   end
 
   def next_store(stores : Array(Inst), spots : Array(Spot), k : Int32) : Int32

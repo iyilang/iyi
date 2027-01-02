@@ -126,6 +126,20 @@ assert_str "refused: base64: 1 data character, 1 more than a multiple of 4: a si
 assert_str "refused: base64: 5 data characters, 1 more than a multiple of 4: a single character cannot encode a byte", answered(Base64.decode?("QUJDR")), "decode? answers a final group of one character"
 puts "  a text that is base64 decoded, and each refusal answered with decode's sentence"
 
+# The loop over whole groups reads its own tables: every byte value in
+# every place of two groups is read, or refused, as the byte-at-a-time
+# path reads it, which a leading line break sends the whole text down.
+8.times do |at|
+  256.times do |c|
+    text = String.new(8) do |p|
+      p.copy_from("QUJDQUJD".to_unsafe, 8)
+      p[at] = c.to_u8
+    end
+    assert_str answered(Base64.decode?("\n" + text)), answered(Base64.decode?(text)), "decode? of byte #{c} at #{at} in a whole group"
+  end
+end
+puts "  a whole group reads every byte in every place as the byte-at-a-time path does"
+
 puts "\n== secrets"
 # `encode_secret` writes what `encode` writes, from a string and from
 # bytes: every byte value, every length to 40, and every six-bit value in

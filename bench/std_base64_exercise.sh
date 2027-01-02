@@ -149,13 +149,15 @@ broken "a whole group's last character" '        dst[o + 3] = table[triple & 63]
 ' '        dst[o + 3] = 65_u8
 '
 broken "four characters decoded out of order" 'q[1] = group.unsafe_shr(8).unsafe_to_u8' 'q[1] = group.unsafe_to_u8'
+broken "the second place's values shifted as the first's" 'v.unsafe_shl(18 - 6 * k.unsafe_shr(8))' 'v.unsafe_shl(k.unsafe_shr(8) == 1 ? 18 : 18 - 6 * k.unsafe_shr(8))'
+broken "a byte outside the alphabet read as A in a group's third place" 'v < 0 ? -1 : v.unsafe_shl' 'v < 0 ? (k == 512 + 35 ? 0 : -1) : v.unsafe_shl' "decode? of byte 35 at 2 in a whole group"
 broken "the byte loop not resuming where the groups stopped" 'o = (q.address - buf.address).to_i32' 'o = 0'
 broken "a group after a line break out of order" 'buf[o + 1] = ((group >> 8) & 255).to_u8' 'buf[o + 1] = (group & 255).to_u8'
 broken "whitespace taken at the size it was guessed" 'return answer if written == size' 'return answer'
 broken "six bytes read in the wrong order" '(w.unsafe_shr(40) & 0xFF_u64)
 ' '(w.unsafe_shr(32) & 0xFF_u64)
 '
-broken "a character pair written backwards" 'chars[k.unsafe_shr(6)].to_i32 | chars[k & 63].to_i32.unsafe_shl(8)' 'chars[k & 63].to_i32 | chars[k.unsafe_shr(6)].to_i32.unsafe_shl(8)'
+broken "a character pair's first character wrong" 'bytes[k + k] = chars[k.unsafe_shr(6)]' 'bytes[k + k] = chars[k & 63]'
 broken "vertical tab and form feed refused again" 'next if b == 32_u8 || (b >= 9_u8 && b <= 13_u8)' 'next if b == 32_u8 || b == 10_u8 || b == 13_u8 || b == 9_u8' "base64: invalid byte 11"
 # `decode?` answers what `decode` raises: a refusal raised inside it is the
 # panic a peer's text would be.
@@ -182,7 +184,7 @@ broken "a secret of any length read" '    unless n % 4 == 0
 # its proof on Linux x86_64, where the byte loop is twice the word loop.
 case "$(uname -s) $(uname -m)" in
   "Linux x86_64")
-    broken "a byte and a character at a time again" 'while i &+ 8 <= n' 'while false'
+    broken "a byte and a character at a time again" 'while p.address &+ 8_u64 <= stop' 'while false'
     ;;
   *)
     echo "  a byte and a character at a time again: not proven here, because this processor's byte loop is too cheap for its time to show"

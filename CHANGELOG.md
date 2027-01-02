@@ -384,6 +384,11 @@ repaired (see Fixed).
   hold it ("undefined constant"), nor a lib's `type`, and a lib with a constant
   was refused when read. 0.22.0 cannot read such a module back either.
 
+- **Builds at once into a cold module cache both finish.** One could stop with
+  "cannot read .../mod/cache/vcs/.../iyi.mod: no such file or directory" when
+  another took the clone it had made to read a manifest (`iyi test -p` on a
+  fresh machine). 0.22.0 fails there too, with "Directory not empty".
+
 ### Known
 
 The first five entries below, the one on a method that lists the fields and the

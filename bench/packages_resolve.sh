@@ -243,6 +243,32 @@ SH
     left="$(find "$IYI_CACHE_DIR/mod" -name 'fetch*' | head -3)"
     [ -z "$left" ] || { echo "a lost race left its staging directory in the cache:"; echo "$left"; exit 1; }
     echo "  $(wc -l < raced.txt | tr -d ' ') fetches lost the race; the build took each checkout and left no staging"
+
+    # A clone made to read a manifest waits under mod/cache/vcs for a checkout, and any build may take it from there.
+    # The build that made it read it back from that place after another had taken it: "cannot read .../iyi.mod: no
+    # such file or directory", on a cold parallel build. strace holds the first build where its clone has just gone to
+    # wait (its first renameat2) while a second one takes it. Linux only: the delay is strace's.
+    if [ "$(uname -s)" = Linux ]; then
+      step "a manifest clone another build takes away does not fail the build that made it"
+      command -v strace > /dev/null 2>&1 || { echo "strace is needed to hold a build in its rename"; exit 1; }
+      rm -rf "$IYI_CACHE_DIR"
+      for dir in taken taker; do
+        mkdir -p "$dir"
+        printf 'module example.test/user/%s\nrequire example.test/user/liba v1.0.0\n' "$dir" > "$dir/iyi.mod"
+        printf 'import example.test/user/liba::{greeting}\n\nputs greeting\n' > "$dir/main.iyi"
+      done
+      held="$IYI_CACHE_DIR/mod/cache/vcs/example.test/user/liba/@v/v1.0.0"
+      (cd taken && exec strace -f -qq -o /dev/null -e trace=renameat2 -e inject=renameat2:delay_exit=15000000:when=1 "$IYI" build main.iyi -o app) > taken.log 2>&1 &
+      first=$!
+      i=0
+      while [ ! -f "$held/iyi.mod" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+      [ -f "$held/iyi.mod" ] || { echo "the first build left no manifest clone to take:"; tail -5 taken.log; exit 1; }
+      (cd taker && "$IYI" build main.iyi -o app) > taker.log 2>&1 || { echo "the second build failed:"; tail -5 taker.log; exit 1; }
+      [ ! -e "$held" ] && kill -0 "$first" 2> /dev/null || { echo "the second build did not take the clone while the first was held, so this proved nothing"; exit 1; }
+      wait "$first" || { echo "the build whose manifest clone was taken failed:"; tail -5 taken.log; exit 1; }
+      ./taken/app | grep -q 'hello from liba v1.0.0' || { echo "the build that lost its clone runs the wrong code"; exit 1; }
+      echo "  the clone was taken while its builder was held; both builds ran"
+    fi
     ;;
 esac
 

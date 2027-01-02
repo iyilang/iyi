@@ -25,6 +25,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # The gate runs whatever compiler the caller names; `bin/iyi` is a shell
 # wrapper, and on Windows the caller has to point at the built exe itself.
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 WORK="$(mktemp -d)"
 # A native compiler cannot resolve this shell's own path mapping: a search
 # path built from the shell's `pwd` finds no prelude at all, and a cache or
@@ -247,8 +248,9 @@ SH
     # A clone made to read a manifest waits under mod/cache/vcs for a checkout, and any build may take it from there.
     # The build that made it read it back from that place after another had taken it: "cannot read .../iyi.mod: no
     # such file or directory", on a cold parallel build. strace holds the first build where its clone has just gone to
-    # wait (its first renameat2) while a second one takes it. Linux only: the delay is strace's.
-    if [ "$(uname -s)" = Linux ]; then
+    # wait (its first renameat2) while a second one takes it. Linux only: the delay is strace's. Asked of the
+    # self-hosted compiler alone, known by a switch it refuses as removed: the hosted fetcher has this race and stays.
+    if [ "$(uname -s)" = Linux ] && not_asked self-hosted -Dheap_partitions > /dev/null; then
       step "a manifest clone another build takes away does not fail the build that made it"
       command -v strace > /dev/null 2>&1 || { echo "strace is needed to hold a build in its rename"; exit 1; }
       rm -rf "$IYI_CACHE_DIR"

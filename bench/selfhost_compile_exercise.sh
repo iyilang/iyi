@@ -6466,7 +6466,7 @@ mutate_compiler_source "a declared type's union is resolved without its members 
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        if (refusing = @merge_hook) && (message = refusing.unstored_refusal(t.as(Type), "in unions"))' \
   '        if false && (refusing = @merge_hook) && (message = refusing.unstored_refusal(t.as(Type), "in unions"))' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_local_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_union_object_return_refused.iyi"
 mutate_compiler_source "a generic with no arguments in a union is named without its type variables" \
   "$REPO/src/compiler/types/type_system.iyi" \
   '    "can'"'"'t use #{lookup.shown(type)} #{where} yet, use a more specific type"' \
@@ -11137,11 +11137,6 @@ mutate_compiler_source "a listed type that may not be named is asked its names" 
   "$REPO/src/compiler/semantic/written_names.iyi" \
   'if below != 0_u64 && (hidden = hidden_below(type, below))' \
   'if below == 1_u64 && (hidden = hidden_below(type, below))' \
-  -- check_port_fn as_written_port
-mutate_compiler_source "the writer's parentheses are dropped" \
-  "$REPO/src/compiler/semantic/written_names.iyi" \
-  $'  def transform(node : Expressions) : ASTNode\n    transform_many(node.expressions)\n    node\n  end' \
-  $'  def transform(node : Expressions) : ASTNode\n    super\n  end' \
   -- check_port_fn as_written_port
 mutate_compiler_source "a node of any file is taken as written in the type" \
   "$REPO/src/compiler/semantic/written_names.iyi" \

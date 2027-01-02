@@ -5,6 +5,7 @@
 #   ./bin/iyi run bench/parallel_exercise.iyi speed W T N      # one timing
 #   ./bin/iyi run bench/parallel_exercise.iyi capacity K       # worker holds
 #   ./bin/iyi run bench/parallel_exercise.iyi ending           # simultaneous endings
+#   ./bin/iyi run bench/parallel_exercise.iyi queued           # a busy worker's queues
 #
 # Every claim the pool makes, run rather than asserted: parallel tasks
 # start on worker threads and not on the thread that spawned them, on more
@@ -19,7 +20,9 @@
 # them; the typed group answers a tuple of parallel tasks; and wakes that
 # race across workers - selects parked on two channels, cancels landing
 # as tasks park, turns handed through `park_on` - are neither lost nor
-# doubled.
+# doubled. And on a pool of one, a worker whose ring never empties still
+# runs what waits behind the lock: a task spawned by the main thread or by
+# a worker's task, and one the main thread woke.
 #
 # Property steps run under a watchdog: a task on the main thread that sleeps
 # and fails the run by name if the step has not finished. The ending scenario
@@ -1607,6 +1610,156 @@
     end
   end
 
+  # Yields until *late* has run. Two such tasks on a pool of one hand the
+  # worker to each other, so its ring is never empty. Once *told* says
+  # *late* may run, a task that yields *turns* times gives up and says so.
+  def give_way(late : Tally, told : Tally, gave_up : Tally, turns : Int32) : Nil
+    yields = 0
+    while late.count == 0_i64
+      if told.count > 0_i64
+        yields = yields + 1
+        if yields > turns
+          gave_up.add(1_i64)
+          break
+        end
+      end
+      sleep(0)
+    end
+  end
+
+  # A task the main thread spawned waits in the pool's injection queue.
+  def queued_injected(turns : Int32) : Nil
+    late = Tally.new
+    told = Tally.new
+    gave_up = Tally.new
+    group do |g|
+      2.times do
+        g.spawn(unit: :new) do
+          give_way(late, told, gave_up, turns)
+          0
+        end
+      end
+      g.spawn(unit: :new) do
+        late.add(1_i64)
+        0
+      end
+      told.add(1_i64)
+    end
+    fail("queued: a task the main thread spawned never started beside two that yield") if gave_up.count > 0_i64
+  end
+
+  # A task a worker's task spawned waits in that worker's queue of
+  # unstarted tasks.
+  def queued_spawned(turns : Int32) : Nil
+    late = Tally.new
+    told = Tally.new
+    gave_up = Tally.new
+    group do |g|
+      g.spawn(unit: :new) do
+        group do |inner|
+          2.times do
+            inner.spawn(unit: :new) do
+              give_way(late, told, gave_up, turns)
+              0
+            end
+          end
+          inner.spawn(unit: :new) do
+            late.add(1_i64)
+            0
+          end
+          told.add(1_i64)
+        end
+        0
+      end
+    end
+    fail("queued: a task a worker's task spawned never started beside two that yield") if gave_up.count > 0_i64
+  end
+
+  # A parked task the main thread wakes goes into the shared queue.
+  def queued_woken(turns : Int32) : Nil
+    late = Tally.new
+    told = Tally.new
+    gave_up = Tally.new
+    parked = Tally.new
+    yielding = Tally.new
+    cue = Channel(Int32).new(1)
+    group do |g|
+      g.spawn(unit: :new) do
+        parked.add(1_i64)
+        cue.receive
+        late.add(1_i64)
+        0
+      end
+      while parked.count == 0_i64
+        sleep(1)
+      end
+      2.times do
+        g.spawn(unit: :new) do
+          yielding.add(1_i64)
+          give_way(late, told, gave_up, turns)
+          0
+        end
+      end
+      while yielding.count < 2_i64
+        sleep(1)
+      end
+      cue.send(1)
+      told.add(1_i64)
+    end
+    fail("queued: a task the main thread woke never ran beside two that yield") if gave_up.count > 0_i64
+  end
+
+  # Two tasks that spawn at every turn leave their worker's own queue of
+  # unstarted tasks never empty; a task from the main thread still starts.
+  def queued_outside(turns : Int32) : Nil
+    late = Tally.new
+    told = Tally.new
+    gave_up = Tally.new
+    yielding = Tally.new
+    group do |g|
+      g.spawn(unit: :new) do
+        group do |inner|
+          2.times do
+            inner.spawn(unit: :new) do
+              yielding.add(1_i64)
+              yields = 0
+              group do |brood|
+                while late.count == 0_i64 && yields <= turns
+                  yields = yields + 1 if told.count > 0_i64
+                  brood.spawn(unit: :new) { 0 }
+                  sleep(0)
+                end
+              end
+              gave_up.add(1_i64) if yields > turns
+              0
+            end
+          end
+        end
+        0
+      end
+      while yielding.count < 2_i64
+        sleep(1)
+      end
+      g.spawn(unit: :new) do
+        late.add(1_i64)
+        0
+      end
+      told.add(1_i64)
+    end
+    fail("queued: a task the main thread spawned never started while worker tasks spawned at every turn") if gave_up.count > 0_i64
+  end
+
+  def queued(watch : Int32) : Nil
+    turns = 2000
+    watched("queued", watch) do
+      queued_injected(turns)
+      queued_spawned(turns)
+      queued_woken(turns)
+      queued_outside(turns)
+      puts "queued: a worker whose ring never emptied ran what its spawner, the main thread and a wake left behind the lock"
+    end
+  end
+
   STEPS = ["placement", "exactly_once", "race", "race_forced", "channels", "now", "now_forced", "cancel", "cancel_unstarted", "panics", "steal", "home", "collector", "typed", "wakes"]
 
   arguments = Program.args
@@ -1624,6 +1777,10 @@
   elsif arguments.size == 1 && arguments[0] == "ending"
     IyiWorkers.count = 4
     ending_race
+  elsif arguments.size == 1 && arguments[0] == "queued"
+    IyiWorkers.count = 1
+    queued(60000)
+    puts "parallel exercise: every property held on #{IyiWorkers.count} workers"
   else
     watch = 60000
     parts = ["selects", "handed", "cancels", "words"]

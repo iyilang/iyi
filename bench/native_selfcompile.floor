@@ -4,6 +4,8 @@
 # prelude.iyi declares, and hosted refuses it with the same words (undefined fun 'GetStdHandle' for LibC).
 # src/compiler/command/removed.iyi stands at declarations since 0.23.0, verify before: alone, the file splits a text by a pattern without
 # importing std/regex, and 0.22.0 refuses it too (its String#gsub and #split are std/regex's).
+# src/iyi/primitives.iyi stands at declarations, verify before: alone, its `Reference#==(other : Reference)` is typed without a
+# call, and 0.22.0 refuses it with the same words (can't use Reference as the type of a variable yet).
 # src/compiler/native/wasm/code.iyi and generate.iyi stand at declarations: alone, the first shifts a UInt64 without std/int and the second
 # names File.basename without std/file, and 0.22.0 refuses both with the same words.
 # src/compiler/compiler.iyi stands at declarations since 0.23.0-rc1, verify before: alone, the file is the entry, so inside
@@ -448,7 +450,7 @@ src/iyi/macros.iyi verify
 src/iyi/number.iyi verify
 src/iyi/object.iyi verify
 src/iyi/prelude.iyi verify
-src/iyi/primitives.iyi verify
+src/iyi/primitives.iyi declarations
 src/iyi/range.iyi verify
 src/iyi/set.iyi verify
 src/iyi/string.iyi verify

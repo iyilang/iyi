@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_later_hash.iyi:4:13
+
+ 4 | h = {"a" => pm}
+                 ^-
+Error: macro 'pm' must be defined before this point but is defined later

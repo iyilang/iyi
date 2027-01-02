@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_yield_captured_block.cross.x86_64-pc-windows-msvc.ll",
+   "lower_yield_captured_block.iyi-715e7ef740f3.0"
+  ],
+  [
+   "@TMP0@/lower_yield_captured_block.cross.x86_64-pc-windows-msvc.o",
+   "lower_yield_captured_block.iyi-715e7ef740f3.1"
+  ]
+ ]
+}

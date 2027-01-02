@@ -1,0 +1,55 @@
+a
+Tuple(Int32, String)
+Tuple(Int32, String)
+Struct
+[Value, Object]
+true
+false
+false
+b
+NamedTuple(x: Int32)
+NamedTuple(x: Int32)
+Struct
+[Value, Object]
+true
+false
+false
+c
+Proc(Int32, String)
+Proc(Int32, String)
+Struct
+[Value, Object]
+true
+false
+false
+d
+(Holder(Int32) | Nil)
+(Holder(Int32) | Nil)
+Value
+[Value, Object]
+true
+false
+false
+e
+(Holder(Int32) | Int32 | Nil)
+(Holder(Int32) | Int32 | Nil)
+Value
+[Value, Object]
+true
+false
+false
+f
+Array
+Array(Holder(Int32) | String)
+Reference
+[Reference, Object]
+true
+false
+false
+Int32 < Int [Int, Number, Value, Object]
+Tuple(Int32, String) < Struct [Value, Object]
+Array < Reference [Reference, Object]
+(Int32 | String) < Value [Value, Object]
+(Holder(Int32) | Nil) < Value [Value, Object]
+NamedTuple(a: Int32) < Struct [Value, Object]
+Proc(Int32, Int32) < Struct [Value, Object]

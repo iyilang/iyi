@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_nil_if_read.cross.x86_64-pc-windows-msvc.ll",
+   "lower_nil_if_read.iyi-80c7b85341c7.0"
+  ],
+  [
+   "@TMP0@/lower_nil_if_read.cross.x86_64-pc-windows-msvc.o",
+   "lower_nil_if_read.iyi-80c7b85341c7.1"
+  ]
+ ]
+}

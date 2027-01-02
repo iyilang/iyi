@@ -1,0 +1,193 @@
+Expressions keyword=none
+  Def name="pair_kind"
+    args:
+      Arg name="left"
+        restriction:
+          Path names=ASTNode global=false
+      Arg name="right"
+        restriction:
+          Path names=ASTNode global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          If ternary=false and=true or=false truthy=false falsey=false
+            cond:
+              IsA
+                obj:
+                  Var name="left"
+                const:
+                  Path names=Var global=false
+            then:
+              IsA
+                obj:
+                  Var name="right"
+                const:
+                  Path names=Var global=false
+            else:
+              IsA
+                obj:
+                  Var name="left"
+                const:
+                  Path names=Var global=false
+        then:
+          NumberLiteral value="1" kind=i32
+        else:
+          If ternary=false and=false or=false truthy=false falsey=false
+            cond:
+              IsA
+                obj:
+                  Var name="left"
+                const:
+                  Path names=NilLiteral global=false
+            then:
+              NumberLiteral value="2" kind=i32
+            else:
+              If ternary=false and=false or=false truthy=false falsey=false
+                cond:
+                  If ternary=false and=true or=false truthy=false falsey=false
+                    cond:
+                      IsA
+                        obj:
+                          Var name="left"
+                        const:
+                          Path names=Path global=false
+                    then:
+                      IsA
+                        obj:
+                          Var name="right"
+                        const:
+                          Path names=Generic global=false
+                    else:
+                      IsA
+                        obj:
+                          Var name="left"
+                        const:
+                          Path names=Path global=false
+                then:
+                  NumberLiteral value="3" kind=i32
+                else:
+                  If ternary=false and=false or=false truthy=false falsey=false
+                    cond:
+                      IsA
+                        obj:
+                          TupleLiteral
+                            Var name="left"
+                            Var name="right"
+                        const:
+                          Path names=Call global=false
+                    then:
+                      NumberLiteral value="4" kind=i32
+                    else:
+                      NumberLiteral value="5" kind=i32
+  Def name="single"
+    args:
+      Arg name="node"
+        restriction:
+          Path names=ASTNode global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          IsA
+            obj:
+              Var name="node"
+            const:
+              Path names=Var global=false
+        then:
+          NumberLiteral value="1" kind=i32
+        else:
+          NumberLiteral value="2" kind=i32
+  Def name="temp_pair"
+    args:
+      Arg name="node"
+        restriction:
+          Path names=ASTNode global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_1"
+          value:
+            Call name="clone"
+              obj:
+                Var name="node"
+        Assign
+          target:
+            Var name="__temp_2"
+          value:
+            Call name="size"
+              obj:
+                Var name="node"
+        If ternary=false and=false or=false truthy=false falsey=false
+          cond:
+            If ternary=false and=true or=false truthy=false falsey=false
+              cond:
+                IsA
+                  obj:
+                    Var name="__temp_1"
+                  const:
+                    Path names=Var global=false
+              then:
+                Call name="==="
+                  obj:
+                    NumberLiteral value="0" kind=i32
+                  args:
+                    Var name="__temp_2"
+              else:
+                IsA
+                  obj:
+                    Var name="__temp_1"
+                  const:
+                    Path names=Var global=false
+          then:
+            NumberLiteral value="0" kind=i32
+          else:
+            If ternary=false and=false or=false truthy=false falsey=false
+              cond:
+                Call name="==="
+                  obj:
+                    NumberLiteral value="1" kind=i32
+                  args:
+                    Var name="__temp_2"
+              then:
+                NumberLiteral value="1" kind=i32
+              else:
+                Nop
+  Def name="wild"
+    args:
+      Arg name="node"
+        restriction:
+          Path names=ASTNode global=false
+      Arg name="other"
+        restriction:
+          Path names=ASTNode global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_3"
+          value:
+            Call name="size"
+              obj:
+                Var name="node"
+        Assign
+          target:
+            Var name="__temp_4"
+          value:
+            Call name="size"
+              obj:
+                Var name="other"
+        If ternary=false and=false or=false truthy=false falsey=false
+          cond:
+            BoolLiteral value=true
+          then:
+            NumberLiteral value="7" kind=i32
+          else:
+            Nop

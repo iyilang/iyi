@@ -1,0 +1,1 @@
+cc @TMP0@/lower_pointer_malloc.o -o @TMP0@/lower_pointer_malloc  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

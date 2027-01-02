@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In class_field_argument_count.iyi:2:12
+
+ 2 | @@open : Hash(String) = {} of String => Int32
+              ^
+Error: wrong number of type vars for Hash(K, V) (given 1, expected 2)

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_r3_module_method.iyi:6:12
+
+ 6 | def self.one : Int32
+              ^--
+Error: Util:Module#one is bench/fixtures/pipeline_r3_module_method/util.iyi's method, and this replaces it (@REPO@/bench/fixtures/pipeline_r3_module_method/util.iyi:3). A `.iyi` file may add a method to a type it did not declare — `def blank?` on `::String` is an addition — and may not redefine one it has: the definition that goes is one other code calls, so every program built with it gets this one instead. Give it a name bench/fixtures/pipeline_r3_module_method/util.iyi does not use: bench/fixtures/pipeline_r3_module_method/util.iyi's own code calls the one it wrote (SPEC.md R-3)

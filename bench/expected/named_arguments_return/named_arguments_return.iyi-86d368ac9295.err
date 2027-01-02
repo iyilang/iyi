@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In named_arguments_return.iyi:2:25
+
+ 2 | def double(**written) : String
+                             ^-----
+Error: method ::double must return String but it is returning Int32
+
+Int32 is not in the declared type

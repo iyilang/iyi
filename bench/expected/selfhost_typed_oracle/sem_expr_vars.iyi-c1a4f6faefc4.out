@@ -1,0 +1,16 @@
+1:1 Assign Int32
+1:1 Var Int32
+1:5 NumberLiteral Int32
+2:1 Assign String
+2:1 Var String
+2:5 StringLiteral String
+3:1 Assign Int32
+3:1 Var Int32
+3:5 Var Int32
+4:1 TypeDeclaration Bool
+4:1 Var Bool
+4:8 Path Bool
+4:15 BoolLiteral Bool
+5:1 Assign Bool
+5:1 Var Bool
+5:7 Var Bool

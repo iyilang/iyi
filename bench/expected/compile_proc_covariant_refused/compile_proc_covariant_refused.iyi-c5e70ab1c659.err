@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_proc_covariant_refused.iyi:7:1
+
+ 7 | made : -> Animal = -> { Dog.new }
+     ^---
+Error: type must be Proc(Animal), not Proc(Dog)

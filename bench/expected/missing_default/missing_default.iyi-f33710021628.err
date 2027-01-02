@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In missing_default.iyi:1:18
+
+ 1 | def greet(name : Striing = "ada") : Int32
+                      ^------
+Error: undefined constant Striing
+
+Did you mean 'String'?

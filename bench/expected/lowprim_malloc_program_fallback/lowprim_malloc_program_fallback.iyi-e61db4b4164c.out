@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_malloc_program_fallback.o -o @TMP0@/lowprim_malloc_program_fallback  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

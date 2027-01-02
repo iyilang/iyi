@@ -1,0 +1,14 @@
+Int32
+Bool
+Nil
+Int32
+Bool
+Array(Int32)
+Int32
+Int32
+Bool
+Int32 (Bool | Int32)
+Bool (Bool | Int32)
+Int32 (Bool | Int32)
+Bool (Bool | Int32)
+Nil (Bool | Int32)

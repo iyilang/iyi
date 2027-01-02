@@ -1,0 +1,23 @@
+Expressions keyword=none
+  Def name="get_banner"
+    return_type:
+      Path names=String global=false
+    body:
+      StringLiteral value="SYSTEM READY"
+  Def name="format_message"
+    args:
+      Arg name="host"
+        restriction:
+          Path names=String global=false
+      Arg name="port"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=String global=false
+    body:
+      StringInterpolation
+        StringLiteral value="Connecting to "
+        Var name="host"
+        StringLiteral value=" on port "
+        Var name="port"
+        StringLiteral value="..."

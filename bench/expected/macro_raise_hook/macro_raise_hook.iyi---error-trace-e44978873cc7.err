@@ -1,0 +1,12 @@
+In macro_raise_hook.iyi:7:8
+
+ 7 | {% raise "not here" %}
+        ^----
+Error: not here
+
+
+In macro_raise_hook.iyi:11:7
+
+ 11 | class A
+            ^
+Error: not here

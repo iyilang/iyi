@@ -1,0 +1,1 @@
+cc @TMP0@/startup-host.o -o @TMP0@/startup-host  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

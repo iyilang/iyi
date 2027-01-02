@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_assigned_in_proc.iyi",
+   "new_assigned_inside.iyi-6f3e54450d89.0"
+  ],
+  [
+   "@TMP0@/boundary/new_const_share.native-boundary-compiler",
+   "new_assigned_inside.iyi-6f3e54450d89.1.gz"
+  ],
+  [
+   "@TMP0@/boundary/new_in_loop.iyi",
+   "new_assigned_inside.iyi-6f3e54450d89.2"
+  ],
+  [
+   "@TMP0@/boundary/new_self_ivar.iyi",
+   "new_assigned_inside.iyi-6f3e54450d89.3"
+  ]
+ ]
+}

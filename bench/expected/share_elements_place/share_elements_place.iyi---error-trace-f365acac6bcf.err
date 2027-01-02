@@ -1,0 +1,5 @@
+In share_elements_place.iyi:3:17
+
+ 3 | puts [[1], [2]].map_parallel { |x| x.size }.to_s
+                     ^-----------
+Error: Array#map_parallel hands its block `Array(Int32)` on other threads, several at once, and it is not Share: Array(Int32)'s field @size is assigned in `append`. Make the elements Share - every field assigned only in `initialize`, what changes behind a `Mutex` (std/mutex) - or use `map`, which stays on one thread (SPEC.md III.4.4)

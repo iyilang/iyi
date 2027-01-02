@@ -1,0 +1,81 @@
+module calc/parser
+
+import calc/lexer
+import calc/ast
+
+import calc/lexer::{Token}
+import calc/ast::{Number, Name, Binary}
+
+extend self
+
+pub def parse(tokens : Array(Token)) : Array(Statement) | SyntaxError
+end
+
+private def expression(reader : Reader) : Number | Name | Binary | SyntaxError
+end
+
+private def factor(reader : Reader) : Number | Name | Binary | SyntaxError
+end
+
+private def statement(reader : Reader) : Statement | SyntaxError
+end
+
+private def term(reader : Reader) : Number | Name | Binary | SyntaxError
+end
+
+# A cursor over the tokens. A struct with an index rather than a shifting array,
+# because backing up one token is the parser's whole trick.
+pub class Reader
+  @tokens : ::Array(::Calc::Lexer::Token)
+  @at : ::Int32
+  def advance : Token
+  end
+  def at : Int32
+    @at
+  end
+  def initialize(tokens : Array(Token))
+  end
+  def peek : Token
+  end
+  def tokens : Array(Token)
+    @tokens
+  end
+end
+
+# One statement: `name = expression`, or an expression on its own, which the
+# runner prints. Kept as a pair rather than a node type, because a statement is
+# not something this language evaluates twice.
+@[Share]
+pub struct Statement
+  @target : ::String
+  @body : (::Calc::Ast::Binary | ::Calc::Ast::Name | ::Calc::Ast::Number)
+  def body : Number | Name | Binary
+    @body
+  end
+  def initialize(target : String, body : Number | Name | Binary)
+    @target = target
+    @body = body
+  end
+  def target : String
+    @target
+  end
+end
+
+@[Share]
+pub struct SyntaxError
+  @at : ::Int32
+  @wanted : ::String
+  def at : Int32
+    @at
+  end
+  def initialize(at : Int32, wanted : String)
+  end
+  def wanted : String
+    @wanted
+  end
+end
+
+impl ::Error for ::Calc::Parser::SyntaxError
+  def message : String
+  end
+end

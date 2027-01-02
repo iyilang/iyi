@@ -1,0 +1,1 @@
+cc @TMP0@/lower_generic_merge_box_pair.o -o @TMP0@/lower_generic_merge_box_pair  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

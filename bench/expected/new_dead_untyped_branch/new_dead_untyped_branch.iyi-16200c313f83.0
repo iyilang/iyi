@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/boundary/new_block_local_box.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "new_block_local_box/new_block_local_box.iyi-9958212a456b" "$@"

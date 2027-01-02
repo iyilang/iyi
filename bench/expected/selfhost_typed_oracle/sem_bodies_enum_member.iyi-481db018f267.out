@@ -1,0 +1,9 @@
+1:1 EnumDef Nil
+6:1 Def Nil
+9:1 Call Nil
+9:8 Path E
+10:1 Assign Bool
+10:1 Var Bool
+10:9 Call Bool
+10:9 Path E
+10:17 Path E

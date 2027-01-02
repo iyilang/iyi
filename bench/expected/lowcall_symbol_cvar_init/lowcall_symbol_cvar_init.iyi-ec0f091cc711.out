@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_symbol_cvar_init.o -o @TMP0@/lowcall_symbol_cvar_init  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,25 @@
+String "apple"
+(Item | Nil) Item(c, 3)
+(String | Nil) nil
+(Int32 | Nil) 0
+(Item | Nil) nil
+Nil nil ["pear-3", "fig-1", "apple-2"]
+Nil nil ["[{\"pear\", 3}, {\"fig\", 1}]", "[{\"fig\", 1}, {\"apple\", 2}]"]
+Array(Array(String)) [["pear", "fig", "apple"]]
+(String | Nil) "early" ["0"]
+Nil nil ["[\"pear\", \"fig\", \"apple\"]"]
+Array(Array(Shape)) [[Sq, Ci], [Sq]]
+Bool false
+Int32 2
+Int32 3
+Int32 3
+(Shape | Nil) Sq
+(Int32 | String | Nil) "early"
+(Int32 | Nil) 2
+String "Item(b), Item(a), Item(c)"
+Shape Sq
+(Tuple(String, Int32) | Nil) {"apple", 2}
+Nil nil ["k", "k", "k"]
+(Int32 | Nil) 2
+(Int32 | Nil) nil
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3)]

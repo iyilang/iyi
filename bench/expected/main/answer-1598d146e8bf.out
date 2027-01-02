@@ -1,0 +1,141 @@
+class's macro
+program's macro
+program's def
+class's macro
+program's macro
+program's def
+method 3
+macro 4
+class method
+program's macro
+instance method 5
+macro 6
+1
+10
+-1
+6
+Tree
+false
+false
+nil
+0
+0
+false
+[Reference, Object]
+[Oak]
+["height nil false"]
+Tree.class
+false
+true
+0
+nil
+[Reference.class, Object.class, Class, Value, Object]
+[false]
+[]
+Tree
+true
+true
+@[Planted]
+1
+1
+true
+[Reference, Object]
+[Oak]
+["height 1 true"]
+Tree.class
+true
+true
+2
+Reference.class
+[Reference.class, Object.class, Class, Value, Object]
+[true]
+[]
+Oak
+true
+true
+nil
+0
+0
+true
+[Tree, Reference, Object]
+[] of ::NoReturn
+["height 1 true"]
+Oak.class
+true
+true
+1
+Tree.class
+[Tree.class, Reference.class, Object.class, Class, Value, Object]
+[true]
+[]
+Array(Tree)
+true
+true
+nil
+0
+94
+true
+[Reference, Object]
+[] of ::NoReturn
+["size nil false", "capacity nil false", "buffer nil false"]
+Array(Tree).class
+false
+true
+6
+Reference.class
+[Reference.class, Object.class, Class, Value, Object]
+[true]
+[false]
+(Stone | Tree)
+false
+true
+nil
+0
+0
+false
+[Value, Object]
+[] of ::NoReturn
+[]
+(Stone | Tree).class
+false
+true
+2
+Value.class
+[Value.class, Object.class, Class, Value, Object]
+[true, true]
+[]
+["buffer Int32"]
+[allocate, new]
+["Tree false nil", "Array(Tree) true nil"]
+Array(Orchard::Fruit)
+[Orchard::Fruit]
+Array
+TypeNode
+Proc(Orchard::Fruit, Array(Orchard::Fruit))
+[Tuple(Orchard::Fruit), Array(Orchard::Fruit)]
+Proc(Orchard::Fruit, Array(Orchard::Fruit))
+TypeNode
+(Array(Orchard::Fruit) | Nil)
+[] of ::NoReturn
+(Array(Orchard::Fruit) | Nil)
+TypeNode
+Array(Orchard::Fruit)
+[Orchard::Fruit]
+Array
+TypeNode
+Tuple(Int32, String)
+[Int32, String]
+Tuple(Int32, String)
+TypeNode
+(Array(Tree2) | Int32)
+[] of ::NoReturn
+(Array(Tree2) | Int32)
+TypeNode
+Array(Tree2)
+[Tree2]
+Array
+TypeNode
+true
+true
+Array(Array(Orchard::Fruit))
+0

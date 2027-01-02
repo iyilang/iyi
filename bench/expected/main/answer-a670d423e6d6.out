@@ -1,0 +1,23 @@
+4
+Pointer(S | String)
+Pointer(Int32 | String)
+5
+five
+Pointer(Int32 | String)
+true
+(Int32 | String | Nil)
+(Int32 | String | Nil)
+(Int32 | String | Nil)
+Pointer(Char | Float64)
+1.5
+Pointer(Char | Float64)
+9
+Pointer(Int32)
+Pointer(Int32)
+Pointer(Int32 | Nil)
+Pointer(String)
+Pointer(String | Nil)
+Pointer(S)
+Pointer(S | Nil)
+3
+4

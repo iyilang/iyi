@@ -1,0 +1,378 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Bool | Int32)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"main:type_id" = internal constant i32 78
+@"Int32:type_id" = internal constant i32 11
+@"Bool:type_id" = internal constant i32 22
+@"UInt32:type_id" = internal constant i32 12
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %signed = alloca i32, align 4
+  %unsigned = alloca i32, align 4
+  %single = alloca float, align 4
+  %0 = alloca %"(Bool | Int32)", align 8
+  %1 = alloca %"(Bool | Int32)", align 8
+  %2 = alloca %"(Bool | Int32)", align 8
+  %3 = alloca %"(Bool | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i32 -7, ptr %signed, align 4
+  %4 = call i32 @"*doubled_unsigned<UInt32>:UInt32"(i32 2000000000) #3
+  store i32 %4, ptr %unsigned, align 4
+  store float 1.250000e+00, ptr %single, align 4
+  %5 = load i32, ptr %signed, align 4
+  %6 = sext i32 %5 to i64
+  %7 = call i64 @"*integer_value<Int64>:Int64"(i64 %6) #3
+  %8 = icmp eq i64 %7, -7
+  br i1 %8, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  call void @exit(i32 1)
+  unreachable
+
+exit:                                             ; preds = %then
+  %9 = load i32, ptr %unsigned, align 4
+  %10 = zext i32 %9 to i64
+  %11 = call i64 @"*integer_value<Int64>:Int64"(i64 %10) #3
+  %12 = icmp eq i64 %11, 4000000000
+  br i1 %12, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  call void @exit(i32 2)
+  unreachable
+
+exit3:                                            ; preds = %then1
+  %13 = load i32, ptr %signed, align 4
+  %14 = sext i32 %13 to i64
+  %15 = call i64 @"*integer_value<Int64>:Int64"(i64 %14) #3
+  %16 = icmp eq i64 %15, -7
+  br i1 %16, label %then4, label %else5
+
+then4:                                            ; preds = %exit3
+  br label %exit6
+
+else5:                                            ; preds = %exit3
+  call void @exit(i32 3)
+  unreachable
+
+exit6:                                            ; preds = %then4
+  %17 = load float, ptr %single, align 4
+  %18 = fpext float %17 to double
+  %19 = call double @"*float_value<Float64>:Float64"(double %18) #3
+  %20 = fcmp oeq double %19, 1.250000e+00
+  br i1 %20, label %then7, label %else8
+
+then7:                                            ; preds = %exit6
+  br label %exit9
+
+else8:                                            ; preds = %exit6
+  call void @exit(i32 4)
+  unreachable
+
+exit9:                                            ; preds = %then7
+  %21 = load i32, ptr @"main:type_id", align 4
+  %22 = load i32, ptr @"main:type_id", align 4
+  %23 = call %"(Bool | Int32)" @"*either<Bool>:(Bool | Int32)"(i1 true) #3
+  store %"(Bool | Int32)" %23, ptr %0, align 8
+  %24 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 0
+  %25 = load i32, ptr %24, align 4
+  %26 = load i32, ptr %signed, align 4
+  %27 = load i32, ptr @"Int32:type_id", align 4
+  %28 = load i32, ptr @"Int32:type_id", align 4
+  %29 = icmp eq i32 %28, %25
+  %30 = and i1 true, %29
+  br i1 %30, label %current_def, label %next_def
+
+then10:                                           ; preds = %exit12
+  br label %exit15
+
+else11:                                           ; preds = %exit12
+  call void @exit(i32 5)
+  unreachable
+
+current_def:                                      ; preds = %exit9
+  %31 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 1
+  %32 = load i32, ptr %31, align 4
+  %33 = sext i32 %26 to i64
+  %34 = call i64 @"*choose<Int32, Int64>:Int64"(i32 %32, i64 %33) #3
+  br label %exit12
+
+next_def:                                         ; preds = %exit9
+  %35 = load i32, ptr @"Bool:type_id", align 4
+  %36 = icmp eq i32 %35, %25
+  %37 = and i1 true, %36
+  br i1 %37, label %current_def13, label %next_def14
+
+exit12:                                           ; preds = %current_def13, %current_def
+  %38 = phi i64 [ %34, %current_def ], [ %44, %current_def13 ]
+  %39 = icmp eq i64 %38, -7
+  br i1 %39, label %then10, label %else11
+
+current_def13:                                    ; preds = %next_def
+  %40 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 1
+  %41 = load i8, ptr %40, align 1
+  %42 = trunc i8 %41 to i1
+  %43 = sext i32 %26 to i64
+  %44 = call i64 @"*choose<Bool, Int64>:Int64"(i1 %42, i64 %43) #3
+  br label %exit12
+
+next_def14:                                       ; preds = %next_def
+  unreachable
+
+exit15:                                           ; preds = %then10
+  %45 = load i32, ptr @"main:type_id", align 4
+  %46 = load i32, ptr @"main:type_id", align 4
+  %47 = call %"(Bool | Int32)" @"*either<Bool>:(Bool | Int32)"(i1 false) #3
+  store %"(Bool | Int32)" %47, ptr %1, align 8
+  %48 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 0
+  %49 = load i32, ptr %48, align 4
+  %50 = load i32, ptr %signed, align 4
+  %51 = load i32, ptr @"Int32:type_id", align 4
+  %52 = load i32, ptr @"Int32:type_id", align 4
+  %53 = icmp eq i32 %52, %49
+  %54 = and i1 true, %53
+  br i1 %54, label %current_def18, label %next_def19
+
+then16:                                           ; preds = %exit20
+  br label %exit23
+
+else17:                                           ; preds = %exit20
+  call void @exit(i32 6)
+  unreachable
+
+current_def18:                                    ; preds = %exit15
+  %55 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 1
+  %56 = load i32, ptr %55, align 4
+  %57 = sext i32 %50 to i64
+  %58 = call i64 @"*choose<Int32, Int64>:Int64"(i32 %56, i64 %57) #3
+  br label %exit20
+
+next_def19:                                       ; preds = %exit15
+  %59 = load i32, ptr @"Bool:type_id", align 4
+  %60 = icmp eq i32 %59, %49
+  %61 = and i1 true, %60
+  br i1 %61, label %current_def21, label %next_def22
+
+exit20:                                           ; preds = %current_def21, %current_def18
+  %62 = phi i64 [ %58, %current_def18 ], [ %68, %current_def21 ]
+  %63 = icmp eq i64 %62, -6
+  br i1 %63, label %then16, label %else17
+
+current_def21:                                    ; preds = %next_def19
+  %64 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 1
+  %65 = load i8, ptr %64, align 1
+  %66 = trunc i8 %65 to i1
+  %67 = sext i32 %50 to i64
+  %68 = call i64 @"*choose<Bool, Int64>:Int64"(i1 %66, i64 %67) #3
+  br label %exit20
+
+next_def22:                                       ; preds = %next_def19
+  unreachable
+
+exit23:                                           ; preds = %then16
+  %69 = load i32, ptr @"main:type_id", align 4
+  %70 = load i32, ptr @"main:type_id", align 4
+  %71 = call %"(Bool | Int32)" @"*either<Bool>:(Bool | Int32)"(i1 true) #3
+  store %"(Bool | Int32)" %71, ptr %2, align 8
+  %72 = getelementptr inbounds %"(Bool | Int32)", ptr %2, i32 0, i32 0
+  %73 = load i32, ptr %72, align 4
+  %74 = load i32, ptr %unsigned, align 4
+  %75 = load i32, ptr @"UInt32:type_id", align 4
+  %76 = load i32, ptr @"Int32:type_id", align 4
+  %77 = icmp eq i32 %76, %73
+  %78 = and i1 true, %77
+  br i1 %78, label %current_def26, label %next_def27
+
+then24:                                           ; preds = %exit28
+  br label %exit31
+
+else25:                                           ; preds = %exit28
+  call void @exit(i32 7)
+  unreachable
+
+current_def26:                                    ; preds = %exit23
+  %79 = getelementptr inbounds %"(Bool | Int32)", ptr %2, i32 0, i32 1
+  %80 = load i32, ptr %79, align 4
+  %81 = zext i32 %74 to i64
+  %82 = call i64 @"*choose<Int32, Int64>:Int64"(i32 %80, i64 %81) #3
+  br label %exit28
+
+next_def27:                                       ; preds = %exit23
+  %83 = load i32, ptr @"Bool:type_id", align 4
+  %84 = icmp eq i32 %83, %73
+  %85 = and i1 true, %84
+  br i1 %85, label %current_def29, label %next_def30
+
+exit28:                                           ; preds = %current_def29, %current_def26
+  %86 = phi i64 [ %82, %current_def26 ], [ %92, %current_def29 ]
+  %87 = icmp eq i64 %86, 4000000000
+  br i1 %87, label %then24, label %else25
+
+current_def29:                                    ; preds = %next_def27
+  %88 = getelementptr inbounds %"(Bool | Int32)", ptr %2, i32 0, i32 1
+  %89 = load i8, ptr %88, align 1
+  %90 = trunc i8 %89 to i1
+  %91 = zext i32 %74 to i64
+  %92 = call i64 @"*choose<Bool, Int64>:Int64"(i1 %90, i64 %91) #3
+  br label %exit28
+
+next_def30:                                       ; preds = %next_def27
+  unreachable
+
+exit31:                                           ; preds = %then24
+  %93 = load i32, ptr @"main:type_id", align 4
+  %94 = load i32, ptr @"main:type_id", align 4
+  %95 = call %"(Bool | Int32)" @"*either<Bool>:(Bool | Int32)"(i1 false) #3
+  store %"(Bool | Int32)" %95, ptr %3, align 8
+  %96 = getelementptr inbounds %"(Bool | Int32)", ptr %3, i32 0, i32 0
+  %97 = load i32, ptr %96, align 4
+  %98 = load i32, ptr %unsigned, align 4
+  %99 = load i32, ptr @"UInt32:type_id", align 4
+  %100 = load i32, ptr @"Int32:type_id", align 4
+  %101 = icmp eq i32 %100, %97
+  %102 = and i1 true, %101
+  br i1 %102, label %current_def34, label %next_def35
+
+then32:                                           ; preds = %exit36
+  br label %exit39
+
+else33:                                           ; preds = %exit36
+  call void @exit(i32 8)
+  unreachable
+
+current_def34:                                    ; preds = %exit31
+  %103 = getelementptr inbounds %"(Bool | Int32)", ptr %3, i32 0, i32 1
+  %104 = load i32, ptr %103, align 4
+  %105 = zext i32 %98 to i64
+  %106 = call i64 @"*choose<Int32, Int64>:Int64"(i32 %104, i64 %105) #3
+  br label %exit36
+
+next_def35:                                       ; preds = %exit31
+  %107 = load i32, ptr @"Bool:type_id", align 4
+  %108 = icmp eq i32 %107, %97
+  %109 = and i1 true, %108
+  br i1 %109, label %current_def37, label %next_def38
+
+exit36:                                           ; preds = %current_def37, %current_def34
+  %110 = phi i64 [ %106, %current_def34 ], [ %116, %current_def37 ]
+  %111 = icmp eq i64 %110, 4000000001
+  br i1 %111, label %then32, label %else33
+
+current_def37:                                    ; preds = %next_def35
+  %112 = getelementptr inbounds %"(Bool | Int32)", ptr %3, i32 0, i32 1
+  %113 = load i8, ptr %112, align 1
+  %114 = trunc i8 %113 to i1
+  %115 = zext i32 %98 to i64
+  %116 = call i64 @"*choose<Bool, Int64>:Int64"(i1 %114, i64 %115) #3
+  br label %exit36
+
+next_def38:                                       ; preds = %next_def35
+  unreachable
+
+exit39:                                           ; preds = %then32
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*doubled_unsigned<UInt32>:UInt32"(i32 %value) #1 {
+entry:
+  %0 = add i32 %value, %value
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i64 @"*integer_value<Int64>:Int64"(i64 %value) #1 {
+entry:
+  ret i64 %value
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+; Function Attrs: uwtable(sync)
+define internal double @"*float_value<Float64>:Float64"(double %value) #1 {
+entry:
+  ret double %value
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Bool | Int32)" @"*either<Bool>:(Bool | Int32)"(i1 %flag) #1 {
+alloca:
+  %0 = alloca %"(Bool | Int32)", align 8
+  %1 = alloca %"(Bool | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = load i32, ptr @"Int32:type_id", align 4
+  %3 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 0
+  store i32 %2, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 1
+  store i32 3, ptr %4, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %6, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %7 = load i32, ptr @"Bool:type_id", align 4
+  %8 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 0
+  store i32 %7, ptr %8, align 4
+  %9 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 1
+  store i64 0, ptr %9, align 8
+  %10 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %10, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %11 = phi ptr [ %0, %then ], [ %1, %else ]
+  %12 = load %"(Bool | Int32)", ptr %11, align 8
+  ret %"(Bool | Int32)" %12
+}
+
+; Function Attrs: uwtable(sync)
+define internal i64 @"*choose<Int32, Int64>:Int64"(i32 %kind, i64 %amount) #1 {
+entry:
+  ret i64 %amount
+}
+
+; Function Attrs: uwtable(sync)
+define internal i64 @"*choose<Bool, Int64>:Int64"(i1 %kind, i64 %amount) #1 {
+entry:
+  %0 = add i64 %amount, 1
+  ret i64 %0
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

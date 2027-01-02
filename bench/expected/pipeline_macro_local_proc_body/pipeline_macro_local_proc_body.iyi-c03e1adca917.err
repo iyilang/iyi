@@ -1,0 +1,17 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'inner_of'
+
+Code in bench/fixtures/pipeline_macro_local_proc_body.iyi:14:6
+
+ 14 | puts inner_of
+           ^
+Called macro defined in bench/fixtures/pipeline_macro_local_proc_body.iyi:8:1
+
+ 8 | macro inner_of
+
+Which expanded to:
+
+ > 1 | inner
+       ^----
+Error: read before assignment to local variable 'inner'

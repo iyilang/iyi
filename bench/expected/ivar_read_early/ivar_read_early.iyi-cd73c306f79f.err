@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+Error: instance variable '@x' of A must be Int32, not Nil
+
+Instance variable '@x' was used before it was initialized in one of the 'initialize' methods, rendering it nilable
+
+

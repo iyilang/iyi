@@ -1,0 +1,7 @@
+leaf virtual true
+base virtual true
+other virtual false
+virtual leaf false
+leaf meta virtual true
+other meta virtual false
+virtual meta leaf false

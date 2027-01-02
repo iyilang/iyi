@@ -1,0 +1,100 @@
+Def: ucol_and
+  visibility: public
+  abstract: false
+  args: [t : Ty | ::Nil, k : Int32]
+  return_type: nil
+Def: ucol_assign
+  visibility: public
+  abstract: false
+  args: [t : Ty | ::Nil]
+  return_type: nil
+Def: ucol_block
+  visibility: public
+  abstract: false
+  args: [t : Ty | ::Nil]
+  return_type: nil
+Def: ucol_dead
+  visibility: public
+  abstract: false
+  args: [t : Ty | ::Nil]
+  return_type: nil
+Def: ucol_early
+  visibility: public
+  abstract: false
+  args: [t : Ty | ::Nil]
+  return_type: nil
+Def: ucol_fail
+  visibility: public
+  abstract: false
+  args: []
+  return_type: NoReturn
+Def: ucol_keep
+  visibility: public
+  abstract: false
+  args: [t : Ty | ::Nil]
+  return_type: nil
+Def: ucol_left
+  visibility: public
+  abstract: false
+  args: [outer : Bool, inner : Bool]
+  return_type: nil
+Def: ucol_loop
+  visibility: public
+  abstract: false
+  args: [t : Ty | ::Nil]
+  return_type: nil
+Def: ucol_pick
+  visibility: public
+  abstract: false
+  args: [k : Int32]
+  return_type: Ty | ::Nil
+Def: ucol_twice
+  visibility: public
+  abstract: false
+  args: []
+  return_type: nil
+Def: ucol_untyped
+  visibility: public
+  abstract: false
+  args: [t : Ty | ::Nil]
+  return_type: nil
+Type: GMeta (class)
+  visibility: public
+  abstract: false
+  superclass: Meta
+  parents: [Meta]
+  Def: tag
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+Type: Meta (class)
+  visibility: public
+  abstract: false
+  superclass: Ty
+  parents: [Ty]
+  Def: tag
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+Type: Plain (class)
+  visibility: public
+  abstract: false
+  superclass: Ty
+  parents: [Ty]
+  Def: tag
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+Type: Ty (class)
+  visibility: public
+  abstract: true
+  superclass: Reference
+  parents: [Reference]
+  Def: tag
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32

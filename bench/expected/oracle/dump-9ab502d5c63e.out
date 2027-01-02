@@ -1,0 +1,356 @@
+module        std/iterator
+source        @REPO@/src/std/iterator.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           42 line(s)
+initialiser   none
+hashes
+  interface      2d72ef0661d48294fff694d3d1403dd9
+  implementation 017045cedd77caf40a785886dea56734
+  source         13f59b9156aead2796d4bf47c38c7111
+imports
+  std/traits — interface 736d1703a8259b0ec3f15c6fc28a682d, implementation de8a7286f3049ee50e23a60de17e9b80
+library       iyi's prelude
+extend self   true
+names imported
+  import std/traits::{Comparable, Num}
+exports
+  pub class ArrayIterator(T)
+    @array : ::Array(T)
+    @index : ::Int32
+    def initialize(array : Array(T))
+    def next : T | Stop
+  pub class ChainIterator(I1, I2, T)
+    @iter1 : I1
+    @iter2 : I2
+    @first_done : ::Bool
+    def initialize(iter1 : I1, iter2 : I2)
+    def next : T | Stop
+  pub struct CompactMapIterator(I, T, U)
+    @iter : I
+    @func : ::Proc(T, (U | ::Nil))
+    def initialize(iter : I, func : (T -> U | ::Nil))
+    def next : U | Stop
+  pub class ConsIterator(I, T)
+    @iter : I
+    @n : ::Int32
+    @window : ::Array(T)
+    @started : ::Bool
+    def initialize(iter : I, n : Int32)
+    def next : Array(T) | Stop
+  pub class CycleIterator(I, T)
+    @iter : I
+    @cache : ::Array(T)
+    @cached : ::Bool
+    @idx : ::Int32
+    def initialize(iter : I)
+    def next : T | Stop
+  pub class CycleNIterator(I, T)
+    @iter : I
+    @n : ::Int32
+    @cache : ::Array(T)
+    @cached : ::Bool
+    @idx : ::Int32
+    @cycles_left : ::Int32
+    def initialize(iter : I, n : Int32)
+    def next : T | Stop
+  pub class EndlessRangeIterator(B)
+    @current : B
+    def initialize(current : B)
+    def next : B
+  pub class EntryIterator(K, V)
+    @keys : ::Array(K)
+    @values : ::Array(V)
+    @index : ::Int32
+    def initialize(hash : Hash(K, V))
+    def next : Tuple(K, V) | Stop
+  pub class FlatMapIterator(I, T, U)
+    @iter : I
+    @func : ::Proc(T, ::Array(U))
+    @current_sub : ::Array(U)
+    @current_idx : ::Int32
+    def initialize(iter : I, func : (T -> Array(U)))
+    def next : U | Stop
+  pub trait Iterator
+    type Elem
+    def all?(& : (Elem -> Bool)) : Bool
+    def any? : Bool
+    def any?(& : (Elem -> Bool)) : Bool
+    def chain(other : O) : ChainIterator(self, O, Elem | O::Elem) forall O : Iterator
+    def compact_map(&func : (Elem -> U | ::Nil)) : CompactMapIterator(self, Elem, U) forall U
+    def count : Int32
+    def count(& : (Elem -> Bool)) : Int32
+    def cycle(n : Int32) : CycleNIterator(self, Elem)
+    def cycle : CycleIterator(self, Elem)
+    def each(& : (Elem -> Nil)) : Nil
+    def each_cons(n : Int32) : ConsIterator(self, Elem)
+    def each_slice(n : Int32) : SliceIterator(self, Elem)
+    def find(& : (Elem -> Bool)) : Elem | ::Nil
+    def first(n : Int32) : TakeIterator(self, Elem)
+    def first : Elem
+    def first? : Elem | ::Nil
+    def flat_map(&func : (Elem -> Array(U))) : FlatMapIterator(self, Elem, U) forall U
+    def map(&func : (Elem -> U)) : MapIterator(self, Elem, U) forall U
+    def max : Elem where Elem : Comparable
+    def max? : Elem | ::Nil where Elem : Comparable
+    def min : Elem where Elem : Comparable
+    def min? : Elem | ::Nil where Elem : Comparable
+    abstract def next : Elem | Stop
+    def none?(& : (Elem -> Bool)) : Bool
+    def self.of(array : Array(T)) : ArrayIterator(T) forall T
+    def self.of(range : Range(B, Nil)) : EndlessRangeIterator(B) forall B
+    def self.of(range : Range(Nil, E)) : Nil forall E
+    def self.of(range : Range(B, E)) : RangeIterator(B, E) forall B, E
+    def self.of_entries(hash : Hash(K, V)) : EntryIterator(K, V) forall K, V
+    def self.of_keys(hash : Hash(K, V)) : KeyIterator(K, V) forall K, V
+    def self.of_values(hash : Hash(K, V)) : ValueIterator(K, V) forall K, V
+    def product : Elem where Elem : Num
+    def reduce(initial : U, & : (U, Elem -> U)) : U forall U
+    def reduce?(& : (Elem, Elem -> Elem)) : Elem | ::Nil
+    def reject(&func : (Elem -> Bool)) : RejectIterator(self, Elem)
+    def select(&func : (Elem -> Bool)) : SelectIterator(self, Elem)
+    def size : Int32
+    def skip(n : Int32) : SkipIterator(self, Elem)
+    def skip_while(&func : (Elem -> Bool)) : SkipWhileIterator(self, Elem)
+    def step(n : Int32) : StepIterator(self, Elem)
+    def sum : Elem where Elem : Num
+    def take(n : Int32) : TakeIterator(self, Elem)
+    def take_while(&func : (Elem -> Bool)) : TakeWhileIterator(self, Elem)
+    def to_a : Array(Elem)
+    def with_index(offset : Int32 = 0) : WithIndexIterator(self, Elem)
+    def with_index(offset : Int32 = 0, & : (Elem, Int32 -> Nil)) : Nil
+    def zip(other : O) : ZipIterator(self, Elem, O, O::Elem) forall O : Iterator
+  pub class KeyIterator(K, V)
+    @keys : ::Array(K)
+    @index : ::Int32
+    def initialize(hash : Hash(K, V))
+    def next : K | Stop
+  pub struct MapIterator(I, T, U)
+    @iter : I
+    @func : ::Proc(T, U)
+    def initialize(iter : I, func : (T -> U))
+    def next : U | Stop
+  pub class RangeIterator(B, E)
+    @range : ::Range(B, E)
+    @current : B
+    @done : ::Bool
+    def initialize(range : Range(B, E))
+    def next : B | Stop
+  pub struct RejectIterator(I, T)
+    @iter : I
+    @func : ::Proc(T, ::Bool)
+    def initialize(iter : I, func : (T -> Bool))
+    def next : T | Stop
+  pub struct SelectIterator(I, T)
+    @iter : I
+    @func : ::Proc(T, ::Bool)
+    def initialize(iter : I, func : (T -> Bool))
+    def next : T | Stop
+  pub class SkipIterator(I, T)
+    @iter : I
+    @n : ::Int32
+    @skipped : ::Int32
+    def initialize(iter : I, n : Int32)
+    def next : T | Stop
+  pub class SkipWhileIterator(I, T)
+    @iter : I
+    @func : ::Proc(T, ::Bool)
+    @skipping : ::Bool
+    def initialize(iter : I, func : (T -> Bool))
+    def next : T | Stop
+  pub struct SliceIterator(I, T)
+    @iter : I
+    @n : ::Int32
+    def initialize(iter : I, n : Int32)
+    def next : Array(T) | Stop
+  pub class StepIterator(I, T)
+    @iter : I
+    @by : ::Int32
+    @first : ::Bool
+    def initialize(iter : I, by : Int32)
+    def next : T | Stop
+  pub struct Stop
+    def initialize
+  pub class TakeIterator(I, T)
+    @iter : I
+    @n : ::Int32
+    @count : ::Int32
+    def initialize(iter : I, n : Int32)
+    def next : T | Stop
+  pub class TakeWhileIterator(I, T)
+    @iter : I
+    @func : ::Proc(T, ::Bool)
+    @done : ::Bool
+    def initialize(iter : I, func : (T -> Bool))
+    def next : T | Stop
+  pub class ValueIterator(K, V)
+    @values : ::Array(V)
+    @index : ::Int32
+    def initialize(hash : Hash(K, V))
+    def next : V | Stop
+  pub class WithIndexIterator(I, T)
+    @iter : I
+    @offset : ::Int32
+    @index : ::Int32
+    def initialize(iter : I, offset : Int32)
+    def next : Tuple(T, Int32) | Stop
+  pub struct ZipIterator(I1, T1, I2, T2)
+    @iter1 : I1
+    @iter2 : I2
+    def initialize(iter1 : I1, iter2 : I2)
+    def next : Tuple(T1, T2) | Stop
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::EndlessRangeIterator(B) forall B
+    type Elem = B
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::ArrayIterator(T) forall T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::RangeIterator(B, E) forall B, E
+    type Elem = B
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::KeyIterator(K, V) forall K, V
+    type Elem = K
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::ValueIterator(K, V) forall K, V
+    type Elem = V
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::EntryIterator(K, V) forall K, V
+    type Elem = Tuple(K, V)
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::MapIterator(I, T, U) forall I, T, U
+    type Elem = U
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::SelectIterator(I, T) forall I, T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::RejectIterator(I, T) forall I, T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::TakeIterator(I, T) forall I, T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::TakeWhileIterator(I, T) forall I, T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::SkipIterator(I, T) forall I, T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::SkipWhileIterator(I, T) forall I, T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::ZipIterator(I1, T1, I2, T2) forall I1, T1, I2, T2
+    type Elem = Tuple(T1, T2)
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::ChainIterator(I1, I2, T) forall I1, I2, T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::FlatMapIterator(I, T, U) forall I, T, U
+    type Elem = U
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::SliceIterator(I, T) forall I, T
+    type Elem = Array(T)
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::ConsIterator(I, T) forall I, T
+    type Elem = Array(T)
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::WithIndexIterator(I, T) forall I, T
+    type Elem = Tuple(T, Int32)
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::CycleIterator(I, T) forall I, T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::CycleNIterator(I, T) forall I, T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::StepIterator(I, T) forall I, T
+    type Elem = T
+  impl ::Std::Iterator::Iterator for ::Std::Iterator::CompactMapIterator(I, T, U) forall I, T, U
+    type Elem = U
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies
+  ArrayIterator#initialize(array : Array(T))
+  ArrayIterator#next()
+  ChainIterator#initialize(iter1 : I1, iter2 : I2)
+  ChainIterator#next()
+  CompactMapIterator#initialize(iter : I, func : (T -> U | ::Nil))
+  CompactMapIterator#next()
+  ConsIterator#initialize(iter : I, n : Int32)
+  ConsIterator#next()
+  CycleIterator#initialize(iter : I)
+  CycleIterator#next()
+  CycleNIterator#initialize(iter : I, n : Int32)
+  CycleNIterator#next()
+  EndlessRangeIterator#initialize(current : B)
+  EndlessRangeIterator#next()
+  EntryIterator#initialize(hash : Hash(K, V))
+  EntryIterator#next()
+  FlatMapIterator#initialize(iter : I, func : (T -> Array(U)))
+  FlatMapIterator#next()
+  Iterator#all?()& : (Elem -> Bool)
+  Iterator#any?()
+  Iterator#any?()& : (Elem -> Bool)
+  Iterator#chain(other : O)
+  Iterator#compact_map()&func : (Elem -> U | ::Nil)
+  Iterator#count()
+  Iterator#count()& : (Elem -> Bool)
+  Iterator#cycle()
+  Iterator#cycle(n : Int32)
+  Iterator#each()& : (Elem -> Nil)
+  Iterator#each_cons(n : Int32)
+  Iterator#each_slice(n : Int32)
+  Iterator#find()& : (Elem -> Bool)
+  Iterator#first()
+  Iterator#first(n : Int32)
+  Iterator#first?()
+  Iterator#flat_map()&func : (Elem -> Array(U))
+  Iterator#map()&func : (Elem -> U)
+  Iterator#max()
+  Iterator#max?()
+  Iterator#min()
+  Iterator#min?()
+  Iterator#none?()& : (Elem -> Bool)
+  Iterator#product()
+  Iterator#reduce(initial : U)& : (U, Elem -> U)
+  Iterator#reduce?()& : (Elem, Elem -> Elem)
+  Iterator#reject()&func : (Elem -> Bool)
+  Iterator#select()&func : (Elem -> Bool)
+  Iterator#self.of(array : Array(T))
+  Iterator#self.of(range : Range(B, E))
+  Iterator#self.of(range : Range(B, Nil))
+  Iterator#self.of(range : Range(Nil, E))
+  Iterator#self.of_entries(hash : Hash(K, V))
+  Iterator#self.of_keys(hash : Hash(K, V))
+  Iterator#self.of_values(hash : Hash(K, V))
+  Iterator#size()
+  Iterator#skip(n : Int32)
+  Iterator#skip_while()&func : (Elem -> Bool)
+  Iterator#step(n : Int32)
+  Iterator#sum()
+  Iterator#take(n : Int32)
+  Iterator#take_while()&func : (Elem -> Bool)
+  Iterator#to_a()
+  Iterator#with_index(offset : Int32 = 0)
+  Iterator#with_index(offset : Int32 = 0)& : (Elem, Int32 -> Nil)
+  Iterator#zip(other : O)
+  KeyIterator#initialize(hash : Hash(K, V))
+  KeyIterator#next()
+  MapIterator#initialize(iter : I, func : (T -> U))
+  MapIterator#next()
+  RangeIterator#initialize(range : Range(B, E))
+  RangeIterator#next()
+  RejectIterator#initialize(iter : I, func : (T -> Bool))
+  RejectIterator#next()
+  SelectIterator#initialize(iter : I, func : (T -> Bool))
+  SelectIterator#next()
+  SkipIterator#initialize(iter : I, n : Int32)
+  SkipIterator#next()
+  SkipWhileIterator#initialize(iter : I, func : (T -> Bool))
+  SkipWhileIterator#next()
+  SliceIterator#initialize(iter : I, n : Int32)
+  SliceIterator#next()
+  StepIterator#initialize(iter : I, by : Int32)
+  StepIterator#next()
+  TakeIterator#initialize(iter : I, n : Int32)
+  TakeIterator#next()
+  TakeWhileIterator#initialize(iter : I, func : (T -> Bool))
+  TakeWhileIterator#next()
+  ValueIterator#initialize(hash : Hash(K, V))
+  ValueIterator#next()
+  WithIndexIterator#initialize(iter : I, offset : Int32)
+  WithIndexIterator#next()
+  ZipIterator#initialize(iter1 : I1, iter2 : I2)
+  ZipIterator#next()
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

@@ -1,0 +1,24 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      StringInterpolation
+        StringLiteral value="x"
+        Call name="y"
+        StringLiteral value="z"
+  Assign
+    target:
+      Var name="b"
+    value:
+      StringInterpolation
+        Call name="y"
+  Assign
+    target:
+      Var name="c"
+    value:
+      StringInterpolation
+        StringLiteral value="p"
+        Call name="y"
+        StringLiteral value="q"
+        Call name="w"

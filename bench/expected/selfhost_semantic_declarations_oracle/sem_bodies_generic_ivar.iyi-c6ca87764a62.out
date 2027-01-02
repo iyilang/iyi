@@ -1,0 +1,24 @@
+Type: Box (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  Ivar: Box#@value
+    type: T
+  IvarOrder: [@value]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: value
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil

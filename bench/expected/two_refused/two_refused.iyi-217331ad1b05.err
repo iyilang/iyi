@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In two_refused.iyi:4:15
+
+ 4 | puts two_item.missing
+                   ^------
+Error: undefined method 'missing' for Item

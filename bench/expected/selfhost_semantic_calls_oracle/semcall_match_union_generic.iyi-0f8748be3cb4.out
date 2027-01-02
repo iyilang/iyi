@@ -1,0 +1,3 @@
+match_union_take(instance(Array(MatchUnionNode))) => main::match_union_take((Array(MatchUnionNode) | MatchUnionNode)) -> Int32 [cover all]
+match_union_take(instance(MatchUnionLeaf)) => main::match_union_take((Array(MatchUnionNode) | MatchUnionNode)) -> Int32 [cover all]
+match_union_take(instance(Array(Int32))) => none

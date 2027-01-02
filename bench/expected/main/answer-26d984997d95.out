@@ -1,0 +1,11 @@
+(Array(Int32 | String) | Float64)
+(Int32 | String)
+["s"]
+[2]
+Array(Array(Int32 | String) | Float64)
+(Tuple(Char | String | Nil, Int32) | Nil)
+{"end", 1}
+(Array(Int32 | String) | Nil)
+(Array(Int32 | String) | Nil)
+(Array(Int32 | String) | Nil)
+["two"]

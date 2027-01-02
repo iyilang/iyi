@@ -1,0 +1,1 @@
+lookup_choose(instance(LookupSpecific)) => main::lookup_choose(LookupValue) -> String [cover all]

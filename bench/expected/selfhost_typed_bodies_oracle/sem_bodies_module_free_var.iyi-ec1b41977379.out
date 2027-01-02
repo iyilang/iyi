@@ -1,0 +1,42 @@
+2:3 best()|3:5 Expressions Tuple(Array(Int32), String)
+2:3 best()|3:5 Assign String
+2:3 best()|3:5 Var String
+2:3 best()|3:9 Yield String
+2:3 best()|3:15 Call Array(Int32)
+2:3 best()|4:5 TupleLiteral Tuple(Array(Int32), String)
+2:3 best()|4:6 Call Array(Int32)
+2:3 best()|4:13 Var String
+14:3 first()|15:5 ArrayLiteral Array(Int32)
+11:3 new(Int32)|11:3 Expressions Holder(Int32)
+11:3 new(Int32)|11:3 Assign Holder(Int32)
+11:3 new(Int32)|11:3 Call Holder(Int32)
+11:3 new(Int32)|11:3 Generic Holder(Int32).class
+11:3 new(Int32)|11:3 Path Int32
+11:3 new(Int32)|11:3 Call Int32
+11:3 new(Int32)|11:3 Var Int32
+11:3 new(Int32)|11:3 RespondsTo Bool
+11:3 new(Int32)|11:3 Path GC:Module
+11:3 initialize(Int32)|12:3 Assign Int32
+11:3 initialize(Int32)|11:18 InstanceVar Int32
+11:3 initialize(Int32)|11:18 Var Int32
+2:3 best()|3:5 Expressions Tuple(Int32, String)
+2:3 best()|3:5 Assign String
+2:3 best()|3:5 Var String
+2:3 best()|3:9 Yield String
+2:3 best()|3:15 Call Int32
+2:3 best()|4:5 TupleLiteral Tuple(Int32, String)
+2:3 best()|4:6 Call Int32
+2:3 best()|4:13 Var String
+25:3 first()|26:5 InstanceVar Int32
+22:3 new(Int32)|22:3 Expressions Other(Int32)
+22:3 new(Int32)|22:3 Assign Other(Int32)
+22:3 new(Int32)|22:3 Call Other(Int32)
+22:3 new(Int32)|22:3 Generic Other(Int32).class
+22:3 new(Int32)|22:3 Path Int32
+22:3 new(Int32)|22:3 Call Int32
+22:3 new(Int32)|22:3 Var Int32
+22:3 new(Int32)|22:3 RespondsTo Bool
+22:3 new(Int32)|22:3 Path GC:Module
+22:3 initialize(Int32)|23:3 Assign Int32
+22:3 initialize(Int32)|22:18 InstanceVar Int32
+22:3 initialize(Int32)|22:18 Var Int32

@@ -1,0 +1,32 @@
+Type: Base (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@b
+    type: Base+
+  Ivar: Holder#@c
+    type: (Base | Nil)
+  Ivar: Holder#@d
+    type: Sub
+  IvarOrder: [@b, @c, @d]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+Type: Sub (class)
+  visibility: public
+  abstract: false
+  superclass: Base
+  parents: [Base]

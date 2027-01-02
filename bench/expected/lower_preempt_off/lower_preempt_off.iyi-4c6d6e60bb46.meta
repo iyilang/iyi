@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_preempt_off.cross.x86_64-pc-windows-msvc.ll",
+   "lower_preempt_off.iyi-4c6d6e60bb46.0"
+  ],
+  [
+   "@TMP0@/lower_preempt_off.cross.x86_64-pc-windows-msvc.o",
+   "lower_preempt_off.iyi-4c6d6e60bb46.1"
+  ]
+ ]
+}

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In enum_instance_variable.iyi:5:5
+
+ 5 | @twice
+     ^-----
+Error: can't use instance variables inside enums (at enum Level)

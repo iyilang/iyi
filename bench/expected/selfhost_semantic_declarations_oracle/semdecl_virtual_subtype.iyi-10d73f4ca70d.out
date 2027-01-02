@@ -1,0 +1,15 @@
+Type: SubtypeLeaf (class)
+  visibility: public
+  abstract: false
+  superclass: SubtypeNode
+  parents: [SubtypeNode]
+Type: SubtypeNode (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: SubtypeOther (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]

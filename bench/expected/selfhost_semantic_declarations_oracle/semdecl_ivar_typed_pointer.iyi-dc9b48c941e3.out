@@ -1,0 +1,22 @@
+Type: Buffer (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Buffer#@data
+    type: Pointer(UInt8)
+  Ivar: Buffer#@none
+    type: Pointer(Int32)
+  Ivar: Buffer#@count
+    type: Int32
+  IvarOrder: [@data, @none, @count]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil

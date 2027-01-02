@@ -1,0 +1,15 @@
+Expressions keyword=none
+  ClassDef struct=false abstract=false
+    name:
+      Path names=A global=false
+    body:
+      Assign
+        target:
+          Path names=X global=false
+        value:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Path names=Y global=false
+    value:
+      NumberLiteral value="2" kind=i32

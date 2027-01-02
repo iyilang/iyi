@@ -1,0 +1,79 @@
+Type: Box (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: Box#@value
+    type: T
+  IvarOrder: [@value]
+  parents: [Container(T), Keyed(Int32, T), Struct]
+  Def: fetch
+    visibility: public
+    abstract: false
+    args: [key : Int32]
+    return_type: T
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: T
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+Type: Container (generic trait)
+  visibility: public
+  abstract: false
+  type_vars: [Elem]
+  assoc_types: [Elem]
+  Def: first
+    visibility: public
+    abstract: true
+    args: []
+    return_type: Elem
+  Def: pairs
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Array(Tuple(Elem, U))
+  Def: same
+    visibility: public
+    abstract: false
+    args: [value : Int32]
+    return_type: Int32
+  Def: same
+    visibility: public
+    abstract: false
+    args: [value : Elem]
+    return_type: Elem
+Type: Ints (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Container(Int32), Keyed(String, Int32), Struct]
+  Def: fetch
+    visibility: public
+    abstract: false
+    args: [key : String]
+    return_type: Int32
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+Type: Keyed (generic trait)
+  visibility: public
+  abstract: false
+  type_vars: [K, Value]
+  assoc_types: [Value]
+  Def: fetch
+    visibility: public
+    abstract: true
+    args: [key : K]
+    return_type: Value

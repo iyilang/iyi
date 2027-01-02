@@ -1,0 +1,11 @@
+Ref
+Ref
+GKid(30)
+GKid(g)
+Leaf(4)
+<Ref>
+<GKid(1.5)>
+<Leaf(l)>
+label Ref
+label GKid(c)
+label Leaf(true)

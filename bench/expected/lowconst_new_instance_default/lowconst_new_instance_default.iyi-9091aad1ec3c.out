@@ -1,0 +1,1 @@
+cc @TMP0@/lowconst_new_instance_default.o -o @TMP0@/lowconst_new_instance_default  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

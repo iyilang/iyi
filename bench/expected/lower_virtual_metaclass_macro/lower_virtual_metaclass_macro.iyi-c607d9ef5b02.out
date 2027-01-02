@@ -1,0 +1,1 @@
+cc @TMP0@/lower_virtual_metaclass_macro.o -o @TMP0@/lower_virtual_metaclass_macro  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

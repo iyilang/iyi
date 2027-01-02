@@ -1,0 +1,12 @@
+Type: Enumerable (generic module)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  Type: Enumerable::Enumerable (trait)
+    visibility: public
+    abstract: false
+    Def: each
+      visibility: public
+      abstract: true
+      args: []
+      return_type: Int32

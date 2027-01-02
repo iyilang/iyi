@@ -1,0 +1,17 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_forwarded_proc.iyi",
+   "new_self_call.iyi-594ad4625c20.0"
+  ],
+  [
+   "@TMP0@/boundary/new_in_loop.hosted.txt",
+   "new_self_call.iyi-594ad4625c20.1"
+  ],
+  [
+   "@TMP0@/boundary/new_self_share.iyi",
+   "new_self_call.iyi-594ad4625c20.2"
+  ]
+ ]
+}

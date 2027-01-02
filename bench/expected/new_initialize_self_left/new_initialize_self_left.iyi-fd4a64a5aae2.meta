@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_initialize_by_another.hosted",
+   "new_initialize_self_left.iyi-fd4a64a5aae2.0"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_by_another.hosted.txt",
+   "new_initialize_self_left.iyi-fd4a64a5aae2.1"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_kept_block.hosted",
+   "new_initialize_self_left.iyi-fd4a64a5aae2.2"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_kept_block.hosted.txt",
+   "new_initialize_self_left.iyi-fd4a64a5aae2.3"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_whole.iyi",
+   "new_initialize_self_left.iyi-fd4a64a5aae2.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_initialize_self_left.hosted"
+}

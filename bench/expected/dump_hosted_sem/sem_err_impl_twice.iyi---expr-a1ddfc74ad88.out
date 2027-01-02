@@ -1,0 +1,1 @@
+ERROR: Ints already implements Show: a trait is implemented once for a type, and a second impl would replace the first one's methods — see SPEC.md II.6

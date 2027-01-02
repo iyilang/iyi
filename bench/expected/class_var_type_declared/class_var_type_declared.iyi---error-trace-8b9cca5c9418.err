@@ -1,0 +1,5 @@
+In class_var_type_declared.iyi:6:17
+
+ 6 | @@b : UInt8 = make
+                   ^---
+Error: class variable '@@b' of Holder must be UInt8, not String

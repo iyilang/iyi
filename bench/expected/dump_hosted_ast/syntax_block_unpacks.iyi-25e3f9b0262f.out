@@ -1,0 +1,81 @@
+Expressions keyword=none
+  Def name="closure_example"
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="x"
+          value:
+            NumberLiteral value="7" kind=i32
+        Call name="each_pair"
+          block:
+            Block args=[] splat=none:
+              unpack[0]:
+                Expressions keyword=none
+                  Var name="x"
+                  Var name="y"
+              Call name="consume"
+                args:
+                  ProcLiteral
+                    Def name="->"
+                      body:
+                        Var name="x"
+  Call name="each"
+    obj:
+      Call name="items"
+    block:
+      Block args=[, after] splat=none:
+        unpack[0]:
+          Expressions keyword=none
+            Var name="head"
+            Expressions keyword=none
+              Var name="left"
+              Splat
+                Var name="middle"
+              Underscore
+            Splat
+              Var name="tail"
+        Call name="consume"
+          args:
+            Var name="head"
+            Var name="left"
+            Var name="middle"
+            Var name="tail"
+            Var name="after"
+  Call name="each"
+    obj:
+      Call name="items"
+    block:
+      Block args=[first, , last] splat=1:
+        unpack[1]:
+          Expressions keyword=none
+            Var name="a"
+            Underscore
+            Var name="b"
+        Call name="consume"
+          args:
+            Var name="first"
+            Var name="a"
+            Var name="b"
+            Var name="last"
+  Call name="each"
+    obj:
+      Call name="items"
+    block:
+      Block args=[, ] splat=none:
+        unpack[0]:
+          Expressions keyword=none
+            Underscore
+            Underscore
+        unpack[1]:
+          Expressions keyword=none
+            Var name="a"
+            Expressions keyword=none
+              Var name="b"
+              Splat
+                Var name="c"
+        Call name="consume"
+          args:
+            Var name="a"
+            Var name="b"
+            Var name="c"

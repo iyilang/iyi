@@ -1,0 +1,15 @@
+total: 11.0
+cheap: apple, pear
+2
+true
+true
+melon
+pear
+3.0
+nil
+1. apple   10  5.0
+2. pear     4  3.0
+3. melon    1  3.0
+["apple", "pear", "melon"]
+15
+pear

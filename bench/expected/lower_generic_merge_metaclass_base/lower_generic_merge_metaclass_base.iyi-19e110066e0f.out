@@ -1,0 +1,1 @@
+cc @TMP0@/lower_generic_merge_metaclass_base.o -o @TMP0@/lower_generic_merge_metaclass_base  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

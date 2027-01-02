@@ -1,0 +1,1 @@
+cc @TMP0@/grp-x86_64-unknown-linux-gnu/preempt_paths_root.o -o @TMP0@/grp-x86_64-unknown-linux-gnu/preempt_paths_root  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

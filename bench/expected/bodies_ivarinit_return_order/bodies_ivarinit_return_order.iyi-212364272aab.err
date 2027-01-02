@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_ivarinit_return_order.iyi:16:7
+
+ 16 | return
+      ^
+Error: `return` can't leave `initialize` before @b, @a are assigned
+
+`new` answers the object whatever `initialize` returns, so the object would be built with those fields uninitialized. Assign them first, or decide before building with a constructor `def self.build(...) : W | E` that calls `new` only once it can — see SPEC.md III.1.2.

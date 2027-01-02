@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_mark_misplaced.iyi:5:1
+
+ 5 | @[Unsafe("reads raw memory")]
+     ^
+Error: @[Unsafe("why")] marks a module and is the first statement of its file, above its `module` header; on a def it is the promise each caller keeps, `@[Unsafe(call: "index is in 0...size")]` (SPEC.md III.13)

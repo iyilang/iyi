@@ -1,0 +1,91 @@
+Expressions keyword=none
+  Call name="plain"
+    end=1:5
+  Call name="empty"
+    end=2:7
+  Call name="multiline"
+    end=5:1
+    args:
+      NumberLiteral value="123" kind=i32
+  Call name="empty"
+    end=6:14
+    obj:
+      Call name="receiver"
+        end=6:8
+  Call name="multiline"
+    end=9:1
+    obj:
+      Call name="receiver"
+        end=7:8
+    args:
+      NumberLiteral value="456" kind=i32
+  Call name="bare"
+    end=10:8
+    args:
+      NumberLiteral value="123" kind=i32
+  Call name="bare"
+    end=11:17
+    obj:
+      Call name="receiver"
+        end=11:8
+    args:
+      NumberLiteral value="456" kind=i32
+  Call name="named"
+    end=12:14
+    named_args:
+      NamedArgument name="key":
+        NumberLiteral value="123" kind=i32
+  Call name="callback"
+    end=13:18
+    block_arg:
+      Call name="handler"
+        end=13:17
+  Call name="callback"
+    end=14:17
+    block_arg:
+      Call name="handler"
+        end=14:17
+  Call name="shorthand"
+    end=15:16
+    block:
+      Block args=[__arg0] splat=none:
+        Call name="to_s"
+          end=15:16
+          obj:
+            Var name="__arg0"
+  Call name="[]"
+    end=16:10
+    obj:
+      Call name="items"
+        end=16:5
+    args:
+      NumberLiteral value="123" kind=i32
+  Call name="[]?"
+    end=17:11
+    obj:
+      Call name="items"
+        end=17:5
+    args:
+      NumberLiteral value="123" kind=i32
+  Call name="curly"
+    end=20:1
+    args:
+      NumberLiteral value="1" kind=i32
+    block:
+      Block args=[] splat=none:
+        NumberLiteral value="2" kind=i32
+  Call name="curly"
+    end=23:1
+    obj:
+      Call name="receiver"
+        end=21:8
+    block:
+      Block args=[] splat=none:
+        NumberLiteral value="3" kind=i32
+  Call name="do_block"
+    end=26:3
+    args:
+      NumberLiteral value="1" kind=i32
+    block:
+      Block args=[] splat=none:
+        NumberLiteral value="4" kind=i32

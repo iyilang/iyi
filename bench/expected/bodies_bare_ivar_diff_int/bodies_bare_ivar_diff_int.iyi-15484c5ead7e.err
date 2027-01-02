@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_bare_ivar_diff_int.iyi:12:7
+
+ 12 | @b = b
+      ^-
+Error: instance variable '@b' of Holder must be Int32, not Box(Int32)

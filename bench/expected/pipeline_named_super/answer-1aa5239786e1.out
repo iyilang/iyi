@@ -1,0 +1,13 @@
+1012
+1012
+1203
+1104
+["A", "2", "NamedTuple(a: Int32)"]
+["A", "2", "NamedTuple(z: Int32)"]
+11
+6
+1
+narrow int
+narrow key
+wide string
+wide key

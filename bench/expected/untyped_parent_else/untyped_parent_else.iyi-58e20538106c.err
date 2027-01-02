@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In untyped_parent_else.iyi:42:9
+
+ 42 | bx.n + v.size
+      ^-
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread captures `bx : Box`, which is not Share: Box's field @n is given a setter `n=` (SPEC.md III.4.4)

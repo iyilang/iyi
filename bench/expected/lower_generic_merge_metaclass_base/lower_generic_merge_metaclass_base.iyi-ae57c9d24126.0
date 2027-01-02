@@ -1,0 +1,106 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Base.class:type_id" = internal constant i32 49
+@"Box(Int32).class:type_id" = internal constant i32 51
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.pick.3C.Int32.3E..3A.Base.2B..2E.class(i32 1) #2
+  %1 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %2 = icmp eq i32 %1, %0
+  br i1 %2, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %3 = call i1 @"~match<Base+.class>"(i32 %0)
+  br i1 %3, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def1, %current_def
+  %4 = phi i32 [ 2, %current_def ], [ 1, %current_def1 ]
+  %5 = call i32 @.2A.pick.3C.Int32.3E..3A.Base.2B..2E.class(i32 2) #2
+  %6 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %7 = icmp eq i32 %6, %5
+  br i1 %7, label %current_def3, label %next_def4
+
+current_def1:                                     ; preds = %next_def
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  unreachable
+
+current_def3:                                     ; preds = %exit
+  br label %exit5
+
+next_def4:                                        ; preds = %exit
+  %8 = call i1 @"~match<Base+.class>"(i32 %5)
+  br i1 %8, label %current_def6, label %next_def7
+
+exit5:                                            ; preds = %current_def6, %current_def3
+  %9 = phi i32 [ 2, %current_def3 ], [ 1, %current_def6 ]
+  %10 = mul i32 %9, 10
+  %11 = add i32 %4, %10
+  call void @exit(i32 %11)
+  unreachable
+
+current_def6:                                     ; preds = %next_def4
+  br label %exit5
+
+next_def7:                                        ; preds = %next_def4
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.pick.3C.Int32.3E..3A.Base.2B..2E.class(i32 %n) #0 {
+entry:
+  %0 = icmp eq i32 %n, 1
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  %1 = load i32, ptr @"Base.class:type_id", align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %2 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %3 = phi i32 [ %1, %then ], [ %2, %else ]
+  ret i32 %3
+}
+
+define internal i1 @"~match<Base+.class>"(i32 %0) {
+entry:
+  %1 = load i32, ptr @"Base.class:type_id", align 4
+  %2 = icmp eq i32 %1, %0
+  %3 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %4 = icmp eq i32 %3, %0
+  %5 = or i1 %2, %4
+  ret i1 %5
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

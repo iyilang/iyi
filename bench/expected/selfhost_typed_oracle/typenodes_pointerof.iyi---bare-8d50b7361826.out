@@ -1,0 +1,7 @@
+2:1 Assign Int32
+2:1 Var Int32
+2:5 NumberLiteral Int32
+3:1 Assign Pointer(Int32)
+3:1 Var Pointer(Int32)
+3:5 PointerOf Pointer(Int32)
+3:15 Var Int32

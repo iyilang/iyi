@@ -1,0 +1,1 @@
+{"x86_64-windows-msvc":{"linker":"cl.exe","args":[]},"x86_64-pc-windows-msvc":{"linker":"cl.exe","args":[]}}

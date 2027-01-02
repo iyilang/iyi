@@ -1,0 +1,27 @@
+Type: E1 (trait)
+  visibility: public
+  abstract: false
+  Def: info
+    visibility: public
+    abstract: false
+    args: [x : Int32]
+    return_type: String
+Type: E2 (trait)
+  visibility: public
+  abstract: false
+  Def: info
+    visibility: public
+    abstract: true
+    args: [x : String]
+    return_type: String
+Type: G (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  parents: [E1, E2, Struct]
+  Def: info
+    visibility: public
+    abstract: false
+    args: [x : String]
+    return_type: String

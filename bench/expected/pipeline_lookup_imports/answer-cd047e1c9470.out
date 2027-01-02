@@ -1,0 +1,7 @@
+Up2::Marker Inc::Other Up2 instance
+Own::Marker Own instance lib Other
+lib Up::Marker lib Other
+lib Marker lib Other lib instance
+unit Holder::Marker lib Other lib Marker lib Other lib Shared
+lib Up::Marker
+entry Shared

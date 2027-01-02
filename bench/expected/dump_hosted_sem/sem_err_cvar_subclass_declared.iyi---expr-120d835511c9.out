@@ -1,0 +1,1 @@
+ERROR: class variable '@@v' of Sub is already defined as Int32 in Base

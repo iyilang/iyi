@@ -1,0 +1,1 @@
+cc @TMP0@/lower_fun_definition_metadata.o -o @TMP0@/lower_fun_definition_metadata  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

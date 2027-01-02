@@ -1,0 +1,67 @@
+Expressions keyword=none
+  Call name="puts"
+    args:
+      StringInterpolation
+        StringLiteral value="hello"
+  Assign
+    target:
+      Var name="x"
+    value:
+      ArrayLiteral
+        StringInterpolation
+          StringLiteral value="in array"
+        NumberLiteral value="2" kind=i32
+  Call name="foo"
+    args:
+      StringInterpolation
+        StringLiteral value="first"
+      StringInterpolation
+        StringLiteral value="second"
+  Assign
+    target:
+      Var name="y"
+    value:
+      StringInterpolation
+        StringLiteral value="An apple A day, "
+        Var name="x"
+        StringLiteral value="A day"
+  Assign
+    target:
+      Var name="z"
+    value:
+      StringInterpolation
+        StringLiteral value="see "
+        Var name="x"
+        StringLiteral value="USAGE here, USAGE"
+  Assign
+    target:
+      Var name="e"
+    value:
+      StringInterpolation
+        StringLiteral value=""
+  Assign
+    target:
+      Var name="w"
+    value:
+      StringInterpolation
+        StringLiteral value="\nblank first"
+  Assign
+    target:
+      Var name="v"
+    value:
+      StringInterpolation
+        Var name="x"
+        StringLiteral value=" starts"
+  Assign
+    target:
+      Var name="t"
+    value:
+      StringInterpolation
+        StringLiteral value="a\tb\nc text"
+  Assign
+    target:
+      Var name="u"
+    value:
+      StringInterpolation
+        Var name="x"
+        StringLiteral value="E\tone E"

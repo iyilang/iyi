@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_implicit_raise.iyi:5:17
+
+ 5 | class MyError < Exception
+                     ^--------
+Error: iyi has no exception hierarchy: an error is a type of its own, `struct MyError` with a `def message : String` and `impl Error for MyError`, returned as a member of the result's union, `Int32 | MyError` (SPEC.md III.1)

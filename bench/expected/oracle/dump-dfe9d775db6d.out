@@ -1,0 +1,74 @@
+module        calc/ast
+source        @REPO@/samples/iyi/calc/ast.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+initialiser   none
+hashes
+  interface      f66b8ed716aaa59b6314aa61b1c6925f
+  implementation bc5d1c16d921a58ae1ff83ac6bb42b9e
+  source         b027dfd3883862ddcfae3db4f5de4743
+imports       (none)
+library       iyi's prelude
+extend self   true
+exports
+  pub class Binary
+    @op : ::Char
+    @left : (::Calc::Ast::Binary | ::Calc::Ast::Name | ::Calc::Ast::Number)
+    @right : (::Calc::Ast::Binary | ::Calc::Ast::Name | ::Calc::Ast::Number)
+    def initialize(op : Char, left : Number | Name | Binary, right : Number | Name | Binary)
+    def left : Number | Name | Binary
+    def op : Char
+    def right : Number | Name | Binary
+  pub struct DividedByZero
+    def initialize
+  pub struct Name
+    @name : ::String
+    def initialize(name : String)
+    def name : String
+  pub trait Node
+    abstract def evaluate(scope : Hash(String, Int32)) : Int32 | UnknownName | DividedByZero
+  pub struct Number
+    @value : ::Int32
+    def initialize(value : Int32)
+    def value : Int32
+  pub struct UnknownName
+    @name : ::String
+    def initialize(name : String)
+    def name : String
+  impl ::Error for ::Calc::Ast::UnknownName
+    def message : String
+  impl ::Error for ::Calc::Ast::DividedByZero
+    def message : String
+  impl ::Calc::Ast::Node for ::Calc::Ast::Number
+    def evaluate(scope : Hash(String, Int32)) : Int32 | UnknownName | DividedByZero
+  impl ::Calc::Ast::Node for ::Calc::Ast::Name
+    def evaluate(scope : Hash(String, Int32)) : Int32 | UnknownName | DividedByZero
+  impl ::Calc::Ast::Node for ::Calc::Ast::Binary
+    def evaluate(scope : Hash(String, Int32)) : Int32 | UnknownName | DividedByZero
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies
+  Binary#initialize(op : Char, left : Number | Name | Binary, right : Number | Name | Binary)
+  Binary#left()
+  Binary#op()
+  Binary#right()
+  Calc::Ast::Node for Calc::Ast::Binary#evaluate(scope : Hash(String, Int32))
+  Calc::Ast::Node for Calc::Ast::Name#evaluate(scope : Hash(String, Int32))
+  Calc::Ast::Node for Calc::Ast::Number#evaluate(scope : Hash(String, Int32))
+  Name#name()
+  Number#value()
+  UnknownName#name()
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

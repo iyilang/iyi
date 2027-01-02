@@ -1,0 +1,15 @@
+Def: recursive_inferred_even
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: nil
+Def: recursive_inferred_loop
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: nil
+Def: recursive_inferred_odd
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: nil

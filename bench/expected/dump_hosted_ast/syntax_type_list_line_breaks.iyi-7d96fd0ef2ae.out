@@ -1,0 +1,35 @@
+Def name="breaks"
+  args:
+    Arg name="a"
+  body:
+    Expressions keyword=none
+      Assign
+        target:
+          Var name="u"
+        value:
+          ArrayLiteral
+      Assign
+        target:
+          Var name="v"
+        value:
+          HashLiteral
+      Assign
+        target:
+          Var name="w"
+        value:
+          Call name="f"
+            args:
+              UninitializedVar
+                var:
+                  Var name="x"
+                declared_type:
+                  ProcNotation
+                    inputs:
+                      Path names=Arg global=false
+                      Union parens=false
+                        types:
+                          Path names=Foo global=false
+                          Path names=Bar global=false
+                    output:
+                      Path names=Nil global=false
+              Path names=LIMIT global=false

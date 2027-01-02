@@ -1,0 +1,13 @@
+In main.iyi:71:14
+
+ 71 | count({{*args}})
+               ^
+Warning: Deprecated use of splat operator. Use `#splat` instead
+
+In main.iyi:75:11
+
+ 75 | { {{**named}} }
+            ^
+Warning: Deprecated use of double splat operator. Use `#double_splat` instead
+
+A total of 2 warnings were found.

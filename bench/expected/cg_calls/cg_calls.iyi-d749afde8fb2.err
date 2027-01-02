@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/cg_calls.iyi:1:1
+
+ 1 | fun square(x : Int32) : Int32
+     ^
+Error: `fun square` is a C function the compiler does not check, and `bench/fixtures/cg_calls.iyi` is not marked unsafe (4 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

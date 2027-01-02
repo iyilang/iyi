@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_sizeof_generic.cross.x86_64-pc-windows-msvc.ll",
+   "lower_sizeof_generic.iyi-e9305643e980.0"
+  ],
+  [
+   "@TMP0@/lower_sizeof_generic.cross.x86_64-pc-windows-msvc.o",
+   "lower_sizeof_generic.iyi-e9305643e980.1"
+  ]
+ ]
+}

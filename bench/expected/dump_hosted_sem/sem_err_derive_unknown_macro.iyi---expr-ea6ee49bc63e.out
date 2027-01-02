@@ -1,0 +1,1 @@
+ERROR: `missing` is not an available derive macro. Define it as `pub macro missing(declaration)` and import it, `import MODULE::{missing}`

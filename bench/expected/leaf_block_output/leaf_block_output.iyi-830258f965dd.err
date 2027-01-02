@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In leaf_block_output.iyi:7:15
+
+ 7 | puts [1, 2].map { |i| i + shape.size }.size
+                 ^--
+Error: can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says

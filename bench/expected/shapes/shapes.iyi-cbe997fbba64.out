@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/shapes.o -o @TMP0@/corpus/shapes  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

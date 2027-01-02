@@ -51,7 +51,7 @@ DRV="$WORK/parallel$EXE"
 build_driver() {
   local out=$1
   shift
-  ./bin/iyi build "$@" -o "$(native_path "$out")" "$(native_path bench/native_parallel_exercise.iyi)" >"$out.log" 2>&1
+  ./bench/lib/hosted build "$@" -o "$(native_path "$out")" "$(native_path bench/native_parallel_exercise.iyi)" >"$out.log" 2>&1
 }
 
 # run_driver DRV THREADS ARG...: the driver with IYI_COMPILER_THREADS=THREADS (unset for 0), at most 120 seconds. Its

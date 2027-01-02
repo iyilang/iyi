@@ -1,0 +1,12 @@
+In yield_type.iyi:6:1
+
+ 6 | each_one { |x| nil }
+     ^-------
+Error: instantiating 'each_one()'
+
+
+In yield_type.iyi:3:3
+
+ 3 | yield 1.5
+     ^
+Error: argument #1 of yield expected to be Int32, not Float64

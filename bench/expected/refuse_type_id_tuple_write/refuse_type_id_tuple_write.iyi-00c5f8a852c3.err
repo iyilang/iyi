@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/refuse_type_id_tuple_write.iyi:2:5
+
+ 2 | pair[0] = 3
+         ^
+Error: undefined method '[]=' for Tuple(Int32, Int32)
+
+iyi's prelude has no `[]=` on Tuple(Int32, Int32): it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc Tuple` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, "The library a program has").

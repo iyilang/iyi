@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_argument_count_refused.iyi:5:27
+
+ 5 | def consume(value : Array(Box(Int32, Int32)))
+                               ^
+Error: wrong number of type vars for Box(T) (given 2, expected 1)

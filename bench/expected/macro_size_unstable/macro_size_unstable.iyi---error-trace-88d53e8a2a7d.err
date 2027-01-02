@@ -1,0 +1,12 @@
+In macro_size_unstable.iyi:5:6
+
+ 5 | puts {{ sizeof(Point) }}
+          ^
+Error: expanding macro
+
+
+In macro_size_unstable.iyi:5:9
+
+ 5 | puts {{ sizeof(Point) }}
+             ^
+Error: argument to `sizeof` inside macros must be a type with a stable size

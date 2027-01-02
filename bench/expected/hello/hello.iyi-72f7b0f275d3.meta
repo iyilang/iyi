@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/hello-x86_64-linux-gnu.ll",
+   "hello.iyi-72f7b0f275d3.0.gz"
+  ],
+  [
+   "@TMP0@/hello-x86_64-linux-gnu.o",
+   "hello.iyi-72f7b0f275d3.1.gz"
+  ]
+ ]
+}

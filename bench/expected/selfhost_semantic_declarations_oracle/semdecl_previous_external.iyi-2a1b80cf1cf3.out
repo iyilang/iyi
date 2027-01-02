@@ -1,0 +1,11 @@
+Type: LibRepeat (lib)
+  visibility: public
+  abstract: false
+  Def: wait
+    visibility: public
+    real_name: wait
+    varargs: false
+    abstract: false
+    args: [value]
+    return_type: Int32
+    previous: wait

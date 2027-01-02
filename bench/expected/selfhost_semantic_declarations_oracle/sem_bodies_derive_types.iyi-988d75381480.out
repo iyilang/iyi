@@ -1,0 +1,124 @@
+Type: Box (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: Box#@v
+    type: T
+  IvarOrder: [@v]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [v : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [v : T]
+    return_type: nil
+Type: Fixed (alias)
+  visibility: public
+  abstract: false
+  aliased_type: Box(Int32)
+Type: Gen (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: Gen#@v
+    type: T
+  Ivar: Gen#@b
+    type: Box(T)
+  Ivar: Gen#@n
+    type: Box(Box(T))
+  Ivar: Gen#@o
+    type: (T | Nil)
+  Ivar: Gen#@x
+    type: (Box(T) | Ref)
+  IvarOrder: [@v, @b, @n, @o, @x]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [v : T, b : Box(T), n : Box(Box(T)), o : T | ::Nil, x : Box(T) | Ref]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [v : T, b : Box(T), n : Box(Box(T)), o : T | ::Nil, x : Box(T) | Ref]
+    return_type: nil
+Type: Kid (class)
+  visibility: public
+  abstract: false
+  superclass: Ref
+  parents: [Ref]
+Type: Kinds (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: Kinds#@plain
+    type: Int32
+  Ivar: Kinds#@ali
+    type: Name
+  Ivar: Kinds#@boxed
+    type: Box(Int32)
+  Ivar: Kinds#@boxed_ali
+    type: Box(Name)
+  Ivar: Kinds#@fixed
+    type: Box(Int32)
+  Ivar: Kinds#@tup
+    type: Tuple(Name, Int32)
+  Ivar: Kinds#@named
+    type: NamedTuple(a: Int32, b: Name)
+  Ivar: Kinds#@opt
+    type: (Name | Nil)
+  Ivar: Kinds#@ref_opt
+    type: (Ref | Nil)
+  Ivar: Kinds#@uni
+    type: (Name | Ref)
+  Ivar: Kinds#@family
+    type: Ref+
+  Ivar: Kinds#@arg_union
+    type: Box(Int32 | String)
+  Ivar: Kinds#@fn
+    type: Proc(Int32, String)
+  IvarOrder: [@plain, @ali, @boxed, @boxed_ali, @fixed, @tup, @named, @opt, @ref_opt, @uni, @family, @arg_union, @fn]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [plain : Int32, ali : NameAlias, boxed : Box(Int32), boxed_ali : Box(NameAlias), fixed : Fixed, tup : ::Tuple(Name, Int32), named : NamedTuple(a: Int32, b: NameAlias), opt : NameAlias | ::Nil, ref_opt : Ref | ::Nil, uni : Ref | Name, family : Ref | Kid, arg_union : Box(String | Int32), fn : (Int32 -> String)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [plain : Int32, ali : NameAlias, boxed : Box(Int32), boxed_ali : Box(NameAlias), fixed : Fixed, tup : ::Tuple(Name, Int32), named : NamedTuple(a: Int32, b: NameAlias), opt : NameAlias | ::Nil, ref_opt : Ref | ::Nil, uni : Ref | Name, family : Ref | Kid, arg_union : Box(String | Int32), fn : (Int32 -> String)]
+    return_type: nil
+Type: Name (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: Name#@text
+    type: String
+  IvarOrder: [@text]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [text : String]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [text : String]
+    return_type: nil
+Type: NameAlias (alias)
+  visibility: public
+  abstract: false
+  aliased_type: Name
+Type: Ref (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]

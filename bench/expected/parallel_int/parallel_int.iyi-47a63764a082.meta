@@ -1,0 +1,21 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/parallel_box_capture.hosted.txt",
+   "parallel_int.iyi-47a63764a082.0"
+  ],
+  [
+   "@TMP0@/boundary/parallel_box_element.hosted.txt",
+   "parallel_int.iyi-47a63764a082.1"
+  ],
+  [
+   "@TMP0@/boundary/parallel_forwarded_box.iyi",
+   "parallel_int.iyi-47a63764a082.2"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.iyi",
+   "parallel_int.iyi-47a63764a082.3"
+  ]
+ ],
+ "program": "@TMP0@/boundary/parallel_int.hosted"
+}

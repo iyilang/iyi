@@ -1,0 +1,5 @@
+In spawn_class_body_read.iyi:7:32
+
+ 7 | g.spawn(unit: :new) { puts @@count }
+                                ^
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread names the class variable `@@count`, which is written after its initializer (at line 4), so every thread that reaches it shares one mutable cell: a data race (SPEC.md III.4.5). Keep the value in an `Atomic`, or behind a `Mutex` (std/mutex)

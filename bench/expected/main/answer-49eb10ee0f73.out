@@ -1,0 +1,29 @@
+any Square
+closed Circle
+closed (Circle | Line)
+closed Line
+any Tuple(Square)
+closed Tuple(Circle, Line)
+any Tuple(Circle, Square)
+closed Tuple(Line)
+any NamedTuple(a: Square)
+closed NamedTuple(a: Circle, b: Line)
+any NamedTuple(a: Circle, b: Square)
+1 UInt8
+1 UInt8
+High Tone
+High Tone
+{1, "a"} Tuple(UInt8, String)
+NamedTuple(a: UInt8, b: String) NamedTuple(a: UInt8, b: String)
+value
+value
+value
+struct
+struct
+value
+false
+other
+true
+struct
+false
+other

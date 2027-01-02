@@ -1,0 +1,300 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"->" = type { ptr, ptr }
+%"(Int32 | Nil)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Int32:type_id" = internal constant i32 11
+@"\01??_7type_info@@6B@" = external constant ptr
+@"\01??_R0PEAX@8" = global { ptr, ptr, [6 x i8] } { ptr @"\01??_7type_info@@6B@", ptr null, [6 x i8] c".PEAX\00" }
+@"Exception:type_id" = internal constant i32 5
+@"_CT??_R0PEAX@88" = global { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub (i64 ptrtoint (ptr @"\01??_R0PEAX@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }
+@__ImageBase = external constant i8
+@_CTA1PEAX = global { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }
+@_TI1PEAX = global { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub (i64 ptrtoint (ptr @_CTA1PEAX to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.work.3C.Int32.3E..3A.Int32(i32 1) #5
+  %1 = call i32 @.2A.outside.3C.Int32.3E..3A.Int32(i32 0) #5
+  %2 = add i32 %0, %1
+  %3 = sub i32 %2, 14
+  call void @exit(i32 %3)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable
+define internal void @__crystal_raise_overflow() #0 {
+entry:
+  call void @exit(i32 98)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define i32 @steady(i32 %x) #1 {
+entry:
+  %0 = add i32 %x, 1
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.work.3C.Int32.3E..3A.Int32(i32 %x) #1 personality ptr @__CxxFrameHandler3 {
+alloca:
+  %a = alloca i32, align 4
+  %b = alloca i32, align 4
+  %c = alloca i32, align 4
+  %d = alloca i32, align 4
+  %e = alloca i32, align 4
+  %f = alloca i32, align 4
+  %g = alloca i32, align 4
+  %p = alloca %"->", align 8
+  %v = alloca i32, align 4
+  %x4 = alloca i32, align 4
+  %0 = alloca %"->", align 8
+  %1 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %2 = call i32 @.2A.plain.3C.Int32.3E..3A.Int32(i32 %x)
+  store i32 %2, ptr %a, align 4
+  %3 = load i32, ptr %a, align 4
+  %4 = invoke i32 @.2A.through.3C.Int32.3E..3A.Int32(i32 %3)
+          to label %invoke_out unwind label %rescue
+
+rescue:                                           ; preds = %ctx_is_not_null, %ctx_is_null, %normal, %overflow, %invoke_out2, %invoke_out1, %invoke_out, %entry
+  %5 = catchswitch within none [label %catch_body] unwind to caller
+
+invoke_out:                                       ; preds = %entry
+  store i32 %4, ptr %b, align 4
+  %6 = load i32, ptr %b, align 4
+  %7 = invoke i32 @.2A.marked.3C.Int32.3E..3A.Int32(i32 %6)
+          to label %invoke_out1 unwind label %rescue
+
+invoke_out1:                                      ; preds = %invoke_out
+  store i32 %7, ptr %c, align 4
+  %8 = load i32, ptr %c, align 4
+  %9 = invoke i32 @.2A.widen.3C.Int32.3E..3A.Int32(i32 %8)
+          to label %invoke_out2 unwind label %rescue
+
+invoke_out2:                                      ; preds = %invoke_out1
+  store i32 %9, ptr %d, align 4
+  %10 = load i32, ptr %d, align 4
+  %11 = invoke i32 @.2A.maker.3C.Int32.3E..3A.Int32(i32 %10)
+          to label %invoke_out3 unwind label %rescue
+
+invoke_out3:                                      ; preds = %invoke_out2
+  store i32 %11, ptr %e, align 4
+  %12 = load i32, ptr %e, align 4
+  %13 = call i32 @steady(i32 %12)
+  store i32 %13, ptr %f, align 4
+  %14 = load i32, ptr %f, align 4
+  store i32 %14, ptr %x4, align 4
+  %15 = load i32, ptr %x4, align 4
+  %16 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %15, i32 1)
+  %17 = extractvalue { i32, i1 } %16, 0
+  %18 = extractvalue { i32, i1 } %16, 1
+  %19 = call i1 @llvm.expect.i1(i1 %18, i1 false)
+  br i1 %19, label %overflow, label %normal
+
+overflow:                                         ; preds = %invoke_out3
+  invoke void @__crystal_raise_overflow()
+          to label %invoke_out5 unwind label %rescue
+
+normal:                                           ; preds = %invoke_out3
+  store i32 %17, ptr %v, align 4
+  %20 = load i32, ptr %v, align 4
+  %21 = call i32 @.2A.plain.3C.Int32.3E..3A.Int32(i32 %20)
+  store i32 %21, ptr %g, align 4
+  %22 = invoke i32 @putchar(i32 101)
+          to label %invoke_out6 unwind label %rescue
+
+invoke_out5:                                      ; preds = %overflow
+  unreachable
+
+invoke_out6:                                      ; preds = %normal
+  %23 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @.7E.procProc.28.Int32.2C..20.Int32.29..5E.bench.2F.fixtures.2F.lowcross_defer_invoke.2E.iyi.3A.67, ptr %23, align 8
+  %24 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %24, align 8
+  %25 = load %"->", ptr %0, align 8
+  store %"->" %25, ptr %p, align 8
+  %26 = load %"->", ptr %p, align 8
+  %27 = load i32, ptr %g, align 4
+  %28 = extractvalue %"->" %26, 0
+  %29 = extractvalue %"->" %26, 1
+  %30 = icmp eq ptr %29, null
+  br i1 %30, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %invoke_out6
+  %31 = invoke i32 %28(i32 %27)
+          to label %invoke_out7 unwind label %rescue
+
+ctx_is_not_null:                                  ; preds = %invoke_out6
+  %32 = invoke i32 %28(ptr %29, i32 %27)
+          to label %invoke_out8 unwind label %rescue
+
+invoke_out7:                                      ; preds = %ctx_is_null
+  br label %exit
+
+exit:                                             ; preds = %invoke_out8, %invoke_out7
+  %33 = phi i32 [ %31, %invoke_out7 ], [ %32, %invoke_out8 ]
+  br label %exit9
+
+invoke_out8:                                      ; preds = %ctx_is_not_null
+  br label %exit
+
+exit9:                                            ; preds = %exit
+  %34 = phi i32 [ %33, %exit ]
+  %35 = call i32 @putchar(i32 100)
+  ret i32 %34
+
+catch_body:                                       ; preds = %rescue
+  %36 = catchpad within %5 [ptr @"\01??_R0PEAX@8", i32 0, ptr %1]
+  %37 = load ptr, ptr %1, align 8
+  %38 = load i32, ptr @"Exception:type_id", align 4
+  catchret from %36 to label %ensure_after_catch
+
+ensure_after_catch:                               ; preds = %catch_body
+  %39 = call i32 @putchar(i32 100)
+  call void @_CxxThrowException(ptr %1, ptr @_TI1PEAX)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.plain.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+entry:
+  %0 = add i32 %x, 1
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.through.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+entry:
+  %0 = call i32 @.2A.bump.3C.Int32.3E..3A.Int32(i32 %x)
+  %1 = mul i32 %0, 2
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.bump.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+entry:
+  %0 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %x, i32 1)
+  %1 = extractvalue { i32, i1 } %0, 0
+  %2 = extractvalue { i32, i1 } %0, 1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  ret i32 %1
+}
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32) #2
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(none)
+declare i1 @llvm.expect.i1(i1, i1) #3
+
+; Function Attrs: uwtable
+define internal i32 @.2A.marked.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+entry:
+  %0 = sub i32 %x, 1
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.widen.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+alloca:
+  %y = alloca %"(Int32 | Nil)", align 8
+  %0 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"Int32:type_id", align 4
+  %2 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 0
+  store i32 %1, ptr %2, align 4
+  %3 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 1
+  store i32 %x, ptr %3, align 4
+  %4 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %5, align 4
+  %6 = load %"(Int32 | Nil)", ptr %0, align 8
+  store %"(Int32 | Nil)" %6, ptr %y, align 8
+  %7 = getelementptr inbounds i8, ptr %y, i64 4
+  store i32 0, ptr %7, align 4
+  %8 = add i32 %x, 2
+  ret i32 %8
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.maker.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+alloca:
+  %q = alloca %"->", align 8
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @.7E.procProc.28.Int32.2C..20.Int32.29..5E.bench.2F.fixtures.2F.lowcross_defer_invoke.2E.iyi.3A.48, ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  store %"->" %3, ptr %q, align 8
+  ret i32 %x
+}
+
+; Function Attrs: uwtable
+define internal i32 @.7E.procProc.28.Int32.2C..20.Int32.29..5E.bench.2F.fixtures.2F.lowcross_defer_invoke.2E.iyi.3A.48(i32 %y) #1 {
+entry:
+  %0 = call i32 @.2A.bump.3C.Int32.3E..3A.Int32(i32 %y)
+  ret i32 %0
+}
+
+declare i32 @putchar(i32)
+
+; Function Attrs: uwtable
+define internal i32 @.7E.procProc.28.Int32.2C..20.Int32.29..5E.bench.2F.fixtures.2F.lowcross_defer_invoke.2E.iyi.3A.67(i32 %y) #1 {
+entry:
+  %0 = add i32 %y, 3
+  ret i32 %0
+}
+
+declare void @_CxxThrowException(ptr, ptr)
+
+; Function Attrs: uwtable
+define internal i32 @.2A.outside.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+entry:
+  %0 = call i32 @.2A.through.3C.Int32.3E..3A.Int32(i32 %x)
+  ret i32 %0
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #4
+
+attributes #0 = { noreturn uwtable }
+attributes #1 = { uwtable }
+attributes #2 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #3 = { nocallback nofree nosync nounwind willreturn memory(none) }
+attributes #4 = { noreturn }
+attributes #5 = { noinline }

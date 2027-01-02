@@ -1,0 +1,375 @@
+TRIPLE: arm64-apple-darwin
+  status: ok
+  normalized: aarch64-apple-darwin
+  arch: aarch64
+  vendor: apple
+  env: darwin
+  os_name: darwin
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: aarch64 apple bits64 darwin unix
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: aarch64-apple-darwin
+  status: ok
+  normalized: aarch64-apple-darwin
+  arch: aarch64
+  vendor: apple
+  env: darwin
+  os_name: darwin
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: aarch64 apple bits64 darwin unix
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: arm64-apple-macosx
+  status: ok
+  normalized: aarch64-apple-macosx
+  arch: aarch64
+  vendor: apple
+  env: macosx
+  os_name: darwin
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: aarch64 apple bits64 darwin macosx unix
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: x86_64-apple-darwin
+  status: ok
+  normalized: x86_64-apple-darwin
+  arch: x86_64
+  vendor: apple
+  env: darwin
+  os_name: darwin
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: apple bits64 darwin unix x86_64
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: x86_64-apple-macosx
+  status: ok
+  normalized: x86_64-apple-macosx
+  arch: x86_64
+  vendor: apple
+  env: macosx
+  os_name: darwin
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: apple bits64 darwin macosx unix x86_64
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: x86_64-linux-gnu
+  status: ok
+  normalized: x86_64-unknown-linux-gnu
+  arch: x86_64
+  vendor: unknown
+  env: linux-gnu
+  os_name: linux-gnu
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: bits64 gnu linux unix unknown x86_64
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: x86_64-unknown-linux-gnu
+  status: ok
+  normalized: x86_64-unknown-linux-gnu
+  arch: x86_64
+  vendor: unknown
+  env: linux-gnu
+  os_name: linux-gnu
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: bits64 gnu linux unix unknown x86_64
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: x86_64-linux-musl
+  status: ok
+  normalized: x86_64-unknown-linux-musl
+  arch: x86_64
+  vendor: unknown
+  env: linux-musl
+  os_name: linux-musl
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: bits64 linux musl unix unknown x86_64
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: x86_64-unknown-linux-musl
+  status: ok
+  normalized: x86_64-unknown-linux-musl
+  arch: x86_64
+  vendor: unknown
+  env: linux-musl
+  os_name: linux-musl
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: bits64 linux musl unix unknown x86_64
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: aarch64-linux-gnu
+  status: ok
+  normalized: aarch64-unknown-linux-gnu
+  arch: aarch64
+  vendor: unknown
+  env: linux-gnu
+  os_name: linux-gnu
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: aarch64 bits64 gnu linux unix unknown
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: aarch64-unknown-linux-gnu
+  status: ok
+  normalized: aarch64-unknown-linux-gnu
+  arch: aarch64
+  vendor: unknown
+  env: linux-gnu
+  os_name: linux-gnu
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: aarch64 bits64 gnu linux unix unknown
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: aarch64-linux-musl
+  status: ok
+  normalized: aarch64-unknown-linux-musl
+  arch: aarch64
+  vendor: unknown
+  env: linux-musl
+  os_name: linux-musl
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: aarch64 bits64 linux musl unix unknown
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: aarch64-unknown-linux-musl
+  status: ok
+  normalized: aarch64-unknown-linux-musl
+  arch: aarch64
+  vendor: unknown
+  env: linux-musl
+  os_name: linux-musl
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: aarch64 bits64 linux musl unix unknown
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: arm64-linux-gnu
+  status: ok
+  normalized: aarch64-unknown-linux-gnu
+  arch: aarch64
+  vendor: unknown
+  env: linux-gnu
+  os_name: linux-gnu
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: aarch64 bits64 gnu linux unix unknown
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: arm64-unknown-linux-musl
+  status: ok
+  normalized: aarch64-unknown-linux-musl
+  arch: aarch64
+  vendor: unknown
+  env: linux-musl
+  os_name: linux-musl
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: aarch64 bits64 linux musl unix unknown
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: x86_64-windows-msvc
+  status: ok
+  normalized: x86_64-unknown-windows-msvc
+  arch: x86_64
+  vendor: unknown
+  env: windows-msvc
+  os_name: windows-msvc
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".obj"
+  exe_ext: ".exe"
+  flags: bits64 msvc unknown win32 windows x86_64
+  linker: cl.exe
+  cmd: cl.exe /nologo foo.o bar.o /Feout_bin /link /DEBUG:FULL /PDBALTPATH:%_PDB% /Brepro /INCREMENTAL:NO /STACK:0x800000 /LIBPATH:<LIBPATH>
+  objects: nil
+TRIPLE: x86_64-pc-windows-msvc
+  status: ok
+  normalized: x86_64-pc-windows-msvc
+  arch: x86_64
+  vendor: pc
+  env: windows-msvc
+  os_name: windows-msvc
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".obj"
+  exe_ext: ".exe"
+  flags: bits64 msvc pc win32 windows x86_64
+  linker: cl.exe
+  cmd: cl.exe /nologo foo.o bar.o /Feout_bin /link /DEBUG:FULL /PDBALTPATH:%_PDB% /Brepro /INCREMENTAL:NO /STACK:0x800000 /LIBPATH:<LIBPATH>
+  objects: nil
+TRIPLE: x86_64-pc-windows-gnu
+  status: ok
+  normalized: x86_64-pc-windows-gnu
+  arch: x86_64
+  vendor: pc
+  env: windows-gnu
+  os_name: windows-gnu
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".obj"
+  exe_ext: ".exe"
+  flags: bits64 gnu pc win32 windows x86_64
+  linker: cc
+  cmd: cc foo.o bar.o -o out_bin  -Wl,--stack,0x800000 -L<LIBPATH>
+  objects: nil
+TRIPLE: wasm32-wasi
+  status: ok
+  normalized: wasm32-unknown-wasi
+  arch: wasm32
+  vendor: unknown
+  env: wasi
+  os_name: wasi
+  pointer_bits: 32
+  size_bits: 32
+  obj_ext: ".wasm"
+  exe_ext: ""
+  flags: bits32 unix unknown wasi wasm32
+  linker: cc
+  cmd: cc "${@}" -o out_bin  --target=wasm32-wasi -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: wasm32-unknown-wasi
+  status: ok
+  normalized: wasm32-unknown-wasi
+  arch: wasm32
+  vendor: unknown
+  env: wasi
+  os_name: wasi
+  pointer_bits: 32
+  size_bits: 32
+  obj_ext: ".wasm"
+  exe_ext: ""
+  flags: bits32 unix unknown wasi wasm32
+  linker: cc
+  cmd: cc "${@}" -o out_bin  --target=wasm32-wasi -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: wasm32-unknown-unknown
+  status: ok
+  normalized: wasm32-unknown-unknown
+  arch: wasm32
+  vendor: unknown
+  env: unknown
+  os_name: unknown
+  pointer_bits: 32
+  size_bits: 32
+  obj_ext: ".wasm"
+  exe_ext: ""
+  flags: bits32 unknown wasm32
+  linker: wasm-ld
+  cmd: wasm-ld "${@}" -o out_bin --no-entry 
+  objects: foo.o bar.o
+TRIPLE: arm-unknown-linux-gnueabihf
+  status: ok
+  normalized: arm-unknown-linux-gnueabihf
+  arch: arm
+  vendor: unknown
+  env: linux-gnueabihf
+  os_name: linux-gnueabihf
+  pointer_bits: 32
+  size_bits: 32
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: arm armhf bits32 gnueabihf linux unix unknown
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: x86_64-unknown-freebsd13.2
+  status: ok
+  normalized: x86_64-unknown-freebsd13.2
+  arch: x86_64
+  vendor: unknown
+  env: freebsd13.2
+  os_name: freebsd
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: bits64 bsd freebsd freebsd13 freebsd13.2 unix unknown x86_64
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH> -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: x86_64-unknown-openbsd
+  status: ok
+  normalized: x86_64-unknown-openbsd
+  arch: x86_64
+  vendor: unknown
+  env: openbsd
+  os_name: openbsd
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: bits64 bsd cf-protection=branch openbsd unix unknown x86_64
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH> -L<LIBPATH>
+  objects: foo.o bar.o
+TRIPLE: aarch64-unknown-openbsd
+  status: ok
+  normalized: aarch64-unknown-openbsd
+  arch: aarch64
+  vendor: unknown
+  env: openbsd
+  os_name: openbsd
+  pointer_bits: 64
+  size_bits: 64
+  obj_ext: ".o"
+  exe_ext: ""
+  flags: aarch64 bits64 branch-protection=bti bsd openbsd unix unknown
+  linker: cc
+  cmd: cc "${@}" -o out_bin  -rdynamic -L<LIBPATH> -L<LIBPATH>
+  objects: foo.o bar.o

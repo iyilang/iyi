@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In new_generic_def.iyi:37:27
+
+ 37 | g.spawn(unit: :new) { x; nil }
+                            ^
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread captures `x : Box`, which is not Share: Box's field @n is given a setter `n=` (SPEC.md III.4.4)

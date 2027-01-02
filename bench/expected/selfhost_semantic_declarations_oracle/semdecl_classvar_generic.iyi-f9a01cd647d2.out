@@ -1,0 +1,5 @@
+Type: ClassVarGeneric (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]

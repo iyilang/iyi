@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_ptr_norecv.o -o @TMP0@/lowprim_ptr_norecv  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

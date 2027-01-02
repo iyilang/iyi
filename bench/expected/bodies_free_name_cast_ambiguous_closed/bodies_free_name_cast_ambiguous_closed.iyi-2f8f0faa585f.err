@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_free_name_cast_ambiguous_closed.iyi:11:22
+
+ 11 | nta_amb_closed(1_u8, 300)
+                           ^
+Error: ambiguous call, implicit cast of 300 matches all of Int64, Float64

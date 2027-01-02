@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In dead_branch_settled.iyi:11:19
+
+ 11 | scope = found.parent
+                    ^-----
+Error: undefined method 'parent' for Bool
+
+`to_i` is the spelling here: `"1".to_i`, and it panics on what is not a number.

@@ -1,0 +1,31 @@
+Def: arity
+  visibility: public
+  abstract: false
+  args: [values : *T]
+  return_type: nil
+Type: Box (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [first : T]
+    return_type: nil
+  Def: kind
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [first : T]
+    return_type: nil
+  Def: self.kind
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil

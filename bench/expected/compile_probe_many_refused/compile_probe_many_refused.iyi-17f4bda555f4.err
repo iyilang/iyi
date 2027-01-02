@@ -1,0 +1,161 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:30:5
+
+ 30 | x.missing0
+        ^-------
+Error: undefined method 'missing0' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:34:5
+
+ 34 | x.missing1
+        ^-------
+Error: undefined method 'missing1' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:38:5
+
+ 38 | x.missing2
+        ^-------
+Error: undefined method 'missing2' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:42:5
+
+ 42 | x.missing3
+        ^-------
+Error: undefined method 'missing3' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:46:5
+
+ 46 | x.missing4
+        ^-------
+Error: undefined method 'missing4' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:50:5
+
+ 50 | x.missing5
+        ^-------
+Error: undefined method 'missing5' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:54:5
+
+ 54 | x.missing6
+        ^-------
+Error: undefined method 'missing6' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:58:5
+
+ 58 | x.missing7
+        ^-------
+Error: undefined method 'missing7' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:62:5
+
+ 62 | x.missing8
+        ^-------
+Error: undefined method 'missing8' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:66:5
+
+ 66 | x.missing9
+        ^-------
+Error: undefined method 'missing9' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:70:5
+
+ 70 | x.missing10
+        ^--------
+Error: undefined method 'missing10' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:74:5
+
+ 74 | x.missing11
+        ^--------
+Error: undefined method 'missing11' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:78:5
+
+ 78 | x.missing12
+        ^--------
+Error: undefined method 'missing12' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:82:5
+
+ 82 | x.missing13
+        ^--------
+Error: undefined method 'missing13' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:86:5
+
+ 86 | x.missing14
+        ^--------
+Error: undefined method 'missing14' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:90:5
+
+ 90 | x.missing15
+        ^--------
+Error: undefined method 'missing15' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:94:5
+
+ 94 | x.missing16
+        ^--------
+Error: undefined method 'missing16' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:98:5
+
+ 98 | x.missing17
+        ^--------
+Error: undefined method 'missing17' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:102:5
+
+ 102 | x.missing18
+         ^--------
+Error: undefined method 'missing18' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_many_refused.iyi:107:5
+
+ 107 | x.missing19
+         ^--------
+Error: undefined method 'missing19' for Int32
+
+20 errors, one per definition that does not type

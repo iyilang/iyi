@@ -1,0 +1,99 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*arithmetic<Float64, Float64>:Int32"(double 4.000000e+00, double 2.000000e+00) #3
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*arithmetic<Float64, Float64>:Int32"(double %a, double %b) #1 {
+alloca:
+  %__temp_3 = alloca i1, align 1
+  %__temp_2 = alloca i1, align 1
+  %__temp_1 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = fadd double %a, %b
+  %1 = fcmp oeq double %0, 6.000000e+00
+  store i1 %1, ptr %__temp_3, align 1
+  br i1 %1, label %then5, label %else6
+
+then:                                             ; preds = %exit8
+  br label %exit9
+
+else:                                             ; preds = %exit8
+  br label %exit9
+
+then1:                                            ; preds = %exit7
+  %2 = fdiv double %a, %b
+  %3 = fcmp oeq double %2, 2.000000e+00
+  br label %exit8
+
+else2:                                            ; preds = %exit7
+  %4 = load i1, ptr %__temp_1, align 1
+  br label %exit8
+
+then3:                                            ; preds = %exit
+  %5 = fmul double %a, %b
+  %6 = fcmp oeq double %5, 8.000000e+00
+  br label %exit7
+
+else4:                                            ; preds = %exit
+  %7 = load i1, ptr %__temp_2, align 1
+  br label %exit7
+
+then5:                                            ; preds = %entry
+  %8 = fsub double %a, %b
+  %9 = fcmp oeq double %8, 2.000000e+00
+  br label %exit
+
+else6:                                            ; preds = %entry
+  %10 = load i1, ptr %__temp_3, align 1
+  br label %exit
+
+exit:                                             ; preds = %else6, %then5
+  %11 = phi i1 [ %9, %then5 ], [ %10, %else6 ]
+  store i1 %11, ptr %__temp_2, align 1
+  br i1 %11, label %then3, label %else4
+
+exit7:                                            ; preds = %else4, %then3
+  %12 = phi i1 [ %6, %then3 ], [ %7, %else4 ]
+  store i1 %12, ptr %__temp_1, align 1
+  br i1 %12, label %then1, label %else2
+
+exit8:                                            ; preds = %else2, %then1
+  %13 = phi i1 [ %3, %then1 ], [ %4, %else2 ]
+  br i1 %13, label %then, label %else
+
+exit9:                                            ; preds = %else, %then
+  %14 = phi i32 [ 7, %then ], [ 0, %else ]
+  ret i32 %14
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

@@ -1,0 +1,1 @@
+ERROR: ambiguous call, implicit cast of 1 matches all of Int8, UInt8, Int16

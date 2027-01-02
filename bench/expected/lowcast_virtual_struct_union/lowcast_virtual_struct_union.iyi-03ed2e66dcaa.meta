@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcast_virtual_struct_union.cross.x86_64-pc-windows-msvc.ll",
+   "lowcast_virtual_struct_union.iyi-03ed2e66dcaa.0"
+  ],
+  [
+   "@TMP0@/lowcast_virtual_struct_union.cross.x86_64-pc-windows-msvc.o",
+   "lowcast_virtual_struct_union.iyi-03ed2e66dcaa.1"
+  ]
+ ]
+}

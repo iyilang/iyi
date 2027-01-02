@@ -1,0 +1,5 @@
+In letters_indent.iyi:2:15
+
+ 2 | ş = 1; "ç"; yok
+                 ^--
+Error: undefined local variable or method 'yok' for top-level

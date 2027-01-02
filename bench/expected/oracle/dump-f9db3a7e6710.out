@@ -1,0 +1,33 @@
+module        app/formal
+source        @REPO@/samples/iyi/app/formal.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           1 line(s)
+initialiser   none
+hashes
+  interface      f80a29e72cd562564e3997f559bc143b
+  implementation 0b867e53c1d233ce9fe49d54549a2323
+  source         afb8942aa526cde3774550d90f814c49
+imports       (none)
+library       iyi's prelude
+extend self   true
+exports
+  def address(name : String) : String
+  def title : String
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies   (none)
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

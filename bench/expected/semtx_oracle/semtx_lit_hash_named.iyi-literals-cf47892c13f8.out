@@ -1,0 +1,83 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_1"
+          value:
+            Call name="new"
+              obj:
+                Path names=Foo global=false
+        Call name="[]="
+          obj:
+            Var name="__temp_1"
+          args:
+            NumberLiteral value="1" kind=i32
+            NumberLiteral value="2" kind=i32
+        Var name="__temp_1"
+  Assign
+    target:
+      Var name="b"
+    value:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_2"
+          value:
+            Call name="+"
+              obj:
+                Call name="x"
+              args:
+                NumberLiteral value="1" kind=i32
+        Assign
+          target:
+            Var name="__temp_3"
+          value:
+            Call name="y"
+        Assign
+          target:
+            Var name="__temp_4"
+          value:
+            Call name="new"
+              obj:
+                Path names=Foo global=false
+        Call name="[]="
+          obj:
+            Var name="__temp_4"
+          args:
+            Var name="__temp_2"
+            Var name="__temp_3"
+        Call name="[]="
+          obj:
+            Var name="__temp_4"
+          args:
+            StringLiteral value="k"
+            NumberLiteral value="3" kind=i32
+        Var name="__temp_4"
+  Assign
+    target:
+      Var name="c"
+    value:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_5"
+          value:
+            Call name="x"
+        Assign
+          target:
+            Var name="__temp_6"
+          value:
+            Call name="new"
+              obj:
+                Path names=Bar::Baz global=false
+        Call name="[]="
+          obj:
+            Var name="__temp_6"
+          args:
+            NumberLiteral value="1" kind=i32
+            Var name="__temp_5"
+        Var name="__temp_6"

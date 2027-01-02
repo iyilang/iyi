@@ -1,0 +1,180 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Nil = type {}
+%"BodiesCycleHelper::Pair" = type { i32, ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"BodiesCycleHelper::Pair:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %p0 = alloca ptr, align 8
+  %p1 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.BodiesCycleHelper.3A..3A.Pair.3A..3A.new.3C.Nil.3E..3A.BodiesCycleHelper.3A..3A.Pair(%Nil zeroinitializer) #3
+  store ptr %0, ptr %p0, align 8
+  %1 = load ptr, ptr %p0, align 8
+  %2 = call ptr @.2A.BodiesCycleHelper.3A..3A.Pair.3A..3A.new.3C.BodiesCycleHelper.3A..3A.Pair.3E..3A.BodiesCycleHelper.3A..3A.Pair(ptr %1) #3
+  store ptr %2, ptr %p1, align 8
+  %3 = load ptr, ptr %p1, align 8
+  %4 = call i32 @.2A.BodiesCycleHelper.5E.BodiesCycleHelper.3A..3A.hv.3C.BodiesCycleHelper.3A..3A.Pair.3E..3A.Int32(ptr %3) #3
+  %5 = sub i32 %4, 900
+  call void @exit(i32 %5)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.BodiesCycleHelper.3A..3A.Pair.3A..3A.new.3C.Nil.3E..3A.BodiesCycleHelper.3A..3A.Pair(%Nil %left) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"BodiesCycleHelper::Pair", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%"BodiesCycleHelper::Pair", ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %"BodiesCycleHelper::Pair", ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"BodiesCycleHelper::Pair:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  call void @.2A.BodiesCycleHelper.3A..3A.Pair.23.initialize.3C.Nil.3E..3A.Nil(ptr %3, %Nil zeroinitializer)
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal void @.2A.BodiesCycleHelper.3A..3A.Pair.23.initialize.3C.Nil.3E..3A.Nil(ptr %self, %Nil %left) #0 {
+entry:
+  %0 = getelementptr inbounds %"BodiesCycleHelper::Pair", ptr %self, i32 0, i32 1
+  store ptr null, ptr %0, align 8
+  ret void
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.BodiesCycleHelper.3A..3A.Pair.3A..3A.new.3C.BodiesCycleHelper.3A..3A.Pair.3E..3A.BodiesCycleHelper.3A..3A.Pair(ptr %left) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"BodiesCycleHelper::Pair", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%"BodiesCycleHelper::Pair", ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %"BodiesCycleHelper::Pair", ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"BodiesCycleHelper::Pair:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call ptr @.2A.BodiesCycleHelper.3A..3A.Pair.23.initialize.3C.BodiesCycleHelper.3A..3A.Pair.3E..3A.BodiesCycleHelper.3A..3A.Pair(ptr %3, ptr %left)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.BodiesCycleHelper.3A..3A.Pair.23.initialize.3C.BodiesCycleHelper.3A..3A.Pair.3E..3A.BodiesCycleHelper.3A..3A.Pair(ptr %self, ptr %left) #0 {
+entry:
+  %0 = getelementptr inbounds %"BodiesCycleHelper::Pair", ptr %self, i32 0, i32 1
+  store ptr %left, ptr %0, align 8
+  ret ptr %left
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.BodiesCycleHelper.5E.BodiesCycleHelper.3A..3A.hv.3C.BodiesCycleHelper.3A..3A.Pair.3E..3A.Int32(ptr %value) #0 {
+alloca:
+  %v = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store ptr %value, ptr %v, align 8
+  br i1 true, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = load ptr, ptr %v, align 8
+  %1 = call i32 @.2A.BodiesCycleHelper.3A..3A.Pair.23.hash.3A.Int32(ptr %0)
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %2 = phi i32 [ %1, %then ], [ 0, %else ]
+  ret i32 %2
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.BodiesCycleHelper.3A..3A.Pair.23.hash.3A.Int32(ptr %self) #0 {
+entry:
+  %0 = getelementptr inbounds %"BodiesCycleHelper::Pair", ptr %self, i32 0, i32 1
+  %1 = load ptr, ptr %0, align 8
+  %2 = icmp ne ptr %1, null
+  br i1 %2, label %then, label %else
+
+then:                                             ; preds = %entry
+  %3 = getelementptr inbounds %"BodiesCycleHelper::Pair", ptr %self, i32 0, i32 1
+  %4 = load ptr, ptr %3, align 8
+  %5 = call i32 @.2A.BodiesCycleHelper.5E.BodiesCycleHelper.3A..3A.hv.3C..28.BodiesCycleHelper.3A..3A.Pair.20..7C..20.Nil.29..3E..3A.Int32(ptr %4)
+  %6 = mul i32 31, %5
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %7 = phi i32 [ %6, %then ], [ 31, %else ]
+  ret i32 %7
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.BodiesCycleHelper.5E.BodiesCycleHelper.3A..3A.hv.3C..28.BodiesCycleHelper.3A..3A.Pair.20..7C..20.Nil.29..3E..3A.Int32(ptr %value) #0 {
+alloca:
+  %v = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store ptr %value, ptr %v, align 8
+  %0 = icmp ne ptr %value, null
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  %1 = load ptr, ptr %v, align 8
+  %2 = call i32 @.2A.BodiesCycleHelper.3A..3A.Pair.23.hash.3A.Int32(ptr %1)
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %3 = phi i32 [ %2, %then ], [ 0, %else ]
+  ret i32 %3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

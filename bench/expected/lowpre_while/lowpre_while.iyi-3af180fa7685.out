@@ -1,0 +1,1 @@
+cc @TMP0@/pre-aarch64-apple-darwin/lowpre_while.o -o @TMP0@/pre-aarch64-apple-darwin/lowpre_while  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

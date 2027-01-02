@@ -1,0 +1,29 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/plain_box_stays.native-boundary-compiler",
+   "share_crossing_unknown.iyi-b954fe75c093.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.native-boundary-compiler",
+   "share_crossing_unknown.iyi-b954fe75c093.1.gz"
+  ],
+  [
+   "@TMP0@/boundary/share_no_block.hosted.txt",
+   "share_crossing_unknown.iyi-b954fe75c093.2"
+  ],
+  [
+   "@TMP0@/boundary/share_no_block.iyi",
+   "share_crossing_unknown.iyi-b954fe75c093.3"
+  ],
+  [
+   "@TMP0@/boundary/share_positional.iyi",
+   "share_crossing_unknown.iyi-b954fe75c093.4"
+  ],
+  [
+   "@TMP0@/boundary/share_unknown_argument.iyi",
+   "share_crossing_unknown.iyi-b954fe75c093.5"
+  ]
+ ]
+}

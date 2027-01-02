@@ -1,0 +1,8 @@
+iyi: panic: assert_max_allocs failed
+  expected: at most 2 allocations
+    actual: 4 (76 bytes)
+  at @REPO@/test/std/budget_test.iyi:55
+iyi: panic: assert_max_allocs failed
+  expected: at most 1 bytes
+    actual: 4 bytes (1 allocations)
+  at @REPO@/test/std/budget_test.iyi:62

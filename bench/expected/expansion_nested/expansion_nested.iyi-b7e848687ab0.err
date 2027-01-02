@@ -1,0 +1,17 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'n'
+
+Code in macro 'm'
+
+ 1 | n(1)
+     ^
+Called macro defined in expansion_nested.iyi:4:1
+
+ 4 | macro n(x)
+
+Which expanded to:
+
+ > 1 | 1.foo
+         ^--
+Error: undefined method 'foo' for Int32

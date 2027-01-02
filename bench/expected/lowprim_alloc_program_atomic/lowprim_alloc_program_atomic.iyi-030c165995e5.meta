@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_alloc_program_atomic.ll",
+   "lowprim_alloc_program_atomic.iyi-030c165995e5.0"
+  ],
+  [
+   "@TMP0@/lowprim_alloc_program_atomic.o",
+   "lowprim_alloc_program_atomic.iyi-030c165995e5.1"
+  ]
+ ]
+}

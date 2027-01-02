@@ -1,0 +1,1 @@
+ERROR: abstract `def Writer#write(text : String, *, flush : Bool)` must be implemented by Console

@@ -1,0 +1,388 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Large = type { i8, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }
+%Holder = type { i32, %Large }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Holder:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %h = alloca ptr, align 8
+  %sum = alloca i64, align 8
+  %m = alloca %Large, align 8
+  %n = alloca %Large, align 8
+  %b = alloca %Large, align 8
+  %f = alloca %Large, align 8
+  %w = alloca i64, align 8
+  %0 = alloca %Large, align 8
+  %x = alloca %Large, align 8
+  %1 = alloca %Large, align 8
+  %x1 = alloca %Large, align 8
+  %2 = alloca %Large, align 8
+  %x2 = alloca %Large, align 8
+  %3 = alloca %Large, align 8
+  %x3 = alloca %Large, align 8
+  %4 = alloca %Large, align 8
+  %5 = alloca %Large, align 8
+  %6 = alloca %Large, align 8
+  %7 = alloca %Large, align 8
+  %x7 = alloca %Large, align 8
+  %l = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @"*Large::new<Int64>:Large"(i64 1, ptr %0) #6
+  %8 = call ptr @"*Holder::new<Large>:Holder"(ptr %0) #6
+  store ptr %8, ptr %h, align 8
+  store i64 0, ptr %sum, align 8
+  %9 = load ptr, ptr %h, align 8
+  %10 = getelementptr inbounds %Holder, ptr %9, i32 0, i32 1
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %x, ptr align 8 %10, i64 144, i1 false)
+  %11 = getelementptr inbounds i8, ptr %x, i64 1
+  store i8 0, ptr %11, align 1
+  %12 = getelementptr inbounds i8, ptr %x, i64 2
+  store i16 0, ptr %12, align 2
+  %13 = getelementptr inbounds i8, ptr %x, i64 4
+  store i32 0, ptr %13, align 4
+  %14 = load i64, ptr %sum, align 8
+  %15 = getelementptr inbounds %Large, ptr %x, i32 0, i32 17
+  %16 = load i64, ptr %15, align 8
+  %17 = add i64 %14, %16
+  store i64 %17, ptr %sum, align 8
+  call void @"*Large::new<Int64>:Large"(i64 5, ptr %1)
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %x, ptr align 8 %1, i64 144, i1 false)
+  %18 = getelementptr inbounds i8, ptr %x, i64 1
+  store i8 0, ptr %18, align 1
+  %19 = getelementptr inbounds i8, ptr %x, i64 2
+  store i16 0, ptr %19, align 2
+  %20 = getelementptr inbounds i8, ptr %x, i64 4
+  store i32 0, ptr %20, align 4
+  %21 = load i64, ptr %sum, align 8
+  %22 = getelementptr inbounds %Large, ptr %x, i32 0, i32 17
+  %23 = load i64, ptr %22, align 8
+  %24 = add i64 %21, %23
+  store i64 %24, ptr %sum, align 8
+  %25 = load ptr, ptr %h, align 8
+  %26 = getelementptr inbounds %Holder, ptr %25, i32 0, i32 1
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %x1, ptr align 8 %26, i64 144, i1 false)
+  %27 = getelementptr inbounds i8, ptr %x1, i64 1
+  store i8 0, ptr %27, align 1
+  %28 = getelementptr inbounds i8, ptr %x1, i64 2
+  store i16 0, ptr %28, align 2
+  %29 = getelementptr inbounds i8, ptr %x1, i64 4
+  store i32 0, ptr %29, align 4
+  %30 = getelementptr inbounds %Large, ptr %x1, i32 0, i32 17
+  %31 = load i64, ptr %30, align 8
+  %32 = add i64 %31, 10
+  call void @"*Large::new<Int64>:Large"(i64 %32, ptr %2)
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %m, ptr align 8 %2, i64 144, i1 false)
+  %33 = getelementptr inbounds i8, ptr %m, i64 1
+  store i8 0, ptr %33, align 1
+  %34 = getelementptr inbounds i8, ptr %m, i64 2
+  store i16 0, ptr %34, align 2
+  %35 = getelementptr inbounds i8, ptr %m, i64 4
+  store i32 0, ptr %35, align 4
+  %36 = load ptr, ptr %h, align 8
+  %37 = getelementptr inbounds %Holder, ptr %36, i32 0, i32 1
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %x2, ptr align 8 %37, i64 144, i1 false)
+  %38 = getelementptr inbounds i8, ptr %x2, i64 1
+  store i8 0, ptr %38, align 1
+  %39 = getelementptr inbounds i8, ptr %x2, i64 2
+  store i16 0, ptr %39, align 2
+  %40 = getelementptr inbounds i8, ptr %x2, i64 4
+  store i32 0, ptr %40, align 4
+  %41 = getelementptr inbounds %Large, ptr %x2, i32 0, i32 17
+  %42 = load i64, ptr %41, align 8
+  %43 = icmp eq i64 %42, 1
+  br i1 %43, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  call void @"*Large::new<Int64>:Large"(i64 0, ptr %3)
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %44 = phi ptr [ %x2, %then ], [ %3, %else ]
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %n, ptr align 8 %44, i64 144, i1 false)
+  %45 = getelementptr inbounds i8, ptr %n, i64 1
+  store i8 0, ptr %45, align 1
+  %46 = getelementptr inbounds i8, ptr %n, i64 2
+  store i16 0, ptr %46, align 2
+  %47 = getelementptr inbounds i8, ptr %n, i64 4
+  store i32 0, ptr %47, align 4
+  %48 = load ptr, ptr %h, align 8
+  %49 = getelementptr inbounds %Holder, ptr %48, i32 0, i32 1
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %x3, ptr align 8 %49, i64 144, i1 false)
+  %50 = getelementptr inbounds i8, ptr %x3, i64 1
+  store i8 0, ptr %50, align 1
+  %51 = getelementptr inbounds i8, ptr %x3, i64 2
+  store i16 0, ptr %51, align 2
+  %52 = getelementptr inbounds i8, ptr %x3, i64 4
+  store i32 0, ptr %52, align 4
+  %53 = getelementptr inbounds %Large, ptr %x3, i32 0, i32 17
+  %54 = load i64, ptr %53, align 8
+  %55 = icmp eq i64 %54, 1
+  br i1 %55, label %then4, label %else5
+
+then4:                                            ; preds = %exit
+  call void @"*Large::new<Int64>:Large"(i64 20, ptr %4)
+  br label %exit6
+
+else5:                                            ; preds = %exit
+  call void @"*Large::new<Int64>:Large"(i64 0, ptr %5)
+  br label %exit6
+
+exit6:                                            ; preds = %else5, %then4
+  %56 = phi ptr [ %4, %then4 ], [ %5, %else5 ]
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %b, ptr align 8 %56, i64 144, i1 false)
+  %57 = getelementptr inbounds i8, ptr %b, i64 1
+  store i8 0, ptr %57, align 1
+  %58 = getelementptr inbounds i8, ptr %b, i64 2
+  store i16 0, ptr %58, align 2
+  %59 = getelementptr inbounds i8, ptr %b, i64 4
+  store i32 0, ptr %59, align 4
+  %60 = load ptr, ptr %h, align 8
+  call void @"*first<Holder>:Large"(ptr %60, ptr %6) #6
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %f, ptr align 8 %6, i64 144, i1 false)
+  %61 = getelementptr inbounds i8, ptr %f, i64 1
+  store i8 0, ptr %61, align 1
+  %62 = getelementptr inbounds i8, ptr %f, i64 2
+  store i16 0, ptr %62, align 2
+  %63 = getelementptr inbounds i8, ptr %f, i64 4
+  store i32 0, ptr %63, align 4
+  call void @"*Large::new<Int64>:Large"(i64 3, ptr %7) #6
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %l, ptr align 8 %7, i64 144, i1 false)
+  %64 = getelementptr inbounds i8, ptr %l, i64 1
+  store i8 0, ptr %64, align 1
+  %65 = getelementptr inbounds i8, ptr %l, i64 2
+  store i16 0, ptr %65, align 2
+  %66 = getelementptr inbounds i8, ptr %l, i64 4
+  store i32 0, ptr %66, align 4
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %x7, ptr align 8 %l, i64 144, i1 false)
+  %67 = getelementptr inbounds i8, ptr %x7, i64 1
+  store i8 0, ptr %67, align 1
+  %68 = getelementptr inbounds i8, ptr %x7, i64 2
+  store i16 0, ptr %68, align 2
+  %69 = getelementptr inbounds i8, ptr %x7, i64 4
+  store i32 0, ptr %69, align 4
+  %70 = getelementptr inbounds %Large, ptr %x7, i32 0, i32 17
+  %71 = load i64, ptr %70, align 8
+  store i64 %71, ptr %w, align 8
+  %72 = load i64, ptr %sum, align 8
+  %73 = getelementptr inbounds %Large, ptr %m, i32 0, i32 17
+  %74 = load i64, ptr %73, align 8
+  %75 = add i64 %72, %74
+  %76 = getelementptr inbounds %Large, ptr %n, i32 0, i32 17
+  %77 = load i64, ptr %76, align 8
+  %78 = add i64 %75, %77
+  %79 = getelementptr inbounds %Large, ptr %b, i32 0, i32 17
+  %80 = load i64, ptr %79, align 8
+  %81 = add i64 %78, %80
+  %82 = getelementptr inbounds %Large, ptr %f, i32 0, i32 17
+  %83 = load i64, ptr %82, align 8
+  %84 = add i64 %81, %83
+  %85 = load i64, ptr %w, align 8
+  %86 = add i64 %84, %85
+  %87 = icmp eq i64 %86, 8
+  br i1 %87, label %then8, label %else9
+
+then8:                                            ; preds = %exit6
+  br label %exit10
+
+else9:                                            ; preds = %exit6
+  br label %exit10
+
+exit10:                                           ; preds = %else9, %then8
+  %88 = phi i32 [ 7, %then8 ], [ 1, %else9 ]
+  call void @exit(i32 %88)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable(sync)
+define internal void @__crystal_raise_overflow() #1 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #2 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*Large::new<Int64>:Large"(i64 %value, ptr noalias %return) #2 {
+alloca:
+  %_ = alloca %Large, align 8
+  %0 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Large, ptr null, i32 1) to i64), i1 false)
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %_, ptr align 8 %0, i64 144, i1 false)
+  %1 = getelementptr inbounds i8, ptr %_, i64 1
+  store i8 0, ptr %1, align 1
+  %2 = getelementptr inbounds i8, ptr %_, i64 2
+  store i16 0, ptr %2, align 2
+  %3 = getelementptr inbounds i8, ptr %_, i64 4
+  store i32 0, ptr %3, align 4
+  %4 = call i64 @"*Large#initialize<Int64>:Int64"(ptr %_, i64 %value)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %_, i64 144, i1 false)
+  %5 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %5, align 1
+  %6 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %6, align 2
+  %7 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %7, align 4
+  ret void
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #3
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.memmove.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg) #4
+
+; Function Attrs: uwtable(sync)
+define internal i64 @"*Large#initialize<Int64>:Int64"(ptr %self, i64 %value) #2 {
+entry:
+  %0 = getelementptr inbounds %Large, ptr %self, i32 0, i32 0
+  store i8 1, ptr %0, align 1
+  %1 = getelementptr inbounds %Large, ptr %self, i32 0, i32 1
+  store i64 %value, ptr %1, align 8
+  %2 = getelementptr inbounds %Large, ptr %self, i32 0, i32 2
+  store i64 %value, ptr %2, align 8
+  %3 = getelementptr inbounds %Large, ptr %self, i32 0, i32 3
+  store i64 %value, ptr %3, align 8
+  %4 = getelementptr inbounds %Large, ptr %self, i32 0, i32 4
+  store i64 %value, ptr %4, align 8
+  %5 = getelementptr inbounds %Large, ptr %self, i32 0, i32 5
+  store i64 %value, ptr %5, align 8
+  %6 = getelementptr inbounds %Large, ptr %self, i32 0, i32 6
+  store i64 %value, ptr %6, align 8
+  %7 = getelementptr inbounds %Large, ptr %self, i32 0, i32 7
+  store i64 %value, ptr %7, align 8
+  %8 = getelementptr inbounds %Large, ptr %self, i32 0, i32 8
+  store i64 %value, ptr %8, align 8
+  %9 = getelementptr inbounds %Large, ptr %self, i32 0, i32 9
+  store i64 %value, ptr %9, align 8
+  %10 = getelementptr inbounds %Large, ptr %self, i32 0, i32 10
+  store i64 %value, ptr %10, align 8
+  %11 = getelementptr inbounds %Large, ptr %self, i32 0, i32 11
+  store i64 %value, ptr %11, align 8
+  %12 = getelementptr inbounds %Large, ptr %self, i32 0, i32 12
+  store i64 %value, ptr %12, align 8
+  %13 = getelementptr inbounds %Large, ptr %self, i32 0, i32 13
+  store i64 %value, ptr %13, align 8
+  %14 = getelementptr inbounds %Large, ptr %self, i32 0, i32 14
+  store i64 %value, ptr %14, align 8
+  %15 = getelementptr inbounds %Large, ptr %self, i32 0, i32 15
+  store i64 %value, ptr %15, align 8
+  %16 = getelementptr inbounds %Large, ptr %self, i32 0, i32 16
+  store i64 %value, ptr %16, align 8
+  %17 = getelementptr inbounds %Large, ptr %self, i32 0, i32 17
+  store i64 %value, ptr %17, align 8
+  ret i64 %value
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg) #4
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Holder::new<Large>:Holder"(ptr %large) #2 {
+alloca:
+  %_ = alloca ptr, align 8
+  %large1 = alloca %Large, align 8
+  %0 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %large1, ptr align 8 %large, i64 144, i1 false)
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Holder, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%Holder, ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %Holder, ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Holder:type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  call void @"*Holder#initialize<Large>:Large"(ptr %4, ptr %large1, ptr %0)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable(sync)
+define internal void @"*Holder#initialize<Large>:Large"(ptr %self, ptr %large, ptr noalias %return) #2 {
+alloca:
+  %large1 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %large1, ptr align 8 %large, i64 144, i1 false)
+  %0 = getelementptr inbounds %Holder, ptr %self, i32 0, i32 1
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %0, ptr align 8 %large1, i64 144, i1 false)
+  %1 = getelementptr inbounds i8, ptr %0, i64 1
+  store i8 0, ptr %1, align 1
+  %2 = getelementptr inbounds i8, ptr %0, i64 2
+  store i16 0, ptr %2, align 2
+  %3 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %3, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %large1, i64 144, i1 false)
+  %4 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %4, align 1
+  %5 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %5, align 2
+  %6 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %6, align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*first<Holder>:Large"(ptr %h, ptr noalias %return) #2 {
+alloca:
+  %x = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = getelementptr inbounds %Holder, ptr %h, i32 0, i32 1
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %x, ptr align 8 %0, i64 144, i1 false)
+  %1 = getelementptr inbounds i8, ptr %x, i64 1
+  store i8 0, ptr %1, align 1
+  %2 = getelementptr inbounds i8, ptr %x, i64 2
+  store i16 0, ptr %2, align 2
+  %3 = getelementptr inbounds i8, ptr %x, i64 4
+  store i32 0, ptr %3, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %x, i64 144, i1 false)
+  %4 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %4, align 1
+  %5 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %5, align 2
+  %6 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %6, align 4
+  ret void
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #5
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { noreturn uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #3 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #4 = { nocallback nofree nounwind willreturn memory(argmem: readwrite) }
+attributes #5 = { noreturn }
+attributes #6 = { noinline }

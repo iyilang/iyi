@@ -1,0 +1,1 @@
+cc @TMP0@/pipeline_private_default_expand.expand_h/hosted.o -o @TMP0@/pipeline_private_default_expand.expand_h/hosted  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

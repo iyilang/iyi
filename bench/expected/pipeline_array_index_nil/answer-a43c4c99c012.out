@@ -1,0 +1,21 @@
+numbers: 7 0 - 0 7 - - -
+words: "a" "" - "" "a" - - -
+structs: 1/2.5 3/4.5 - 3/4.5 1/2.5 - - -
+classes: n l - l n - - -
+flags: true false - false true - - -
+a union: 2 TWO - TWO 2 - - -
+true
+5
+true
+6
+1
+["in"]
+true
+true
+"in"
+2
+nil
+true
+true
+true
+31431400

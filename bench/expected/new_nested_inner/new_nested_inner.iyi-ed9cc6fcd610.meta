@@ -1,0 +1,29 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_block_local_box.iyi",
+   "new_nested_inner.iyi-ed9cc6fcd610.0"
+  ],
+  [
+   "@TMP0@/boundary/new_nested_inner_unit.hosted.txt",
+   "new_nested_inner.iyi-ed9cc6fcd610.1"
+  ],
+  [
+   "@TMP0@/boundary/new_param_shadow.iyi",
+   "new_nested_inner.iyi-ed9cc6fcd610.2"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_class_object.hosted.txt",
+   "new_nested_inner.iyi-ed9cc6fcd610.3"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_generic_made.hosted",
+   "new_nested_inner.iyi-ed9cc6fcd610.4"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_generic_made.hosted.txt",
+   "new_nested_inner.iyi-ed9cc6fcd610.5"
+  ]
+ ]
+}

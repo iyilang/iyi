@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In ivar_loop_mismatch.iyi:7:7
+
+ 7 | @start = 1
+     ^-----
+Error: instance variable '@start' of Meter must be String, not Int32

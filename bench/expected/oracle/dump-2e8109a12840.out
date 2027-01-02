@@ -1,0 +1,70 @@
+module        calc/parser
+source        @REPO@/samples/iyi/calc/parser.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+initialiser   none
+hashes
+  interface      ef5ebd3cc4917143dc762e4d0e63f837
+  implementation f094a1d15cb1655e39b2ecf7668e90b2
+  source         ad077d4603d690f350ffb9f8012f7327
+imports
+  calc/lexer — interface 09ab5fd580d487734041bf1ecf0c02e8, implementation a5e28e5d7757c48672d5ad2e118919ec
+  calc/ast — interface f66b8ed716aaa59b6314aa61b1c6925f, implementation bc5d1c16d921a58ae1ff83ac6bb42b9e
+library       iyi's prelude
+extend self   true
+names imported
+  import calc/lexer::{Token}
+  import calc/ast::{Number, Name, Binary}
+exports
+  def parse(tokens : Array(Token)) : Array(Statement) | SyntaxError
+  # not exported, carried for the bodies that travel
+  private def expression(reader : Reader) : Number | Name | Binary | SyntaxError
+  private def factor(reader : Reader) : Number | Name | Binary | SyntaxError
+  private def statement(reader : Reader) : Statement | SyntaxError
+  private def term(reader : Reader) : Number | Name | Binary | SyntaxError
+  pub class Reader
+    @tokens : ::Array(::Calc::Lexer::Token)
+    @at : ::Int32
+    def advance : Token
+    def at : Int32
+    def initialize(tokens : Array(Token))
+    def peek : Token
+    def tokens : Array(Token)
+  pub struct Statement
+    @target : ::String
+    @body : (::Calc::Ast::Binary | ::Calc::Ast::Name | ::Calc::Ast::Number)
+    def body : Number | Name | Binary
+    def initialize(target : String, body : Number | Name | Binary)
+    def target : String
+  pub struct SyntaxError
+    @at : ::Int32
+    @wanted : ::String
+    def at : Int32
+    def initialize(at : Int32, wanted : String)
+    def wanted : String
+  impl ::Error for ::Calc::Parser::SyntaxError
+    def message : String
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies
+  Reader#at()
+  Reader#tokens()
+  Statement#body()
+  Statement#initialize(target : String, body : Number | Name | Binary)
+  Statement#target()
+  SyntaxError#at()
+  SyntaxError#wanted()
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

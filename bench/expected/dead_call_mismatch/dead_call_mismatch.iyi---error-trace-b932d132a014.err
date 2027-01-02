@@ -1,0 +1,28 @@
+In dead_call_mismatch.iyi:14:1
+
+ 14 | def measure(found : Leaf?) : Nil
+      ^------
+Error: instantiating 'measure((Leaf | Nil))'
+
+
+In dead_call_mismatch.iyi:16:27
+
+ 16 | later = -> { Mark.new.size }
+                            ^---
+Error: instantiating 'Mark#size()'
+
+
+In dead_call_mismatch.iyi:9:14
+
+ 9 | def size : Int32
+                ^----
+Error: method Mark#size must return Int32 but it is returning String
+
+String is not in the declared type
+
+String trace:
+
+  dead_call_mismatch.iyi:10
+
+        "a"
+

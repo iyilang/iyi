@@ -1,0 +1,15 @@
+There was a problem expanding macro 'labelled'
+
+Code in expansion_colon.iyi:6:1
+
+ 6 | labelled(1)
+     ^
+Called macro defined in expansion_colon.iyi:2:1
+
+ 2 | macro labelled(value)
+
+Which expanded to:
+
+ > 1 | 9:1
+        ^
+Error: unexpected token: ":"

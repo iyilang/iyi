@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_dead_untyped_branch.native-boundary-compiler",
+   "untyped_parent_lock.iyi-377ab8cb0e91.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_else.iyi",
+   "untyped_parent_lock.iyi-377ab8cb0e91.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_new.hosted.txt",
+   "untyped_parent_lock.iyi-377ab8cb0e91.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_thread.hosted.txt",
+   "untyped_parent_lock.iyi-377ab8cb0e91.3"
+  ]
+ ]
+}

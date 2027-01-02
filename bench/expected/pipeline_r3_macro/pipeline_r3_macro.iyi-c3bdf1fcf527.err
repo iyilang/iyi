@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_r3_method/macro.iyi:1:7
+
+ 1 | macro answer
+           ^-----
+Error: main.answer is bench/fixtures/pipeline_r3_macro.iyi's macro, and this replaces it (@REPO@/bench/fixtures/pipeline_r3_macro.iyi:3). A `.iyi` file may add a macro to a type it did not declare — a `macro` under a name the prelude does not have is an addition — and may not redefine one it has: the definition that goes is one other code calls, so every program built with it gets this one instead. Give it a name bench/fixtures/pipeline_r3_macro.iyi does not use: bench/fixtures/pipeline_r3_macro.iyi's own code calls the one it wrote (SPEC.md R-3)

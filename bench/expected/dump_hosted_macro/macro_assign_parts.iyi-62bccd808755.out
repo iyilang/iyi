@@ -1,0 +1,7 @@
+site 0 MacroExpression 2:8 text="\"first\""
+site 1 MacroExpression 3:8 text="\"1 + 2\""
+site 2 MacroExpression 4:8 text="\"Assign\""
+site 3 MacroExpression 5:8 text="\"@second\""
+site 4 MacroExpression 6:8 text="\"\\\"s\\\"\""
+site 5 MacroFor 0:0 text="\n    \n      puts(\"plain\")\n    \n  \n    \n      puts(\"with_default\")\n    \n  \n    \n      puts(\"other\")\n    \n  "
+output text="  puts(\"first\")\n  puts(\"1 + 2\")\n  puts(\"Assign\")\n  puts(\"@second\")\n  puts(\"\\\"s\\\"\")\n  \n    \n      puts(\"plain\")\n    \n  \n    \n      puts(\"with_default\")\n    \n  \n    \n      puts(\"other\")\n    \n  \n"

@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_enum.o -o @TMP0@/lowprim_enum  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,14 @@
+Showing last frame. Use --error-trace for full trace.
+
+In missing_overloads_pairs.iyi:8:1
+
+ 8 | join(given, given)
+     ^---
+Error: no overload matches 'join' with types (Int32 | String), (Int32 | String)
+
+Overloads are:
+ - join(left : Int32, right : Int32, *rest)
+ - join(left : String, other : String, *rest)
+Couldn't find overloads for these types:
+ - join(Int32, String)
+ - join(String, Int32)

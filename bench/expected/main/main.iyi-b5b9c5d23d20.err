@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pathmacro_unit/main.iyi:6:7
+
+ 6 | Unitm.twice(2)
+           ^----
+Error: Unitm does not export 'twice'. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2

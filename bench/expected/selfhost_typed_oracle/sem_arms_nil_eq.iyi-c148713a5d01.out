@@ -1,0 +1,9 @@
+1:1 Def Nil
+5:1 Assign String
+5:1 Var String
+5:5 StringLiteral String
+6:1 Call Nil
+6:6 Call Bool
+6:6 Var String
+6:11 Call (String | Nil)
+6:16 BoolLiteral Bool

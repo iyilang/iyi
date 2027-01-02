@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_bare_class_method_self_class_refused.iyi:4:24
+
+ 4 | def self.of(v : T) : self.class
+                          ^
+Error: method Box(T).of must return Box(T).class but it is returning Box(T).class
+
+Box(T).class is not in the declared type

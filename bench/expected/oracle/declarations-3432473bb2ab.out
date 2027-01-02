@@ -1,0 +1,8 @@
+module boot/config
+
+extend self
+
+pub def name : String
+end
+
+puts("1. boot/config")

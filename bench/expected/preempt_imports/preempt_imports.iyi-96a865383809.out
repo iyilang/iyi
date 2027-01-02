@@ -1,0 +1,1 @@
+cc @TMP0@/grp-x86_64-unknown-linux-gnu/preempt_imports.o -o @TMP0@/grp-x86_64-unknown-linux-gnu/preempt_imports  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

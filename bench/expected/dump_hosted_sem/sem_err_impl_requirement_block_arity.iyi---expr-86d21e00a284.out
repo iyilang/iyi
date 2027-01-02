@@ -1,0 +1,1 @@
+ERROR: impl Walk for Y does not answer Walk#walk(& : (Int32 -> Nil)): Y#walk(&block : (Int32, Int32 -> Nil)) takes other parameters, so a call through Walk has no method to run. Write the method with the requirement's parameters; where it says `self`, Y will do

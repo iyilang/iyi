@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_static_array_alias_big_const_refused.iyi:3:13
+
+ 3 | alias Big = StaticArray(Int32, N)
+                 ^
+Error: can't instantiate StaticArray(T, N) with N = 5000000000 (N must be an integer)

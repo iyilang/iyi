@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In get_answer_box.iyi:36:4
+
+ 36 | mu.get { |b| b }
+         ^--
+Error: Mutex#get answers `(Box | Cancelled)`, which is not Share: (Box | Cancelled) may be Box: Box's field @n is given a setter `n=`; what a block behind the Mutex's lock answers leaves the lock, and the lock no longer guards it. Answer a Share value - a count, a copy's numbers, a String - or use `lock`, which answers nil (SPEC.md III.4.4)

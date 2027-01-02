@@ -1,0 +1,5 @@
+In constant_type_mismatch.iyi:1:9
+
+ 1 | LIMIT : Int32 = "text"
+             ^----
+Error: constant LIMIT type must be Int32, not String

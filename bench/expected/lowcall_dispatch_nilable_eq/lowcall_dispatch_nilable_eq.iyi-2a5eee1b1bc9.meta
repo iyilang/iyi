@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_dispatch_nilable_eq.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_dispatch_nilable_eq.iyi-2a5eee1b1bc9.0"
+  ],
+  [
+   "@TMP0@/lowcall_dispatch_nilable_eq.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_dispatch_nilable_eq.iyi-2a5eee1b1bc9.1"
+  ]
+ ]
+}

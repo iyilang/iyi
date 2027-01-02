@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_closure_refused_again.iyi:11:47
+
+ 11 | puts held { |n| first.is_a?(String) ? first.size : n }
+                                                  ^---
+Error: undefined method 'size' for Int32

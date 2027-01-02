@@ -1,0 +1,13 @@
+{
+ "files": [
+  [
+   "@TMP0@/diff/exe/asm_instructions-35af0e63.hosted",
+   "asm_generated_1.iyi--o-cc83f9028802.0"
+  ],
+  [
+   "@TMP0@/diff/exe/asm_live-192a7186.hosted",
+   "asm_generated_1.iyi--o-cc83f9028802.1"
+  ]
+ ],
+ "program": "@TMP0@/diff/exe/asm_generated_1-95109e83.hosted"
+}

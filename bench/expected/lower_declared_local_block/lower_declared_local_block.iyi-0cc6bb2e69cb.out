@@ -1,0 +1,1 @@
+cc @TMP0@/lower_declared_local_block.o -o @TMP0@/lower_declared_local_block  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

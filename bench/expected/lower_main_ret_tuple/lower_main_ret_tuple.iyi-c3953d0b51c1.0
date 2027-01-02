@@ -1,0 +1,70 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)" = type { i64, i64, i64, i64, i64, i64, i64 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)" @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %t = alloca %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", align 8
+  %0 = alloca %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)" @"*seven<Int64>:Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)"(i64 40) #2
+  store %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)" %1, ptr %0, align 8
+  %2 = load %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, align 8
+  store %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)" %2, ptr %t, align 8
+  %3 = load %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %t, align 8
+  ret %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)" %3
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  %0 = call %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)" @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)" @"*seven<Int64>:Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)"(i64 %base) #1 {
+alloca:
+  %0 = alloca %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 0
+  store i64 %base, ptr %1, align 8
+  %2 = add i64 %base, 1
+  %3 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 1
+  store i64 %2, ptr %3, align 8
+  %4 = add i64 %base, 2
+  %5 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 2
+  store i64 %4, ptr %5, align 8
+  %6 = add i64 %base, 3
+  %7 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 3
+  store i64 %6, ptr %7, align 8
+  %8 = add i64 %base, 4
+  %9 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 4
+  store i64 %8, ptr %9, align 8
+  %10 = add i64 %base, 5
+  %11 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 5
+  store i64 %10, ptr %11, align 8
+  %12 = add i64 %base, 6
+  %13 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 6
+  store i64 %12, ptr %13, align 8
+  %14 = load %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, align 8
+  ret %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64)" %14
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noinline }

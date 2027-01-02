@@ -1,0 +1,12 @@
+s
+(Int32 | String)
+t
+Float64
+2.5
+nil
+(Int32 | Nil)
+10
+left 4
+(Array(Int32) | String)
+big
+14

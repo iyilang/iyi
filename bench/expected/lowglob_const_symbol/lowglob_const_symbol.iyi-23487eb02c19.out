@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_const_symbol.o -o @TMP0@/lowglob_const_symbol  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,83 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="x"
+    value:
+      Call name="interpolation"
+        obj:
+          Path names=String global=true
+        args:
+          StringLiteral value="ab"
+          Call name="y"
+  Assign
+    target:
+      Var name="v"
+    value:
+      Call name="interpolation"
+        obj:
+          Path names=String global=true
+        args:
+          Call name="y"
+          StringLiteral value="ab"
+          Call name="w"
+  Assign
+    target:
+      Var name="p"
+    value:
+      Call name="interpolation"
+        obj:
+          Path names=String global=true
+        args:
+          Call name="y"
+          StringLiteral value="ab"
+  Assign
+    target:
+      Var name="q"
+    value:
+      Call name="interpolation"
+        obj:
+          Path names=String global=true
+        args:
+          StringLiteral value=""
+          Call name="y"
+          StringLiteral value="a"
+          Call name="w"
+  Assign
+    target:
+      Var name="o"
+    value:
+      Call name="interpolation"
+        obj:
+          Path names=String global=true
+        args:
+          Call name="y"
+          StringLiteral value="abc"
+          Call name="w"
+  Assign
+    target:
+      Var name="s"
+    value:
+      Call name="interpolation"
+        obj:
+          Path names=String global=true
+        args:
+          Call name="new"
+            obj:
+              Path names=Range global=true
+            args:
+              NumberLiteral value="1" kind=i32
+              NumberLiteral value="2" kind=i32
+              BoolLiteral value=false
+          StringLiteral value="abr"
+          Call name="new"
+            obj:
+              Path names=Range global=true
+            args:
+              NumberLiteral value="3" kind=i32
+              NumberLiteral value="4" kind=i32
+              BoolLiteral value=true
+  Assign
+    target:
+      Var name="t"
+    value:
+      StringLiteral value="a"

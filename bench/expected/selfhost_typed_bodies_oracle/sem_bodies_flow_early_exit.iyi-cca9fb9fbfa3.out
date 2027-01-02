@@ -1,0 +1,55 @@
+19:1 with_return_unless((Elem | Nil))|20:3 Expressions Int32
+19:1 with_return_unless((Elem | Nil))|20:3 If Nil
+19:1 with_return_unless((Elem | Nil))|20:19 IsA Bool
+19:1 with_return_unless((Elem | Nil))|20:19 Var (Elem | Nil)
+19:1 with_return_unless((Elem | Nil))|20:27 Path Elem
+19:1 with_return_unless((Elem | Nil))|20:3 Return NoReturn
+19:1 with_return_unless((Elem | Nil))|20:10 NumberLiteral Int32
+19:1 with_return_unless((Elem | Nil))|21:3 Call Int32
+19:1 with_return_unless((Elem | Nil))|21:3 Var Elem
+2:3 score()|3:5 NumberLiteral Int32
+7:1 maybe_elem(Bool)|8:3 If (Elem | Nil)
+7:1 maybe_elem(Bool)|8:6 Var Bool
+7:1 maybe_elem(Bool)|9:5 Call Elem
+7:1 maybe_elem(Bool)|9:5 Path Elem.class
+7:1 maybe_elem(Bool)|11:5 NilLiteral Nil
+24:1 with_return_if_nil((Elem | Nil))|25:3 Expressions Int32
+24:1 with_return_if_nil((Elem | Nil))|25:3 If Nil
+24:1 with_return_if_nil((Elem | Nil))|25:15 IsA Bool
+24:1 with_return_if_nil((Elem | Nil))|25:15 Var (Elem | Nil)
+24:1 with_return_if_nil((Elem | Nil))|25:3 Return NoReturn
+24:1 with_return_if_nil((Elem | Nil))|25:10 NumberLiteral Int32
+24:1 with_return_if_nil((Elem | Nil))|26:3 Call Int32
+24:1 with_return_if_nil((Elem | Nil))|26:3 Var Elem
+29:1 with_raise_if_nil((Elem | Nil))|30:3 Expressions Int32
+29:1 with_raise_if_nil((Elem | Nil))|30:3 If Nil
+29:1 with_raise_if_nil((Elem | Nil))|30:6 IsA Bool
+29:1 with_raise_if_nil((Elem | Nil))|30:6 Var (Elem | Nil)
+29:1 with_raise_if_nil((Elem | Nil))|31:5 Call NoReturn
+29:1 with_raise_if_nil((Elem | Nil))|33:3 Call Int32
+29:1 with_raise_if_nil((Elem | Nil))|33:3 Var Elem
+15:1 fail_now()|16:3 Call NoReturn
+36:1 with_yield()|37:3 Yield Int32
+36:1 with_yield()|37:9 Call (Elem | Nil)
+36:1 with_yield()|37:20 BoolLiteral Bool
+40:1 with_loop_break((Elem | Nil))|41:3 Expressions Int32
+40:1 with_loop_break((Elem | Nil))|41:3 Assign Int32
+40:1 with_loop_break((Elem | Nil))|41:3 Var Int32
+40:1 with_loop_break((Elem | Nil))|41:9 NumberLiteral Int32
+40:1 with_loop_break((Elem | Nil))|42:3 While Nil
+40:1 with_loop_break((Elem | Nil))|42:9 BoolLiteral Bool
+40:1 with_loop_break((Elem | Nil))|43:5 Expressions NoReturn
+40:1 with_loop_break((Elem | Nil))|43:5 Assign (Elem | Nil)
+40:1 with_loop_break((Elem | Nil))|43:5 Var (Elem | Nil)
+40:1 with_loop_break((Elem | Nil))|43:11 Var (Elem | Nil)
+40:1 with_loop_break((Elem | Nil))|44:5 If Nil
+40:1 with_loop_break((Elem | Nil))|44:18 IsA Bool
+40:1 with_loop_break((Elem | Nil))|44:18 Var (Elem | Nil)
+40:1 with_loop_break((Elem | Nil))|44:28 Path Elem
+40:1 with_loop_break((Elem | Nil))|44:5 Break NoReturn
+40:1 with_loop_break((Elem | Nil))|45:5 Assign Int32
+40:1 with_loop_break((Elem | Nil))|45:5 Var Int32
+40:1 with_loop_break((Elem | Nil))|45:11 Call Int32
+40:1 with_loop_break((Elem | Nil))|45:11 Var Elem
+40:1 with_loop_break((Elem | Nil))|46:5 Break NoReturn
+40:1 with_loop_break((Elem | Nil))|48:3 Var Int32

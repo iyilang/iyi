@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_generic_metaclass_probe.o -o @TMP0@/lowcall_generic_metaclass_probe  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In share_crossing_unknown.iyi:35:9
+
+ 35 | @[Share(crossing: {nope: "x"})]
+              ^
+Error: Share's 'crossing' names parameters of `each_serve` it hands to other threads, each with what to pass instead of a value that is not Share: `crossing: {tls: "Pass `config.frozen`"}`

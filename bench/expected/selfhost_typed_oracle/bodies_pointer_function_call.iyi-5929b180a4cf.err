@@ -1,0 +1,1 @@
+ERROR: can't take address of LibAddressFixture.value because it's a Call. `pointerof` expects a variable or constant.

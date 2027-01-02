@@ -1,0 +1,17 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'make_clock'
+
+Code in bench/fixtures/pipeline_effect_macro_refused.iyi:10:1
+
+ 10 | make_clock now
+      ^
+Called macro defined in bench/fixtures/pipeline_effect_macro_refused.iyi:3:1
+
+ 3 | macro make_clock(name)
+
+Which expanded to:
+
+ > 1 | @[Effect(:clock)]
+       ^
+Error: @[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)

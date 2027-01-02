@@ -1,0 +1,4 @@
+Foo.make(1).secret(1) => error: private method 'secret' called for Foo
+Foo.make(1).open(1) => ok
+Foo.cls(1) => error: private method 'cls' called for Foo.class
+secret(1) => error: undefined method 'secret' for top-level

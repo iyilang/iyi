@@ -1,0 +1,16 @@
+1:1 ImportDecl Nil
+1:1 UsingDecl Nil
+3:1 Assign BodiesCycleHelper::Pair
+3:1 Var BodiesCycleHelper::Pair
+3:6 Call BodiesCycleHelper::Pair
+3:6 Path BodiesCycleHelper::Pair.class
+3:15 NilLiteral Nil
+4:1 Assign BodiesCycleHelper::Pair
+4:1 Var BodiesCycleHelper::Pair
+4:6 Call BodiesCycleHelper::Pair
+4:6 Path BodiesCycleHelper::Pair.class
+4:15 Var BodiesCycleHelper::Pair
+5:1 Assign Int32
+5:1 Var Int32
+5:9 Call Int32
+5:12 Var BodiesCycleHelper::Pair

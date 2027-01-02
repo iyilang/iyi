@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_default_forward_inherited.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_default_forward_inherited.iyi-4652c718359c.0"
+  ],
+  [
+   "@TMP0@/lowcall_default_forward_inherited.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_default_forward_inherited.iyi-4652c718359c.1"
+  ]
+ ]
+}

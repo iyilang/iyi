@@ -1,0 +1,268 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Base = type { i32 }
+%Kid = type { i32 }
+%Other = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Base:type_id" = internal constant i32 8
+@"Kid:type_id" = internal constant i32 6
+@"Other:type_id" = internal constant i32 7
+@"'str'" = private constant { i32, i32, i32, [90 x i8] } { i32 1, i32 89, i32 89, [90 x i8] c"@REPO@/bench/fixtures/lowcall_dispatch_union_magic_virtual.iyi\00" }
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %a = alloca i32, align 4
+  %b = alloca i32, align 4
+  %c = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @"*choose<Int32>:Base+"(i32 0) #4
+  %1 = load i32, ptr %0, align 4
+  %2 = load i32, ptr @"Other:type_id", align 4
+  %3 = icmp eq i32 %2, %1
+  br i1 %3, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  %4 = call i32 @"*Other#read<String>:Int32"(ptr %0, ptr @"'str'") #4
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %5 = load i32, ptr @"Kid:type_id", align 4
+  %6 = icmp eq i32 %5, %1
+  br i1 %6, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def3, %current_def1, %current_def
+  %7 = phi i32 [ %4, %current_def ], [ %12, %current_def1 ], [ %14, %current_def3 ]
+  store i32 %7, ptr %a, align 4
+  %8 = call ptr @"*choose<Int32>:Base+"(i32 1) #4
+  %9 = load i32, ptr %8, align 4
+  %10 = load i32, ptr @"Other:type_id", align 4
+  %11 = icmp eq i32 %10, %9
+  br i1 %11, label %current_def5, label %next_def6
+
+current_def1:                                     ; preds = %next_def
+  %12 = call i32 @"*Kid#read<Int32>:Int32"(ptr %0, i32 35) #4
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  %13 = call i1 @"~match<Base+>"(i32 %1)
+  br i1 %13, label %current_def3, label %next_def4
+
+current_def3:                                     ; preds = %next_def2
+  %14 = call i32 @"*Base+^Base#read<Int32>:Int32"(ptr %0, i32 35) #4
+  br label %exit
+
+next_def4:                                        ; preds = %next_def2
+  unreachable
+
+current_def5:                                     ; preds = %exit
+  %15 = call i32 @"*Other#read<String>:Int32"(ptr %8, ptr @"'str'") #4
+  br label %exit7
+
+next_def6:                                        ; preds = %exit
+  %16 = load i32, ptr @"Kid:type_id", align 4
+  %17 = icmp eq i32 %16, %9
+  br i1 %17, label %current_def8, label %next_def9
+
+exit7:                                            ; preds = %current_def10, %current_def8, %current_def5
+  %18 = phi i32 [ %15, %current_def5 ], [ %23, %current_def8 ], [ %25, %current_def10 ]
+  store i32 %18, ptr %b, align 4
+  %19 = call ptr @"*choose<Int32>:Base+"(i32 2) #4
+  %20 = load i32, ptr %19, align 4
+  %21 = load i32, ptr @"Other:type_id", align 4
+  %22 = icmp eq i32 %21, %20
+  br i1 %22, label %current_def12, label %next_def13
+
+current_def8:                                     ; preds = %next_def6
+  %23 = call i32 @"*Kid#read<Int32>:Int32"(ptr %8, i32 37) #4
+  br label %exit7
+
+next_def9:                                        ; preds = %next_def6
+  %24 = call i1 @"~match<Base+>"(i32 %9)
+  br i1 %24, label %current_def10, label %next_def11
+
+current_def10:                                    ; preds = %next_def9
+  %25 = call i32 @"*Base+^Base#read<Int32>:Int32"(ptr %8, i32 36) #4
+  br label %exit7
+
+next_def11:                                       ; preds = %next_def9
+  unreachable
+
+current_def12:                                    ; preds = %exit7
+  %26 = call i32 @"*Other#read<String>:Int32"(ptr %19, ptr @"'str'") #4
+  br label %exit14
+
+next_def13:                                       ; preds = %exit7
+  %27 = load i32, ptr @"Kid:type_id", align 4
+  %28 = icmp eq i32 %27, %20
+  br i1 %28, label %current_def15, label %next_def16
+
+exit14:                                           ; preds = %current_def17, %current_def15, %current_def12
+  %29 = phi i32 [ %26, %current_def12 ], [ %35, %current_def15 ], [ %37, %current_def17 ]
+  store i32 %29, ptr %c, align 4
+  %30 = load i32, ptr %a, align 4
+  %31 = load i32, ptr %b, align 4
+  %32 = add i32 %30, %31
+  %33 = load i32, ptr %c, align 4
+  %34 = add i32 %32, %33
+  call void @exit(i32 %34)
+  unreachable
+
+current_def15:                                    ; preds = %next_def13
+  %35 = call i32 @"*Kid#read<Int32>:Int32"(ptr %19, i32 38) #4
+  br label %exit14
+
+next_def16:                                       ; preds = %next_def13
+  %36 = call i1 @"~match<Base+>"(i32 %20)
+  br i1 %36, label %current_def17, label %next_def18
+
+current_def17:                                    ; preds = %next_def16
+  %37 = call i32 @"*Base+^Base#read<Int32>:Int32"(ptr %19, i32 38) #4
+  br label %exit14
+
+next_def18:                                       ; preds = %next_def16
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*choose<Int32>:Base+"(i32 %which) #1 {
+entry:
+  %0 = icmp eq i32 %which, 0
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  %1 = call ptr @"*Base^Reference::new:Base"()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %2 = icmp eq i32 %which, 1
+  br i1 %2, label %then1, label %else2
+
+exit:                                             ; preds = %exit3, %then
+  %3 = phi ptr [ %1, %then ], [ %6, %exit3 ]
+  ret ptr %3
+
+then1:                                            ; preds = %else
+  %4 = call ptr @"*Kid^Reference::new:Kid"()
+  br label %exit3
+
+else2:                                            ; preds = %else
+  %5 = call ptr @"*Other^Reference::new:Other"()
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %6 = phi ptr [ %4, %then1 ], [ %5, %else2 ]
+  br label %exit
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Base^Reference::new:Base"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Base, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Base, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Base, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Base:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Kid^Reference::new:Kid"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Kid, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Kid, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Kid, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Kid:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Other^Reference::new:Other"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Other, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Other, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Other, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Other:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Other#read<String>:Int32"(ptr %self, ptr %value) #1 {
+entry:
+  %0 = call i32 @putchar(i32 79)
+  ret i32 2
+}
+
+declare i32 @putchar(i32)
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Kid#read<Int32>:Int32"(ptr %self, i32 %value) #1 {
+entry:
+  %0 = add i32 %value, 1
+  ret i32 %0
+}
+
+define internal i1 @"~match<Base+>"(i32 %0) #0 {
+entry:
+  %1 = icmp sge i32 %0, 6
+  %2 = icmp sle i32 %0, 8
+  %3 = and i1 %1, %2
+  ret i1 %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Base+^Base#read<Int32>:Int32"(ptr %self, i32 %value) #1 {
+entry:
+  ret i32 %value
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

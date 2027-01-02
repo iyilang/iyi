@@ -1,0 +1,1 @@
+ERROR: can't implement Show with type arguments, it's not a generic trait

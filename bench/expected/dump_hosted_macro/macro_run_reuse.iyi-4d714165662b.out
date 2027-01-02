@@ -1,0 +1,6 @@
+site 0 MacroExpression 4:3 text="1\n"
+site 1 MacroExpression 5:3 text="2\n"
+site 2 MacroExpression 6:3 text="3\n"
+site 3 MacroExpression 7:3 text="3\n"
+site 4 MacroExpression 8:3 text="4\n"
+output text="  1\n\n  2\n\n  3\n\n  3\n\n  4\n\n"

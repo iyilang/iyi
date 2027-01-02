@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_ann_unknown_broken.iyi:4:5
+
+ 4 | @[Nope]
+       ^---
+Error: undefined constant Nope

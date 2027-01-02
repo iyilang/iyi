@@ -1,0 +1,118 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="arr1"
+    value:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+        NumberLiteral value="3" kind=i32
+        NumberLiteral value="4" kind=i32
+  Assign
+    target:
+      Var name="arr2"
+    value:
+      ArrayLiteral
+        StringLiteral value="alpha"
+        StringLiteral value="beta"
+        StringLiteral value="gamma"
+  Assign
+    target:
+      Var name="arr3"
+    value:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        StringLiteral value="mixed"
+        SymbolLiteral value="sym"
+        BoolLiteral value=true
+        NilLiteral
+  Assign
+    target:
+      Var name="hash1"
+    value:
+      HashLiteral
+        entry:
+          key:
+            StringLiteral value="key1"
+          value:
+            StringLiteral value="value1"
+        entry:
+          key:
+            StringLiteral value="key2"
+          value:
+            StringLiteral value="value2"
+  Assign
+    target:
+      Var name="hash2"
+    value:
+      HashLiteral
+        entry:
+          key:
+            NumberLiteral value="1" kind=i32
+          value:
+            NumberLiteral value="10" kind=i32
+        entry:
+          key:
+            NumberLiteral value="2" kind=i32
+          value:
+            NumberLiteral value="20" kind=i32
+        entry:
+          key:
+            NumberLiteral value="3" kind=i32
+          value:
+            NumberLiteral value="30" kind=i32
+  Assign
+    target:
+      Var name="tup1"
+    value:
+      TupleLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+        NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="tup2"
+    value:
+      TupleLiteral
+        StringLiteral value="hello"
+        SymbolLiteral value="world"
+        NumberLiteral value="42" kind=i32
+  Assign
+    target:
+      Var name="named1"
+    value:
+      NamedTupleLiteral
+        entry key="name":
+          StringLiteral value="Alice"
+        entry key="age":
+          NumberLiteral value="30" kind=i32
+  Assign
+    target:
+      Var name="named2"
+    value:
+      NamedTupleLiteral
+        entry key="x":
+          NumberLiteral value="100" kind=i32
+        entry key="y":
+          NumberLiteral value="200" kind=i32
+        entry key="z":
+          NumberLiteral value="300" kind=i32
+  Assign
+    target:
+      Var name="nested"
+    value:
+      ArrayLiteral
+        NamedTupleLiteral
+          entry key="id":
+            NumberLiteral value="1" kind=i32
+          entry key="tags":
+            ArrayLiteral
+              StringLiteral value="a"
+              StringLiteral value="b"
+        NamedTupleLiteral
+          entry key="id":
+            NumberLiteral value="2" kind=i32
+          entry key="tags":
+            ArrayLiteral
+              StringLiteral value="c"
+              StringLiteral value="d"

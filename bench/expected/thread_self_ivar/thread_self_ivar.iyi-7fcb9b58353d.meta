@@ -1,0 +1,53 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/lock_box_capture.hosted.txt",
+   "thread_self_ivar.iyi-7fcb9b58353d.0"
+  ],
+  [
+   "@TMP0@/boundary/lock_box_capture.iyi",
+   "thread_self_ivar.iyi-7fcb9b58353d.1"
+  ],
+  [
+   "@TMP0@/boundary/lock_const_array.iyi",
+   "thread_self_ivar.iyi-7fcb9b58353d.2"
+  ],
+  [
+   "@TMP0@/boundary/lock_share_assign.iyi",
+   "thread_self_ivar.iyi-7fcb9b58353d.3"
+  ],
+  [
+   "@TMP0@/boundary/thread_assigned_inside.hosted.txt",
+   "thread_self_ivar.iyi-7fcb9b58353d.4"
+  ],
+  [
+   "@TMP0@/boundary/thread_const_array.hosted.txt",
+   "thread_self_ivar.iyi-7fcb9b58353d.5"
+  ],
+  [
+   "@TMP0@/boundary/thread_forwarded.hosted.txt",
+   "thread_self_ivar.iyi-7fcb9b58353d.6"
+  ],
+  [
+   "@TMP0@/boundary/thread_forwarded.iyi",
+   "thread_self_ivar.iyi-7fcb9b58353d.7"
+  ],
+  [
+   "@TMP0@/boundary/thread_proc_argument.hosted.txt",
+   "thread_self_ivar.iyi-7fcb9b58353d.8"
+  ],
+  [
+   "@TMP0@/boundary/thread_proc_argument.iyi",
+   "thread_self_ivar.iyi-7fcb9b58353d.9"
+  ],
+  [
+   "@TMP0@/boundary/thread_self_ivar.hosted.txt",
+   "thread_self_ivar.iyi-7fcb9b58353d.10"
+  ],
+  [
+   "@TMP0@/boundary/thread_share.native-boundary-compiler",
+   "thread_self_ivar.iyi-7fcb9b58353d.11.gz"
+  ]
+ ]
+}

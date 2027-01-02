@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_ivar_initializer_noreturn.ll",
+   "lowcall_ivar_initializer_noreturn.iyi-f48ef9a79cf5.0"
+  ],
+  [
+   "@TMP0@/lowcall_ivar_initializer_noreturn.o",
+   "lowcall_ivar_initializer_noreturn.iyi-f48ef9a79cf5.1"
+  ]
+ ]
+}

@@ -3,7 +3,7 @@
 # which runs the typed pipeline with the native back end, for the host's own target: no LLVM is linked and no host tool
 # runs (bench/lib/tripwire.sh logs and fails ld, cc, clang, gcc, codesign, dsymutil, llvm-config and as).
 #
-# Reference: the hosted compiler, ./bin/iyi build, of the same program. Each native executable that builds is run, and its
+# Reference: the hosted compiler, ./bench/lib/hosted build, of the same program. Each native executable that builds is run, and its
 # stdout and exit status must equal the hosted compiler's build.
 #
 # Every fixture lands in exactly one category:
@@ -29,7 +29,7 @@ require_test_host || exit 1
 if [ -z "$PY" ]; then echo "a working Python interpreter is required" >&2; exit 1; fi
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 TOOL_SRC="$REPO/src/compiler/tools/compile_native.iyi"
 FIXTURES="$REPO/bench/fixtures"
 . "$REPO/bench/lib/tripwire.sh"

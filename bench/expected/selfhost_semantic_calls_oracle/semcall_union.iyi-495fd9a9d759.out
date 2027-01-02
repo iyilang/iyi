@@ -1,0 +1,4 @@
+pick(1).run(1) => Other::run(Int32) -> String; Solo::run(Int32) -> Int32 [cover all]
+pick(1).only(true) => Solo::only(Bool) -> Bool
+pick(1).nope(1) => none
+pick(1).run("a") => none

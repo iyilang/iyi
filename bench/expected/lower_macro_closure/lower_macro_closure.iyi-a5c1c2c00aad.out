@@ -1,0 +1,1 @@
+cc @TMP0@/lower_macro_closure.o -o @TMP0@/lower_macro_closure  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

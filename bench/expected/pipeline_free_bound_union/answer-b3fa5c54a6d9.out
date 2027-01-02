@@ -1,0 +1,63 @@
+same (Int32 | String) Int32
+same Int32 Int32
+same (Int32 | String) (Int32 | String)
+same Animal Animal
+same Animal Dog
+same Array(Int32 | String) Array(Int32)
+tail Int32 Int32
+tail Int32 (Int32 | Nil)
+maybe (Int32 | String) Int32
+maybe (Int32 | Nil) Int32
+other
+listed Array(Int32 | String) (Int32 | String)
+listed Array(Int32) Int32
+once (Int32 | String)
+once (Int32 | Nil)
+once Nil
+other
+other
+either (Int32 | String) (Int32 | Nil)
+mixed Int32 (Array(Int32) | Int32)
+mixed_nil Int32 (Array(Int32) | Int32 | Nil)
+same (Int32 | String) Int32
+other
+same (Int32 | String) (Int32 | String)
+same Animal Animal
+same Animal Dog
+same Array(Int32 | String) Array(Int32)
+other
+tail Int32 (Int32 | Nil)
+maybe (Int32 | String) Int32
+maybe (Int32 | Nil) Int32
+other
+listed Array(Int32 | String) (Int32 | String)
+other
+once (Int32 | String)
+once (Int32 | Nil)
+once Nil
+either Nil Nil
+other
+either (Int32 | String) (Int32 | Nil)
+mixed Int32 (Array(Int32) | Int32)
+mixed_nil Int32 (Array(Int32) | Int32 | Nil)
+same (Int32 | String) Int32
+same Int32 Int32
+same (Int32 | String) (Int32 | String)
+same Animal Animal
+same Animal Dog
+same Array(Int32 | String) Array(Int32)
+tail Int32 Int32
+tail Int32 (Int32 | Nil)
+maybe (Int32 | String) Int32
+maybe (Int32 | Nil) Int32
+other
+listed Array(Int32 | String) (Int32 | String)
+other
+once (Int32 | String)
+once (Int32 | Nil)
+once Nil
+either Nil Nil
+other
+either (Int32 | String) (Int32 | Nil)
+mixed Int32 (Array(Int32) | Int32)
+mixed_nil Int32 (Array(Int32) | Int32 | Nil)

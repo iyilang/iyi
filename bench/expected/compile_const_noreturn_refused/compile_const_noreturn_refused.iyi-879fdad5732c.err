@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_const_noreturn_refused.iyi:4:1
+
+ 4 | LIMIT = raise "none"
+     ^
+Error: constant CompileConstNoreturnRefused::LIMIT has illegal type NoReturn

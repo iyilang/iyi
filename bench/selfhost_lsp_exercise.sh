@@ -52,7 +52,7 @@ compare() (
 )
 
 echo "== 1. Building stage one"
-if ! "$REPO/bin/iyi" build -o "$WORK/stage1$EXE" "$(native_path "$ENTRY")" >"$WORK/build.log" 2>&1; then
+if ! "$REPO/bench/lib/hosted" build -o "$WORK/stage1$EXE" "$(native_path "$ENTRY")" >"$WORK/build.log" 2>&1; then
   echo "  FAILED: stage one did not build"
   cat "$WORK/build.log"
   exit 1
@@ -115,7 +115,7 @@ echo
 echo "== 7. Mutation proofs"
 # asks ARGUMENT...: that part of the comparison under a stage one built from the source as it stands; 1 when it differs.
 mutant() {
-  if ! "$REPO/bin/iyi" build -o "$WORK/mutant$EXE" "$(native_path "$ENTRY")" >"$WORK/mutant.log" 2>&1; then
+  if ! "$REPO/bench/lib/hosted" build -o "$WORK/mutant$EXE" "$(native_path "$ENTRY")" >"$WORK/mutant.log" 2>&1; then
     echo "  INVALID MUTANT: stage one did not build"
     tail -20 "$WORK/mutant.log"
     return 2

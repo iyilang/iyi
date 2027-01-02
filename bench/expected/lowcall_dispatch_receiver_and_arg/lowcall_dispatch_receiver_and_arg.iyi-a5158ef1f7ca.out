@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_dispatch_receiver_and_arg.o -o @TMP0@/lowcall_dispatch_receiver_and_arg  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

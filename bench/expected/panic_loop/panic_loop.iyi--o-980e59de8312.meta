@@ -1,0 +1,13 @@
+{
+ "files": [
+  [
+   "@TMP0@/diff/exe/isel_edges-2dc207a0.hosted",
+   "panic_loop.iyi--o-980e59de8312.0.gz"
+  ],
+  [
+   "@TMP0@/diff/exe/overflow_loop-c1cc0c96.hosted",
+   "panic_loop.iyi--o-980e59de8312.1"
+  ]
+ ],
+ "program": "@TMP0@/diff/exe/panic_loop-9928004a.hosted"
+}

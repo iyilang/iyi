@@ -1,0 +1,13 @@
+iyi: panic: in a task
+  at @REPO@/bench/fixtures/backtrace/bt_task.iyi:6
+0   inner at @REPO@/bench/fixtures/backtrace/bt_task.iyi:6:3
+1   -> at @REPO@/bench/fixtures/backtrace/bt_task.iyi:12:20
+2   -> at @REPO@/src/iyi/concurrency.iyi:7828:3
+3   run_spawned_fiber at @REPO@/src/iyi/concurrency.iyi:3359:10
+4   __iyi_fiber_main at @REPO@/src/iyi/concurrency.iyi:67:1
+iyi: panic: a task panicked: in a task
+0   join at @REPO@/src/iyi/concurrency.iyi:8063:5
+1   __iyi_main at @REPO@/bench/fixtures/backtrace/bt_task.iyi:10:1
+2   __iyi_program at @REPO@/src/iyi/prelude.iyi:12520:3
+3   __iyi_enter at @REPO@/src/iyi/prelude.iyi:12505:3
+4   main at @REPO@/src/iyi/prelude.iyi:13689:3

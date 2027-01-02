@@ -1,0 +1,6 @@
+1:1 pick(Int32,Int64)|2:3 Var Int64
+5:1 pick(Bool,Int64)|6:3 Var Int64
+9:1 either(Bool)|10:3 If (Bool | Int32)
+9:1 either(Bool)|10:3 Var Bool
+9:1 either(Bool)|10:10 NumberLiteral Int32
+9:1 either(Bool)|10:14 BoolLiteral Bool

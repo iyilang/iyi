@@ -1,0 +1,15 @@
+1:1 ClassDef Nil
+4:1 Assign Box(Box(Int32)).class
+4:1 Var Box(Box(Int32)).class
+4:5 Generic Box(Box(Int32)).class
+4:5 Path Box(T).class
+4:9 Generic Box(Int32)
+4:9 Path Box
+4:13 Path Int32
+5:1 Assign Box(Int32 | String).class
+5:1 Var Box(Int32 | String).class
+5:5 Generic Box(Int32 | String).class
+5:5 Path Box(T).class
+5:9 Union (Int32 | String)
+5:9 Path Int32
+5:17 Path String

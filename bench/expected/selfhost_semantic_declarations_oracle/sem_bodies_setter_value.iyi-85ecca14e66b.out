@@ -1,0 +1,23 @@
+Type: Fiber (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Fiber#@next_run
+    type: (Fiber | Nil)
+  IvarOrder: [@next_run]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [next_run : Fiber | ::Nil]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [next_run : Fiber | ::Nil]
+    return_type: nil
+  Def: next_run=
+    visibility: public
+    abstract: false
+    args: [value : Fiber | ::Nil]
+    return_type: nil

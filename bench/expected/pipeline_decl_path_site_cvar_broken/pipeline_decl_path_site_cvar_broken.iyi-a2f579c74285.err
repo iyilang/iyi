@@ -1,0 +1,19 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'macro_102766590173488'
+
+Code in bench/fixtures/pipeline_decl_path_site_cvar_broken.iyi:4:3
+
+ 4 | {% for n in %w(A) %}
+     ^
+Called macro defined in bench/fixtures/pipeline_decl_path_site_cvar_broken.iyi:4:3
+
+ 4 | {% for n in %w(A) %}
+
+Which expanded to:
+
+   1 | 
+   2 |     class A
+ > 3 |       @@cv : Int32
+             ^---
+Error: class variable '@@cv' of Sub::A is not nilable (it's Int32) so it must have an initializer

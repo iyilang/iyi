@@ -1,0 +1,5 @@
+In block_with_space.iyi:6:10
+
+ 6 | puts run(& twice)
+              ^
+Error: unexpected token: "&"

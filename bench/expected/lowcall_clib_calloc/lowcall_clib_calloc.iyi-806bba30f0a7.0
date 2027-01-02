@@ -1,0 +1,73 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %a = alloca ptr, align 8
+  %b = alloca ptr, align 8
+  %same = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @calloc(i64 4, i64 16)
+  store ptr %0, ptr %a, align 8
+  %1 = call ptr @malloc(i64 64)
+  store ptr %1, ptr %b, align 8
+  %2 = load ptr, ptr %b, align 8
+  %3 = call ptr @memset(ptr %2, i32 0, i64 64)
+  %4 = load ptr, ptr %a, align 8
+  %5 = load ptr, ptr %b, align 8
+  %6 = call i32 @memcmp(ptr %4, ptr %5, i64 64)
+  store i32 %6, ptr %same, align 4
+  %7 = load ptr, ptr %a, align 8
+  call void @free(ptr %7)
+  %8 = load ptr, ptr %b, align 8
+  call void @free(ptr %8)
+  %9 = load i32, ptr %same, align 4
+  %10 = icmp eq i32 %9, 0
+  br i1 %10, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %11 = phi i32 [ 42, %then ], [ 1, %else ]
+  call void @exit(i32 %11)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+declare ptr @calloc(i64, i64)
+
+declare ptr @malloc(i64)
+
+declare ptr @memset(ptr, i32, i64)
+
+declare i32 @memcmp(ptr, ptr, i64)
+
+declare void @free(ptr)
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }

@@ -1,0 +1,2 @@
+site 0 MacroIf 2:3 text="\n    \"small\"\n  "
+output text="  \n    \"small\"\n  \n"

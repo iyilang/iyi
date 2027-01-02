@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_dead_refuse_cast_object.iyi:7:3
+
+ 7 | a.as(Object)
+     ^
+Error: can't cast to Object yet

@@ -1,0 +1,38 @@
+1:1 ClassDef Nil
+4:1 ClassDef Nil
+7:1 Assign (Int32 | String)
+7:1 Var (Int32 | String)
+7:5 Cast (Int32 | String)
+7:5 NumberLiteral Int32
+7:10 Union (Int32 | String)
+7:10 Path Int32
+7:18 Path String
+8:1 Assign Int32
+8:1 Var Int32
+8:5 Cast Int32
+8:5 Var (Int32 | String)
+8:10 Path Int32
+9:1 Assign (Int32 | Nil)
+9:1 Var (Int32 | Nil)
+9:5 NilableCast (Int32 | Nil)
+9:5 Var (Int32 | String)
+9:11 Path Int32
+10:1 Assign (Int32 | String | Nil)
+10:1 Var (Int32 | String | Nil)
+10:5 NilableCast (Int32 | String | Nil)
+10:5 NumberLiteral Int32
+10:11 Union (Int32 | String)
+10:11 Path Int32
+10:19 Path String
+11:1 Assign Foo+
+11:1 Var Foo+
+11:5 Cast Foo+
+11:5 Call Bar
+11:5 Path Bar.class
+11:16 Path Foo
+12:1 Assign Bar
+12:1 Var Bar
+12:5 Cast Bar
+12:5 Call Foo
+12:5 Path Foo.class
+12:16 Path Bar

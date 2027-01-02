@@ -1,0 +1,77 @@
+Expressions: (Int32 | String)
+  ClassDef: Nil
+    name: Cat
+  ClassDef: Nil
+    name: Bird
+  Def: Nil
+    name: make_pet
+  Assign: (Bird | Cat)
+    target:
+      Var: (Bird | Cat)
+        name: pet
+    value:
+      Call: (Bird | Cat)
+        name: make_pet
+        args:
+          BoolLiteral: Bool
+            value: true
+        target_def: make_pet: (Bird | Cat)
+        target_body:
+          If: (Bird | Cat)
+            cond:
+              Var: Bool
+                name: flag
+            then:
+              Call: Cat
+                name: new
+                obj:
+                  Path: Cat.class
+                    names: [Cat]
+            else:
+              Call: Bird
+                name: new
+                obj:
+                  Path: Bird.class
+                    names: [Bird]
+  Assign: String
+    target:
+      Var: String
+        name: sound
+    value:
+      Call: String
+        name: speak
+        obj:
+          Var: (Bird | Cat)
+            name: pet
+        target_def: speak: String
+        target_body:
+          StringLiteral: String
+            value: "chirp"
+  Assign: Int32
+    target:
+      Var: Int32
+        name: count
+    value:
+      Call: Int32
+        name: legs
+        obj:
+          Var: (Bird | Cat)
+            name: pet
+        target_def: legs: Int32
+        target_body:
+          NumberLiteral: Int32
+            value: 2
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: stat
+    value:
+      Call: (Int32 | String)
+        name: status
+        obj:
+          Var: (Bird | Cat)
+            name: pet
+        target_def: status: String
+        target_body:
+          StringLiteral: String
+            value: "flying"

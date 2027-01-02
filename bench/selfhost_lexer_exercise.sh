@@ -15,8 +15,8 @@ set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/bench/lib/host.sh"
 require_test_host
-IYI="$REPO/bin/iyi"
-HOSTED_COMPILER="$REPO/bin/crystal"
+IYI="$REPO/bench/lib/hosted"
+HOSTED_COMPILER="$REPO/bench/lib/hosted"
 . "$REPO/bench/lib/mutation.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

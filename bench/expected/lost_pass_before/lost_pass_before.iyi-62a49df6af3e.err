@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In lost_pass_before.iyi:2:24
+
+ 2 | def wrong(n : Int32) : Int32
+                            ^----
+Error: method ::wrong must return Int32 but it is returning String
+
+String is not in the declared type

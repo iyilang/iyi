@@ -1,0 +1,1 @@
+ERROR: wrong number of arguments for 'ArityReceiver#take' (given 0, expected 1..2)

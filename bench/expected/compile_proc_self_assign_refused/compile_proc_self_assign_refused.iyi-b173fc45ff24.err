@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_proc_self_assign_refused.iyi:6:10
+
+ 6 | -> { @a = @a }.call
+          ^
+Error: expression has no effect

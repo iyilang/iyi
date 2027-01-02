@@ -1,0 +1,67 @@
+Bool false
+Bool false
+Bool false
+Bool false
+Bool false
+Bool true
+(Bool | Nil) false
+(Bool | Nil) true
+Bool true
+Bool false
+Bool true
+Bool true
+BitArray BitArray[100100100]
+BitArray BitArray[1111]
+Int32 9
+Int32 4
+Int32 4
+Int32 0
+BitArray BitArray[100100100]
+BitArray BitArray[1111]
+Nil nil ["true", "false", "false", "true", "false", "false", "true", "false", "false"]
+(String | Nil) "early" []
+Nil nil []
+Nil nil ["true-2", "false-3", "false-4", "true-5", "false-6", "false-7", "true-8", "false-9", "false-10"]
+Nil nil ["true-1", "false-2", "false-3", "true-4", "false-5", "false-6", "true-7", "false-8", "false-9"]
+Nil nil ["true", "true", "true", "true"]
+Bool false
+Bool false
+BitArray BitArray[1111]
+BitArray BitArray[000000000]
+BitArray BitArray[101100100]
+BitArray BitArray[1011]
+Bool true
+Bool true
+(Bool | Nil) true
+(Bool | Nil) true
+Bool true
+Bool true
+(Int32 | Nil) 3
+(Int32 | Nil) 2
+String "BitArray[1111]"
+String "BitArray[100100100]"
+Nil nil
+Nil nil
+Bool true
+Bool false
+(Bool | Nil) true
+(Bool | Nil) false
+BitArray BitArray[11]
+BitArray BitArray[1] ["0"]
+BitArray BitArray[11] ["0", "1"]
+Bool false
+Bool false
+Bool false
+Bool false
+BitArray BitArray[1111]
+BitArray BitArray[001001001]
+(Int32 | Nil) 0
+(Int32 | Nil) 2
+BitArray BitArray[1111]
+BitArray BitArray[1111]
+String "BitArray[1111]"
+String "BitArray[100100100]"
+Std::Slice::Slice(UInt8) Bytes[15]
+Std::Slice::Slice(UInt8) Bytes[73, 0]
+Nil nil
+Nil nil

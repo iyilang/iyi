@@ -1,0 +1,34 @@
+Expressions: Int32
+  ClassDef: Nil
+    name: SuperValue
+  ClassDef: Nil
+    name: SuperSpecific
+  ClassDef: Nil
+    name: OverloadParent
+  ClassDef: Nil
+    name: OverloadChild
+  Call: Int32
+    name: choose
+    obj:
+      Call: OverloadChild
+        name: new
+        obj:
+          Path: OverloadChild.class
+            names: [OverloadChild]
+    args:
+      Call: SuperSpecific
+        name: new
+        obj:
+          Path: SuperSpecific.class
+            names: [SuperSpecific]
+    target_def: choose: Int32
+    target_body:
+      Call: Int32
+        name: super
+        args:
+          Var: SuperSpecific
+            name: value
+        target_def: choose: Int32
+        target_body:
+          NumberLiteral: Int32
+            value: 42

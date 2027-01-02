@@ -1,0 +1,36 @@
+Expressions: String
+  ClassDef: Nil
+    name: InheritedValue
+  ClassDef: Nil
+    name: InheritedSpecific
+  ClassDef: Nil
+    name: InheritedRoot
+  ClassDef: Nil
+    name: InheritedParent
+  ClassDef: Nil
+    name: InheritedChild
+  Call: String
+    name: choose
+    obj:
+      Call: InheritedChild
+        name: new
+        obj:
+          Path: InheritedChild.class
+            names: [InheritedChild]
+    args:
+      Call: InheritedSpecific
+        name: new
+        obj:
+          Path: InheritedSpecific.class
+            names: [InheritedSpecific]
+    target_def: choose: String
+    target_body:
+      Call: String
+        name: super
+        args:
+          Var: InheritedSpecific
+            name: value
+        target_def: choose: String
+        target_body:
+          StringLiteral: String
+            value: "broad"

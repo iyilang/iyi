@@ -1,0 +1,64 @@
+Expressions keyword=none
+  VisibilityModifier modifier=private
+    exp:
+      Def name="secret_calc"
+        return_type:
+          Path names=Int32 global=false
+        body:
+          NumberLiteral value="42" kind=i32
+  VisibilityModifier modifier=protected
+    exp:
+      Def name="internal_hook"
+        body:
+          NilLiteral
+  Def name="external_api"
+    return_type:
+      Path names=String global=false
+    body:
+      StringLiteral value="ok"
+  ClassDef struct=false abstract=false
+    name:
+      Path names=PublicWidget global=false
+    body:
+      Nop
+  ClassDef struct=true abstract=false
+    name:
+      Path names=PublicRecord global=false
+    body:
+      Nop
+  TraitDef
+    name:
+      Path names=PublicTrait global=false
+    body:
+      Nop
+  EnumDef
+    name:
+      Path names=PublicEnum global=false
+    members:
+      Arg name="Active"
+      Arg name="Inactive"
+  AnnotationDef
+    name:
+      Path names=Deprecated global=false
+  AnnotationDef
+    name:
+      Path names=ModelBinding global=false
+  Annotation
+    path:
+      Path names=Deprecated global=false
+  Def name="old_api"
+    body:
+      NumberLiteral value="1" kind=i32
+  Annotation
+    path:
+      Path names=ModelBinding global=false
+    named_args:
+      NamedArgument name="table":
+        StringLiteral value="users"
+      NamedArgument name="cache":
+        BoolLiteral value=true
+  ClassDef struct=false abstract=false
+    name:
+      Path names=UserModel global=false
+    body:
+      Nop

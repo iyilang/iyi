@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_call_union_receiver.iyi:19:12
+
+ 19 | puts value.only_ty
+                 ^------
+Error: undefined method 'only_ty' for Int32 (compile-time type is (Int32 | ReceiverTy))

@@ -1,0 +1,5 @@
+In generic_new_named.iyi:6:5
+
+ 6 | Box.new(1, fill: 2)
+         ^--
+Error: `Box.new` can't infer `T` from its arguments: write it, `Box(Int32).new`

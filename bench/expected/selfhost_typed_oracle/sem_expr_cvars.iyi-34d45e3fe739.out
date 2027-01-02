@@ -1,0 +1,15 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:13 NumberLiteral Int32
+3:3 TypeDeclaration Nil
+3:21 StringLiteral String
+5:3 Def Nil
+9:3 Def Nil
+14:1 Assign Int32
+14:1 Var Int32
+14:6 Call Int32
+14:6 Path Config.class
+15:1 Assign String
+15:1 Var String
+15:6 Call String
+15:6 Path Config.class

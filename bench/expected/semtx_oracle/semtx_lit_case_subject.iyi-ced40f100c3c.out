@@ -1,0 +1,17 @@
+Case exhaustive=false
+  cond:
+    Call name="x"
+  whens:
+    When
+      conds:
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+      body:
+        Call name="a"
+    When
+      conds:
+        StringLiteral value="s"
+      body:
+        Call name="b"
+  else:
+    Call name="c"

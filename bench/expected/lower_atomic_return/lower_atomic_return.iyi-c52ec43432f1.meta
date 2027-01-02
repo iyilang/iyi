@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_atomic_return.cross.x86_64-pc-windows-msvc.ll",
+   "lower_atomic_return.iyi-c52ec43432f1.0"
+  ],
+  [
+   "@TMP0@/lower_atomic_return.cross.x86_64-pc-windows-msvc.o",
+   "lower_atomic_return.iyi-c52ec43432f1.1"
+  ]
+ ]
+}

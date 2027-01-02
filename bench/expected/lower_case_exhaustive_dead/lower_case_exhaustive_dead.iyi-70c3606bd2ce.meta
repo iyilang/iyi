@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_case_exhaustive_dead.cross.x86_64-pc-windows-msvc.ll",
+   "lower_case_exhaustive_dead.iyi-70c3606bd2ce.0"
+  ],
+  [
+   "@TMP0@/lower_case_exhaustive_dead.cross.x86_64-pc-windows-msvc.o",
+   "lower_case_exhaustive_dead.iyi-70c3606bd2ce.1"
+  ]
+ ]
+}

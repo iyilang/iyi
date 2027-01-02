@@ -1,0 +1,161 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:29:5
+
+ 29 | x.missing0
+        ^-------
+Error: undefined method 'missing0' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:33:5
+
+ 33 | x.missing1
+        ^-------
+Error: undefined method 'missing1' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:37:5
+
+ 37 | x.missing2
+        ^-------
+Error: undefined method 'missing2' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:41:5
+
+ 41 | x.missing3
+        ^-------
+Error: undefined method 'missing3' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:45:5
+
+ 45 | x.missing4
+        ^-------
+Error: undefined method 'missing4' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:49:5
+
+ 49 | x.missing5
+        ^-------
+Error: undefined method 'missing5' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:53:5
+
+ 53 | x.missing6
+        ^-------
+Error: undefined method 'missing6' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:57:5
+
+ 57 | x.missing7
+        ^-------
+Error: undefined method 'missing7' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:61:5
+
+ 61 | x.missing8
+        ^-------
+Error: undefined method 'missing8' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:65:5
+
+ 65 | x.missing9
+        ^-------
+Error: undefined method 'missing9' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:69:5
+
+ 69 | x.missing10
+        ^--------
+Error: undefined method 'missing10' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:73:5
+
+ 73 | x.missing11
+        ^--------
+Error: undefined method 'missing11' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:77:5
+
+ 77 | x.missing12
+        ^--------
+Error: undefined method 'missing12' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:81:5
+
+ 81 | x.missing13
+        ^--------
+Error: undefined method 'missing13' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:85:5
+
+ 85 | x.missing14
+        ^--------
+Error: undefined method 'missing14' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:89:5
+
+ 89 | x.missing15
+        ^--------
+Error: undefined method 'missing15' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:93:5
+
+ 93 | x.missing16
+        ^--------
+Error: undefined method 'missing16' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:97:5
+
+ 97 | x.missing17
+        ^--------
+Error: undefined method 'missing17' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:101:5
+
+ 101 | x.missing18
+         ^--------
+Error: undefined method 'missing18' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_many_refused.iyi:106:5
+
+ 106 | x.missing19
+         ^--------
+Error: undefined method 'missing19' for Int32
+
+20 errors, one per definition that does not type

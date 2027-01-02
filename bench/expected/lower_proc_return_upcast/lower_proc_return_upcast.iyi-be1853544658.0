@@ -1,0 +1,433 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Int32 | Nil)" = type { i32, [1 x i64] }
+%"->" = type { ptr, ptr }
+%Leaf = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Leaf:type_id" = internal constant i32 6
+@"Int32:type_id" = internal constant i32 12
+@"Nil:type_id" = internal constant i32 0
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %0 = alloca %"(Int32 | Nil)", align 8
+  %1 = alloca %"(Int32 | Nil)", align 8
+  %2 = alloca %"(Int32 | Nil)", align 8
+  %3 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %4 = call %"->" @"*leaf_proc:Proc((Leaf | Nil))"() #4
+  %5 = extractvalue %"->" %4, 0
+  %6 = extractvalue %"->" %4, 1
+  %7 = icmp eq ptr %6, null
+  br i1 %7, label %ctx_is_null, label %ctx_is_not_null
+
+then:                                             ; preds = %exit
+  br label %exit1
+
+else:                                             ; preds = %exit
+  call void @exit(i32 1)
+  unreachable
+
+ctx_is_null:                                      ; preds = %entry
+  %8 = call ptr %5()
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %9 = call ptr %5(ptr %6)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  %10 = phi ptr [ %8, %ctx_is_null ], [ %9, %ctx_is_not_null ]
+  %11 = call i32 @"*found<(Leaf | Nil)>:Int32"(ptr %10) #4
+  %12 = icmp eq i32 %11, 1
+  br i1 %12, label %then, label %else
+
+exit1:                                            ; preds = %then
+  %13 = call %"->" @"*nil_proc:Proc((Leaf | Nil))"() #4
+  %14 = extractvalue %"->" %13, 0
+  %15 = extractvalue %"->" %13, 1
+  %16 = icmp eq ptr %15, null
+  br i1 %16, label %ctx_is_null4, label %ctx_is_not_null5
+
+then2:                                            ; preds = %exit6
+  br label %exit7
+
+else3:                                            ; preds = %exit6
+  call void @exit(i32 2)
+  unreachable
+
+ctx_is_null4:                                     ; preds = %exit1
+  %17 = call ptr %14()
+  br label %exit6
+
+ctx_is_not_null5:                                 ; preds = %exit1
+  %18 = call ptr %14(ptr %15)
+  br label %exit6
+
+exit6:                                            ; preds = %ctx_is_not_null5, %ctx_is_null4
+  %19 = phi ptr [ %17, %ctx_is_null4 ], [ %18, %ctx_is_not_null5 ]
+  %20 = call i32 @"*found<(Leaf | Nil)>:Int32"(ptr %19) #4
+  %21 = icmp eq i32 %20, 2
+  br i1 %21, label %then2, label %else3
+
+exit7:                                            ; preds = %then2
+  %22 = call %"->" @"*pick_proc:Proc(Bool, (Leaf | Nil))"() #4
+  %23 = extractvalue %"->" %22, 0
+  %24 = extractvalue %"->" %22, 1
+  %25 = icmp eq ptr %24, null
+  br i1 %25, label %ctx_is_null10, label %ctx_is_not_null11
+
+then8:                                            ; preds = %exit12
+  br label %exit13
+
+else9:                                            ; preds = %exit12
+  call void @exit(i32 3)
+  unreachable
+
+ctx_is_null10:                                    ; preds = %exit7
+  %26 = call ptr %23(i1 true)
+  br label %exit12
+
+ctx_is_not_null11:                                ; preds = %exit7
+  %27 = call ptr %23(ptr %24, i1 true)
+  br label %exit12
+
+exit12:                                           ; preds = %ctx_is_not_null11, %ctx_is_null10
+  %28 = phi ptr [ %26, %ctx_is_null10 ], [ %27, %ctx_is_not_null11 ]
+  %29 = call i32 @"*found<(Leaf | Nil)>:Int32"(ptr %28) #4
+  %30 = icmp eq i32 %29, 1
+  br i1 %30, label %then8, label %else9
+
+exit13:                                           ; preds = %then8
+  %31 = call %"->" @"*pick_proc:Proc(Bool, (Leaf | Nil))"() #4
+  %32 = extractvalue %"->" %31, 0
+  %33 = extractvalue %"->" %31, 1
+  %34 = icmp eq ptr %33, null
+  br i1 %34, label %ctx_is_null16, label %ctx_is_not_null17
+
+then14:                                           ; preds = %exit18
+  br label %exit19
+
+else15:                                           ; preds = %exit18
+  call void @exit(i32 4)
+  unreachable
+
+ctx_is_null16:                                    ; preds = %exit13
+  %35 = call ptr %32(i1 false)
+  br label %exit18
+
+ctx_is_not_null17:                                ; preds = %exit13
+  %36 = call ptr %32(ptr %33, i1 false)
+  br label %exit18
+
+exit18:                                           ; preds = %ctx_is_not_null17, %ctx_is_null16
+  %37 = phi ptr [ %35, %ctx_is_null16 ], [ %36, %ctx_is_not_null17 ]
+  %38 = call i32 @"*found<(Leaf | Nil)>:Int32"(ptr %37) #4
+  %39 = icmp eq i32 %38, 2
+  br i1 %39, label %then14, label %else15
+
+exit19:                                           ; preds = %then14
+  %40 = call %"->" @"*int_proc:Proc((Int32 | Nil))"() #4
+  %41 = extractvalue %"->" %40, 0
+  %42 = extractvalue %"->" %40, 1
+  %43 = icmp eq ptr %42, null
+  br i1 %43, label %ctx_is_null22, label %ctx_is_not_null23
+
+then20:                                           ; preds = %exit24
+  br label %exit25
+
+else21:                                           ; preds = %exit24
+  call void @exit(i32 5)
+  unreachable
+
+ctx_is_null22:                                    ; preds = %exit19
+  %44 = call %"(Int32 | Nil)" %41()
+  store %"(Int32 | Nil)" %44, ptr %0, align 8
+  br label %exit24
+
+ctx_is_not_null23:                                ; preds = %exit19
+  %45 = call %"(Int32 | Nil)" %41(ptr %42)
+  store %"(Int32 | Nil)" %45, ptr %1, align 8
+  br label %exit24
+
+exit24:                                           ; preds = %ctx_is_not_null23, %ctx_is_null22
+  %46 = phi ptr [ %0, %ctx_is_null22 ], [ %1, %ctx_is_not_null23 ]
+  %47 = load %"(Int32 | Nil)", ptr %46, align 8
+  %48 = call i32 @"*some<(Int32 | Nil)>:Int32"(%"(Int32 | Nil)" %47) #4
+  %49 = icmp eq i32 %48, 5
+  br i1 %49, label %then20, label %else21
+
+exit25:                                           ; preds = %then20
+  %50 = call %"->" @"*none_proc:Proc((Int32 | Nil))"() #4
+  %51 = extractvalue %"->" %50, 0
+  %52 = extractvalue %"->" %50, 1
+  %53 = icmp eq ptr %52, null
+  br i1 %53, label %ctx_is_null28, label %ctx_is_not_null29
+
+then26:                                           ; preds = %exit30
+  br label %exit31
+
+else27:                                           ; preds = %exit30
+  call void @exit(i32 6)
+  unreachable
+
+ctx_is_null28:                                    ; preds = %exit25
+  %54 = call %"(Int32 | Nil)" %51()
+  store %"(Int32 | Nil)" %54, ptr %2, align 8
+  br label %exit30
+
+ctx_is_not_null29:                                ; preds = %exit25
+  %55 = call %"(Int32 | Nil)" %51(ptr %52)
+  store %"(Int32 | Nil)" %55, ptr %3, align 8
+  br label %exit30
+
+exit30:                                           ; preds = %ctx_is_not_null29, %ctx_is_null28
+  %56 = phi ptr [ %2, %ctx_is_null28 ], [ %3, %ctx_is_not_null29 ]
+  %57 = load %"(Int32 | Nil)", ptr %56, align 8
+  %58 = call i32 @"*some<(Int32 | Nil)>:Int32"(%"(Int32 | Nil)" %57) #4
+  %59 = icmp eq i32 %58, 0
+  br i1 %59, label %then26, label %else27
+
+exit31:                                           ; preds = %then26
+  call void @exit(i32 42)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"->" @"*leaf_proc:Proc((Leaf | Nil))"() #1 {
+alloca:
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc((Leaf | Nil))^bench/fixtures/lower_proc_return_upcast.iyi:21", ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  ret %"->" %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"~procProc((Leaf | Nil))^bench/fixtures/lower_proc_return_upcast.iyi:21"() #1 {
+entry:
+  %0 = call ptr @"*Leaf^Reference::new:Leaf"()
+  ret ptr %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Leaf^Reference::new:Leaf"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Leaf, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Leaf:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*found<(Leaf | Nil)>:Int32"(ptr %n) #1 {
+entry:
+  %0 = icmp ne ptr %n, null
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %1 = phi i32 [ 1, %then ], [ 2, %else ]
+  ret i32 %1
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+; Function Attrs: uwtable(sync)
+define internal %"->" @"*nil_proc:Proc((Leaf | Nil))"() #1 {
+alloca:
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc((Leaf | Nil))^bench/fixtures/lower_proc_return_upcast.iyi:25", ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  ret %"->" %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"~procProc((Leaf | Nil))^bench/fixtures/lower_proc_return_upcast.iyi:25"() #1 {
+entry:
+  ret ptr null
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"->" @"*pick_proc:Proc(Bool, (Leaf | Nil))"() #1 {
+alloca:
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc(Bool, (Leaf | Nil))^bench/fixtures/lower_proc_return_upcast.iyi:29", ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  ret %"->" %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"~procProc(Bool, (Leaf | Nil))^bench/fixtures/lower_proc_return_upcast.iyi:29"(i1 %g) #1 {
+entry:
+  br i1 %g, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @"*Leaf^Reference::new:Leaf"()
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %1 = phi ptr [ %0, %then ], [ null, %else ]
+  ret ptr %1
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"->" @"*int_proc:Proc((Int32 | Nil))"() #1 {
+alloca:
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc((Int32 | Nil))^bench/fixtures/lower_proc_return_upcast.iyi:33", ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  ret %"->" %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Int32 | Nil)" @"~procProc((Int32 | Nil))^bench/fixtures/lower_proc_return_upcast.iyi:33"() #1 {
+alloca:
+  %0 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"Int32:type_id", align 4
+  %2 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 0
+  store i32 %1, ptr %2, align 4
+  %3 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 1
+  store i32 5, ptr %3, align 4
+  %4 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %5, align 4
+  %6 = load %"(Int32 | Nil)", ptr %0, align 8
+  ret %"(Int32 | Nil)" %6
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*some<(Int32 | Nil)>:Int32"(%"(Int32 | Nil)" %n) #1 {
+alloca:
+  %n1 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"(Int32 | Nil)" %n, ptr %n1, align 8
+  %0 = getelementptr inbounds %"(Int32 | Nil)", ptr %n1, i32 0, i32 0
+  %1 = load i32, ptr %0, align 4
+  %2 = getelementptr inbounds %"(Int32 | Nil)", ptr %n1, i32 0, i32 1
+  %3 = load i32, ptr @"Nil:type_id", align 4
+  %4 = icmp eq i32 %1, %3
+  %5 = xor i1 %4, true
+  %6 = and i1 true, %5
+  br i1 %6, label %then, label %else
+
+then:                                             ; preds = %entry
+  %7 = getelementptr inbounds %"(Int32 | Nil)", ptr %n1, i32 0, i32 1
+  %8 = load i32, ptr %7, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %9 = phi i32 [ %8, %then ], [ 0, %else ]
+  ret i32 %9
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"->" @"*none_proc:Proc((Int32 | Nil))"() #1 {
+alloca:
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc((Int32 | Nil))^bench/fixtures/lower_proc_return_upcast.iyi:37", ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  ret %"->" %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Int32 | Nil)" @"~procProc((Int32 | Nil))^bench/fixtures/lower_proc_return_upcast.iyi:37"() #1 {
+alloca:
+  %0 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"Nil:type_id", align 4
+  %2 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 0
+  store i32 %1, ptr %2, align 4
+  %3 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %3, align 8
+  %4 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = load %"(Int32 | Nil)", ptr %0, align 8
+  ret %"(Int32 | Nil)" %5
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

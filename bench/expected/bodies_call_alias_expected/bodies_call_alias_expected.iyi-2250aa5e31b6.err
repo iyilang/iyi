@@ -1,0 +1,11 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_call_alias_expected.iyi:23:17
+
+ 23 | puts alias_take(1)
+                      ^
+Error: expected argument #1 to 'alias_take' to be AliasTy or String, not Int32
+
+Overloads are:
+ - alias_take(t : AliasAB2)
+ - alias_take(t : String)

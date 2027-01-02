@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In main.iyi:8:34
+
+ 8 | puts bytes(StaticArray(Int32, 4).new)
+                                      ^--
+Error: expected argument #1 to 'bytes' to be StaticArray(Int32, 3), not StaticArray(Int32, 4)
+
+Overloads are:
+ - bytes(x : Three)

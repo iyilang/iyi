@@ -1,0 +1,5 @@
+Item.count
+Item.new(4)
+none
+Item.count
+3

@@ -1,0 +1,11 @@
+module boot/registry
+
+import boot/config
+
+extend self
+
+pub def greeting : String
+end
+
+puts("2. boot/registry, above its own `import` line")
+puts("3. boot/registry, below it")

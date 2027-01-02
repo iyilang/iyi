@@ -1,0 +1,6 @@
+10:1 Def in top#each_one() closure=0 self=0 vars= mut=
+14:1 Def in top#outer(Int32) closure=0 self=0 vars=n:Int32 mut=
+16:12 Block in top#outer(Int32) closure=- self=- vars=d:Int32 mut=
+18:17 Block in top#outer(Int32) closure=- self=- vars= mut=
+18:17 Proc in top#outer(Int32) closure=1 self=- vars= mut=
+6:1 Def in top#run() closure=0 self=0 vars= mut=

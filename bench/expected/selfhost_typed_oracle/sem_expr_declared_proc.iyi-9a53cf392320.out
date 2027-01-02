@@ -1,0 +1,48 @@
+4:1 ClassDef Nil
+5:3 Def Nil
+9:1 Def Nil
+13:1 TypeDeclaration Int32
+13:1 Var (Int32 | String)
+13:5 Union (Int32 | String)
+13:5 Path Int32
+13:13 Path String
+13:22 NumberLiteral Int32
+14:1 Assign Proc((Int32 | String))
+14:1 Var Proc((Int32 | String))
+14:5 ProcLiteral Proc((Int32 | String))
+14:5 Def (Int32 | String)
+14:10 Var (Int32 | String)
+15:1 Assign Proc(Box(Int32 | String))
+15:1 Var Proc(Box(Int32 | String))
+15:5 ProcLiteral Proc(Box(Int32 | String))
+15:5 Def Box(Int32 | String)
+15:10 Call Box(Int32 | String)
+15:10 Path Box(T).class
+15:18 Var (Int32 | String)
+16:1 Assign String
+16:1 Var String
+16:5 StringLiteral String
+18:1 Def Nil
+26:1 Call Proc((Char | Int32))
+27:1 TypeDeclaration Int32
+27:1 Var (Bool | Int32)
+27:5 Union (Bool | Int32)
+27:5 Path Int32
+27:13 Path Bool
+27:20 NumberLiteral Int32
+28:1 Assign Proc(Int32)
+28:1 Var Proc(Int32)
+28:5 ProcLiteral Proc(Int32)
+28:5 Def Int32
+28:10 Expressions Int32
+28:10 Assign Bool
+28:10 Var Bool
+28:14 BoolLiteral Bool
+28:20 NumberLiteral Int32
+29:1 Assign Proc((Bool | Int32))
+29:1 Var Proc((Bool | Int32))
+29:5 ProcLiteral Proc((Bool | Int32))
+29:5 Def (Bool | Int32)
+29:10 Var (Bool | Int32)
+32:1 Def Nil
+39:1 Call Proc(Proc((Bool | Int32)))

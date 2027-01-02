@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_module_initialize_refused.iyi:16:32
+
+ 16 | [Base, Kid].each { |kind| kind.new(3) }
+                                     ^--
+Error: wrong number of arguments for 'Kid#initialize' (given 1, expected 2)

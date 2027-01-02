@@ -1,0 +1,70 @@
+Lev
+Mid
+(Lev | Nil)
+Lev
+Low
+(Lev | Nil)
+Nil
+nil
+Nil
+Lev
+Int64
+(Int64 | Lev)
+7
+Lev
+Lev
+(Int64 | Lev)
+7
+Way
+Lev
+Up
+Mid
+Lev
+String
+Nil
+s
+
+Nil
+(Lev | Nil)
+Mid
+(Lev | Nil)
+nil
+Low
+Int32
+Nil
+Lev
+{1, Low}
+String
+Nil
+Lev
+{"a", Mid}
+Mid
+Way
+(Way | Nil)
+Way
+Lev
+(Int32 | Way)
+(Int32 | Way)
+Mid
+Up
+Mid
+Low
+3
+Mid
+Lev
+Lev
+Low
+[Mid, nil, Low]
+Low
+:mid
+:mid
+:low
+Low
+:low
+:mid
+:low
+Low
+Mid
+:mid
+:low
+Low

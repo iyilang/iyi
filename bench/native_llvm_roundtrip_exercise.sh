@@ -21,7 +21,7 @@ LLVM_BRIDGE_ARGS=()
 llvm_bridge_text=$(llvm_bridge_build_args) || { echo "FAILED: no LLVM build arguments for this host, see the sentence above"; exit 1; }
 while IFS= read -r llvm_arg; do LLVM_BRIDGE_ARGS+=("$llvm_arg"); done <<< "$llvm_bridge_text"
 
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/native-llvm.XXXXXX") || exit 1
 trap 'rm -rf "$WORK"' EXIT
 REPO_NATIVE=$(native_path "$REPO") || exit 1

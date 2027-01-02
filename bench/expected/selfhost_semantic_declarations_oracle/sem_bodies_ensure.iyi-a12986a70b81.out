@@ -1,0 +1,5 @@
+Def: ensure_scope_probe
+  visibility: public
+  abstract: false
+  args: []
+  return_type: nil

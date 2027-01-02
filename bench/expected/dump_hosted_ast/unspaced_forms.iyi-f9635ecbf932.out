@@ -1,0 +1,33 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="minus"
+    value:
+      Call name="-"
+        obj:
+          Var name="x"
+        args:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="divided"
+    value:
+      Call name="/"
+        obj:
+          Var name="x"
+        args:
+          NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="number_minus"
+    value:
+      Call name="-"
+        obj:
+          NumberLiteral value="1" kind=i32
+        args:
+          NumberLiteral value="1" kind=i32

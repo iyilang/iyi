@@ -1,0 +1,35 @@
+In lost_pass_answer.iyi:6:1
+
+ 6 | def go(n : Int32) : Int32
+     ^-
+Error: instantiating 'go(Int32)'
+
+
+In lost_pass_answer.iyi:10:3
+
+ 10 | outer(n, y)
+      ^----
+Error: instantiating 'outer(Int32, (Int32 | String))'
+
+
+In lost_pass_answer.iyi:3:3
+
+ 3 | answer(n)
+     ^-----
+Error: instantiating 'answer(Int32)'
+
+
+In lost_pass_answer.iyi:13:25
+
+ 13 | def answer(n : Int32) : Int32
+                              ^----
+Error: method ::answer must return Int32 but it is returning String
+
+String is not in the declared type
+
+String trace:
+
+  lost_pass_answer.iyi:14
+
+      "seven"
+

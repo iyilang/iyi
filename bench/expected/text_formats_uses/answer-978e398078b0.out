@@ -1,0 +1,8 @@
+String "a,\"b\"\"c\"\n1,\"2,3\""
+Array(Array(String)) [["a", "b"], ["1", "x, y"], ["2", "z"]]
+0 a/b
+1 1/x, y
+2 2/z
+Nil nil
+Array(String) ["b", "x, y", "z"]
+Array(Int32) [2, 2, 2]

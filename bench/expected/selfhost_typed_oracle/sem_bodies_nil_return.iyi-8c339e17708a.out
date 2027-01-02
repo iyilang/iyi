@@ -1,0 +1,14 @@
+1:1 Def Nil
+5:1 Def Nil
+9:1 ClassDef Nil
+10:3 Def Nil
+15:1 Assign Nil
+15:1 Var Nil
+15:5 Call Nil
+16:1 Assign Int32
+16:1 Var Int32
+16:5 Call Int32
+17:1 Assign Nil
+17:1 Var Nil
+17:5 Call Nil
+17:5 Path Writer.class

@@ -1,0 +1,1 @@
+cc @TMP0@/lower_new_block_overload.o -o @TMP0@/lower_new_block_overload  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

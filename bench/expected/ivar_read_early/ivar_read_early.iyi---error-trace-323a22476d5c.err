@@ -1,0 +1,25 @@
+In ivar_read_early.iyi:10:3
+
+ 10 | A.new
+        ^--
+Error: instantiating 'A.new()'
+
+
+Error: instance variable '@x' of A must be Int32, not Nil
+
+Instance variable '@x' was used before it was initialized in one of the 'initialize' methods, rendering it nilable
+
+  ivar_read_early.iyi:2
+
+      def initialize
+          ^~~~~~~~~~
+
+  ivar_read_early.iyi:3
+
+        foo
+        ^~~
+
+  ivar_read_early.iyi:7
+
+        puts @x + 1
+

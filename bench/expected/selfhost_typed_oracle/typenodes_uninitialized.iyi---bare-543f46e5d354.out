@@ -1,0 +1,6 @@
+2:1 UninitializedVar Int32
+2:1 Var Int32
+2:19 Path Int32
+3:1 Assign Int32
+3:1 Var Int32
+3:5 Var Int32

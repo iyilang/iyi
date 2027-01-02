@@ -1,0 +1,37 @@
+false near PipelineMacroInheritedNames::Other::FarClass9 false PipelineMacroInheritedNames::Kit::BasePipelineMacroInheritedNames::Kit::OwnInt32 ,
+PipelineMacroInheritedNames::Kit::Base,kit1kit
+PipelineMacroInheritedNames::Kit::Base,kit1z
+kit
+
+PipelineMacroInheritedNames::Kit::Basekit
+false near PipelineMacroInheritedNames::Other::FarClass9 false PipelineMacroInheritedNames::KidPipelineMacroInheritedNames::Kit::OwnInt32 ,
+PipelineMacroInheritedNames::Kid,kit1kit
+PipelineMacroInheritedNames::Kid,kit1z
+kit
+a,
+PipelineMacroInheritedNames::Kidkit
+false near PipelineMacroInheritedNames::Other::FarClass9 false PipelineMacroInheritedNames::GrandPipelineMacroInheritedNames::Kit::OwnInt32 ,
+PipelineMacroInheritedNames::Grand,kit1kit
+PipelineMacroInheritedNames::Grand,kit1z
+kit
+a,b,
+PipelineMacroInheritedNames::Grandkit
+false near PipelineMacroInheritedNames::Other::FarClass9 false PipelineMacroInheritedNames::Kit::MidPipelineMacroInheritedNames::Kit::OwnInt32 ,
+mid PipelineMacroInheritedNames::Kit::MidPipelineMacroInheritedNames::Kit::Mid,kit1kit
+mid PipelineMacroInheritedNames::Kit::MidPipelineMacroInheritedNames::Kit::Mid,kit1z
+kit
+
+PipelineMacroInheritedNames::Kit::Midkit
+false near PipelineMacroInheritedNames::Other::FarClass9 false PipelineMacroInheritedNames::LowPipelineMacroInheritedNames::Kit::OwnInt32 ,
+mid PipelineMacroInheritedNames::Lowmid PipelineMacroInheritedNames::LowPipelineMacroInheritedNames::Low,kit1kit
+mid PipelineMacroInheritedNames::Lowmid PipelineMacroInheritedNames::LowPipelineMacroInheritedNames::Low,kit1z
+kit
+
+PipelineMacroInheritedNames::Lowkit
+false
+PipelineMacroInheritedNames::Kid,kit1kit
+PipelineMacroInheritedNames::Grandkit
+second PipelineMacroInheritedNames::Lowkit,first PipelineMacroInheritedNames::Low
+second PipelineMacroInheritedNames::Kit::Midkit,first PipelineMacroInheritedNames::Kit::Mid
+PipelineMacroInheritedNames::Kit::Bag(Int32)Int32kit3
+PipelineMacroInheritedNames::IntsInt32kit3

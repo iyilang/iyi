@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_cast_class_nilable.iyi:3:6
+
+ 3 | puts x.as?(Reference).class
+          ^
+Error: can't cast to Reference yet

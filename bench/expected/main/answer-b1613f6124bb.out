@@ -1,0 +1,9 @@
+Int32 false false false false 1 false
+nilable String of [Nil, String]
+Array(String) false true false false 1 false
+nilable Float64 of [Float64, Nil]
+nilable Array(String) of [Nil, Array(String)]
+nilable Money of [Money, Nil]
+(Int32 | String) true false false false 2 false
+Tuple(Int32, String) false false true false 1 false
+Hash(String, Int32) false true false false 1 false

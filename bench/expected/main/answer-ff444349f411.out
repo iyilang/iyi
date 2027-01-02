@@ -1,0 +1,12 @@
+Int32 1 false 1 false
+Float64 1 true 1 false
+::Union 2 true 1 true
+Array 1 false 1 true
+Hash 2 false 1 true
+"Call"
+"Union" 2 true
+"Union" 3 false
+false
+true
+true false
+[false, true, false]

@@ -1,0 +1,55 @@
+In expansion_nested.iyi:7:6
+
+ 7 | puts m(1)
+          ^
+Error: expanding macro
+
+
+In expansion_nested.iyi:7:6
+
+ 7 | puts m(1)
+          ^
+Error: expanding macro
+
+
+There was a problem expanding macro 'm'
+
+Called macro defined in expansion_nested.iyi:1:1
+
+ 1 | macro m(x)
+
+Which expanded to:
+
+ > 1 | n(1)
+Error: expanding macro
+
+
+There was a problem expanding macro 'm'
+
+Called macro defined in expansion_nested.iyi:1:1
+
+ 1 | macro m(x)
+
+Which expanded to:
+
+ > 1 | n(1)
+Error: expanding macro
+
+
+There was a problem expanding macro 'n'
+
+Called macro defined in expansion_nested.iyi:4:1
+
+ 4 | macro n(x)
+
+Which expanded to:
+
+ > 1 | 1.foo
+Error: undefined method 'foo' for Int32
+
+Int32 trace:
+
+  expansion_nested.iyi:7
+
+    puts m(1)
+

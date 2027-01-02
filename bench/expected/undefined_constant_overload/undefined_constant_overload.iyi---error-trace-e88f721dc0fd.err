@@ -1,0 +1,21 @@
+In undefined_constant_overload.iyi:7:1
+
+ 7 | def outer : Nil
+     ^----
+Error: instantiating 'outer()'
+
+
+In undefined_constant_overload.iyi:8:3
+
+ 8 | show("a", 1)
+     ^---
+Error: instantiating 'show(String, Int32)'
+
+
+In undefined_constant_overload.iyi:1:14
+
+ 1 | def show(x : Strng, y : Int32) : Nil
+                  ^----
+Error: undefined constant Strng
+
+Did you mean 'String'?

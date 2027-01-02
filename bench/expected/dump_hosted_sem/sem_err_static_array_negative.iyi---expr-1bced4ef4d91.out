@@ -1,0 +1,1 @@
+ERROR: can't instantiate StaticArray(T, N) with N = -1 (N must be positive)

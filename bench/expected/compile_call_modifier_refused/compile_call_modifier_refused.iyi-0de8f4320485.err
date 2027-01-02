@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_call_modifier_refused.iyi:6:1
+
+ 6 | private foo
+     ^
+Error: can't apply visibility modifier

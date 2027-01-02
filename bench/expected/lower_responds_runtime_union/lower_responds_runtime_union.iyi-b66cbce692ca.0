@@ -1,0 +1,124 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Node = type { i32 }
+%Other = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Node:type_id" = internal constant i32 6
+@"Other:type_id" = internal constant i32 7
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %value = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.pick.3C.Bool.3E..3A..28.Node.20..7C..20.Other.29.(i1 true) #3
+  store ptr %0, ptr %value, align 8
+  %1 = load ptr, ptr %value, align 8
+  %2 = load i32, ptr %1, align 4
+  %3 = load i32, ptr @"Node:type_id", align 4
+  %4 = icmp eq i32 %3, %2
+  br i1 %4, label %then, label %else
+
+then:                                             ; preds = %entry
+  %5 = load ptr, ptr %value, align 8
+  br i1 true, label %then1, label %else2
+
+else:                                             ; preds = %entry
+  call void @exit(i32 1)
+  unreachable
+
+then1:                                            ; preds = %then
+  br label %exit
+
+else2:                                            ; preds = %then
+  br label %exit
+
+exit:                                             ; preds = %else2, %then1
+  %6 = phi i32 [ 0, %then1 ], [ 2, %else2 ]
+  call void @exit(i32 %6)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.pick.3C.Bool.3E..3A..28.Node.20..7C..20.Other.29.(i1 %flag) #0 {
+entry:
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @.2A.Node.5E.Reference.3A..3A.new.3A.Node()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = call ptr @.2A.Other.5E.Reference.3A..3A.new.3A.Other()
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %2 = phi ptr [ %0, %then ], [ %1, %else ]
+  ret ptr %2
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Node.5E.Reference.3A..3A.new.3A.Node() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Node, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Node, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Node, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Node:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Other.5E.Reference.3A..3A.new.3A.Other() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Other, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Other, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Other, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Other:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

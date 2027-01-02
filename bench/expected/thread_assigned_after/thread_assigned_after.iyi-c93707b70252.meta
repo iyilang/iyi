@@ -1,0 +1,25 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/thread_assigned_inside.iyi",
+   "thread_assigned_after.iyi-c93707b70252.0"
+  ],
+  [
+   "@TMP0@/boundary/thread_const_array.iyi",
+   "thread_assigned_after.iyi-c93707b70252.1"
+  ],
+  [
+   "@TMP0@/boundary/thread_share.hosted",
+   "thread_assigned_after.iyi-c93707b70252.2"
+  ],
+  [
+   "@TMP0@/boundary/thread_share.hosted.txt",
+   "thread_assigned_after.iyi-c93707b70252.3"
+  ],
+  [
+   "@TMP0@/boundary/unit_new_share.native-boundary-compiler",
+   "thread_assigned_after.iyi-c93707b70252.4.gz"
+  ]
+ ]
+}

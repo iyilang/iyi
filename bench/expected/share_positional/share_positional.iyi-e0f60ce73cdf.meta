@@ -1,0 +1,25 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_cell_written.iyi",
+   "share_positional.iyi-e0f60ce73cdf.0"
+  ],
+  [
+   "@TMP0@/boundary/new_made_initializer.iyi",
+   "share_positional.iyi-e0f60ce73cdf.1"
+  ],
+  [
+   "@TMP0@/boundary/share_elements_no_block.hosted.txt",
+   "share_positional.iyi-e0f60ce73cdf.2"
+  ],
+  [
+   "@TMP0@/boundary/share_no_block.hosted.txt",
+   "share_positional.iyi-e0f60ce73cdf.3"
+  ],
+  [
+   "@TMP0@/boundary/share_unknown_argument.hosted.txt",
+   "share_positional.iyi-e0f60ce73cdf.4"
+  ]
+ ]
+}

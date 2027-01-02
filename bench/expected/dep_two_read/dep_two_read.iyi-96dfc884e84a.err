@@ -1,0 +1,4 @@
+Showing last frame. Use --error-trace for full trace.
+
+error in line 3
+Error: `read_file` at @REPO@/bench/fixtures/macro_run_dep/ext/two_read_r.iyi (reported at b.iyi:3) cannot access "app/data.txt": compile-time paths must stay inside the macro's package or the standard library

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_free_union_two_broken.iyi:4:16
+
+ 4 | def either(x : T | U) forall T, U
+                    ^
+Error: can't specify more than one free var in union restriction

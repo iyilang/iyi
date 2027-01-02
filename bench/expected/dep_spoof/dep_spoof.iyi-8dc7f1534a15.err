@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/macro_run_dep/app/dep_spoof.iyi:2:4
+
+ 2 | 
+     ^--
+Error: `env` at @REPO@/bench/fixtures/macro_run_dep/ext/spoof_r.iyi (reported at @REPO@/bench/fixtures/macro_run_dep/app/dep_spoof.iyi:2) is not allowed in a dependency macro: only the compiling package may read the build environment

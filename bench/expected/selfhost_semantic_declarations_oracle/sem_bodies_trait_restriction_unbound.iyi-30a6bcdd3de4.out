@@ -1,0 +1,91 @@
+Def: describe
+  visibility: public
+  abstract: false
+  args: [c : Container]
+  return_type: Int32
+Def: describe
+  visibility: public
+  abstract: false
+  args: [c]
+  return_type: String
+Def: weigh
+  visibility: public
+  abstract: false
+  args: [b : Bag]
+  return_type: Int32
+Type: Bag (generic module)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  Def: held
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+Type: Container (generic trait)
+  visibility: public
+  abstract: false
+  type_vars: [Elem]
+  assoc_types: [Elem]
+  Def: first
+    visibility: public
+    abstract: true
+    args: []
+    return_type: Elem
+  Def: twice
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Elem
+Type: Ints (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: Ints#@value
+    type: Int32
+  IvarOrder: [@value]
+  parents: [Container(Int32), Struct]
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : Int32]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : Int32]
+    return_type: nil
+Type: Shelf (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  parents: [Bag(T), Reference]
+Type: Words (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: Words#@word
+    type: String
+  IvarOrder: [@word]
+  parents: [Bag(String), Container(String), Struct]
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [word : String]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [word : String]
+    return_type: nil

@@ -1,0 +1,666 @@
+module std/traits
+
+import std/int
+import std/float
+import std/tuple
+
+extend self
+
+# A type whose values are ordered: implement `<=>`, and the comparison
+# operators, `clamp` and `between?` come with it.
+# 
+# ```iyi
+# import std/traits::{Comparable}
+# 
+# struct Version
+#   getter major : Int32
+#   getter minor : Int32
+# 
+#   def initialize(@major : Int32, @minor : Int32)
+#   end
+# end
+# 
+# impl Comparable for Version
+#   def <=>(other : self) : Int32
+#     major == other.major ? minor <=> other.minor : major <=> other.major
+#   end
+# end
+# 
+# Version.new(1, 2) < Version.new(1, 10)                           # => true
+# Version.new(2, 0).between?(Version.new(1, 0), Version.new(3, 0)) # => true
+# ```
+pub trait Comparable
+  # Whether this value sorts before *other*, by `<=>`.
+  def <(other : self) : Bool
+    (self <=> other) < 0
+  end
+  # Whether this value sorts before or equals *other*, by `<=>`.
+  def <=(other : self) : Bool
+    (self <=> other) <= 0
+  end
+  # -1 when this value sorts before *other*, 0 when they are equal, 1 when
+  # it sorts after. The one method an implementation writes.
+  abstract def <=>(other : self) : Int32
+  # Whether `<=>` answers 0.
+  def ==(other : self) : Bool
+    (self <=> other) == 0
+  end
+  # Whether this value sorts after *other*, by `<=>`.
+  def >(other : self) : Bool
+    (self <=> other) > 0
+  end
+  # Whether this value sorts after or equals *other*, by `<=>`.
+  def >=(other : self) : Bool
+    (self <=> other) >= 0
+  end
+  # Whether this value lies in *min*..*max*, both ends included.
+  # 
+  # ```iyi
+  # import std/traits::{Comparable}
+  # 
+  # 'm'.between?('a', 'z') # => true
+  # ```
+  def between?(min : self, max : self) : Bool
+    min <= self && self <= max
+  end
+  # This value, raised to *min* or lowered to *max* when it lies outside
+  # them. *max* wins when *min* is greater than *max*.
+  # 
+  # ```iyi
+  # import std/traits::{Comparable}
+  # 
+  # 15.clamp(0, 10) # => 10
+  # -3.clamp(0, 10) # => 0
+  # 4.clamp(0, 10)  # => 4
+  # ```
+  def clamp(min : self, max : self) : self
+    if self > max
+      return max
+    end
+    if self < min
+      return min
+    end
+    self
+  end
+  # This value clamped to *range*'s ends. Panics with
+  # `Can't clamp an exclusive range` for `a...b`.
+  # 
+  # ```iyi
+  # import std/traits::{Comparable}
+  # 
+  # 42.clamp(1..9) # => 9
+  # ```
+  def clamp(range : Range) : self
+    if range.exclusive?
+      raise("Can't clamp an exclusive range")
+    end
+    clamp(range.begin, range.end)
+  end
+end
+
+# A type that can be a key in a table built by `group_by`, `tally`,
+# `tally_by`, `index_by` or `to_h`.
+# 
+# ```iyi
+# import std/traits::{Hashable}
+# 
+# struct Point
+#   getter x : Int32
+#   getter y : Int32
+# 
+#   def initialize(@x : Int32, @y : Int32)
+#   end
+# end
+# 
+# impl Hashable for Point
+#   def hash_key : Int32
+#     {x, y}.hash
+#   end
+# end
+# 
+# Point.new(1, 2).hash_key == Point.new(1, 2).hash_key # => true
+# ```
+pub trait Hashable
+  # A hash that agrees with `==`: equal values must answer equal numbers.
+  # Unequal values may collide, at a cost in speed only.
+  abstract def hash_key : Int32
+end
+
+# A number: `Comparable`, with zero, one, addition and multiplication.
+# 
+# ```iyi
+# import std/traits::{Comparable, Num}
+# 
+# struct Money
+#   getter cents : Int64
+# 
+#   def initialize(@cents : Int64)
+#   end
+# end
+# 
+# impl Comparable for Money
+#   def <=>(other : self) : Int32
+#     cents <=> other.cents
+#   end
+# end
+# 
+# impl Num for Money
+#   def self.zero : self
+#     Money.new(0_i64)
+#   end
+# 
+#   def self.one : self
+#     Money.new(1_i64)
+#   end
+# 
+#   def add(other : self) : self
+#     Money.new(cents + other.cents)
+#   end
+# 
+#   def mul(other : self) : self
+#     Money.new(cents * other.cents)
+#   end
+# end
+# 
+# Money.new(250_i64).add(Money.new(5_i64)).cents # => 255
+# Money.zero.cents                               # => 0
+# ```
+pub trait Num : ::Std::Traits::Comparable
+  # This value plus *other*.
+  abstract def add(other : self) : self
+  # This value times *other*.
+  abstract def mul(other : self) : self
+  # The multiplicative identity: `x.mul(one) == x`. What the product of
+  # nothing is.
+  abstract def self.one : self
+  # The additive identity: `x.add(zero) == x`. What the sum of nothing is.
+  abstract def self.zero : self
+end
+
+impl ::Std::Traits::Comparable for ::Int32
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. Never overflows, whatever the two numbers are.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::Int32
+  # The number 1 of this type.
+  def self.one : self
+    1
+  end
+  # This number plus *other*: the checked `+`, which panics on overflow
+  # for an integer.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*: the checked `*`, which panics on overflow
+  # for an integer.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Int32
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::Int64
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. Never overflows, whatever the two numbers are.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::Int64
+  # The number 1 of this type.
+  def self.one : self
+    1_i64
+  end
+  # This number plus *other*: the checked `+`, which panics on overflow
+  # for an integer.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*: the checked `*`, which panics on overflow
+  # for an integer.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Int64
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::UInt8
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. Never overflows, whatever the two numbers are.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::UInt8
+  # The number 1 of this type.
+  def self.one : self
+    1_u8
+  end
+  # This number plus *other*: the checked `+`, which panics on overflow
+  # for an integer.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*: the checked `*`, which panics on overflow
+  # for an integer.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::UInt8
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::UInt64
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. Never overflows, whatever the two numbers are.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::UInt64
+  # The number 1 of this type.
+  def self.one : self
+    1_u64
+  end
+  # This number plus *other*: the checked `+`, which panics on overflow
+  # for an integer.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*: the checked `*`, which panics on overflow
+  # for an integer.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::UInt64
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::Float64
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. NaN is neither less than nor equal to anything, so a NaN on
+  # either side answers 1.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::Float64
+  # The number 1.0 of this type.
+  def self.one : self
+    1.0
+  end
+  # This number plus *other*.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Float64
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::String
+  # -1, 0 or 1 as this string sorts before, equals or sorts after *other*,
+  # byte by byte.
+  # 
+  # ```iyi
+  # import std/traits::{Comparable}
+  # 
+  # "apple" <=> "banana" # => -1
+  # "b" <=> "B"          # => 1
+  # ```
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Hashable for ::String
+  # The string's own `hash`, computed from its bytes.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::Char
+  # -1, 0 or 1 by code point.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Char
+  # The character's own `hash`.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Bool
+  # 1231 for true, 1237 for false.
+  def hash_key : Int32
+    self ? 1231 : 1237
+  end
+end
+
+impl ::Std::Traits::Comparable for ::Int8
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. Never overflows, whatever the two numbers are.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::Int8
+  # The number 0 of this type.
+  def self.zero : self
+    0_i8
+  end
+  # The number 1 of this type.
+  def self.one : self
+    1_i8
+  end
+  # This number plus *other*: the checked `+`, which panics on overflow
+  # for an integer.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*: the checked `*`, which panics on overflow
+  # for an integer.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Int8
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::Int16
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. Never overflows, whatever the two numbers are.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::Int16
+  # The number 0 of this type.
+  def self.zero : self
+    0_i16
+  end
+  # The number 1 of this type.
+  def self.one : self
+    1_i16
+  end
+  # This number plus *other*: the checked `+`, which panics on overflow
+  # for an integer.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*: the checked `*`, which panics on overflow
+  # for an integer.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Int16
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::UInt16
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. Never overflows, whatever the two numbers are.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::UInt16
+  # The number 0 of this type.
+  def self.zero : self
+    0_u16
+  end
+  # The number 1 of this type.
+  def self.one : self
+    1_u16
+  end
+  # This number plus *other*: the checked `+`, which panics on overflow
+  # for an integer.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*: the checked `*`, which panics on overflow
+  # for an integer.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::UInt16
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::UInt32
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. Never overflows, whatever the two numbers are.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::UInt32
+  # The number 0 of this type.
+  def self.zero : self
+    0_u32
+  end
+  # The number 1 of this type.
+  def self.one : self
+    1_u32
+  end
+  # This number plus *other*: the checked `+`, which panics on overflow
+  # for an integer.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*: the checked `*`, which panics on overflow
+  # for an integer.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::UInt32
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::Int128
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. Never overflows, whatever the two numbers are.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::Int128
+  # The number 0 of this type.
+  def self.zero : self
+    0_i128
+  end
+  # The number 1 of this type.
+  def self.one : self
+    1_i128
+  end
+  # This number plus *other*: the checked `+`, which panics on overflow
+  # for an integer.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*: the checked `*`, which panics on overflow
+  # for an integer.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Int128
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::UInt128
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. Never overflows, whatever the two numbers are.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::UInt128
+  # The number 0 of this type.
+  def self.zero : self
+    0_u128
+  end
+  # The number 1 of this type.
+  def self.one : self
+    1_u128
+  end
+  # This number plus *other*: the checked `+`, which panics on overflow
+  # for an integer.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*: the checked `*`, which panics on overflow
+  # for an integer.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::UInt128
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Comparable for ::Float32
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. NaN is neither less than nor equal to anything, so a NaN on
+  # either side answers 1.
+  def <=>(other : self) : Int32
+    self < other ? -1 : (self == other ? 0 : 1)
+  end
+end
+
+impl ::Std::Traits::Num for ::Float32
+  # The number 0.0 of this type.
+  def self.zero : self
+    0.0_f32
+  end
+  # The number 1.0 of this type.
+  def self.one : self
+    1.0_f32
+  end
+  # This number plus *other*.
+  def add(other : self) : self
+    self + other
+  end
+  # This number times *other*.
+  def mul(other : self) : self
+    self * other
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Float32
+  # The number's own `hash`, so equal numbers hash alike.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Tuple(*T) forall T
+  # The tuple's own `hash`, from its elements in order.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Hashable for ::NamedTuple(T) forall T
+  # The named tuple's own `hash`, from its keys and values.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Array(T) forall T
+  # The array's own `hash`, from its elements in order.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Nil
+  # `nil`'s own `hash`, the same every time.
+  def hash_key : Int32
+    hash
+  end
+end
+
+impl ::Std::Traits::Hashable for ::Symbol
+  # The symbol's own `hash`.
+  def hash_key : Int32
+    hash
+  end
+end

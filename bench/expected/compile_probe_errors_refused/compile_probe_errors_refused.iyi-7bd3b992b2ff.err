@@ -1,0 +1,31 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_errors_refused.iyi:4:19
+
+ 4 | def first_value : Int32
+                       ^----
+Error: method ::first_value must return Int32 but it is returning Nil
+
+Nil is not in the declared type
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_errors_refused.iyi:7:20
+
+ 7 | def second_value : Int64
+                        ^----
+Error: method ::second_value must return Int64 but it is returning Nil
+
+Nil is not in the declared type
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_errors_refused.iyi:10:19
+
+ 10 | def third_value : Int8
+                        ^---
+Error: method ::third_value must return Int8 but it is returning Nil
+
+Nil is not in the declared type
+
+3 errors, one per definition that does not type

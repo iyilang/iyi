@@ -1,0 +1,12 @@
+In enum_instance_variable.iyi:4:3
+
+ 4 | def twice : Int32
+     ^----
+Error: instantiating 'Level#twice()'
+
+
+In enum_instance_variable.iyi:5:5
+
+ 5 | @twice
+     ^-----
+Error: can't use instance variables inside enums (at enum Level)

@@ -1,0 +1,1 @@
+cc @TMP0@/census-x86.o -o @TMP0@/census-x86  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

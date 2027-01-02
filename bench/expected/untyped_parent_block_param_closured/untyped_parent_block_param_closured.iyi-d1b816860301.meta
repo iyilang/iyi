@@ -1,0 +1,53 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/macro_sibling_in_folded_branch.iyi",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.0"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param.hosted",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param.hosted.txt",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param.iyi",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.3"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param_closured.hosted.txt",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.4"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param_closured.iyi",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.5"
+  ],
+  [
+   "@TMP0@/boundary/untyped_operand_block.iyi",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.6"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_of_untyped.native-boundary-compiler",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.7.gz"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param.native-boundary-compiler",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.8.gz"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param_sig.hosted",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.9"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param_sig.hosted.txt",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.10"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param_sig.native-boundary-compiler",
+   "untyped_parent_block_param_closured.iyi-d1b816860301.11.gz"
+  ]
+ ]
+}

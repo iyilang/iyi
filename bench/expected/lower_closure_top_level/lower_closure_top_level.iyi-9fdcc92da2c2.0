@@ -1,0 +1,94 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"->" = type { ptr, ptr }
+%closure_1 = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %reader = alloca %"->", align 8
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%closure_1, ptr null, i32 1) to i64))
+  %value = getelementptr inbounds %closure_1, ptr %1, i32 0, i32 0
+  store i32 40, ptr %value, align 4
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @.7E.procProc.28.Int32.29..5E.bench.2F.fixtures.2F.lower_closure_top_level.2E.iyi.3A.7, ptr %2, align 8
+  %3 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr %1, ptr %3, align 8
+  %4 = load %"->", ptr %0, align 8
+  store %"->" %4, ptr %reader, align 8
+  %5 = load %"->", ptr %reader, align 8
+  %6 = extractvalue %"->" %5, 0
+  %7 = extractvalue %"->" %5, 1
+  %8 = icmp eq ptr %7, null
+  br i1 %8, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  %9 = call i32 %6()
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %10 = call i32 %6(ptr %7)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  %11 = load %"->", ptr %reader, align 8
+  %12 = extractvalue %"->" %11, 0
+  %13 = extractvalue %"->" %11, 1
+  %14 = icmp eq ptr %13, null
+  br i1 %14, label %ctx_is_null1, label %ctx_is_not_null2
+
+ctx_is_null1:                                     ; preds = %exit
+  %15 = call i32 %12()
+  br label %exit3
+
+ctx_is_not_null2:                                 ; preds = %exit
+  %16 = call i32 %12(ptr %13)
+  br label %exit3
+
+exit3:                                            ; preds = %ctx_is_not_null2, %ctx_is_null1
+  %17 = phi i32 [ %15, %ctx_is_null1 ], [ %16, %ctx_is_not_null2 ]
+  %18 = sub i32 %17, 42
+  call void @exit(i32 %18)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.7E.procProc.28.Int32.29..5E.bench.2F.fixtures.2F.lower_closure_top_level.2E.iyi.3A.7(ptr %0) #0 {
+entry:
+  %value = getelementptr inbounds %closure_1, ptr %0, i32 0, i32 0
+  %1 = load i32, ptr %value, align 4
+  %2 = add i32 %1, 1
+  store i32 %2, ptr %value, align 4
+  %3 = load i32, ptr %value, align 4
+  ret i32 %3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }

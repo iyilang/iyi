@@ -1,0 +1,5 @@
+Alias
+  name:
+    Path names=A global=false
+  value:
+    Path names=B global=false

@@ -1,0 +1,10 @@
+Type: Bare (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: self.pick
+    visibility: public
+    abstract: false
+    args: [values : Int32, flag : Bool]
+    return_type: Int32

@@ -1,0 +1,1 @@
+ERROR: instance variable '@b' of K must be Box(Int32 | String), not Box(Int32)

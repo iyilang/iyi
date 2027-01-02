@@ -1,0 +1,17 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_ivar_tuple_index_refused.iyi:5:5
+
+ 5 | @v = @t[0]
+     ^-
+Error: can't infer the type of instance variable '@v' of K
+
+Did you mean '@t'?
+
+Could you add a type annotation like this
+
+    class K
+      @v : Type
+    end
+
+replacing `Type` with the expected type of `@v`?

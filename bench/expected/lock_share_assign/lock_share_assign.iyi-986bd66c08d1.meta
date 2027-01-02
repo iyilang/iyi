@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/get_answer_box.iyi",
+   "lock_share_assign.iyi-986bd66c08d1.0"
+  ],
+  [
+   "@TMP0@/boundary/lock_box_capture.hosted.txt",
+   "lock_share_assign.iyi-986bd66c08d1.1"
+  ],
+  [
+   "@TMP0@/boundary/lock_const_array.hosted.txt",
+   "lock_share_assign.iyi-986bd66c08d1.2"
+  ],
+  [
+   "@TMP0@/boundary/lock_const_array.iyi",
+   "lock_share_assign.iyi-986bd66c08d1.3"
+  ],
+  [
+   "@TMP0@/boundary/lock_forwarded.iyi",
+   "lock_share_assign.iyi-986bd66c08d1.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/lock_share_assign.hosted"
+}

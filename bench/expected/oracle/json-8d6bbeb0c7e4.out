@@ -1,0 +1,15 @@
+{
+  "module": "boot/registry",
+  "doc": "A module whose `import` is deliberately NOT the first thing in the file.\nSee `../init_order.iyi`.",
+  "interface_hash": "859c31623dae9ab344195d30eef97f60",
+  "functions": [
+    {
+      "name": "greeting",
+      "parameters": [],
+      "returns": "String",
+      "rendered": "def greeting : String"
+    }
+  ],
+  "types": [],
+  "impls": []
+}

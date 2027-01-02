@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_checked_context.o -o @TMP0@/lowprim_checked_context  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

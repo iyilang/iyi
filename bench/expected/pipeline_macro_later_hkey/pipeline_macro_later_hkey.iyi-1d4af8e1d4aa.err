@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_later_hkey.iyi:3:6
+
+ 3 | h = {pm => 1}
+          ^-
+Error: macro 'pm' must be defined before this point but is defined later

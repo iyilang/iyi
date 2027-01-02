@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_root_variable_refused.iyi:2:1
+
+ 2 | held : Object = 1
+     ^---
+Error: can't use Object as the type of a variable yet, use a more specific type

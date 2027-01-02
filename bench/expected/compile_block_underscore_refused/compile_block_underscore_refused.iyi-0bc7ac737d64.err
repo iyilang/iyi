@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_block_underscore_refused.iyi:3:14
+
+ 3 | def pass(& : _ -> _)
+                  ^
+Error: can't use underscore as generic type argument

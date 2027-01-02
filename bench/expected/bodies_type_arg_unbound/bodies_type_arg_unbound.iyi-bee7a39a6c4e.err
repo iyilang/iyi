@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_type_arg_unbound.iyi:2:17
+
+ 2 | x = [] of Array(Tuple)
+                     ^----
+Error: can't use Tuple(*T) as generic type argument yet, use a more specific type

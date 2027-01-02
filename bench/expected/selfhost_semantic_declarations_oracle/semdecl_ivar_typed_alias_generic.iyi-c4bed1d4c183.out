@@ -1,0 +1,45 @@
+Type: AliasBuffer (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: AliasBuffer#@data
+    type: Pointer(T)
+  IvarOrder: [@data]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [data : Pointer(T)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [data : Pointer(T)]
+    return_type: nil
+Type: AliasBytes (alias)
+  visibility: public
+  abstract: false
+  aliased_type: AliasBuffer(UInt8)
+Type: AliasHolder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: AliasHolder#@bytes
+    type: AliasBuffer(UInt8)
+  IvarOrder: [@bytes]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [bytes : AliasBytes]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [bytes : AliasBytes]
+    return_type: nil
+Type: AliasBuffer(UInt8) (instance)
+  Ivar: AliasBuffer(UInt8)#@data
+    type: Pointer(UInt8)
+  IvarOrder: [@data]

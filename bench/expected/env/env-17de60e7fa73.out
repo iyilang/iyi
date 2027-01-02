@@ -1,0 +1,11 @@
+IYI_CACHE_DIR=/home/naruto/iyi-wt/T24Delete2/cache/w4-selfhost_lower_globals_exercise
+IYI_EXEC_PATH=@REPO@/.build
+IYI_PATH=@REPO@/src
+CRYSTAL_VERSION=1.22.0-dev
+IYI_LIBRARY_PATH=@REPO@/.build/../lib/iyi
+IYI_OPTS=''
+IYI_PROXY=direct
+IYI_SUMDB=off
+IYI_PRIVATE=''
+IYI_NOPROXY=''
+IYI_NOSUMDB=''

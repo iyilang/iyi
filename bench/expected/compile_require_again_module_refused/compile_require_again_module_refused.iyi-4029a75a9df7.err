@@ -1,0 +1,16 @@
+There was a problem expanding macro 'macro_106011053336096'
+
+Code in bench/fixtures/compile_require_again_module_refused.iyi:11:3
+
+ 11 | {% begin %}
+      ^
+Called macro defined in bench/fixtures/compile_require_again_module_refused.iyi:11:3
+
+ 11 | {% begin %}
+
+Which expanded to:
+
+   1 | 
+ > 2 |     require "./compile_require_again/r"
+           ^
+Error: can't require inside type declarations

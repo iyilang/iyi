@@ -1,0 +1,121 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="pair"
+    value:
+      TupleLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="__temp_1"
+    value:
+      Var name="pair"
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      Call name="!="
+        obj:
+          Call name="size"
+            obj:
+              Var name="__temp_1"
+        args:
+          NumberLiteral value="2" kind=i32
+    then:
+      Call name="raise"
+        args:
+          Call name="new"
+            obj:
+              Path names=IndexError global=true
+            args:
+              StringLiteral value="Multiple assignment count mismatch"
+    else:
+      Nop
+  Assign
+    target:
+      Var name="a"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_1"
+        args:
+          NumberLiteral value="0" kind=i32
+  Assign
+    target:
+      Var name="b"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_1"
+        args:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="__temp_2"
+    value:
+      Var name="pair"
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      Call name="!="
+        obj:
+          Call name="size"
+            obj:
+              Var name="__temp_2"
+        args:
+          NumberLiteral value="3" kind=i32
+    then:
+      Call name="raise"
+        args:
+          Call name="new"
+            obj:
+              Path names=IndexError global=true
+            args:
+              StringLiteral value="Multiple assignment count mismatch"
+    else:
+      Nop
+  Assign
+    target:
+      Var name="c"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_2"
+        args:
+          NumberLiteral value="0" kind=i32
+  Assign
+    target:
+      Var name="d"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_2"
+        args:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="e"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_2"
+        args:
+          NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="__temp_3"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="__temp_4"
+    value:
+      NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="f"
+    value:
+      Var name="__temp_3"
+  Assign
+    target:
+      Var name="g"
+    value:
+      Var name="__temp_4"

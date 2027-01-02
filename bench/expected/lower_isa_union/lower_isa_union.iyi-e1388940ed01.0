@@ -1,0 +1,271 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(Bool | Int32)" = type { i32, [1 x i64] }
+%"(Pointer(Int32) | Nil)" = type { i32, [1 x i64] }
+%Box = type { i32 }
+%"(Bool | Char | Int32)" = type { i32, [1 x i64] }
+%"(Bool | Char)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Int32:type_id" = internal constant i32 12
+@"Bool:type_id" = internal constant i32 23
+@"Pointer(Int32):type_id" = internal constant i32 28
+@"Nil:type_id" = internal constant i32 0
+@"Box:type_id" = internal constant i32 6
+@"Char:type_id" = internal constant i32 24
+
+define internal i1 @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i1 @.2A.check_mixed.3C.Bool.3E..3A.Bool(i1 true) #2
+  %1 = call i1 @.2A.check_nilable_ptr.3C.Bool.3E..3A.Bool(i1 false) #2
+  %2 = call i1 @.2A.check_nilable_ref.3C.Bool.3E..3A.Bool(i1 false) #2
+  %3 = call i1 @.2A.check_union_restr.3C.Bool.3E..3A.Bool(i1 true) #2
+  ret i1 %3
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  %0 = call i1 @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.check_mixed.3C.Bool.3E..3A.Bool(i1 %c) #0 {
+alloca:
+  %x = alloca %"(Bool | Int32)", align 8
+  %0 = alloca %"(Bool | Int32)", align 8
+  %1 = alloca %"(Bool | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %c, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = load i32, ptr @"Int32:type_id", align 4
+  %3 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 0
+  store i32 %2, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 1
+  store i32 1, ptr %4, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %6, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %7 = load i32, ptr @"Bool:type_id", align 4
+  %8 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 0
+  store i32 %7, ptr %8, align 4
+  %9 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 1
+  store i64 1, ptr %9, align 8
+  %10 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %10, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %11 = phi ptr [ %0, %then ], [ %1, %else ]
+  %12 = load %"(Bool | Int32)", ptr %11, align 8
+  store %"(Bool | Int32)" %12, ptr %x, align 8
+  %13 = getelementptr inbounds i8, ptr %x, i64 4
+  store i32 0, ptr %13, align 4
+  %14 = getelementptr inbounds %"(Bool | Int32)", ptr %x, i32 0, i32 0
+  %15 = load i32, ptr %14, align 4
+  %16 = load i32, ptr @"Int32:type_id", align 4
+  %17 = icmp eq i32 %16, %15
+  ret i1 %17
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.check_nilable_ptr.3C.Bool.3E..3A.Bool(i1 %c) #0 {
+alloca:
+  %a = alloca i32, align 4
+  %p = alloca %"(Pointer(Int32) | Nil)", align 8
+  %0 = alloca %"(Pointer(Int32) | Nil)", align 8
+  %1 = alloca %"(Pointer(Int32) | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 1, ptr %a, align 4
+  br i1 %c, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = load i32, ptr @"Pointer(Int32):type_id", align 4
+  %3 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %0, i32 0, i32 0
+  store i32 %2, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %0, i32 0, i32 1
+  store ptr %a, ptr %4, align 8
+  %5 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %5, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %6 = load i32, ptr @"Nil:type_id", align 4
+  %7 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %1, i32 0, i32 0
+  store i32 %6, ptr %7, align 4
+  %8 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %1, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %8, align 8
+  %9 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %9, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %10 = phi ptr [ %0, %then ], [ %1, %else ]
+  %11 = load %"(Pointer(Int32) | Nil)", ptr %10, align 8
+  store %"(Pointer(Int32) | Nil)" %11, ptr %p, align 8
+  %12 = getelementptr inbounds i8, ptr %p, i64 4
+  store i32 0, ptr %12, align 4
+  %13 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %p, i32 0, i32 0
+  %14 = load i32, ptr %13, align 4
+  %15 = load i32, ptr @"Nil:type_id", align 4
+  %16 = icmp eq i32 %15, %14
+  ret i1 %16
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.check_nilable_ref.3C.Bool.3E..3A.Bool(i1 %c) #0 {
+alloca:
+  %b = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %c, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @.2A.Box.3A..3A.new.3A.Box()
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %1 = phi ptr [ %0, %then ], [ null, %else ]
+  store ptr %1, ptr %b, align 8
+  %2 = load ptr, ptr %b, align 8
+  %3 = icmp eq ptr %2, null
+  %4 = load i32, ptr @"Nil:type_id", align 4
+  %5 = load i32, ptr @"Box:type_id", align 4
+  %6 = select i1 %3, i32 %4, i32 %5
+  %7 = load i32, ptr @"Box:type_id", align 4
+  %8 = icmp eq i32 %7, %6
+  ret i1 %8
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Box.3A..3A.new.3A.Box() #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Box, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Box, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Box, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Box:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i1 @.2A.check_union_restr.3C.Bool.3E..3A.Bool(i1 %c) #0 {
+alloca:
+  %x = alloca %"(Bool | Char | Int32)", align 8
+  %0 = alloca %"(Bool | Char | Int32)", align 8
+  %1 = alloca %"(Bool | Char)", align 8
+  %2 = alloca %"(Bool | Char)", align 8
+  %3 = alloca %"(Bool | Char | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %c, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = load i32, ptr @"Int32:type_id", align 4
+  %5 = getelementptr inbounds %"(Bool | Char | Int32)", ptr %0, i32 0, i32 0
+  store i32 %4, ptr %5, align 4
+  %6 = getelementptr inbounds %"(Bool | Char | Int32)", ptr %0, i32 0, i32 1
+  store i32 1, ptr %6, align 4
+  %7 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %7, align 4
+  %8 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %8, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  br i1 %c, label %then1, label %else2
+
+exit:                                             ; preds = %exit3, %then
+  %9 = phi ptr [ %0, %then ], [ %3, %exit3 ]
+  %10 = load %"(Bool | Char | Int32)", ptr %9, align 8
+  store %"(Bool | Char | Int32)" %10, ptr %x, align 8
+  %11 = getelementptr inbounds i8, ptr %x, i64 4
+  store i32 0, ptr %11, align 4
+  %12 = getelementptr inbounds %"(Bool | Char | Int32)", ptr %x, i32 0, i32 0
+  %13 = load i32, ptr %12, align 4
+  %14 = call i1 @"~match<(Bool | Int32)>"(i32 %13)
+  ret i1 %14
+
+then1:                                            ; preds = %else
+  %15 = load i32, ptr @"Bool:type_id", align 4
+  %16 = getelementptr inbounds %"(Bool | Char)", ptr %1, i32 0, i32 0
+  store i32 %15, ptr %16, align 4
+  %17 = getelementptr inbounds %"(Bool | Char)", ptr %1, i32 0, i32 1
+  store i64 1, ptr %17, align 8
+  %18 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %18, align 4
+  br label %exit3
+
+else2:                                            ; preds = %else
+  %19 = load i32, ptr @"Char:type_id", align 4
+  %20 = getelementptr inbounds %"(Bool | Char)", ptr %2, i32 0, i32 0
+  store i32 %19, ptr %20, align 4
+  %21 = getelementptr inbounds %"(Bool | Char)", ptr %2, i32 0, i32 1
+  store i32 97, ptr %21, align 4
+  %22 = getelementptr inbounds i8, ptr %2, i64 4
+  store i32 0, ptr %22, align 4
+  %23 = getelementptr inbounds i8, ptr %2, i64 12
+  store i32 0, ptr %23, align 4
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %24 = phi ptr [ %1, %then1 ], [ %2, %else2 ]
+  %25 = load %"(Bool | Char)", ptr %24, align 8
+  store %"(Bool | Char)" %25, ptr %3, align 8
+  %26 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %26, align 4
+  %27 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %27, align 4
+  br label %exit
+}
+
+define internal i1 @"~match<(Bool | Int32)>"(i32 %0) {
+entry:
+  %1 = load i32, ptr @"Bool:type_id", align 4
+  %2 = icmp eq i32 %1, %0
+  %3 = load i32, ptr @"Int32:type_id", align 4
+  %4 = icmp eq i32 %3, %0
+  %5 = or i1 %2, %4
+  ret i1 %5
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noinline }

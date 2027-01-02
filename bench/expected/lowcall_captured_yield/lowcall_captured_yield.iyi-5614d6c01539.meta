@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_captured_yield.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_captured_yield.iyi-5614d6c01539.0"
+  ],
+  [
+   "@TMP0@/lowcall_captured_yield.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_captured_yield.iyi-5614d6c01539.1"
+  ]
+ ]
+}

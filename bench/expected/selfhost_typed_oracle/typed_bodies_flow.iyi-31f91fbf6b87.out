@@ -1,0 +1,142 @@
+1:1 ClassDef Nil
+4:1 Def Nil
+12:1 Def Nil
+20:1 Def Nil
+28:1 Def Nil
+36:1 Def Nil
+48:1 ClassDef Nil
+49:3 Expressions Nil
+49:3 Def Nil
+53:3 Def Nil
+58:1 ClassDef Nil
+61:1 ClassDef Nil
+64:1 Def Nil
+69:1 Def Nil
+82:1 Def Nil
+92:1 Def Nil
+101:1 Def Nil
+107:1 Def Nil
+120:1 Def Nil
+131:1 Def Nil
+140:1 Def Nil
+149:1 Def Nil
+158:1 Def Nil
+169:1 Def Nil
+180:1 Def Nil
+191:1 Def Nil
+202:1 Def Nil
+212:1 Def Nil
+221:1 Def Nil
+226:1 Def Nil
+230:1 Def Nil
+235:1 Assign Item
+235:1 Var Item
+235:8 Call Item
+235:8 Path Item.class
+236:1 Assign (Item | Nil)
+236:1 Var (Item | Nil)
+236:10 If (Item | Nil)
+236:13 BoolLiteral Bool
+237:12 Var Item
+239:12 NilLiteral Nil
+241:1 Assign Bool
+241:1 Var Bool
+241:9 BoolLiteral Bool
+243:1 If (Item | Nil)
+243:4 Or (Bool | Item)
+243:4 Var (Item | Nil)
+243:14 Var Bool
+244:3 Var (Item | Nil)
+246:3 Var Nil
+249:1 If (Item | Nil)
+249:4 Not Bool
+249:5 Var (Item | Nil)
+250:3 Var Nil
+252:3 Var Item
+255:1 Assign (Int32 | String | Nil)
+255:1 Var (Int32 | String | Nil)
+255:9 If (Int32 | String | Nil)
+255:12 Var Bool
+256:11 If (Int32 | String)
+256:14 BoolLiteral Bool
+257:13 NumberLiteral Int32
+259:13 StringLiteral String
+262:11 NilLiteral Nil
+264:1 Var (Int32 | String | Nil)
+265:1 Call (Item | Nil)
+265:14 Var (Item | Nil)
+265:22 Var Bool
+266:1 Call (Item | Nil)
+266:14 Var (Item | Nil)
+266:22 Var Bool
+266:29 BoolLiteral Bool
+267:1 Call (Item | Nil)
+267:15 Var (Item | Nil)
+267:23 Var Bool
+267:30 BoolLiteral Bool
+268:1 Call (Item | Nil)
+268:16 Var (Item | Nil)
+269:1 Call (Int32 | String | Nil)
+269:13 Var Bool
+269:20 BoolLiteral Bool
+270:1 Call Int32
+270:16 Call Pair
+270:16 Path Pair.class
+270:26 NilLiteral Nil
+271:1 Call Item
+271:17 NilLiteral Nil
+271:22 Var Item
+272:1 Call Leaf
+272:17 Call Pair
+272:17 Path Pair.class
+272:27 Call Leaf
+272:27 Path Leaf.class
+273:1 Call Leaf
+273:18 Call Pair
+273:18 Path Pair.class
+273:28 NilLiteral Nil
+273:33 BoolLiteral Bool
+274:1 Call Nil
+274:18 Call Pair
+274:18 Path Pair.class
+274:28 NilLiteral Nil
+274:33 BoolLiteral Bool
+275:1 Call Nil
+275:17 Call Pair
+275:17 Path Pair.class
+275:27 NilLiteral Nil
+276:1 Call Nil
+276:16 Call Pair
+276:16 Path Pair.class
+276:26 NilLiteral Nil
+277:1 Call Nil
+277:15 Call Pair
+277:15 Path Pair.class
+277:25 NilLiteral Nil
+278:1 Call Nil
+278:19 Call Pair
+278:19 Path Pair.class
+278:29 NilLiteral Nil
+279:1 Call Nil
+279:18 Call Pair
+279:18 Path Pair.class
+279:28 NilLiteral Nil
+280:1 Call Leaf
+280:18 Call Pair
+280:18 Path Pair.class
+280:28 NilLiteral Nil
+281:1 Call (Leaf | Nil)
+281:18 Call Pair
+281:18 Path Pair.class
+281:28 NilLiteral Nil
+282:1 Call Nil
+282:18 Call Pair
+282:18 Path Pair.class
+282:28 NilLiteral Nil
+283:1 Call (Leaf | Nil)
+283:18 Call Pair
+283:18 Path Pair.class
+283:28 Call Leaf
+283:28 Path Leaf.class
+284:1 Call Int32
+284:17 NumberLiteral Int32

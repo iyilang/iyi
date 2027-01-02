@@ -1,0 +1,51 @@
+Expressions keyword=none
+  Macro name="opens_impl"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  impl ::Std::Json::ToJSON for "
+        MacroExpression output=true
+          Call name="id"
+            obj:
+              Call name="[]"
+                obj:
+                  Var name="declaration"
+                args:
+                  SymbolLiteral value="name"
+        MacroLiteral value="\n    def to_json : Nil\n    "
+        MacroLiteral value="end\n  "
+        MacroLiteral value="end\n"
+  Macro name="opens_trait"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  trait Printable\n    def print_it : Nil\n    "
+        MacroLiteral value="end\n  "
+        MacroLiteral value="end\n"
+  Macro name="escapes"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  def initialize(pull)\n    "
+        MacroLiteral value="{% "
+        MacroLiteral value="begin %}\n      "
+        MacroLiteral value="{% "
+        MacroLiteral value="json_seen = [] of StringLiteral %}\n      "
+        MacroFor vars=[field]
+          exp:
+            Call name="[]"
+              obj:
+                Var name="declaration"
+              args:
+                SymbolLiteral value="fields"
+          body:
+            Expressions keyword=none
+              MacroLiteral value="\n        "
+              MacroLiteral value="{% "
+              MacroLiteral value="json_readable = 0 %}\n      "
+        MacroLiteral value="\n    "
+        MacroLiteral value="{% end"
+        MacroLiteral value=" %}\n    x = 1\n  "
+        MacroLiteral value="end\n"
+  Macro name="bang_end"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  items.each do |x|\n    x.run\n  "
+        MacroLiteral value="end!\n"

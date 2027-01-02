@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_uint64_big.cross.x86_64-pc-windows-msvc.ll",
+   "lower_uint64_big.iyi-5d8597300836.0"
+  ],
+  [
+   "@TMP0@/lower_uint64_big.cross.x86_64-pc-windows-msvc.o",
+   "lower_uint64_big.iyi-5d8597300836.1"
+  ]
+ ]
+}

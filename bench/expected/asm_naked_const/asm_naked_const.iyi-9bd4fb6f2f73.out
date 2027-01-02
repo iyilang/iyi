@@ -1,0 +1,1 @@
+cc @TMP0@/hosted/asm_naked_const.o -o @TMP0@/hosted/asm_naked_const  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

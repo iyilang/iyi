@@ -1,0 +1,6 @@
+1:1 Def Nil
+5:1 Call Nil
+5:9 NumberLiteral Int32
+5:12 Block NoReturn
+5:15 Var Int32
+5:21 Var Int32

@@ -6,7 +6,7 @@ require_test_host || exit 1
 cd "$REPO" || exit 1
 REPO_NATIVE="$(native_path "$REPO")"
 export IYI_PATH="$REPO_NATIVE/src"
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 WORK_NATIVE="$(native_path "$WORK")"

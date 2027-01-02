@@ -1,0 +1,12 @@
+1:1 ModuleDef Nil
+4:1 ClassDef Nil
+5:3 Include Nil
+8:1 ClassDef Nil
+9:3 Include Nil
+12:1 Def Nil
+16:1 Def Nil
+20:1 Def Nil
+24:1 Call Nil
+24:6 Call String
+24:11 Call (A | B)
+24:16 BoolLiteral Bool

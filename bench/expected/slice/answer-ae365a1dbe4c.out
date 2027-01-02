@@ -1,0 +1,47 @@
+Std::Slice::Slice(UInt8) Bytes[200]
+Std::Slice::Slice(Item) Slice[Item(a, 1), Item(c, 3)]
+Bool false
+Bool false
+Char 'b'
+Std::Slice::Slice(UInt8) Bytes[65, 1]
+Std::Slice::Slice(UInt8) Bytes[1]
+UInt8 200
+UInt8 1
+(Std::Slice::Slice(Item) | Nil) Slice[Item(a, 1), Item(c, 3)]
+(Std::Slice::Slice(UInt8) | Nil) Bytes[65, 1]
+(Std::Slice::Slice(Item) | Nil) nil
+(Std::Slice::Slice(Char) | Nil) Slice['a']
+Int32 3
+Int32 24
+Std::Slice::Slice(UInt8) Bytes[65, 1, 200]
+Std::Slice::Slice(Float64) Slice[2.5, 1.25, -3.75]
+Std::Slice::Slice(Item) Slice[Item(b, 2), Item(a, 1), Item(c, 3)]
+Std::Slice::Slice(Int32) Slice[3, 1, 2]
+Nil nil ["65"]
+Nil nil ["b", "a", "c"]
+Nil nil ["b", "a", "c"]
+Nil nil ["0", "1", "2"]
+Nil nil ["65", "1", "200"]
+Nil nil ["k", "k", "k"]
+Bool false
+Bool false
+Std::Slice::Slice(UInt8) Bytes[65, 65, 65]
+Std::Slice::Slice(UInt8) Bytes[65, 65, 65]
+Std::Slice::Slice(UInt8) Bytes[65, 65, 65]
+Std::Slice::Slice(Char) Slice['b', 'b', 'b']
+Std::Slice::Slice(UInt8) Bytes[65, 65, 65]
+String "Bytes[65, 1, 200]"
+String "Slice[2.5, 1.25, -3.75]"
+Bool false
+Bool false
+Std::Slice::Slice(Item) Slice[Item(c, 3), Item(a, 1), Item(b, 2)]
+Std::Slice::Slice(Tuple(String, Int32)) Slice[{"apple", 2}, {"fig", 1}, {"pear", 3}]
+Std::Slice::Slice(Tuple(String, Int32)) Slice[{"apple", 2}, {"fig", 1}, {"pear", 3}]
+Std::Slice::Slice(Char) Slice['b', 'a', 'c']
+Bool false
+Bool false
+Std::Slice::Slice(UInt8) Bytes[65, 1, 200]
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3)]
+Array(Float64) [2.5, 1.25, -3.75]
+String "Bytes[65, 1, 200]"
+String "Slice[{\"pear\", 3}, {\"fig\", 1}, {\"apple\", 2}]"

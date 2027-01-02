@@ -1,0 +1,32 @@
+In macro_expansion.iyi:6:1
+
+ 6 | def f(n : Int32) : Int32
+     ^
+Error: instantiating 'f(Int32)'
+
+
+In macro_expansion.iyi:7:3
+
+ 7 | add(n, 3)
+     ^
+Error: expanding macro
+
+
+There was a problem expanding macro 'add'
+
+Called macro defined in macro_expansion.iyi:1:1
+
+ 1 | macro add(name, by)
+
+Which expanded to:
+
+   1 | n + 3
+ > 2 |   .zork
+Error: undefined method 'zork' for Int32
+
+Int32 trace:
+
+  macro_expansion.iyi:7
+
+      add(n, 3)
+

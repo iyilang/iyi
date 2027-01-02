@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP1@/sharedfix2/cg_raise.iyi:7:3
+
+ 7 | ensure
+     ^-----
+Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic

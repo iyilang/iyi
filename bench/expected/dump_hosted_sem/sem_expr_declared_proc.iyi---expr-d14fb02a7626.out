@@ -1,0 +1,98 @@
+Expressions: Proc(Proc((Bool | Int32)))
+  ClassDef: Nil
+    name: Box
+  Def: Nil
+    name: g
+  TypeDeclaration: Int32
+  Assign: Proc((Int32 | String))
+    target:
+      Var: Proc((Int32 | String))
+        name: p
+    value:
+      ProcLiteral: Proc((Int32 | String))
+  Assign: Proc(Box(Int32 | String))
+    target:
+      Var: Proc(Box(Int32 | String))
+        name: b
+    value:
+      ProcLiteral: Proc(Box(Int32 | String))
+  Assign: String
+    target:
+      Var: String
+        name: c
+    value:
+      StringLiteral: String
+        value: "s"
+  Def: Nil
+    name: in_def
+  Call: Proc((Char | Int32))
+    name: in_def
+    target_def: in_def: Proc((Char | Int32))
+    target_body:
+      Expressions: Proc((Char | Int32))
+        TypeDeclaration: Int32
+        Assign: Proc((Char | Int32))
+          target:
+            Var: Proc((Char | Int32))
+              name: q
+          value:
+            ProcLiteral: Proc((Char | Int32))
+        Assign: (Char | Int32)
+          target:
+            Var: (Char | Int32)
+              name: r
+          value:
+            Call: (Char | Int32)
+              name: g
+              args:
+                Var: (Char | Int32)
+                  name: d
+              target_def: g: (Char | Int32)
+              target_body:
+                Var: (Char | Int32)
+                  name: x
+        Assign: Char
+          target:
+            Var: Char
+              name: d
+          value:
+            CharLiteral: Char
+              value: 'z'
+        Var: Proc((Char | Int32))
+          name: q
+  TypeDeclaration: Int32
+  Assign: Proc(Int32)
+    target:
+      Var: Proc(Int32)
+        name: w
+    value:
+      ProcLiteral: Proc(Int32)
+  Assign: Proc((Bool | Int32))
+    target:
+      Var: Proc((Bool | Int32))
+        name: v
+    value:
+      ProcLiteral: Proc((Bool | Int32))
+  Def: Nil
+    name: nested
+  Call: Proc(Proc((Bool | Int32)))
+    name: nested
+    target_def: nested: Proc(Proc((Bool | Int32)))
+    target_body:
+      Expressions: Proc(Proc((Bool | Int32)))
+        TypeDeclaration: Int32
+        Assign: Proc(Proc((Bool | Int32)))
+          target:
+            Var: Proc(Proc((Bool | Int32)))
+              name: v
+          value:
+            ProcLiteral: Proc(Proc((Bool | Int32)))
+        Assign: Bool
+          target:
+            Var: Bool
+              name: d
+          value:
+            BoolLiteral: Bool
+              value: true
+        Var: Proc(Proc((Bool | Int32)))
+          name: v

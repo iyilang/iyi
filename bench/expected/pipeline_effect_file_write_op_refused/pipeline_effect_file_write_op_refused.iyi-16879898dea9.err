@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_effect_file_write_op_refused.iyi:2:23
+
+ 2 | @[Effect(:file_write, :truncate)]
+                           ^
+Error: unknown file_write operation :truncate (expected create, delete, rename, mkdir, link, symlink, touch, or chmod)

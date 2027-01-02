@@ -1,0 +1,33 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_diamond.iyi:4:1
+
+ 4 | fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+     ^
+Error: `fun main` is a C function the compiler does not check, and `bench/fixtures/compile_diamond.iyi` is not marked unsafe (2 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/diamond_a.iyi:3:1
+
+ 3 | fun diamond_a_val : Int32
+     ^
+Error: `fun diamond_a_val` is a C function the compiler does not check, and `diamond_a` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/diamond_b.iyi:3:1
+
+ 3 | fun diamond_b_val : Int32
+     ^
+Error: `fun diamond_b_val` is a C function the compiler does not check, and `diamond_b` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/diamond_base.iyi:1:1
+
+ 1 | fun diamond_base_val : Int32
+     ^
+Error: `fun diamond_base_val` is a C function the compiler does not check, and `diamond_base` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+4 errors, one per definition that does not type

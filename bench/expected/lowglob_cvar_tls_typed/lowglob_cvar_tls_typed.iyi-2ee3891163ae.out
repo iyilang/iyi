@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_cvar_tls_typed.o -o @TMP0@/lowglob_cvar_tls_typed  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

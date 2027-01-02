@@ -1,0 +1,22 @@
+4:1 ClassDef Nil
+5:3 Def Nil
+10:1 ClassDef Nil
+13:1 ClassDef Nil
+16:1 Def Nil
+22:1 Def Nil
+32:1 Def Nil
+43:1 Def Nil
+55:1 Def Nil
+65:1 Call Int32
+65:19 BoolLiteral Bool
+66:1 Call (Bool | Int32)
+66:18 Call Pair
+66:18 Path Pair.class
+66:28 NilLiteral Nil
+67:1 Call (Int32 | Nil)
+67:19 Call Leaf
+67:19 Path Leaf.class
+67:29 BoolLiteral Bool
+68:1 Call (Int32 | Nil)
+68:24 Call Pair
+68:24 Path Pair.class

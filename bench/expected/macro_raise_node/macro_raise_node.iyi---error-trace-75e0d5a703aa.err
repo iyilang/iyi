@@ -1,0 +1,19 @@
+In macro_raise_node.iyi:5:1
+
+ 5 | def f : Nil
+     ^
+Error: no such
+
+
+In macro_raise_node.iyi:6:3
+
+ 6 | want Foo
+     ^---
+Error: no such
+
+
+In macro_raise_node.iyi:6:8
+
+ 6 | want Foo
+          ^--
+Error: no such

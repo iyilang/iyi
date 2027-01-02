@@ -1,0 +1,2 @@
+In syntax_end.iyi:5:1
+Error: expecting 'end' to close the def that began at line 1, not the end of the file

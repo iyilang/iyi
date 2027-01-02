@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_err_included_path_macro.iyi:14:6
+
+ 14 | Host.mm
+           ^-
+Error: private macro 'mm' called for Host

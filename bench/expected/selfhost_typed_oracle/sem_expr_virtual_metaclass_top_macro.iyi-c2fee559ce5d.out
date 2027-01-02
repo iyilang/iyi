@@ -1,0 +1,8 @@
+3:1 Macro Nil
+7:1 ClassDef Nil
+8:3 Def Nil
+13:1 ClassDef Nil
+16:1 Def Nil
+20:1 Call Int32
+20:1 Call User+.class
+20:6 BoolLiteral Bool

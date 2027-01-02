@@ -1,0 +1,103 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"struct.LibX::S" = type { ptr, i32 }
+%"->" = type { ptr, ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"'passing a closure t...'" = private constant { i32, i32, i32, [38 x i8] } { i32 1, i32 37, i32 37, [38 x i8] c"passing a closure to C is not allowed\00" }
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %0 = alloca %"struct.LibX::S", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call %"struct.LibX::S" @"*mk:struct.LibX::S"() #4
+  store %"struct.LibX::S" %1, ptr %0, align 8
+  %2 = getelementptr inbounds %"struct.LibX::S", ptr %0, i32 0, i32 1
+  %3 = load i32, ptr %2, align 4
+  call void @exit(i32 %3)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable(sync)
+define internal void @__crystal_raise_overflow() #1 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #2 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"struct.LibX::S" @"*mk:struct.LibX::S"() #2 {
+alloca:
+  %s = alloca %"struct.LibX::S", align 8
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc(Int32, Int32)^bench/fixtures/lowwait_proc_c_field.iyi:24", ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  %4 = call ptr @"~check_proc_is_not_closure"(%"->" %3)
+  %5 = getelementptr inbounds %"struct.LibX::S", ptr %s, i32 0, i32 0
+  store ptr %4, ptr %5, align 8
+  %6 = getelementptr inbounds %"struct.LibX::S", ptr %s, i32 0, i32 1
+  store i32 3, ptr %6, align 4
+  %7 = load %"struct.LibX::S", ptr %s, align 8
+  ret %"struct.LibX::S" %7
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"~procProc(Int32, Int32)^bench/fixtures/lowwait_proc_c_field.iyi:24"(i32 %x) #2 {
+entry:
+  %0 = add i32 %x, 1
+  ret i32 %0
+}
+
+define internal ptr @"~check_proc_is_not_closure"(%"->" %0) #0 {
+entry:
+  %1 = extractvalue %"->" %0, 0
+  %2 = extractvalue %"->" %0, 1
+  %3 = icmp eq ptr %2, null
+  br i1 %3, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  ret ptr %1
+
+ctx_is_not_null:                                  ; preds = %entry
+  call void @"*raise<String>:NoReturn"(ptr @"'passing a closure t...'")
+  unreachable
+}
+
+; Function Attrs: noreturn uwtable(sync)
+define internal void @"*raise<String>:NoReturn"(ptr %msg) #1 {
+entry:
+  call void @exit(i32 98)
+  unreachable
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { noreturn uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

@@ -1,0 +1,145 @@
+Expressions keyword=none
+  LibDef
+    name:
+      Path names=LibC global=false
+    body:
+      Expressions keyword=none
+        FunDef name="puts" real_name="puts"
+          args:
+            Arg name="s"
+              restriction:
+                Generic
+                  name:
+                    Path names=Pointer global=true
+                  type_vars:
+                    Path names=UInt8 global=false
+          return_type:
+            Path names=Int32 global=false
+        FunDef name="exit" real_name="exit"
+          args:
+            Arg name="status"
+              restriction:
+                Path names=Int32 global=false
+          return_type:
+            Path names=Void global=false
+        FunDef name="printf" real_name="printf"
+          args:
+            Arg name="fmt"
+              restriction:
+                Generic
+                  name:
+                    Path names=Pointer global=true
+                  type_vars:
+                    Path names=UInt8 global=false
+          return_type:
+            Path names=Int32 global=false
+        FunDef name="get_time" real_name="time"
+          args:
+            Arg name="t"
+              restriction:
+                Generic
+                  name:
+                    Path names=Pointer global=true
+                  type_vars:
+                    Path names=Void global=false
+          return_type:
+            Path names=Int64 global=false
+        TypeDef name="SizeT"
+          type_spec:
+            Path names=UInt64 global=false
+        CStructOrUnionDef name="TimeVal" union=false
+          body:
+            Expressions keyword=none
+              TypeDeclaration
+                var:
+                  Var name="tv_sec"
+                declared_type:
+                  Path names=Int64 global=false
+              TypeDeclaration
+                var:
+                  Var name="tv_usec"
+                declared_type:
+                  Path names=Int64 global=false
+        CStructOrUnionDef name="ValueHolder" union=true
+          body:
+            Expressions keyword=none
+              TypeDeclaration
+                var:
+                  Var name="as_int"
+                declared_type:
+                  Path names=Int32 global=false
+              TypeDeclaration
+                var:
+                  Var name="as_float"
+                declared_type:
+                  Path names=Float32 global=false
+        EnumDef
+          name:
+            Path names=SeekMode global=false
+          members:
+            Arg name="Set"
+              default_value:
+                NumberLiteral value="0" kind=i32
+            Arg name="Current"
+              default_value:
+                NumberLiteral value="1" kind=i32
+            Arg name="End"
+              default_value:
+                NumberLiteral value="2" kind=i32
+        ExternalVar name="errno"
+          type_spec:
+            Path names=Int32 global=false
+  FunDef name="standalone_add" real_name="standalone_add"
+    args:
+      Arg name="a"
+        restriction:
+          Path names=Int32 global=false
+      Arg name="b"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Return
+        Call name="+"
+          obj:
+            Var name="a"
+          args:
+            Var name="b"
+  FunDef name="out_arguments" real_name="out_arguments"
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        Call name="get_time"
+          obj:
+            Path names=LibC global=false
+          args:
+            Out
+              Var name="seconds"
+        Call name="puts"
+          obj:
+            Path names=LibC global=false
+          args:
+            Out
+              InstanceVar name="@buffer"
+        Call name="exit"
+          obj:
+            Path names=LibC global=false
+          args:
+            Out
+              Underscore
+        Call name="printf"
+          obj:
+            Path names=LibC global=false
+          args:
+            NilLiteral
+          named_args:
+            NamedArgument name="count":
+              Out
+                Var name="written"
+        Call name="+"
+          obj:
+            Var name="seconds"
+          args:
+            Var name="written"

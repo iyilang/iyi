@@ -42,7 +42,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-release-diff.XXXXXX")" || exit 1
 WORK="$(cd "$WORK" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 # Python starts it: on Windows bin/iyi is a shell script, which CreateProcess refuses (WinError 193).
 [ ! -x "$REPO/.build/iyi.exe" ] || IYI="${IYI_COMPILER:-$REPO/.build/iyi.exe}"
 FIX="$REPO/bench/fixtures/release_diff"

@@ -1,0 +1,1 @@
+ERROR: 'area' is ambiguous here: it is exported by both ImportClash::Left and ImportClash::Right. Qualify the call, or narrow one of the imports' name lists.

@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_dead_untyped_branch.iyi",
+   "new_block_local_box.iyi-9958212a456b.0"
+  ],
+  [
+   "@TMP0@/boundary/new_generic_def.iyi",
+   "new_block_local_box.iyi-9958212a456b.1"
+  ],
+  [
+   "@TMP0@/boundary/new_nested_inner.hosted.txt",
+   "new_block_local_box.iyi-9958212a456b.2"
+  ],
+  [
+   "@TMP0@/boundary/new_nested_inner_unit.hosted.txt",
+   "new_block_local_box.iyi-9958212a456b.3"
+  ],
+  [
+   "@TMP0@/boundary/new_param_shadow.iyi",
+   "new_block_local_box.iyi-9958212a456b.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_block_local_box.hosted"
+}

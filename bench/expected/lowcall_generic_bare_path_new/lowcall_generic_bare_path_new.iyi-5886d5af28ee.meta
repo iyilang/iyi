@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_generic_bare_path_new.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_generic_bare_path_new.iyi-5886d5af28ee.0"
+  ],
+  [
+   "@TMP0@/lowcall_generic_bare_path_new.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_generic_bare_path_new.iyi-5886d5af28ee.1"
+  ]
+ ]
+}

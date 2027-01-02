@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/cg_splat_loop.iyi:22:1
+
+ 22 | fun test_splat_loop(a : Int32, b : Int32) : Int32
+      ^
+Error: `fun test_splat_loop` is a C function the compiler does not check, and `bench/fixtures/cg_splat_loop.iyi` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

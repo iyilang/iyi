@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_ivar_union_refused.iyi:5:3
+
+ 5 | @a : Int32 | Nil = "x"
+     ^-
+Error: instance variable '@a' of K must be (Int32 | Nil), not (Int32 | String | Nil)

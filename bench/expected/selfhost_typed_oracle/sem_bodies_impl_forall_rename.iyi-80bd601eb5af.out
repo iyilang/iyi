@@ -1,0 +1,43 @@
+1:1 TraitDef Nil
+2:3 Def Nil
+5:1 ClassDef Nil
+6:3 Expressions Nil
+6:3 Def Nil
+9:3 Def Nil
+13:3 Def Nil
+18:1 ImplDef Nil
+19:3 Expressions Nil
+19:3 Def Nil
+23:3 Def Nil
+27:3 Def Nil
+31:3 Def Nil
+35:3 Def Nil
+40:1 Assign Pair(Int32, String)
+40:1 Var Pair(Int32, String)
+40:8 Call Pair(Int32, String)
+40:8 Generic Pair(Int32, String).class
+40:8 Path Pair(A, B).class
+40:13 Path Int32
+40:20 Path String
+40:32 NumberLiteral Int32
+40:35 StringLiteral String
+41:1 Assign String
+41:1 Var String
+41:9 Call String
+41:9 Var Pair(Int32, String)
+42:1 Assign Pair(String, Int32)
+42:1 Var Pair(String, Int32)
+42:11 Call Pair(String, Int32)
+42:11 Var Pair(Int32, String)
+43:1 Assign String
+43:1 Var String
+43:9 Call String
+43:9 Var Pair(String, Int32)
+43:23 NumberLiteral Int32
+44:1 Assign Tuple(Int32, String)
+44:1 Var Tuple(Int32, String)
+44:8 Call Tuple(Int32, String)
+44:8 Var Pair(Int32, String)
+44:18 Block String
+44:21 Var Int32
+44:28 StringLiteral String

@@ -1,0 +1,4 @@
+1:1 Def Nil
+5:1 Call Int32
+5:5 NumberLiteral Int32
+5:8 NumberLiteral Int32

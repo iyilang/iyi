@@ -1,0 +1,33 @@
+In macro_def.iyi:8:6
+
+ 8 | puts held
+          ^---
+Error: instantiating 'held()'
+
+
+In macro_def.iyi:7:1
+
+ 7 | make held
+     ^
+Error: expanding macro
+
+
+There was a problem expanding macro 'make'
+
+Called macro defined in macro_def.iyi:1:1
+
+ 1 | macro make(name)
+
+Which expanded to:
+
+   1 | def held : Int32
+ > 2 |   1.zork
+   3 | end
+Error: undefined method 'zork' for Int32
+
+Int32 trace:
+
+  macro make (in @REPO@/bench/fixtures/error_text/macro_def.iyi:1):2
+
+        1.zork
+

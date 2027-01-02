@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_own_fun_nil_refused.iyi:8:17
+
+ 8 | puts own_length(nil)
+                     ^
+Error: expected argument #1 to 'own_length' to be Pointer(UInt8), not Nil
+
+Overloads are:
+ - own_length(place : Pointer(UInt8))

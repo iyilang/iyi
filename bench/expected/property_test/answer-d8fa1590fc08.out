@@ -1,0 +1,15 @@
+ok - a failing array shrinks to the one value that breaks it
+ok - a negative bound shrinks toward zero from below
+ok - a string shrinks to the character that breaks it
+ok - a pair shrinks each side until their sum is just past the bound
+ok - a passing property answers nil
+ok - map and filter shape the values
+ok - one_of prefers earlier values
+ok - the same name draws the same values
+ok - a property whose filter takes nothing fails
+ok - a property whose generator panics fails
+ok - a refused value of some cases is passed over
+ok - a panic of a task the property starts is the property's
+ok - reversing twice changes nothing
+ok - a seed names the same values on every system
+14 named tests: 14 passed, 0 failed

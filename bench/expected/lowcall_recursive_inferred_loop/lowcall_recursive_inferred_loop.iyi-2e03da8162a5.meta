@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_recursive_inferred_loop.ll",
+   "lowcall_recursive_inferred_loop.iyi-2e03da8162a5.0"
+  ],
+  [
+   "@TMP0@/lowcall_recursive_inferred_loop.o",
+   "lowcall_recursive_inferred_loop.iyi-2e03da8162a5.1"
+  ]
+ ]
+}

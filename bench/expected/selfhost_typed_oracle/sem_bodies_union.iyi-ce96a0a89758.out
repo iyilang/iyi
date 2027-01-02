@@ -1,0 +1,15 @@
+1:1 Assign Int32
+1:1 Var Int32
+1:5 NumberLiteral Int32
+2:1 Assign Bool
+2:1 Var Bool
+2:5 BoolLiteral Bool
+3:1 Assign Bool
+3:1 Var Bool
+3:5 Var Bool
+4:1 Assign Nil
+4:1 Var Nil
+4:5 NilLiteral Nil
+5:1 Assign Int32
+5:1 Var Int32
+5:5 NumberLiteral Int32

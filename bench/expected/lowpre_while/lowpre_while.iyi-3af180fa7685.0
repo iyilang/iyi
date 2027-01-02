@@ -1,0 +1,322 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"IyiWorkers::preempt" = internal thread_local(localexec) global i64 0
+@"IyiWorkers::preempt_slot" = internal global i64 40
+@"IyiWorkers::started" = internal global i32 0
+@"IyiWorkers::preempted" = internal global i32 0
+@"String:headed" = internal constant i8 1
+@"Regex:headed" = internal constant i8 0
+@"Exception:headed" = internal constant i8 0
+@"Library:headed" = internal constant i8 0
+@"IyiHeap:headed" = internal constant i8 0
+@"IyiRuntimeLock:headed" = internal constant i8 0
+@"IyiWorkers:headed" = internal constant i8 0
+@"Reference:headed" = internal constant i8 0
+@"Int:headed" = internal constant i8 0
+@"Float:headed" = internal constant i8 0
+@"Number:headed" = internal constant i8 0
+@"Pointer(UInt8):headed" = internal constant i8 0
+@"Pointer(Pointer(UInt8)):headed" = internal constant i8 0
+@"Pointer(Void):headed" = internal constant i8 0
+@"IyiAtomic:headed" = internal constant i8 0
+@"Struct:headed" = internal constant i8 0
+@"Enum:headed" = internal constant i8 0
+@"Value:headed" = internal constant i8 0
+@"Object:headed" = internal constant i8 0
+@"__iyi_gc_layouts:table" = internal constant [96 x i64] [i64 19, i64 1, i64 12, i64 9, i64 0, i64 0, i64 4, i64 0, i64 0, i64 0, i64 0, i64 5, i64 0, i64 0, i64 0, i64 0, i64 6, i64 0, i64 0, i64 0, i64 0, i64 7, i64 0, i64 0, i64 0, i64 0, i64 8, i64 0, i64 0, i64 0, i64 0, i64 9, i64 0, i64 0, i64 0, i64 0, i64 10, i64 0, i64 0, i64 0, i64 0, i64 21, i64 0, i64 0, i64 0, i64 0, i64 24, i64 0, i64 0, i64 0, i64 0, i64 25, i64 0, i64 0, i64 0, i64 0, i64 29, i64 0, i64 0, i64 0, i64 0, i64 30, i64 0, i64 0, i64 0, i64 0, i64 31, i64 0, i64 0, i64 0, i64 0, i64 38, i64 0, i64 0, i64 0, i64 0, i64 39, i64 0, i64 0, i64 0, i64 0, i64 40, i64 0, i64 0, i64 0, i64 0, i64 44, i64 0, i64 0, i64 0, i64 0, i64 45, i64 0, i64 0, i64 0, i64 0]
+@__iyi_gc_layouts = global ptr @"__iyi_gc_layouts:table"
+@__iyi_marking = global i8 0
+
+define internal void @__iyi_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @"*IyiWorkers::start:Nil"() #6
+  %0 = call i32 @"*count<Int32>:Int32"(i32 5) #6
+  %1 = call i32 @"*IyiWorkers::started:Int32"() #6
+  %2 = add i32 %0, %1
+  call void @"*finish<Int32>:NoReturn"(i32 %2) #6
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: cold noinline uwtable(sync)
+define void @__iyi_preempt() #1 {
+entry:
+  call void @"*IyiWorkers::preempted:Nil"()
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #2 {
+entry:
+  call void @__iyi_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*IyiWorkers::start:Nil"() #2 {
+alloca:
+  %i = alloca i32, align 4
+  %0 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @"*IyiWorkers::preempt"(ptr %0)
+  %1 = load ptr, ptr %0, align 8
+  store i64 0, ptr %1, align 8
+  store i32 0, ptr %i, align 4
+  br label %while
+
+while:                                            ; preds = %body, %entry
+  %2 = load i32, ptr %i, align 4
+  %3 = icmp slt i32 %2, 2
+  br i1 %3, label %body, label %fail
+
+body:                                             ; preds = %while
+  %4 = load i32, ptr %i, align 4
+  %5 = add i32 %4, 1
+  store i32 %5, ptr %i, align 4
+  br label %while
+
+fail:                                             ; preds = %while
+  %6 = call i32 @"*Library::sum_to<Int32>:Int32$runtime"(i32 3)
+  %7 = load i32, ptr %i, align 4
+  %8 = add i32 %6, %7
+  store i32 %8, ptr @"IyiWorkers::started", align 4
+  ret void
+}
+
+; Function Attrs: noinline
+define dso_local void @"*IyiWorkers::preempt"(ptr %0) #3 {
+entry:
+  store ptr @"IyiWorkers::preempt", ptr %0, align 8
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Library::sum_to<Int32>:Int32$runtime"(i32 %n) #2 {
+alloca:
+  %s = alloca i32, align 4
+  %i = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 0, ptr %s, align 4
+  store i32 0, ptr %i, align 4
+  br label %while
+
+while:                                            ; preds = %body, %entry
+  %0 = load i32, ptr %i, align 4
+  %1 = icmp slt i32 %0, %n
+  br i1 %1, label %body, label %fail
+
+body:                                             ; preds = %while
+  %2 = load i32, ptr %s, align 4
+  %3 = load i32, ptr %i, align 4
+  %4 = add i32 %2, %3
+  store i32 %4, ptr %s, align 4
+  %5 = load i32, ptr %i, align 4
+  %6 = add i32 %5, 1
+  store i32 %6, ptr %i, align 4
+  br label %while
+
+fail:                                             ; preds = %while
+  %7 = load i32, ptr %s, align 4
+  ret i32 %7
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*count<Int32>:Int32"(i32 %n) #2 {
+alloca:
+  %0 = alloca ptr, align 8
+  %1 = alloca ptr, align 8
+  %s = alloca i32, align 4
+  %i = alloca i32, align 4
+  %j = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 0, ptr %s, align 4
+  store i32 0, ptr %i, align 4
+  %2 = call i64 asm "adrp $0, ${1:c}@TLVPPAGE\0A\09ldr $0, [$0, ${1:c}@TLVPPAGEOFF]", "=r,s"(ptr @"IyiWorkers::preempt") #7
+  %3 = add i64 %2, 8
+  %4 = inttoptr i64 %3 to ptr
+  %5 = load i32, ptr %4, align 4
+  %6 = zext i32 %5 to i64
+  call void @"*IyiWorkers::preempt"(ptr %1)
+  %7 = load ptr, ptr %1, align 8
+  %8 = ptrtoint ptr %7 to i64
+  %9 = call i64 asm sideeffect "mrs $0, tpidrro_el0", "=r"() #8
+  %10 = and i64 %9, -8
+  %11 = inttoptr i64 %10 to ptr
+  %12 = getelementptr i64, ptr %11, i64 %6
+  %13 = load i64, ptr %12, align 8
+  %14 = sub i64 %8, %13
+  %15 = insertvalue { i64, i64 } undef, i64 %6, 0
+  %16 = insertvalue { i64, i64 } %15, i64 %14, 1
+  br label %while
+
+while:                                            ; preds = %preempt_resume4, %preempt_resume, %entry
+  %17 = load i32, ptr %i, align 4
+  %18 = icmp slt i32 %17, %n
+  br i1 %18, label %body, label %fail
+
+body:                                             ; preds = %while
+  %19 = load i32, ptr %i, align 4
+  %20 = add i32 %19, 1
+  store i32 %20, ptr %i, align 4
+  %21 = load i32, ptr %i, align 4
+  %22 = icmp eq i32 %21, 2
+  br i1 %22, label %then, label %else
+
+fail:                                             ; preds = %while
+  store i32 0, ptr %j, align 4
+  %23 = call i64 asm "adrp $0, ${1:c}@TLVPPAGE\0A\09ldr $0, [$0, ${1:c}@TLVPPAGEOFF]", "=r,s"(ptr @"IyiWorkers::preempt") #7
+  %24 = add i64 %23, 8
+  %25 = inttoptr i64 %24 to ptr
+  %26 = load i32, ptr %25, align 4
+  %27 = zext i32 %26 to i64
+  call void @"*IyiWorkers::preempt"(ptr %0)
+  %28 = load ptr, ptr %0, align 8
+  %29 = ptrtoint ptr %28 to i64
+  %30 = call i64 asm sideeffect "mrs $0, tpidrro_el0", "=r"() #8
+  %31 = and i64 %30, -8
+  %32 = inttoptr i64 %31 to ptr
+  %33 = getelementptr i64, ptr %32, i64 %27
+  %34 = load i64, ptr %33, align 8
+  %35 = sub i64 %29, %34
+  %36 = insertvalue { i64, i64 } undef, i64 %27, 0
+  %37 = insertvalue { i64, i64 } %36, i64 %35, 1
+  br label %while1
+
+then:                                             ; preds = %body
+  %38 = extractvalue { i64, i64 } %16, 0
+  %39 = call i64 asm sideeffect "mrs $0, tpidrro_el0", "=r"() #8
+  %40 = and i64 %39, -8
+  %41 = inttoptr i64 %40 to ptr
+  %42 = getelementptr i64, ptr %41, i64 %38
+  %43 = load i64, ptr %42, align 8
+  %44 = extractvalue { i64, i64 } %16, 1
+  %45 = add i64 %43, %44
+  %46 = inttoptr i64 %45 to ptr
+  %47 = load volatile i64, ptr %46, align 8
+  %48 = icmp ne i64 %47, 0
+  br i1 %48, label %preempt, label %preempt_resume
+
+preempt:                                          ; preds = %then
+  call void @__iyi_preempt()
+  br label %preempt_resume
+
+preempt_resume:                                   ; preds = %preempt, %then
+  br label %while, !llvm.loop !0
+
+else:                                             ; preds = %body
+  %49 = load i32, ptr %s, align 4
+  %50 = load i32, ptr %i, align 4
+  %51 = add i32 %49, %50
+  store i32 %51, ptr %s, align 4
+  %52 = extractvalue { i64, i64 } %16, 0
+  %53 = call i64 asm sideeffect "mrs $0, tpidrro_el0", "=r"() #8
+  %54 = and i64 %53, -8
+  %55 = inttoptr i64 %54 to ptr
+  %56 = getelementptr i64, ptr %55, i64 %52
+  %57 = load i64, ptr %56, align 8
+  %58 = extractvalue { i64, i64 } %16, 1
+  %59 = add i64 %57, %58
+  %60 = inttoptr i64 %59 to ptr
+  %61 = load volatile i64, ptr %60, align 8
+  %62 = icmp ne i64 %61, 0
+  br i1 %62, label %preempt5, label %preempt_resume4
+
+preempt5:                                         ; preds = %else
+  call void @__iyi_preempt()
+  br label %preempt_resume4
+
+preempt_resume4:                                  ; preds = %preempt5, %else
+  br label %while, !llvm.loop !0
+
+while1:                                           ; preds = %preempt_resume6, %fail
+  %63 = load i32, ptr %j, align 4
+  %64 = add i32 %63, 1
+  store i32 %64, ptr %j, align 4
+  %65 = load i32, ptr %j, align 4
+  %66 = icmp eq i32 %65, 3
+  br i1 %66, label %then2, label %else3
+
+then2:                                            ; preds = %while1
+  br label %exit
+
+else3:                                            ; preds = %while1
+  %67 = extractvalue { i64, i64 } %37, 0
+  %68 = call i64 asm sideeffect "mrs $0, tpidrro_el0", "=r"() #8
+  %69 = and i64 %68, -8
+  %70 = inttoptr i64 %69 to ptr
+  %71 = getelementptr i64, ptr %70, i64 %67
+  %72 = load i64, ptr %71, align 8
+  %73 = extractvalue { i64, i64 } %37, 1
+  %74 = add i64 %72, %73
+  %75 = inttoptr i64 %74 to ptr
+  %76 = load volatile i64, ptr %75, align 8
+  %77 = icmp ne i64 %76, 0
+  br i1 %77, label %preempt7, label %preempt_resume6
+
+preempt7:                                         ; preds = %else3
+  call void @__iyi_preempt()
+  br label %preempt_resume6
+
+preempt_resume6:                                  ; preds = %preempt7, %else3
+  br label %while1, !llvm.loop !2
+
+exit:                                             ; preds = %then2
+  %78 = load i32, ptr %s, align 4
+  %79 = load i32, ptr %j, align 4
+  %80 = add i32 %78, %79
+  ret i32 %80
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*IyiWorkers::started:Int32"() #2 {
+entry:
+  %0 = load i32, ptr @"IyiWorkers::started", align 4
+  ret i32 %0
+}
+
+; Function Attrs: noreturn uwtable(sync)
+define internal void @"*finish<Int32>:NoReturn"(i32 %status) #4 {
+entry:
+  call void @exit(i32 %status)
+  unreachable
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #5
+
+; Function Attrs: uwtable(sync)
+define internal void @"*IyiWorkers::preempted:Nil"() #2 {
+entry:
+  %0 = load i32, ptr @"IyiWorkers::preempted", align 4
+  %1 = add i32 %0, 1
+  store i32 %1, ptr @"IyiWorkers::preempted", align 4
+  ret void
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { cold noinline uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #3 = { noinline "probe-stack"="inline-asm" }
+attributes #4 = { noreturn uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #5 = { noreturn }
+attributes #6 = { noinline }
+attributes #7 = { nounwind willreturn memory(none) }
+attributes #8 = { nounwind willreturn memory(inaccessiblemem: readwrite) }
+
+!0 = distinct !{!0, !1}
+!1 = !{!"iyi.preempt"}
+!2 = distinct !{!2, !1}

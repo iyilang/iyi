@@ -1,0 +1,15 @@
+Type: Int32 (struct)
+  visibility: public
+  abstract: false
+  superclass: Int
+  parents: [Int]
+  Def: plain_one
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+  Def: self.plain_zero
+    visibility: public
+    abstract: false
+    args: []
+    return_type: self

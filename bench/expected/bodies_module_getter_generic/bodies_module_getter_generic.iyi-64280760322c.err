@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_module_getter_generic.iyi:16:8
+
+ 16 | puts g.mv
+             ^-
+Error: private method 'mv' called for TcGenMod(T)

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_previous_def_outside.iyi:2:6
+
+ 2 | puts previous_def
+          ^-----------
+Error: can't use 'previous_def' outside method

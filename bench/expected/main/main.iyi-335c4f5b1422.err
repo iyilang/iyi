@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In main.iyi:7:18
+
+ 7 | @bytes : UInt8[sizeof(Point)]
+                    ^
+Error: can't use sizeof(Point) as a generic type argument

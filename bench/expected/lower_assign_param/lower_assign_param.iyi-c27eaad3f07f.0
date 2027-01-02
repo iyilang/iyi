@@ -1,0 +1,114 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Bool | Int32)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Int32:type_id" = internal constant i32 11
+@"Bool:type_id" = internal constant i32 22
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %0 = alloca %"(Bool | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call i32 @"*bump<Int32>:Int32"(i32 5) #2
+  %2 = call i32 @"*reassign_if<Int32, Bool>:Int32"(i32 3, i1 true) #2
+  %3 = load i32, ptr @"Int32:type_id", align 4
+  %4 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 0
+  store i32 %3, ptr %4, align 4
+  %5 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 1
+  store i32 1, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %6, align 4
+  %7 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %7, align 4
+  %8 = load %"(Bool | Int32)", ptr %0, align 8
+  %9 = call %"(Bool | Int32)" @"*assign_union<(Bool | Int32)>:(Bool | Int32)"(%"(Bool | Int32)" %8) #2
+  ret void
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*bump<Int32>:Int32"(i32 %x) #1 {
+alloca:
+  %x1 = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %x, ptr %x1, align 4
+  %0 = load i32, ptr %x1, align 4
+  %1 = add i32 %0, 1
+  store i32 %1, ptr %x1, align 4
+  %2 = load i32, ptr %x1, align 4
+  ret i32 %2
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*reassign_if<Int32, Bool>:Int32"(i32 %x, i1 %c) #1 {
+alloca:
+  %x1 = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %x, ptr %x1, align 4
+  br i1 %c, label %then, label %else
+
+then:                                             ; preds = %entry
+  store i32 10, ptr %x1, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %0 = load i32, ptr %x1, align 4
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Bool | Int32)" @"*assign_union<(Bool | Int32)>:(Bool | Int32)"(%"(Bool | Int32)" %x) #1 {
+alloca:
+  %x1 = alloca %"(Bool | Int32)", align 8
+  %0 = alloca %"(Bool | Int32)", align 8
+  %1 = alloca %"(Bool | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"(Bool | Int32)" %x, ptr %0, align 8
+  %2 = load %"(Bool | Int32)", ptr %0, align 8
+  store %"(Bool | Int32)" %2, ptr %x1, align 8
+  %3 = getelementptr inbounds i8, ptr %x1, i64 4
+  store i32 0, ptr %3, align 4
+  %4 = load i32, ptr @"Bool:type_id", align 4
+  %5 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 0
+  store i32 %4, ptr %5, align 4
+  %6 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 1
+  store i64 1, ptr %6, align 8
+  %7 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %7, align 4
+  %8 = load %"(Bool | Int32)", ptr %1, align 8
+  store %"(Bool | Int32)" %8, ptr %x1, align 8
+  %9 = getelementptr inbounds i8, ptr %x1, i64 4
+  store i32 0, ptr %9, align 4
+  %10 = load %"(Bool | Int32)", ptr %x1, align 8
+  ret %"(Bool | Int32)" %10
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noinline }

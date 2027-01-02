@@ -1,0 +1,147 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(First | Int32)" = type { i32, [1 x i64] }
+%First = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Int32:type_id" = internal constant i32 12
+@"First:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %argument = alloca i32, align 4
+  %item = alloca %"(First | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = load i32, ptr @"Int32:type_id", align 4
+  %1 = getelementptr inbounds %"(First | Int32)", ptr %item, i32 0, i32 0
+  store i32 %0, ptr %1, align 4
+  %2 = getelementptr inbounds %"(First | Int32)", ptr %item, i32 0, i32 1
+  store i32 1, ptr %2, align 4
+  %3 = getelementptr inbounds i8, ptr %item, i64 4
+  store i32 0, ptr %3, align 4
+  %4 = getelementptr inbounds i8, ptr %item, i64 12
+  store i32 0, ptr %4, align 4
+  %5 = call ptr @.2A.First.5E.Reference.3A..3A.new.3A.First()
+  %6 = load i32, ptr @"First:type_id", align 4
+  %7 = getelementptr inbounds %"(First | Int32)", ptr %item, i32 0, i32 0
+  store i32 %6, ptr %7, align 4
+  %8 = getelementptr inbounds %"(First | Int32)", ptr %item, i32 0, i32 1
+  store ptr %5, ptr %8, align 8
+  %9 = getelementptr inbounds i8, ptr %item, i64 4
+  store i32 0, ptr %9, align 4
+  store i32 7, ptr %argument, align 4
+  %10 = call i32 @.2A.branch.3C.Bool.3E..3A.Int32(i1 true) #3
+  %11 = call i32 @.2A.branch.3C.Bool.3E..3A.Int32(i1 false) #3
+  %12 = add i32 %10, %11
+  %13 = load i32, ptr %argument, align 4
+  %14 = add i32 %12, %13
+  call void @exit(i32 %14)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.First.5E.Reference.3A..3A.new.3A.First() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%First, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%First, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %First, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"First:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i32 @.2A.branch.3C.Bool.3E..3A.Int32(i1 %flag) #0 {
+alloca:
+  %choice = alloca i1, align 1
+  %item = alloca %"(First | Int32)", align 8
+  %flag1 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i1 %flag, ptr %flag1, align 1
+  %0 = load i1, ptr %flag1, align 1
+  store i1 %0, ptr %choice, align 1
+  %1 = load i1, ptr %choice, align 1
+  br i1 %1, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = call ptr @.2A.First.5E.Reference.3A..3A.new.3A.First()
+  %3 = load i32, ptr @"First:type_id", align 4
+  %4 = getelementptr inbounds %"(First | Int32)", ptr %item, i32 0, i32 0
+  store i32 %3, ptr %4, align 4
+  %5 = getelementptr inbounds %"(First | Int32)", ptr %item, i32 0, i32 1
+  store ptr %2, ptr %5, align 8
+  %6 = getelementptr inbounds i8, ptr %item, i64 4
+  store i32 0, ptr %6, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %7 = load i32, ptr @"Int32:type_id", align 4
+  %8 = getelementptr inbounds %"(First | Int32)", ptr %item, i32 0, i32 0
+  store i32 %7, ptr %8, align 4
+  %9 = getelementptr inbounds %"(First | Int32)", ptr %item, i32 0, i32 1
+  store i32 9, ptr %9, align 4
+  %10 = getelementptr inbounds i8, ptr %item, i64 4
+  store i32 0, ptr %10, align 4
+  %11 = getelementptr inbounds i8, ptr %item, i64 12
+  store i32 0, ptr %11, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %12 = getelementptr inbounds %"(First | Int32)", ptr %item, i32 0, i32 0
+  %13 = load i32, ptr %12, align 4
+  %14 = load i32, ptr @"First:type_id", align 4
+  %15 = icmp eq i32 %14, %13
+  br i1 %15, label %then2, label %else3
+
+then2:                                            ; preds = %exit
+  br label %exit4
+
+else3:                                            ; preds = %exit
+  %16 = getelementptr inbounds %"(First | Int32)", ptr %item, i32 0, i32 1
+  %17 = load i32, ptr %16, align 4
+  br label %exit4
+
+exit4:                                            ; preds = %else3, %then2
+  %18 = phi i32 [ 7, %then2 ], [ %17, %else3 ]
+  ret i32 %18
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

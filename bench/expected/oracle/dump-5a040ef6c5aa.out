@@ -1,0 +1,80 @@
+module        std/list
+source        @REPO@/src/std/list.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           26 line(s)
+initialiser   none
+hashes
+  interface      6091c60e6f1a9b03ac3ad24f11021b25
+  implementation 060115bdd894ae1257e598e3b19faf77
+  source         37192b7c60378a846e125f927888ef49
+imports
+  std/enumerable — interface c4f88168ed39ef6d5a3146c078e30adc, implementation 54e2070c8fe8a3ee6e699a48fcb0c977
+  std/iterator — interface 2d72ef0661d48294fff694d3d1403dd9, implementation 017045cedd77caf40a785886dea56734
+library       iyi's prelude
+unsafe        a list is trusted to cross tasks under @[Share] because what it holds is copied in at the boundary
+extend self   true
+names imported
+  import std/enumerable::{Enumerable}
+  import std/iterator::{Iterator, Stop}
+exports
+  pub struct List(T)
+    @items : ::Array(T)
+    def ==(other : List(U)) : Bool forall U
+    def [](index : Int32) : T
+    def []?(index : Int32) : T | ::Nil
+    protected def adopt(items : Array(T)) : Nil
+    def appended(item : T) : List(T)
+    def at(index : Int32) : T
+    def concatenated(other : List(T)) : List(T)
+    def empty? : Bool
+    def hash : Int32
+    def initialize(items : Array(T)) : Nil
+    def inspect : String
+    protected def self.owning(items : Array(T)) : List(T)
+    def size : Int32
+    def to_s : String
+  pub class ListIterator(T)
+    @list : ::Std::List::List(T)
+    @index : ::Int32
+    def initialize(list : List(T))
+    def next : T | Stop
+  impl ::Std::Enumerable::Enumerable for ::Std::List::List(T) forall T
+    type Elem = T
+    def each(& : (T -> Nil)) : Nil
+  impl ::Std::Iterator::Iterator for ::Std::List::ListIterator(T) forall T
+    type Elem = T
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies
+  List#==(other : List(U))
+  List#[](index : Int32)
+  List#[]?(index : Int32)
+  List#adopt(items : Array(T))
+  List#appended(item : T)
+  List#at(index : Int32)
+  List#concatenated(other : List(T))
+  List#empty?()
+  List#hash()
+  List#initialize(items : Array(T))
+  List#inspect()
+  List#self.owning(items : Array(T))
+  List#size()
+  List#to_s()
+  ListIterator#initialize(list : List(T))
+  ListIterator#next()
+  Std::Enumerable::Enumerable for Std::List::List(T)#each()& : (T -> Nil)
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

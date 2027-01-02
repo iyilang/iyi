@@ -1,0 +1,15 @@
+Type: Lib (module)
+  visibility: public
+  abstract: false
+  Type: Lib::Array (class)
+    visibility: public
+    abstract: false
+    type_vars: [T]
+    superclass: Reference
+    parents: [Reference]
+  Type: Lib::Hash (class)
+    visibility: public
+    abstract: false
+    type_vars: [K, V]
+    superclass: Reference
+    parents: [Reference]

@@ -1,0 +1,14 @@
+In module_local.iyi:4:1
+
+ 4 | def total(prices : Array(Int32)) : Int32
+     ^----
+Error: instantiating 'ModuleLocal.total(Array(Int32))'
+
+
+In module_local.iyi:7:3
+
+ 7 | summ
+     ^---
+Error: undefined local variable or method 'summ' for ModuleLocal:Module
+
+Did you mean 'sum'?

@@ -1,0 +1,1 @@
+Error: class variable '@@held' of Holder is not nilable (it's Int32) so it must have an initializer

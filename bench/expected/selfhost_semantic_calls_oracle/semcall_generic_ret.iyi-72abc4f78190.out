@@ -1,0 +1,2 @@
+make_cell.value() => Cell(Int32)::value() -> Int32 [cover all]
+make_pointer.value() => Pointer(Int32)::value() -> Int32 [cover all]

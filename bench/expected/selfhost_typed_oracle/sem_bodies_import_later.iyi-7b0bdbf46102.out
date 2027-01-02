@@ -1,0 +1,10 @@
+1:1 ImportDecl Nil
+1:1 UsingDecl Nil
+3:1 Assign BodiesScopeUser::Reader
+3:1 Var BodiesScopeUser::Reader
+3:5 Call BodiesScopeUser::Reader
+3:5 Path BodiesScopeUser::Reader.class
+4:1 Call Int32
+4:1 Var BodiesScopeUser::Reader
+5:1 Call Int32
+5:1 Var BodiesScopeUser::Reader

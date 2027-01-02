@@ -1,0 +1,67 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      ArrayLiteral
+        Call name="+"
+          obj:
+            Call name="x"
+          args:
+            NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+        Call name="z"
+          obj:
+            Call name="y"
+  Assign
+    target:
+      Var name="b"
+    value:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="c"
+    value:
+      ArrayLiteral
+        ArrayLiteral
+          NumberLiteral value="1" kind=i32
+          NumberLiteral value="2" kind=i32
+        ArrayLiteral
+          NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="d"
+    value:
+      ArrayLiteral
+        RangeLiteral exclusive=false
+          from:
+            NumberLiteral value="1" kind=i32
+          to:
+            NumberLiteral value="2" kind=i32
+        Call name="x"
+  Assign
+    target:
+      Var name="e"
+    value:
+      ArrayLiteral
+        ArrayLiteral
+          Call name="+"
+            obj:
+              Call name="x"
+            args:
+              NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="f"
+    value:
+      ArrayLiteral
+        Call name="y"
+          obj:
+            Call name="x"
+        Call name="+"
+          obj:
+            StringLiteral value="s"
+          args:
+            StringLiteral value="t"

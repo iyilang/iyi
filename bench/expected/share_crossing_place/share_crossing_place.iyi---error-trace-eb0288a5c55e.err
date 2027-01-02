@@ -1,0 +1,5 @@
+In share_crossing_place.iyi:5:10
+
+ 5 | serve(1, [1])
+              ^
+Error: serve hands `rows : Array(Int32)` to other threads, several at once, and it is not Share: Array(Int32)'s field @size is assigned in `append`. Hand it a copy (SPEC.md III.4.4)

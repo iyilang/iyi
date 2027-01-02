@@ -1,0 +1,17 @@
+Type: LibDemo (lib)
+  visibility: public
+  abstract: false
+  Def: alpha
+    visibility: public
+    real_name: alpha
+    varargs: false
+    abstract: false
+    args: []
+    return_type: Int32
+  Def: beta
+    visibility: public
+    real_name: beta
+    varargs: false
+    abstract: false
+    args: []
+    return_type: Int32

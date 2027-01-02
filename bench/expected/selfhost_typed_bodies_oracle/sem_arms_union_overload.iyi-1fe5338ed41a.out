@@ -1,0 +1,7 @@
+9:1 consume(Int32)|10:3 Var Int32
+13:1 consume(String)|14:3 Call Int32
+13:1 consume(String)|14:3 Var String
+1:1 choose(Bool)|2:3 If (Int32 | String)
+1:1 choose(Bool)|2:6 Var Bool
+1:1 choose(Bool)|3:5 NumberLiteral Int32
+1:1 choose(Bool)|5:5 StringLiteral String

@@ -1,0 +1,42 @@
+(Int32 | Node | String)
+5
+(Int32 | Node | String)
+str
+(Int32 | Node | String)
+node
+9
+changed
+other
+copy 4
+hash 4
+array 8
+3
+4
+8
+7
+1
+8
+8
+10
+(Pointer(Int32) | Pointer(String))
+false
+true
+t1
+(Pointer(Int32) | Pointer(String))
+false
+true
+40
+41
+50
+41
+51
+7
+seven
+60
+61
+60
+false
+70
+71
+B
+B

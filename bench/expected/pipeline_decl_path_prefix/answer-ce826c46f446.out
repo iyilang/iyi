@@ -1,0 +1,22 @@
+body of Base2::Inner::Late
+Extra through the superclass
+Base::Inner
+Leaf
+Found through the grandparent
+Piece through the included module
+Item through the generic superclass
+Leaf under its own name
+Fourth through the superclass, two names deep
+Own in Outer::Mid2::Part
+Outer::Part
+Global in Base::Inner
+Key through a private type
+Key through a private type
+Mark under Odd::Odd::Hid
+ViaAlias in Target::Inner
+Direct in Target
+Item through the generic superclass
+typed
+Base2::Inner::Late
+Derived2::Inner
+1

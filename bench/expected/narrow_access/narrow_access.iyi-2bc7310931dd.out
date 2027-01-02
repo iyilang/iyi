@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/narrow_access.o -o @TMP0@/corpus/narrow_access  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

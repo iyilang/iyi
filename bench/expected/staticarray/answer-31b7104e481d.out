@@ -1,0 +1,100 @@
+String "fig"
+Item Item(c, 3)
+Item Item(a, 1)
+String "pear"
+(String | Nil) "fig"
+(String | Nil) "apple"
+Bool true
+Bool true
+Bool true
+Bool true
+StaticArray(Item, 3) StaticArray[Item(b, 2), Item(a, 1), Item(c, 3)]
+StaticArray(String, 3) StaticArray["pear", "fig", "apple"]
+Int32 3
+Int32 3
+Int32 0
+Int32 0
+StaticArray(String, 3) StaticArray["pear", "fig", "apple"]
+StaticArray(Int32, 3) StaticArray[3, 1, 2]
+Nil nil ["2.5", "1.25", "-3.75"]
+Nil nil ["pear", "fig", "apple"]
+Nil nil ["k", "k", "k"]
+Nil nil ["2.5-1", "1.25-2", "-3.75-3"]
+Nil nil ["b-2", "a-3", "c-4"]
+Nil nil ["2.5", "1.25", "-3.75"]
+Bool false
+Bool false
+StaticArray(Item, 3) StaticArray[Item(c, 3), Item(c, 3), Item(c, 3)]
+StaticArray(Float64, 3) StaticArray[2.5, 2.5, 2.5]
+StaticArray(String, 3) StaticArray["pear", "apple", "apple"]
+StaticArray(Item, 3) StaticArray[Item(b, 2), Item(a, 1), Item(b, 2)]
+String "pear"
+Tuple(String, Int32) {"pear", 3}
+(Item | Nil) Item(b, 2)
+(Tuple(String, Int32) | Nil) {"pear", 3}
+Bool false
+Bool false
+(Int32 | Nil) nil
+(Int32 | Nil) nil
+String "StaticArray[Item(b, 2), Item(a, 1), Item(c, 3)]"
+String "StaticArray[\"pear\", \"fig\", \"apple\"]"
+Item Item(c, 3)
+Float64 -3.75
+(String | Nil) "apple"
+(Float64 | Nil) -3.75
+StaticArray(Float64, 3) StaticArray[2.0, 1.0, -4.0]
+StaticArray(Array(Float64), 3) StaticArray[[2.5], [1.25], [-3.75]]
+StaticArray(Tuple(String, Int32), 3) StaticArray[{"pear", 4}, {"fig", 3}, {"apple", 5}]
+StaticArray(String, 3) StaticArray["pear-2", "fig-3", "apple-4"]
+StaticArray(String, 3) StaticArray["b-1", "a-2", "c-3"]
+StaticArray(String, 3) StaticArray["0", "1", "2"]
+Bool false
+Bool false
+Bool false
+Bool false
+Nil nil ["-3.75", "1.25", "2.5"]
+Nil nil ["-3.75", "1.25", "2.5"]
+Nil nil ["-3.75"]
+StaticArray(Item, 3) StaticArray[Item(c, 3), Item(a, 1), Item(b, 2)]
+StaticArray(Float64, 3) StaticArray[-3.75, 1.25, 2.5]
+(Int32 | Nil) nil
+(Int32 | Nil) nil
+StaticArray(Float64, 3) StaticArray[1.25, -3.75, 2.5]
+StaticArray(String, 3) StaticArray["apple", "pear", "fig"]
+Int32 3
+Int32 3
+StaticArray(String, 3) StaticArray["apple", "fig", "pear"]
+StaticArray(Item, 3) StaticArray[Item(c, 3), Item(a, 1), Item(b, 2)]
+StaticArray(Item, 3) StaticArray[Item(a, 1), Item(c, 3), Item(b, 2)]
+StaticArray(String, 3) StaticArray["apple", "fig", "pear"]
+StaticArray(Int32, 3) StaticArray[1, 2, 3]
+StaticArray(Float64, 3) StaticArray[-3.75, 1.25, 2.5]
+StaticArray(Tuple(String, Int32), 3) StaticArray[{"fig", 1}, {"pear", 3}, {"apple", 2}]
+StaticArray(Item, 3) StaticArray[Item(a, 1), Item(b, 2), Item(c, 3)]
+StaticArray(Tuple(String, Int32), 3) StaticArray[{"fig", 1}, {"pear", 3}, {"apple", 2}]
+StaticArray(Tuple(String, Int32), 3) StaticArray[{"fig", 1}, {"apple", 2}, {"pear", 3}]
+StaticArray(Int32, 3) StaticArray[1, 2, 3]
+StaticArray(Float64, 3) StaticArray[-3.75, 1.25, 2.5]
+StaticArray(String, 3) StaticArray["apple", "fig", "pear"]
+StaticArray(Item, 3) StaticArray[Item(c, 3), Item(a, 1), Item(b, 2)]
+StaticArray(String, 3) StaticArray["apple", "fig", "pear"]
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3)]
+Array(Float64) [2.5, 1.25, -3.75]
+String "StaticArray[\"pear\", \"fig\", \"apple\"]"
+String "StaticArray[{\"pear\", 3}, {\"fig\", 1}, {\"apple\", 2}]"
+Std::Slice::Slice(Tuple(String, Int32)) Slice[{"pear", 3}, {"fig", 1}, {"apple", 2}]
+Std::Slice::Slice(Float64) Slice[2.5, 1.25, -3.75]
+StaticArray(Item, 3) StaticArray[Item(c, 3), Item(a, 1), Item(b, 2)]
+StaticArray(Float64, 3) StaticArray[1.25, 2.5, -3.75]
+StaticArray(Float64, 3) StaticArray[1.25, 2.5, -3.75]
+StaticArray(String, 3) StaticArray["apple", "fig", "pear"]
+StaticArray(Int32, 3) StaticArray[1, 2, 3]
+StaticArray(String, 3) StaticArray["fig", "pear", "apple"]
+StaticArray(Tuple(String, Int32), 3) StaticArray[{"fig", 1}, {"pear", 3}, {"apple", 2}]
+StaticArray(Item, 3) StaticArray[Item(a, 1), Item(b, 2), Item(c, 3)]
+StaticArray(Float64, 3) StaticArray[-3.75, 1.25, 2.5]
+StaticArray(Tuple(String, Int32), 3) StaticArray[{"fig", 1}, {"pear", 3}, {"apple", 2}]
+StaticArray(String, 3) StaticArray["fig", "pear", "apple"]
+StaticArray(String, 3) StaticArray["apple", "fig", "pear"]
+StaticArray(Item, 3) StaticArray[Item(c, 3), Item(a, 1), Item(b, 2)]
+StaticArray(Item, 3) StaticArray[Item(c, 3), Item(a, 1), Item(b, 2)]

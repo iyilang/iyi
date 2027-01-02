@@ -1,0 +1,1 @@
+ERROR: type arguments must be specified when implementing Into(T), one for each of T

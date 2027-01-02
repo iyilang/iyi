@@ -1,0 +1,9 @@
+2:1 ClassDef Nil
+3:3 Def Nil
+9:1 Assign Pointer(Int32)
+9:1 Var Pointer(Int32)
+9:5 Call Pointer(Int32)
+9:5 Generic Pointer(Int32).class
+9:5 Path Pointer(T).class
+9:13 Path Int32
+9:27 NumberLiteral Int32

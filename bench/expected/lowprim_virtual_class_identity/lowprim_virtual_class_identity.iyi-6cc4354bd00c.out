@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_virtual_class_identity.o -o @TMP0@/lowprim_virtual_class_identity  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

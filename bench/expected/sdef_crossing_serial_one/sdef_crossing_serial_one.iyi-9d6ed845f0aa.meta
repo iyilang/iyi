@@ -1,0 +1,21 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_crossing_box.hosted.txt",
+   "sdef_crossing_serial_one.iyi-9d6ed845f0aa.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_serial_box.hosted.txt",
+   "sdef_crossing_serial_one.iyi-9d6ed845f0aa.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_share.hosted",
+   "sdef_crossing_serial_one.iyi-9d6ed845f0aa.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_share.hosted.txt",
+   "sdef_crossing_serial_one.iyi-9d6ed845f0aa.3"
+  ]
+ ],
+ "program": "@TMP0@/boundary/sdef_crossing_serial_one.hosted"
+}

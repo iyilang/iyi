@@ -1,0 +1,13 @@
+{
+ "files": [
+  [
+   "@TMP0@/diff/exe/narrow_conv-fc57031c.hosted",
+   "globals_addend.iyi--o-5b2785407f04.0"
+  ],
+  [
+   "@TMP0@/diff/exe/tls_fold-ef56265b.hosted",
+   "globals_addend.iyi--o-5b2785407f04.1"
+  ]
+ ],
+ "program": "@TMP0@/diff/exe/globals_addend-fd5eef6f.hosted"
+}

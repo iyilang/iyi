@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In free_restriction_other.iyi:5:17
+
+ 5 | puts pairs([1], [2])
+                     ^
+Error: expected argument #2 to 'pairs' to be Hash(T, V), not Array(Int32)
+
+Overloads are:
+ - pairs(a : Array(T), b : Hash(T, V)) forall T, V

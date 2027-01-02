@@ -1,0 +1,10 @@
+{1, "x"}[0] => index=0,0,range=false
+{1, "x"}[-1] => index=1,1,range=false
+{1, "x"}[0..1] => index=0,1,range=true
+{1, "x"}[0..0] => index=0,0,range=true
+{1, "x"}[RANGE] => index=0,0,range=true
+{1, "x"}[1...1] => index=0,-1,range=true
+{1, "x"}[5]? => nil
+{1, "x"}[INDEX] => index=1,1,range=false
+{a: 1, b: "x"}[:b] => index=1,1,range=false
+{1, "x"}[i] => normal

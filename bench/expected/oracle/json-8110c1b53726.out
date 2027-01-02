@@ -1,0 +1,729 @@
+{
+  "module": "std/enumerable",
+  "doc": "`Enumerable`, the trait that turns one `each` into searching,\ntransforming, folding, grouping and ordering a collection.\n\n```iyi\nimport std/enumerable\n\nwords = [\"pear\", \"fig\", \"apple\", \"fig\"]\nwords.map { |w| w.size }               # => [4, 3, 5, 3]\nwords.select { |w| w.size > 3 }        # => [\"pear\", \"apple\"]\nwords.find { |w| w.starts_with?(\"a\") } # => \"apple\"\nwords.tally                            # => {\"pear\" => 1, \"fig\" => 2, \"apple\" => 1}\nwords.group_by { |w| w.size }          # => {4 => [\"pear\"], 3 => [\"fig\", \"fig\"], 5 => [\"apple\"]}\nwords.max_by { |w| w.size }            # => \"apple\"\nwords.sorted                           # => [\"apple\", \"fig\", \"fig\", \"pear\"]\n[3, 1, 2].sum                          # => 6\n[1, 2, 3, 4].each_slice(3)             # => [[1, 2, 3], [4]]\n```\n\nA type implements it with `type Elem` and one method, `each`, which\nyields every element; `Array`, `Set`, `Slice`, `Deque`, `List` and the\nrest of std's collections do. What it gives:\n\n* tests: `all?`, `any?`, `none?`, `one?`, `includes?`, `empty?`, `count`;\n* search: `find`, `index`, `find_value`, `first`;\n* new arrays: `map`, `flat_map`, `compact_map`, `select`, `reject`,\n  `partition`, `take`, `skip`, `take_while`, `skip_while`, `zip`,\n  `sorted`, `to_a`;\n* folds: `reduce`, `reduce?`, `accumulate`, `sum`, `sum_by`, `product`,\n  `join`;\n* extremes: `max`, `min`, `minmax` and their `_by` (largest key, answers\n  the element) and `_of` (answers the key) forms;\n* grouping: `group_by`, `index_by`, `tally`, `tally_by`, `to_h`,\n  `chunk_while`, `each_slice`, `each_cons`, `in_groups_of`;\n* walks: `each_with_index`, `each_with_object`, `each_cons_pair`,\n  `each_step`, `cycle`.\n\nEvery method here is eager: it walks the whole collection now (or up to\nthe element that decides the answer, for `find`, `any?`, `take` and the\nlike) and answers an `Array` or a value; none changes the receiver. For a\nlazy pipeline that builds no intermediate arrays, use the adaptors of\nstd/iterator. Some methods need something of the elements: `max`, `min`,\n`sorted` need `Comparable`, `sum` and `product` need `Num`, `tally` needs\n`Hashable`, and calling one on elements without it does not compile.\n\nA search that finds nothing answers nil (`find`, `index`); a question with\nno answer on an empty collection panics (`first`, `max`, `min`,\n`minmax` and their `_by`/`_of` forms), and each has a `?` form that\nanswers nil instead. A negative count or a window size below 1 panics.",
+  "interface_hash": "c4f88168ed39ef6d5a3146c078e30adc",
+  "functions": [],
+  "types": [
+    {
+      "name": "Enumerable",
+      "kind": "generic trait",
+      "doc": "A collection that can yield its elements one at a time. Implement\n`type Elem` and `each`; every other method is written against them.\n\n```iyi\nimport std/enumerable::{Enumerable}\n\nclass Countdown\n  def initialize(@from : Int32)\n  end\n\n  def each(& : Int32 -> Nil) : Nil\n    i = @from\n    while i > 0\n      yield i\n      i = i - 1\n    end\n  end\nend\n\nimpl Enumerable for Countdown\n  type Elem = Int32\nend\n\nc = Countdown.new(3)\nc.to_a              # => [3, 2, 1]\nc.sum               # => 6\nc.map { |x| x * 2 } # => [6, 4, 2]\nc.first             # => 3\n```",
+      "visibility": "pub",
+      "assoc_types": [
+        "Elem"
+      ],
+      "methods": [
+        {
+          "name": "accumulate",
+          "parameters": [
+            "initial : U"
+          ],
+          "block": "& : (U, Elem -> U)",
+          "returns": "Array(U)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "Every step of `reduce(initial)`: *initial*, then the result after each\nelement. An empty collection answers `[initial]`.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].accumulate(0) { |acc, x| acc + x } # => [0, 1, 3, 6]\n```",
+          "rendered": "def accumulate(initial : U, & : (U, Elem -> U)) : Array(U) forall U"
+        },
+        {
+          "name": "all?",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Bool",
+          "doc": "Whether the block answers true for every element; stops at the first\nfalse. True for an empty collection.\n\n```iyi\nimport std/enumerable\n\n[2, 4].all? { |x| x.even? }       # => true\n([] of Int32).all? { |x| x > 99 } # => true\n```",
+          "rendered": "def all?(& : (Elem -> Bool)) : Bool"
+        },
+        {
+          "name": "any?",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Bool",
+          "doc": "Whether the block answers true for some element; stops at the first\ntrue. False for an empty collection.",
+          "rendered": "def any?(& : (Elem -> Bool)) : Bool"
+        },
+        {
+          "name": "chunk_while",
+          "parameters": [],
+          "block": "& : (Elem, Elem -> Bool)",
+          "returns": "Array(Array(Elem))",
+          "doc": "The elements split into runs: a new run starts wherever the block,\ngiven an element and the next, answers false. `[]` when there are none.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 4, 5, 7].chunk_while { |a, b| b == a + 1 } # => [[1, 2], [4, 5], [7]]\n```",
+          "rendered": "def chunk_while(& : (Elem, Elem -> Bool)) : Array(Array(Elem))"
+        },
+        {
+          "name": "compact_map",
+          "parameters": [],
+          "block": "& : (Elem -> U | ::Nil)",
+          "returns": "Array(U)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "What the block answers for each element, nils left out.\n\n```iyi\nimport std/enumerable\n\n[\"1\", \"x\", \"3\"].compact_map { |s| s.to_i? } # => [1, 3]\n```",
+          "rendered": "def compact_map(& : (Elem -> U | ::Nil)) : Array(U) forall U"
+        },
+        {
+          "name": "count",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Int32",
+          "doc": "How many elements the block answers true for.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3, 4].count { |x| x.even? } # => 2\n```",
+          "rendered": "def count(& : (Elem -> Bool)) : Int32"
+        },
+        {
+          "name": "cycle",
+          "parameters": [
+            "n : Int32"
+          ],
+          "block": "& : (Elem -> Nil)",
+          "returns": "Nil",
+          "doc": "Yields every element, *n* times over; nothing when *n* is 0 or less.\n`Iterator#cycle` repeats lazily, without end.\n\n```iyi\nimport std/enumerable\n\nout = [] of Int32\n[1, 2].cycle(2) { |x| out << x }\nout # => [1, 2, 1, 2]\n```",
+          "rendered": "def cycle(n : Int32, & : (Elem -> Nil)) : Nil"
+        },
+        {
+          "name": "each",
+          "parameters": [],
+          "block": "& : (Elem -> Nil)",
+          "returns": "Nil",
+          "required": true,
+          "doc": "Yields each element in order. Every implementation provides it; the\nblock is yielded to, not captured, so a method built on it can stop\nearly.",
+          "rendered": "abstract def each(& : (Elem -> Nil)) : Nil"
+        },
+        {
+          "name": "each_cons",
+          "parameters": [
+            "n : Int32"
+          ],
+          "block": "& : (Array(Elem) -> Nil)",
+          "returns": "Nil",
+          "doc": "Yields every run of *n* consecutive elements, as a new array, sliding\none element at a time; nothing when there are fewer than *n*. Panics\nwhen *n* is below 1. `each_cons_pair` yields pairs without arrays.",
+          "rendered": "def each_cons(n : Int32, & : (Array(Elem) -> Nil)) : Nil"
+        },
+        {
+          "name": "each_cons",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "Array(Array(Elem))",
+          "doc": "Every run of *n* consecutive elements, sliding one at a time; `[]` when\nthere are fewer than *n*. Panics when *n* is below 1.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].each_cons(2) # => [[1, 2], [2, 3]]\n```",
+          "rendered": "def each_cons(n : Int32) : Array(Array(Elem))"
+        },
+        {
+          "name": "each_cons_pair",
+          "parameters": [],
+          "block": "& : (Elem, Elem -> Nil)",
+          "returns": "Nil",
+          "doc": "Yields each element with the one after it; nothing for fewer than two\nelements.\n\n```iyi\nimport std/enumerable\n\nout = [] of Int32\n[1, 4, 9].each_cons_pair { |a, b| out << b - a }\nout # => [3, 5]\n```",
+          "rendered": "def each_cons_pair(& : (Elem, Elem -> Nil)) : Nil"
+        },
+        {
+          "name": "each_slice",
+          "parameters": [
+            "n : Int32"
+          ],
+          "block": "& : (Array(Elem) -> Nil)",
+          "returns": "Nil",
+          "doc": "Yields the elements in consecutive arrays of *n*, the last shorter when\nthe count does not divide. Each array is new. Panics when *n* is below\n1.\n\n```iyi\nimport std/enumerable\n\nout = [] of Int32\n[1, 2, 3].each_slice(2) { |s| out << s.sum }\nout # => [3, 3]\n```",
+          "rendered": "def each_slice(n : Int32, & : (Array(Elem) -> Nil)) : Nil"
+        },
+        {
+          "name": "each_slice",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "Array(Array(Elem))",
+          "doc": "The elements in consecutive arrays of *n*, the last shorter when the\ncount does not divide; `[]` when there are none. Panics when *n* is\nbelow 1. `in_groups_of` pads the last one.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].each_slice(2) # => [[1, 2], [3]]\n```",
+          "rendered": "def each_slice(n : Int32) : Array(Array(Elem))"
+        },
+        {
+          "name": "each_step",
+          "parameters": [
+            "n : Int32"
+          ],
+          "block": "& : (Elem -> Nil)",
+          "returns": "Nil",
+          "doc": "Yields every *n*th element, starting with the first. Panics when *n* is\nbelow 1.\n\n```iyi\nimport std/enumerable\n\nout = [] of Int32\n[1, 2, 3, 4, 5].each_step(2) { |x| out << x }\nout # => [1, 3, 5]\n```",
+          "rendered": "def each_step(n : Int32, & : (Elem -> Nil)) : Nil"
+        },
+        {
+          "name": "each_with_index",
+          "parameters": [],
+          "block": "& : (Elem, Int32 -> Nil)",
+          "returns": "Nil",
+          "doc": "Yields each element and its position, from 0.",
+          "rendered": "def each_with_index(& : (Elem, Int32 -> Nil)) : Nil"
+        },
+        {
+          "name": "each_with_object",
+          "parameters": [
+            "obj : U"
+          ],
+          "block": "& : (Elem, U -> Nil)",
+          "returns": "U",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "Yields each element and *obj*, then answers *obj*: for filling a\ncollection while walking.\n\n```iyi\nimport std/enumerable\n\n[1, 2].each_with_object([] of String) { |x, acc| acc << x.to_s } # => [\"1\", \"2\"]\n```",
+          "rendered": "def each_with_object(obj : U, & : (Elem, U -> Nil)) : U forall U"
+        },
+        {
+          "name": "empty?",
+          "parameters": [],
+          "returns": "Bool",
+          "doc": "Whether there are no elements; stops at the first.",
+          "rendered": "def empty? : Bool"
+        },
+        {
+          "name": "find",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Elem | ::Nil",
+          "doc": "The first element the block answers true for, or nil; stops there.\n`find_value` answers the block's value instead.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].find { |x| x > 1 } # => 2\n[1, 2, 3].find { |x| x > 5 } # => nil\n```",
+          "rendered": "def find(& : (Elem -> Bool)) : Elem | ::Nil"
+        },
+        {
+          "name": "find_value",
+          "parameters": [],
+          "block": "& : (Elem -> U | ::Nil)",
+          "returns": "U | ::Nil",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The first truthy value (neither nil nor `false`) the block answers, or\nnil; stops there. `find` answers the element instead.\n\n```iyi\nimport std/enumerable\n\n[\"a\", \"12\", \"7\"].find_value { |s| s.to_i? } # => 12\n[1, 2].find_value { |x| x > 5 }             # => nil\n```",
+          "rendered": "def find_value(& : (Elem -> U | ::Nil)) : U | ::Nil forall U"
+        },
+        {
+          "name": "first",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "Array(Elem)",
+          "doc": "The same as `take(n)`: the first *n* elements.",
+          "rendered": "def first(n : Int32) : Array(Elem)"
+        },
+        {
+          "name": "first",
+          "parameters": [],
+          "returns": "Elem",
+          "doc": "The first element. Panics with \"first of an empty collection\" when\nthere is none; `first?` answers nil.",
+          "rendered": "def first : Elem"
+        },
+        {
+          "name": "first?",
+          "parameters": [],
+          "returns": "Elem | ::Nil",
+          "doc": "The first element, or nil when there is none.",
+          "rendered": "def first? : Elem | ::Nil"
+        },
+        {
+          "name": "flat_map",
+          "parameters": [],
+          "block": "& : (Elem -> Array(U))",
+          "returns": "Array(U)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The arrays the block answers for each element, joined into one.\n\n```iyi\nimport std/enumerable\n\n[1, 2].flat_map { |x| [x, x * 10] } # => [1, 10, 2, 20]\n```",
+          "rendered": "def flat_map(& : (Elem -> Array(U))) : Array(U) forall U"
+        },
+        {
+          "name": "group_by",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Hash(U, Array(Elem))",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The elements grouped by the key the block answers for each, keys in the\norder first seen and each group in order.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3, 4].group_by { |x| x.even? } # => {false => [1, 3], true => [2, 4]}\n```",
+          "rendered": "def group_by(& : (Elem -> U)) : Hash(U, Array(Elem)) forall U : Hashable"
+        },
+        {
+          "name": "in_groups_of",
+          "parameters": [
+            "n : Int32",
+            "filler : Elem"
+          ],
+          "returns": "Array(Array(Elem))",
+          "doc": "The elements in consecutive arrays of *n*, the last padded with\n*filler* to *n*. Panics when *n* is below 1.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].in_groups_of(2, 0) # => [[1, 2], [3, 0]]\n```",
+          "rendered": "def in_groups_of(n : Int32, filler : Elem) : Array(Array(Elem))"
+        },
+        {
+          "name": "in_slices_of",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "Array(Array(Elem))",
+          "doc": "The same as `each_slice(n)` without a block.",
+          "rendered": "def in_slices_of(n : Int32) : Array(Array(Elem))"
+        },
+        {
+          "name": "includes?",
+          "parameters": [
+            "value : Elem"
+          ],
+          "returns": "Bool",
+          "doc": "Whether some element is `==` to *value*; stops at the first. `O(n)`.\n\n```iyi\nimport std/enumerable\n\n[1, 2].includes?(2) # => true\n```",
+          "rendered": "def includes?(value : Elem) : Bool"
+        },
+        {
+          "name": "index",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Int32 | ::Nil",
+          "doc": "The position of the first element the block answers true for, counting\nfrom 0, or nil.\n\n```iyi\nimport std/enumerable\n\n[\"a\", \"b\"].index { |s| s == \"b\" } # => 1\n```",
+          "rendered": "def index(& : (Elem -> Bool)) : Int32 | ::Nil"
+        },
+        {
+          "name": "index_by",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Hash(U, Elem)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "A hash from the key the block answers for each element to that\nelement; when two elements share a key, the later one is kept.\n\n```iyi\nimport std/enumerable\n\n[\"ab\", \"cd\", \"x\"].index_by { |s| s.size } # => {2 => \"cd\", 1 => \"x\"}\n```",
+          "rendered": "def index_by(& : (Elem -> U)) : Hash(U, Elem) forall U : Hashable"
+        },
+        {
+          "name": "join",
+          "parameters": [
+            "separator : String = \"\""
+          ],
+          "returns": "String",
+          "doc": "The elements' `to_s`, with *separator* between them.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].join(\", \") # => \"1, 2, 3\"\n[1, 2].join          # => \"12\"\n```",
+          "rendered": "def join(separator : String = \"\") : String"
+        },
+        {
+          "name": "map",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Array(U)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "A new array of what the block answers for each element, in order. The\nlazy form is `Iterator#map`.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].map { |x| x.to_s } # => [\"1\", \"2\", \"3\"]\n```",
+          "rendered": "def map(& : (Elem -> U)) : Array(U) forall U"
+        },
+        {
+          "name": "map_with_index",
+          "parameters": [],
+          "block": "& : (Elem, Int32 -> U)",
+          "returns": "Array(U)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "A new array of what the block answers for each element and its\nposition, from 0.\n\n```iyi\nimport std/enumerable\n\n[\"a\", \"b\"].map_with_index { |s, i| \"#{i}#{s}\" } # => [\"0a\", \"1b\"]\n```",
+          "rendered": "def map_with_index(& : (Elem, Int32 -> U)) : Array(U) forall U"
+        },
+        {
+          "name": "max",
+          "parameters": [],
+          "returns": "Elem",
+          "doc": "The largest element, the first of equals. Panics with \"max of an empty\ncollection\" when there is none; `max?` answers nil.\n\n```iyi\nimport std/enumerable\n\n[3, 9, 4].max # => 9\n```",
+          "rendered": "def max : Elem where Elem : Comparable"
+        },
+        {
+          "name": "max?",
+          "parameters": [],
+          "returns": "Elem | ::Nil",
+          "doc": "The largest element, the first of equals, or nil when there is none.",
+          "rendered": "def max? : Elem | ::Nil where Elem : Comparable"
+        },
+        {
+          "name": "max_by",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Elem",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The element with the largest key the block answers, the first of\nequals; each key is worked out once. Panics when there is no element;\n`max_by?` answers nil. `max_of` answers the key instead.\n\n```iyi\nimport std/enumerable\n\n[\"aa\", \"b\", \"cc\"].max_by { |s| s.size } # => \"aa\"\n```",
+          "rendered": "def max_by(& : (Elem -> U)) : Elem forall U : Comparable"
+        },
+        {
+          "name": "max_by?",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Elem | ::Nil",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The element with the largest key the block answers, the first of\nequals, or nil when there is none.",
+          "rendered": "def max_by?(& : (Elem -> U)) : Elem | ::Nil forall U : Comparable"
+        },
+        {
+          "name": "max_by_entry",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Tuple(Elem | ::Nil, U | ::Nil)",
+          "free_variables": [
+            "U"
+          ],
+          "visibility": "private",
+          "doc": "The first element with the largest key, and that key: nil only when\nthere was no element.",
+          "rendered": "private def max_by_entry(& : (Elem -> U)) : Tuple(Elem | ::Nil, U | ::Nil) forall U : Comparable"
+        },
+        {
+          "name": "max_of",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "U",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The largest key the block answers. Panics when there is no element;\n`max_of?` answers nil. `max_by` answers the element instead.\n\n```iyi\nimport std/enumerable\n\n[\"aa\", \"b\"].max_of { |s| s.size } # => 2\n```",
+          "rendered": "def max_of(& : (Elem -> U)) : U forall U : Comparable"
+        },
+        {
+          "name": "max_of?",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "U | ::Nil",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The largest key the block answers, or nil when there is no element.",
+          "rendered": "def max_of?(& : (Elem -> U)) : U | ::Nil forall U : Comparable"
+        },
+        {
+          "name": "min",
+          "parameters": [],
+          "returns": "Elem",
+          "doc": "The smallest element, the first of equals. Panics with \"min of an empty\ncollection\" when there is none; `min?` answers nil.",
+          "rendered": "def min : Elem where Elem : Comparable"
+        },
+        {
+          "name": "min?",
+          "parameters": [],
+          "returns": "Elem | ::Nil",
+          "doc": "The smallest element, the first of equals, or nil when there is none.",
+          "rendered": "def min? : Elem | ::Nil where Elem : Comparable"
+        },
+        {
+          "name": "min_by",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Elem",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The element with the smallest key the block answers, the first of\nequals. Panics when there is no element; `min_by?` answers nil.\n\n```iyi\nimport std/enumerable\n\n[\"aa\", \"b\", \"c\"].min_by { |s| s.size } # => \"b\"\n```",
+          "rendered": "def min_by(& : (Elem -> U)) : Elem forall U : Comparable"
+        },
+        {
+          "name": "min_by?",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Elem | ::Nil",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The element with the smallest key the block answers, the first of\nequals, or nil when there is none.",
+          "rendered": "def min_by?(& : (Elem -> U)) : Elem | ::Nil forall U : Comparable"
+        },
+        {
+          "name": "min_by_entry",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Tuple(Elem | ::Nil, U | ::Nil)",
+          "free_variables": [
+            "U"
+          ],
+          "visibility": "private",
+          "rendered": "private def min_by_entry(& : (Elem -> U)) : Tuple(Elem | ::Nil, U | ::Nil) forall U : Comparable"
+        },
+        {
+          "name": "min_of",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "U",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The smallest key the block answers. Panics when there is no element;\n`min_of?` answers nil.",
+          "rendered": "def min_of(& : (Elem -> U)) : U forall U : Comparable"
+        },
+        {
+          "name": "min_of?",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "U | ::Nil",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The smallest key the block answers, or nil when there is no element.",
+          "rendered": "def min_of?(& : (Elem -> U)) : U | ::Nil forall U : Comparable"
+        },
+        {
+          "name": "minmax",
+          "parameters": [],
+          "returns": "Tuple(Elem, Elem)",
+          "doc": "The smallest and the largest element, in one walk. Panics with \"minmax\nof an empty collection\" when there are none; `minmax?` answers nils.\n\n```iyi\nimport std/enumerable\n\n[3, 1, 4].minmax # => {1, 4}\n```",
+          "rendered": "def minmax : Tuple(Elem, Elem) where Elem : Comparable"
+        },
+        {
+          "name": "minmax?",
+          "parameters": [],
+          "returns": "Tuple(Elem | ::Nil, Elem | ::Nil)",
+          "doc": "The smallest and the largest element, in one walk, or `{nil, nil}`\nwhen there are none.\n\n```iyi\nimport std/enumerable\n\n([] of Int32).minmax? # => {nil, nil}\n```",
+          "rendered": "def minmax? : Tuple(Elem | ::Nil, Elem | ::Nil) where Elem : Comparable"
+        },
+        {
+          "name": "minmax_by",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Tuple(Elem, Elem)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The elements with the smallest and the largest key, the first of each\namong equals. Panics when there is no element.\n\n```iyi\nimport std/enumerable\n\n[\"bb\", \"a\", \"ccc\"].minmax_by { |s| s.size } # => {\"a\", \"ccc\"}\n```",
+          "rendered": "def minmax_by(& : (Elem -> U)) : Tuple(Elem, Elem) forall U : Comparable"
+        },
+        {
+          "name": "minmax_by?",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Tuple(Elem | ::Nil, Elem | ::Nil)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The elements with the smallest and the largest key, the first of each\namong equals, or `{nil, nil}` when there are none.",
+          "rendered": "def minmax_by?(& : (Elem -> U)) : Tuple(Elem | ::Nil, Elem | ::Nil) forall U : Comparable"
+        },
+        {
+          "name": "minmax_by_entry",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Tuple(Elem | ::Nil, Elem | ::Nil, U | ::Nil)",
+          "free_variables": [
+            "U"
+          ],
+          "visibility": "private",
+          "doc": "The first smallest and first largest elements, and the smallest key,\nwhich is nil only when there was no element.",
+          "rendered": "private def minmax_by_entry(& : (Elem -> U)) : Tuple(Elem | ::Nil, Elem | ::Nil, U | ::Nil) forall U : Comparable"
+        },
+        {
+          "name": "minmax_of",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Tuple(U, U)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The smallest and the largest key the block answers. Panics when there\nis no element.\n\n```iyi\nimport std/enumerable\n\n[\"bb\", \"a\"].minmax_of { |s| s.size } # => {1, 2}\n```",
+          "rendered": "def minmax_of(& : (Elem -> U)) : Tuple(U, U) forall U : Comparable"
+        },
+        {
+          "name": "minmax_of?",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Tuple(U | ::Nil, U | ::Nil)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The smallest and largest keys, or `{nil, nil}` when there is no element.",
+          "rendered": "def minmax_of?(& : (Elem -> U)) : Tuple(U | ::Nil, U | ::Nil) forall U : Comparable"
+        },
+        {
+          "name": "none?",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Bool",
+          "doc": "Whether the block answers false for every element; stops at the first\ntrue. True for an empty collection.",
+          "rendered": "def none?(& : (Elem -> Bool)) : Bool"
+        },
+        {
+          "name": "one?",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Bool",
+          "doc": "Whether the block answers true for exactly one element; stops at the\nsecond.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].one? { |x| x > 2 } # => true\n[1, 2, 3].one? { |x| x > 1 } # => false\n```",
+          "rendered": "def one?(& : (Elem -> Bool)) : Bool"
+        },
+        {
+          "name": "partition",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Array(Array(Elem))",
+          "doc": "Two arrays: the elements the block answers true for, then the rest,\neach in order.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3, 4].partition { |x| x > 2 } # => [[3, 4], [1, 2]]\n```",
+          "rendered": "def partition(& : (Elem -> Bool)) : Array(Array(Elem))"
+        },
+        {
+          "name": "present?",
+          "parameters": [],
+          "returns": "Bool",
+          "doc": "Whether there is at least one element: `!empty?`.",
+          "rendered": "def present? : Bool"
+        },
+        {
+          "name": "product",
+          "parameters": [],
+          "returns": "Elem",
+          "doc": "The product of the elements, starting from the element type's one, so\nan empty collection answers 1.\n\n```iyi\nimport std/enumerable\n\n[2, 3, 4].product # => 24\n```",
+          "rendered": "def product : Elem where Elem : Num"
+        },
+        {
+          "name": "reduce",
+          "parameters": [
+            "initial : U"
+          ],
+          "block": "& : (U, Elem -> U)",
+          "returns": "U",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "Folds the elements into *initial*: the block gets the result so far and\nthe next element and answers the new result. An empty collection\nanswers *initial*. `reduce?` starts from the first element instead;\n`accumulate` keeps every step.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].reduce(10) { |acc, x| acc + x }   # => 16\n[1, 2].reduce(\"\") { |acc, x| acc + x.to_s } # => \"12\"\n```",
+          "rendered": "def reduce(initial : U, & : (U, Elem -> U)) : U forall U"
+        },
+        {
+          "name": "reduce?",
+          "parameters": [],
+          "block": "& : (Elem, Elem -> Elem)",
+          "returns": "Elem | ::Nil",
+          "doc": "Folds the elements starting from the first: the block gets the result so\nfar and the next element. Nil when there are none; the first element\nwhen there is one, without calling the block.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].reduce? { |a, b| a * b }     # => 6\n([] of Int32).reduce? { |a, b| a * b } # => nil\n```",
+          "rendered": "def reduce?(& : (Elem, Elem -> Elem)) : Elem | ::Nil"
+        },
+        {
+          "name": "reject",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Array(Elem)",
+          "doc": "A new array of the elements the block answers false for, in order.\n`Array#delete_if` from std/indexable removes them in place instead.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3, 4].reject { |x| x.even? } # => [1, 3]\n```",
+          "rendered": "def reject(& : (Elem -> Bool)) : Array(Elem)"
+        },
+        {
+          "name": "select",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Array(Elem)",
+          "doc": "A new array of the elements the block answers true for, in order.\n`reject` keeps the others; `Array#keep_if` from std/indexable filters\nan array in place.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3, 4].select { |x| x.even? } # => [2, 4]\n```",
+          "rendered": "def select(& : (Elem -> Bool)) : Array(Elem)"
+        },
+        {
+          "name": "size",
+          "parameters": [],
+          "returns": "Int32",
+          "doc": "The number of elements, counted by walking all of them, `O(n)`; a\ncollection that knows its size answers its own.",
+          "rendered": "def size : Int32"
+        },
+        {
+          "name": "skip",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "Array(Elem)",
+          "doc": "Every element after the first *n*; `[]` when there are no more. Panics\nwhen *n* is negative.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].skip(1) # => [2, 3]\n[1, 2, 3].skip(5) # => []\n```",
+          "rendered": "def skip(n : Int32) : Array(Elem)"
+        },
+        {
+          "name": "skip_while",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Array(Elem)",
+          "doc": "Every element from the first one the block answers false for; the block\nis not asked again after that.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 5, 1].skip_while { |x| x < 3 } # => [5, 1]\n```",
+          "rendered": "def skip_while(& : (Elem -> Bool)) : Array(Elem)"
+        },
+        {
+          "name": "sorted",
+          "parameters": [],
+          "returns": "Array(Elem)",
+          "doc": "A new array of the elements in ascending order. `O(n log n)`.\n\n```iyi\nimport std/enumerable\n\n[3, 1, 2].sorted # => [1, 2, 3]\n```",
+          "rendered": "def sorted : Array(Elem) where Elem : Comparable"
+        },
+        {
+          "name": "sum",
+          "parameters": [],
+          "returns": "Elem",
+          "doc": "The sum of the elements, starting from the element type's zero, so an\nempty collection answers 0. Overflow panics as `+` does. `sum_by` sums\na value worked out from each element.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].sum       # => 6\n([] of Float64).sum # => 0.0\n```",
+          "rendered": "def sum : Elem where Elem : Num"
+        },
+        {
+          "name": "sum_by",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "U",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "The sum of what the block answers for each element; 0 of its type when\nthere is none.\n\n```iyi\nimport std/enumerable\n\n[\"a\", \"bb\"].sum_by { |s| s.size } # => 3\n```",
+          "rendered": "def sum_by(& : (Elem -> U)) : U forall U : Num"
+        },
+        {
+          "name": "take",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "Array(Elem)",
+          "doc": "The first *n* elements, or all of them when there are fewer; it stops\nreading after the *n*th, so a source read once keeps the rest. Panics\nwhen *n* is negative. `first(n)` is the same; `Iterator#first` is the\nlazy form.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 3].take(2)  # => [1, 2]\n[1, 2, 3].take(10) # => [1, 2, 3]\n[1, 2, 3].take(0)  # => []\n```",
+          "rendered": "def take(n : Int32) : Array(Elem)"
+        },
+        {
+          "name": "take_while",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Array(Elem)",
+          "doc": "The leading elements the block answers true for, stopping at the first\nfalse.\n\n```iyi\nimport std/enumerable\n\n[1, 2, 5, 1].take_while { |x| x < 3 } # => [1, 2]\n```",
+          "rendered": "def take_while(& : (Elem -> Bool)) : Array(Elem)"
+        },
+        {
+          "name": "tally",
+          "parameters": [],
+          "returns": "Hash(Elem, Int32)",
+          "doc": "How many times each element occurs, keyed in the order each was first\nseen. `tally_by` counts a key worked out from each element.\n\n```iyi\nimport std/enumerable\n\n[\"a\", \"b\", \"a\"].tally # => {\"a\" => 2, \"b\" => 1}\n```",
+          "rendered": "def tally : Hash(Elem, Int32) where Elem : Hashable"
+        },
+        {
+          "name": "tally_by",
+          "parameters": [],
+          "block": "& : (Elem -> U)",
+          "returns": "Hash(U, Int32)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "How many elements have each key the block answers, keys in the order\nfirst seen.\n\n```iyi\nimport std/enumerable\n\n[\"a\", \"bb\", \"c\"].tally_by { |s| s.size } # => {1 => 2, 2 => 1}\n```",
+          "rendered": "def tally_by(& : (Elem -> U)) : Hash(U, Int32) forall U : Hashable"
+        },
+        {
+          "name": "to_a",
+          "parameters": [],
+          "returns": "Array(Elem)",
+          "doc": "A new `Array` of the elements in order.",
+          "rendered": "def to_a : Array(Elem)"
+        },
+        {
+          "name": "to_h",
+          "parameters": [],
+          "block": "& : (Elem -> Tuple(K, V))",
+          "returns": "Hash(K, V)",
+          "free_variables": [
+            "K",
+            "V"
+          ],
+          "doc": "A hash of the `{key, value}` pair the block answers for each element; a\nlater pair with the same key replaces the earlier value.\n\n```iyi\nimport std/enumerable\n\n[\"a\", \"bb\"].to_h { |s| {s, s.size} } # => {\"a\" => 1, \"bb\" => 2}\n```",
+          "rendered": "def to_h(& : (Elem -> Tuple(K, V))) : Hash(K, V) forall K : Hashable, V"
+        },
+        {
+          "name": "zip",
+          "parameters": [
+            "other : O"
+          ],
+          "returns": "Array(Tuple(Elem, O::Elem))",
+          "free_variables": [
+            "O"
+          ],
+          "doc": "Pairs each element with the one at the same position in *other*, which\nmay be any `Enumerable`: as many pairs as this collection has elements.\nExtra elements of *other* are ignored; when *other* is shorter, it\npanics at the first missing one. *other* is read whole first.\n\n```iyi\nimport std/enumerable\n\n[1, 2].zip([\"a\", \"b\", \"c\"]) # => [{1, \"a\"}, {2, \"b\"}]\n```",
+          "rendered": "def zip(other : O) : Array(Tuple(Elem, O::Elem)) forall O : Enumerable"
+        }
+      ]
+    }
+  ],
+  "impls": [
+    {
+      "trait": "Std::Enumerable::Enumerable",
+      "type": "Array(T)"
+    },
+    {
+      "trait": "Std::Enumerable::Enumerable",
+      "type": "Set(T)"
+    }
+  ]
+}

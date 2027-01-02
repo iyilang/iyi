@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_private_restriction_refused.iyi:9:14
+
+ 9 | def pick(x : Shelf::Inn) : Int32
+                  ^---------
+Error: private constant Shelf::Inn referenced

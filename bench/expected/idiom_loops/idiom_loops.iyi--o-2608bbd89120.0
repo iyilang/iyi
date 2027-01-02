@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/pressure_frame-5ce70155.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "pressure_frame/pressure_frame.iyi--o-c8b1c15deb53" "$@"

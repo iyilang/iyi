@@ -1,0 +1,10 @@
+1:1 Macro Nil
+9:1 Call Nil
+11:1 Assign MyPoint
+11:1 Var MyPoint
+11:5 Call MyPoint
+11:5 Path MyPoint.class
+12:1 Assign Int32
+12:1 Var Int32
+12:7 Call Int32
+12:7 Var MyPoint

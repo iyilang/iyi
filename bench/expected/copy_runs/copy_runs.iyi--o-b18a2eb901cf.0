@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/fma-24a6d7e9.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "fma/fma.iyi--o-fc0ef8a62aa1" "$@"

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_private_property.iyi:17:8
+
+ 17 | puts a.w
+             ^
+Error: private method 'w' called for VisPropHidden

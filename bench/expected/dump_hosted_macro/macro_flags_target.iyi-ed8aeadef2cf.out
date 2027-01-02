@@ -1,0 +1,5 @@
+site 0 MacroIf 4:3 text="linux"
+site 1 MacroIf 5:3 text=""
+site 2 MacroIf 6:3 text=""
+site 3 MacroIf 7:3 text="define"
+output text="  linux\n  \n  \n  define\n"

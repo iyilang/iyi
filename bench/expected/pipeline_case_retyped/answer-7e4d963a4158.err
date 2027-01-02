@@ -1,0 +1,2 @@
+iyi: panic: Unhandled case: enum value outside of defined enum members
+  at @REPO@/bench/fixtures/pipeline_case_retyped.iyi:47

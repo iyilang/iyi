@@ -1,0 +1,88 @@
+Expressions keyword=none
+  Def name="swap_pair"
+    args:
+      Arg name="x"
+        restriction:
+          Path names=Int32 global=false
+      Arg name="y"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Generic
+        name:
+          Path names=Tuple global=false
+        type_vars:
+          Path names=Int32 global=false
+          Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        MultiAssign
+          targets:
+            Var name="x"
+            Var name="y"
+          values:
+            Var name="y"
+            Var name="x"
+        TupleLiteral
+          Var name="x"
+          Var name="y"
+  Def name="unpack_coordinates"
+    args:
+      Arg name="point"
+        restriction:
+          Generic
+            name:
+              Path names=Tuple global=false
+            type_vars:
+              Path names=Int32 global=false
+              Path names=Int32 global=false
+              Path names=Int32 global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        MultiAssign
+          targets:
+            Var name="a"
+            Var name="b"
+            Var name="c"
+          values:
+            Var name="point"
+        Call name="+"
+          obj:
+            Call name="+"
+              obj:
+                Var name="a"
+              args:
+                Var name="b"
+          args:
+            Var name="c"
+  Def name="unpack_first_last"
+    args:
+      Arg name="items"
+        restriction:
+          Generic
+            name:
+              Path names=Array global=false
+            type_vars:
+              Path names=Int32 global=false
+    return_type:
+      Generic
+        name:
+          Path names=Tuple global=false
+        type_vars:
+          Path names=Int32 global=false
+          Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        MultiAssign
+          targets:
+            Var name="first"
+            Splat
+              Var name="middle"
+            Var name="last"
+          values:
+            Var name="items"
+        TupleLiteral
+          Var name="first"
+          Var name="last"

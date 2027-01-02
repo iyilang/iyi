@@ -1,0 +1,12 @@
+In macro_raise_node_class.iyi:6:3
+
+ 6 | want Foo
+     ^---
+Error: no such
+
+
+In macro_raise_node_class.iyi:5:7
+
+ 5 | class A
+           ^
+Error: no such

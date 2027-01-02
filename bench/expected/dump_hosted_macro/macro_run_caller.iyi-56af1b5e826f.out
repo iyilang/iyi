@@ -1,0 +1,3 @@
+site 0 MacroExpression 3:3 text="[\"@REPO@/bench/fixtures/macro_run_caller.iyi\"]\n"
+site 1 MacroExpression 4:3 text="\"@REPO@/bench/fixtures/macro_run_caller.iyi\""
+output text="  [\"@REPO@/bench/fixtures/macro_run_caller.iyi\"]\n\n  \"@REPO@/bench/fixtures/macro_run_caller.iyi\"\n"

@@ -33,8 +33,8 @@ if ! command -v perl >/dev/null 2>&1; then
   exit 1
 fi
 . "$REPO/bench/lib/mutation.sh"
-IYI="$REPO/bin/iyi"
-CRYSTAL="${CRYSTAL:-crystal}"
+IYI="$REPO/bench/lib/hosted"
+CRYSTAL="$REPO/bench/lib/hosted"
 DRIVER="$REPO/src/compiler/command/driver.iyi"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

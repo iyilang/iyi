@@ -1,0 +1,17 @@
+5:1 ClassDef Nil
+8:1 ClassDef Nil
+9:3 Expressions Nil
+9:3 MacroIf Nil
+19:3 MacroIf Nil
+29:3 MacroIf Nil
+39:3 Def Nil
+48:1 ClassDef Nil
+51:1 Call Int32
+51:1 Path Waiter.class
+52:1 Call Char
+52:1 Path Waiter.class
+53:1 Call Float64
+53:1 Path Waiter.class
+54:1 Call Int32
+54:1 Call Waiter
+54:1 Path Waiter.class

@@ -48,7 +48,7 @@ if [ -z "$PY" ]; then
 fi
 export IYI_PATH="$(native_path "$root/src")"
 
-HOSTED_COMPILER="$root/bin/iyi"
+HOSTED_COMPILER="$root/bench/lib/hosted"
 obj_src=src/compiler/tools/obj_coff.iyi
 link_src=src/compiler/tools/link_pe.iyi
 exe_src=src/compiler/native/link/pe_exe.iyi

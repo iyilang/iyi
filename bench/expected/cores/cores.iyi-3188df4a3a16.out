@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/cores.o -o @TMP0@/corpus/cores  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi -framework CoreFoundation -framework Security

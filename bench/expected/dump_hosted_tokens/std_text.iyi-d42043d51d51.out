@@ -1,0 +1,247 @@
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+IDENT Keyword::IMPORT
+SPACE nil
+IDENT "std"
+/ nil
+IDENT "text"
+NEWLINE nil
+NEWLINE nil
+IDENT "raw_line"
+SPACE nil
+= nil
+SPACE nil
+DELIMITER_START nil
+STRING "  "
+STRING "\t"
+STRING "GET /api/v1/users HTTP/1.1"
+STRING "\r"
+STRING "\n"
+DELIMITER_END nil
+NEWLINE nil
+IDENT "cleaned"
+SPACE nil
+= nil
+SPACE nil
+IDENT "raw_line"
+. nil
+IDENT "strip"
+. nil
+IDENT "chomp"
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "cleaned line: '"
+INTERPOLATION_START nil
+IDENT "cleaned"
+} nil
+STRING "'"
+DELIMITER_END nil
+NEWLINE nil
+NEWLINE nil
+IDENT "parts"
+SPACE nil
+= nil
+SPACE nil
+IDENT "cleaned"
+. nil
+IDENT "split"
+NEWLINE nil
+IDENT "method"
+SPACE nil
+= nil
+SPACE nil
+IDENT "parts"
+[ nil
+NUMBER "0" i32
+] nil
+NEWLINE nil
+IDENT "path"
+SPACE nil
+= nil
+SPACE nil
+IDENT "parts"
+[ nil
+NUMBER "1" i32
+] nil
+NEWLINE nil
+IDENT "version"
+SPACE nil
+= nil
+SPACE nil
+IDENT "parts"
+[ nil
+NUMBER "2" i32
+] nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "HTTP method: "
+INTERPOLATION_START nil
+IDENT "method"
+} nil
+STRING ", path: "
+INTERPOLATION_START nil
+IDENT "path"
+} nil
+STRING ", version: "
+INTERPOLATION_START nil
+IDENT "version"
+} nil
+DELIMITER_END nil
+NEWLINE nil
+IDENT "key_val"
+SPACE nil
+= nil
+SPACE nil
+DELIMITER_START nil
+STRING "Authorization: Bearer token123"
+DELIMITER_END nil
+. nil
+IDENT "partition"
+( nil
+DELIMITER_START nil
+STRING ": "
+DELIMITER_END nil
+) nil
+NEWLINE nil
+IDENT "header_name"
+SPACE nil
+= nil
+SPACE nil
+IDENT "key_val"
+[ nil
+NUMBER "0" i32
+] nil
+NEWLINE nil
+IDENT "header_val"
+SPACE nil
+= nil
+SPACE nil
+IDENT "key_val"
+[ nil
+NUMBER "2" i32
+] nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "Header '"
+INTERPOLATION_START nil
+IDENT "header_name"
+} nil
+STRING "' = '"
+INTERPOLATION_START nil
+IDENT "header_val"
+} nil
+STRING "'"
+DELIMITER_END nil
+NEWLINE nil
+NEWLINE nil
+IDENT "slug"
+SPACE nil
+= nil
+SPACE nil
+DELIMITER_START nil
+STRING "Hello World! This is iyi std/text."
+DELIMITER_END nil
+. nil
+IDENT "downcase"
+. nil
+IDENT "tr"
+( nil
+DELIMITER_START nil
+STRING " /."
+DELIMITER_END nil
+, nil
+SPACE nil
+DELIMITER_START nil
+STRING "---"
+DELIMITER_END nil
+) nil
+. nil
+IDENT "delete"
+( nil
+DELIMITER_START nil
+STRING "!"
+DELIMITER_END nil
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "slug: "
+INTERPOLATION_START nil
+IDENT "slug"
+} nil
+DELIMITER_END nil
+NEWLINE nil
+NEWLINE nil
+IDENT "greeting"
+SPACE nil
+= nil
+SPACE nil
+DELIMITER_START nil
+STRING "hÃ©llo world"
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "greeting size: "
+INTERPOLATION_START nil
+IDENT "greeting"
+. nil
+IDENT "size"
+} nil
+STRING " characters, "
+INTERPOLATION_START nil
+IDENT "greeting"
+. nil
+IDENT "bytesize"
+} nil
+STRING " bytes"
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "reversed greeting: "
+INTERPOLATION_START nil
+IDENT "greeting"
+. nil
+IDENT "reverse"
+} nil
+DELIMITER_END nil
+NEWLINE nil
+NEWLINE nil
+IDENT "hex_color"
+SPACE nil
+= nil
+SPACE nil
+DELIMITER_START nil
+STRING "ff"
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "hex '"
+INTERPOLATION_START nil
+IDENT "hex_color"
+} nil
+STRING "' to decimal: "
+INTERPOLATION_START nil
+IDENT "hex_color"
+. nil
+IDENT "to_i"
+( nil
+NUMBER "16" i32
+) nil
+} nil
+DELIMITER_END nil
+NEWLINE nil
+EOF nil

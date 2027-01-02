@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_named_no_overload.iyi:5:6
+
+ 5 | puts f(a: "x")
+          ^
+Error: no overload matches 'f', a: String
+
+Overloads are:
+ - f(**opts : Int32)

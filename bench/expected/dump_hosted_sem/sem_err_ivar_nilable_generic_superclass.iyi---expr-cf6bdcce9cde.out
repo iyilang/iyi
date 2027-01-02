@@ -1,0 +1,1 @@
+ERROR: this 'initialize' doesn't initialize instance variable '@value' of Base(Int32), with Sub < Base(Int32), rendering it nilable

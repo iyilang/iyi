@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In block_closured_type.iyi:10:28
+
+ 10 | puts told(1) { |x| count + x }, later.call
+                                 ^
+Error: expected argument #1 to 'String#+' to be String, not Int32
+
+Overloads are:
+ - String#+(other : String)

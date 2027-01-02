@@ -1,0 +1,15 @@
+5:1 recursive_inferred_block(Bool)|6:3 If (Bool | Nil)
+5:1 recursive_inferred_block(Bool)|6:6 Var Bool
+5:1 recursive_inferred_block(Bool)|7:5 Expressions (Bool | Nil)
+5:1 recursive_inferred_block(Bool)|7:5 Assign Nil
+5:1 recursive_inferred_block(Bool)|7:5 Var Nil
+5:1 recursive_inferred_block(Bool)|7:13 NilLiteral Nil
+5:1 recursive_inferred_block(Bool)|8:5 Call (Bool | Nil)
+5:1 recursive_inferred_block(Bool)|8:29 Block (Bool | Nil)
+5:1 recursive_inferred_block(Bool)|8:31 Assign (Bool | Nil)
+5:1 recursive_inferred_block(Bool)|8:31 Var (Bool | Nil)
+5:1 recursive_inferred_block(Bool)|8:39 Call (Bool | Nil)
+5:1 recursive_inferred_block(Bool)|8:64 BoolLiteral Bool
+5:1 recursive_inferred_block(Bool)|9:5 Var (Bool | Nil)
+5:1 recursive_inferred_block(Bool)|11:5 BoolLiteral Bool
+1:1 recursive_inferred_once()|2:3 Yield (Bool | Nil)

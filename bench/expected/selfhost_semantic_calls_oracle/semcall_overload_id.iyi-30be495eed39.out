@@ -1,0 +1,4 @@
+id(5) => main::id(Int32) -> Int32 [cover all]
+id(true) => main::id(Bool) -> Bool [cover all]
+id(5) => ok
+id(true) => ok

@@ -1,0 +1,17 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/untyped_parent_block.hosted.txt",
+   "untyped_parent_block_of_untyped.iyi-6b610ccf382d.0"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param.iyi",
+   "untyped_parent_block_of_untyped.iyi-6b610ccf382d.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_sig.hosted.txt",
+   "untyped_parent_block_of_untyped.iyi-6b610ccf382d.2"
+  ]
+ ],
+ "program": "@TMP0@/boundary/untyped_parent_block_of_untyped.hosted"
+}

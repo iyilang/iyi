@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/carry_overflow-199f33b3.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "carry_overflow/carry_overflow.iyi--o-24857c8ba70e" "$@"

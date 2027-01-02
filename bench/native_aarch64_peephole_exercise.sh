@@ -77,7 +77,7 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
   sed '/^module /d' "$runtime" | cc -O0 -Wno-override-module -x ir - -o "$WORK/hosted" >"$WORK/hosted-build.log" 2>&1 || { cat "$WORK/hosted-build.log"; exit 2; }
   "$WORK/hosted" >"$WORK/expected" || exit 2
   build_runtime_driver() {
-    "$REPO/bin/iyi" build -o "$WORK/native-cg" src/compiler/tools/native_cg.iyi >"$WORK/driver-build.log" 2>&1 || { cat "$WORK/driver-build.log"; return 2; }
+    "$REPO/bench/lib/hosted" build -o "$WORK/native-cg" src/compiler/tools/native_cg.iyi >"$WORK/driver-build.log" 2>&1 || { cat "$WORK/driver-build.log"; return 2; }
   }
   run_runtime() {
     "$WORK/native-cg" obj "$runtime" "$WORK/runtime.o" >"$WORK/object.log" 2>&1 || { cat "$WORK/object.log"; return 2; }

@@ -1,0 +1,4 @@
+4:3 read()|5:5 Call Int32
+4:3 read()|5:5 Call BodiesScopeHelper::ScopeBox
+4:3 read()|5:5 Path BodiesScopeHelper::ScopeBox.class
+8:3 again()|9:5 Call Int32

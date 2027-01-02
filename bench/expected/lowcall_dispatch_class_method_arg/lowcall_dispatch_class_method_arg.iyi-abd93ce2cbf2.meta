@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_dispatch_class_method_arg.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_dispatch_class_method_arg.iyi-abd93ce2cbf2.0"
+  ],
+  [
+   "@TMP0@/lowcall_dispatch_class_method_arg.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_dispatch_class_method_arg.iyi-abd93ce2cbf2.1"
+  ]
+ ]
+}

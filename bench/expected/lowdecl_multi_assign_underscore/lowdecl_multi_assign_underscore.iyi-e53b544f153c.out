@@ -1,0 +1,1 @@
+cc @TMP0@/lowdecl_multi_assign_underscore.o -o @TMP0@/lowdecl_multi_assign_underscore  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

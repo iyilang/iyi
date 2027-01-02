@@ -1,0 +1,27 @@
+true
+6
+false
+12
+false
+7
+false
+4
+false
+8
+/a b/x
+/a\/b/i
+%r()
+/\ #{x}/
+/a#{x}\/b#{x}/i
+/\d+\s*/m
+/\ lead/x
+false
+9
+false
+9
+true
+prop
+true
+true
+true
+false

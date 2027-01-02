@@ -1,0 +1,37 @@
+Expressions keyword=none
+  Case exhaustive=false
+    cond:
+      Call name="x"
+    whens:
+      When
+        conds:
+          Path names=Foo global=false
+          Path names=Bar global=false
+        body:
+          Call name="a"
+      When
+        conds:
+          Path names=String global=false
+        body:
+          Call name="b"
+    else:
+      Call name="c"
+  Case exhaustive=false
+    cond:
+      Call name="y"
+    whens:
+      When
+        conds:
+          NilLiteral
+        body:
+          Call name="d"
+      When
+        conds:
+          Path names=Foo::Baz global=false
+          Call name="class"
+            obj:
+              Path names=Qux global=false
+        body:
+          Call name="e"
+    else:
+      Call name="f"

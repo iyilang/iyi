@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_macro_number_zero_refused.iyi:3:11
+
+ 3 | puts({{ 7 % 0 }})
+               ^
+Error: Division by 0

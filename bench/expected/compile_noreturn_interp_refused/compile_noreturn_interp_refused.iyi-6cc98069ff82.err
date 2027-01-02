@@ -1,0 +1,14 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_noreturn_interp_refused.iyi:10:8
+
+ 10 | x += foo("a#{raise "x"}")
+           ^--
+Error: expected argument #1 to 'Int32#+' to be Float64, Int32, Int64, UInt64 or UInt8, not Bool
+
+Overloads are:
+ - Int32#+(other : Int32)
+ - Int32#+(other : Int64)
+ - Int32#+(other : UInt8)
+ - Int32#+(other : UInt64)
+ - Int32#+(other : Float64)

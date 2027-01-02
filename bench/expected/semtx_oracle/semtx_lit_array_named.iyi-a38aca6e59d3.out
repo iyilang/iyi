@@ -1,0 +1,35 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="c"
+    value:
+      ArrayLiteral
+        Splat
+          Call name="x"
+        NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="d"
+    value:
+      ArrayLiteral
+        Call name="+"
+          obj:
+            Call name="y"
+          args:
+            NumberLiteral value="1" kind=i32
+        ArrayLiteral
+          NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="e"
+    value:
+      ArrayLiteral
+        Splat
+          Call name="w"

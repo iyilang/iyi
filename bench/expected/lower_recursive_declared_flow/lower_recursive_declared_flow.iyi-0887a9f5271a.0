@@ -1,0 +1,458 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Mod = type { i32 }
+%Mod2 = type { i32 }
+%"->" = type { ptr, ptr }
+%Unres = type { i32 }
+%"Holder(Bool)" = type { i32, i1 }
+%Leaf = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Mod:type_id" = internal constant i32 7
+@"Mod2:type_id" = internal constant i32 6
+@"Unres:type_id" = internal constant i32 8
+@"Holder(Bool).class:type_id" = internal constant i32 61
+@"Holder(Bool):type_id" = internal constant i32 10
+@"Leaf:type_id" = internal constant i32 12
+@"Bool:type_id" = internal constant i32 30
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %node = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.first.3C.Bool.3E..3A.Mod(i1 true) #3
+  %1 = call ptr @.2A.maybe.3C.Bool.2C..20.Bool.3E..3A..28.Mod.20..7C..20.Nil.29.(i1 true, i1 false) #3
+  %2 = call ptr @.2A.ping.3C.Bool.3E..3A.Mod.2B.(i1 true) #3
+  %3 = call ptr @.2A.pong.3C.Bool.3E..3A.Mod.2B.(i1 true) #3
+  %4 = call ptr @.2A.via_proc.3C.Bool.3E..3A.Mod.2B.(i1 true) #3
+  %5 = call ptr @.2A.late.3C.Bool.3E..3A.Mod(i1 true) #3
+  %6 = call ptr @.2A.Mod2.5E.Reference.3A..3A.new.3A.Mod2() #3
+  %7 = call ptr @.2A.pass.3C.Bool.2C..20.Mod2.3E..3A.Mod2(i1 true, ptr %6) #3
+  %8 = call ptr @.2A.Unres.5E.Reference.3A..3A.new.3A.Unres() #3
+  %9 = call ptr @.2A.pass.3C.Bool.2C..20.Unres.3E..3A.Unres(i1 true, ptr %8) #3
+  %10 = load i32, ptr @"Holder(Bool).class:type_id", align 4
+  %11 = call ptr @.2A.Holder.28.Bool.29..5E.Holder.28.T.29..3A..3A.new.3C.Bool.3E..3A.Holder.28.Bool.29.(i32 %10, i1 true) #3
+  %12 = call ptr @.2A.Holder.28.Bool.29..5E.Holder.28.T.29..23.walk.3C.Bool.3E..3A.Mod(ptr %11, i1 true) #3
+  %13 = call ptr @.2A.Leaf.5E.Reference.3A..3A.new.3A.Leaf() #3
+  store ptr %13, ptr %node, align 8
+  %14 = load ptr, ptr %node, align 8
+  %15 = load i32, ptr %14, align 4
+  %16 = load i32, ptr @"Bool:type_id", align 4
+  %17 = load i32, ptr @"Leaf:type_id", align 4
+  %18 = icmp eq i32 %17, %15
+  %19 = load i32, ptr @"Bool:type_id", align 4
+  %20 = icmp eq i32 %19, %16
+  %21 = and i1 %18, %20
+  br i1 %21, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  %22 = call ptr @.2A.Leaf.23.depth.3C.Bool.3E..3A.Mod2(ptr %14, i1 true) #3
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %23 = call i1 @"~match<Node+>"(i32 %15)
+  %24 = load i32, ptr @"Bool:type_id", align 4
+  %25 = icmp eq i32 %24, %16
+  %26 = and i1 %23, %25
+  br i1 %26, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def1, %current_def
+  call void @exit(i32 0)
+  unreachable
+
+current_def1:                                     ; preds = %next_def
+  %27 = call ptr @.2A.Node.2B..5E.Node.23.depth.3C.Bool.3E..3A.Mod.2B.(ptr %14, i1 true) #3
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.first.3C.Bool.3E..3A.Mod(i1 %go) #0 {
+entry:
+  br i1 %go, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %0 = call ptr @.2A.Mod.5E.Reference.3A..3A.new.3A.Mod()
+  ret ptr %0
+
+exit:                                             ; preds = %then
+  %1 = call ptr @.2A.first.3C.Bool.3E..3A.Mod(i1 false)
+  ret ptr %1
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Mod.5E.Reference.3A..3A.new.3A.Mod() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Mod, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Mod, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Mod, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Mod:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.maybe.3C.Bool.2C..20.Bool.3E..3A..28.Mod.20..7C..20.Nil.29.(i1 %go, i1 %stop) #0 {
+entry:
+  br i1 %stop, label %then, label %else
+
+then:                                             ; preds = %entry
+  ret ptr null
+
+else:                                             ; preds = %entry
+  br i1 %go, label %then1, label %else2
+
+then1:                                            ; preds = %else
+  %0 = call ptr @.2A.maybe.3C.Bool.2C..20.Bool.3E..3A..28.Mod.20..7C..20.Nil.29.(i1 false, i1 false)
+  br label %exit
+
+else2:                                            ; preds = %else
+  %1 = call ptr @.2A.Mod.5E.Reference.3A..3A.new.3A.Mod()
+  br label %exit
+
+exit:                                             ; preds = %else2, %then1
+  %2 = phi ptr [ %0, %then1 ], [ %1, %else2 ]
+  ret ptr %2
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.ping.3C.Bool.3E..3A.Mod.2B.(i1 %go) #0 {
+entry:
+  br i1 %go, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %0 = call ptr @.2A.Mod.5E.Reference.3A..3A.new.3A.Mod()
+  ret ptr %0
+
+exit:                                             ; preds = %then
+  %1 = call ptr @.2A.pong.3C.Bool.3E..3A.Mod.2B.(i1 false)
+  ret ptr %1
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.pong.3C.Bool.3E..3A.Mod.2B.(i1 %go) #0 {
+entry:
+  br i1 %go, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %0 = call ptr @.2A.Mod2.5E.Reference.3A..3A.new.3A.Mod2()
+  ret ptr %0
+
+exit:                                             ; preds = %then
+  %1 = call ptr @.2A.ping.3C.Bool.3E..3A.Mod.2B.(i1 false)
+  ret ptr %1
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Mod2.5E.Reference.3A..3A.new.3A.Mod2() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Mod2, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Mod2, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Mod2, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Mod2:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.via_proc.3C.Bool.3E..3A.Mod.2B.(i1 %go) #0 {
+alloca:
+  %f = alloca %"->", align 8
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %go, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = call ptr @.2A.Mod.5E.Reference.3A..3A.new.3A.Mod()
+  ret ptr %1
+
+exit:                                             ; preds = %then
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @.7E.procProc.28.Bool.2C..20.Mod.29..5E.bench.2F.fixtures.2F.lower_recursive_declared_flow.2E.iyi.3A.55, ptr %2, align 8
+  %3 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %3, align 8
+  %4 = load %"->", ptr %0, align 8
+  store %"->" %4, ptr %f, align 8
+  %5 = load %"->", ptr %f, align 8
+  %6 = extractvalue %"->" %5, 0
+  %7 = extractvalue %"->" %5, 1
+  %8 = icmp eq ptr %7, null
+  br i1 %8, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %exit
+  %9 = call ptr %6(i1 false)
+  br label %exit1
+
+ctx_is_not_null:                                  ; preds = %exit
+  %10 = call ptr %6(ptr %7, i1 false)
+  br label %exit1
+
+exit1:                                            ; preds = %ctx_is_not_null, %ctx_is_null
+  %11 = phi ptr [ %9, %ctx_is_null ], [ %10, %ctx_is_not_null ]
+  ret ptr %11
+}
+
+; Function Attrs: uwtable
+define internal ptr @.7E.procProc.28.Bool.2C..20.Mod.29..5E.bench.2F.fixtures.2F.lower_recursive_declared_flow.2E.iyi.3A.55(i1 %again) #0 {
+entry:
+  %0 = call ptr @.2A.via_proc.3C.Bool.3E..3A.Mod.2B.(i1 %again)
+  ret ptr %0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.late.3C.Bool.3E..3A.Mod(i1 %go) #0 {
+entry:
+  br i1 %go, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @.2A.late.3C.Bool.3E..3A.Mod(i1 false)
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %1 = call ptr @.2A.Mod.5E.Reference.3A..3A.new.3A.Mod()
+  ret ptr %1
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.pass.3C.Bool.2C..20.Mod2.3E..3A.Mod2(i1 %go, ptr %t) #0 {
+entry:
+  br i1 %go, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  ret ptr %t
+
+exit:                                             ; preds = %then
+  %0 = call ptr @.2A.pass.3C.Bool.2C..20.Mod2.3E..3A.Mod2(i1 false, ptr %t)
+  ret ptr %0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Unres.5E.Reference.3A..3A.new.3A.Unres() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Unres, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Unres, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Unres, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Unres:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.pass.3C.Bool.2C..20.Unres.3E..3A.Unres(i1 %go, ptr %t) #0 {
+entry:
+  br i1 %go, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  ret ptr %t
+
+exit:                                             ; preds = %then
+  %0 = call ptr @.2A.pass.3C.Bool.2C..20.Unres.3E..3A.Unres(i1 false, ptr %t)
+  ret ptr %0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Holder.28.Bool.29..5E.Holder.28.T.29..3A..3A.new.3C.Bool.3E..3A.Holder.28.Bool.29.(i32 %self, i1 %value) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Holder(Bool).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"Holder(Bool)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"Holder(Bool)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"Holder(Bool)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Holder(Bool):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = call i1 @.2A.Holder.28.Bool.29..5E.Holder.28.T.29..23.initialize.3C.Bool.3E..3A.Bool(ptr %4, i1 %value)
+  %6 = load ptr, ptr %_, align 8
+  ret ptr %6
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Holder.28.Bool.29..5E.Holder.28.T.29..23.initialize.3C.Bool.3E..3A.Bool(ptr %self, i1 %value) #0 {
+entry:
+  %0 = getelementptr inbounds %"Holder(Bool)", ptr %self, i32 0, i32 1
+  store i1 %value, ptr %0, align 1
+  ret i1 %value
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Holder.28.Bool.29..5E.Holder.28.T.29..23.walk.3C.Bool.3E..3A.Mod(ptr %self, i1 %go) #0 {
+entry:
+  br i1 %go, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %0 = call ptr @.2A.Mod.5E.Reference.3A..3A.new.3A.Mod()
+  ret ptr %0
+
+exit:                                             ; preds = %then
+  %1 = call ptr @.2A.Holder.28.Bool.29..5E.Holder.28.T.29..23.walk.3C.Bool.3E..3A.Mod(ptr %self, i1 false)
+  ret ptr %1
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Leaf.5E.Reference.3A..3A.new.3A.Leaf() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Leaf, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Leaf:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Leaf.23.depth.3C.Bool.3E..3A.Mod2(ptr %self, i1 %go) #0 {
+entry:
+  br i1 %go, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %0 = call ptr @.2A.Mod2.5E.Reference.3A..3A.new.3A.Mod2()
+  ret ptr %0
+
+exit:                                             ; preds = %then
+  %1 = call ptr @.2A.Leaf.23.depth.3C.Bool.3E..3A.Mod2(ptr %self, i1 false)
+  ret ptr %1
+}
+
+define internal i1 @"~match<Node+>"(i32 %0) {
+entry:
+  %1 = icmp sge i32 %0, 12
+  %2 = icmp sle i32 %0, 13
+  %3 = and i1 %1, %2
+  ret i1 %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Node.2B..5E.Node.23.depth.3C.Bool.3E..3A.Mod.2B.(ptr %self, i1 %go) #0 {
+entry:
+  br i1 %go, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %0 = call ptr @.2A.Mod.5E.Reference.3A..3A.new.3A.Mod()
+  ret ptr %0
+
+exit:                                             ; preds = %then
+  %1 = load i32, ptr %self, align 4
+  %2 = load i32, ptr @"Bool:type_id", align 4
+  %3 = load i32, ptr @"Leaf:type_id", align 4
+  %4 = icmp eq i32 %3, %1
+  %5 = load i32, ptr @"Bool:type_id", align 4
+  %6 = icmp eq i32 %5, %2
+  %7 = and i1 %4, %6
+  br i1 %7, label %current_def, label %next_def
+
+current_def:                                      ; preds = %exit
+  %8 = call ptr @.2A.Leaf.23.depth.3C.Bool.3E..3A.Mod2(ptr %self, i1 false)
+  br label %exit1
+
+next_def:                                         ; preds = %exit
+  %9 = call i1 @"~match<Node+>"(i32 %1)
+  %10 = load i32, ptr @"Bool:type_id", align 4
+  %11 = icmp eq i32 %10, %2
+  %12 = and i1 %9, %11
+  br i1 %12, label %current_def2, label %next_def3
+
+exit1:                                            ; preds = %current_def2, %current_def
+  %13 = phi ptr [ %8, %current_def ], [ %14, %current_def2 ]
+  ret ptr %13
+
+current_def2:                                     ; preds = %next_def
+  %14 = call ptr @.2A.Node.2B..5E.Node.23.depth.3C.Bool.3E..3A.Mod.2B.(ptr %self, i1 false)
+  br label %exit1
+
+next_def3:                                        ; preds = %next_def
+  unreachable
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

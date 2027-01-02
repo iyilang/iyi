@@ -1,0 +1,121 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Int32 | Nil)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"A::a" = internal global %"(Int32 | Nil)" zeroinitializer
+@"Int32:type_id" = internal constant i32 12
+@"A::b" = internal global %"(Int32 | Nil)" zeroinitializer
+@"Nil:type_id" = internal constant i32 0
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @"~A::a:init"()
+  call void @"~A::b:init"()
+  %0 = call i32 @"*A::sum:Int32"() #3
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+define internal void @"~A::a:init"() #0 {
+entry:
+  %0 = load i32, ptr @"Int32:type_id", align 4
+  store i32 %0, ptr @"A::a", align 4
+  store i32 30, ptr getelementptr inbounds (%"(Int32 | Nil)", ptr @"A::a", i32 0, i32 1), align 4
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"A::a", i64 4), align 4
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"A::a", i64 12), align 4
+  ret void
+}
+
+define internal void @"~A::b:init"() #0 {
+entry:
+  %0 = load i32, ptr @"Int32:type_id", align 4
+  store i32 %0, ptr @"A::b", align 4
+  store i32 2, ptr getelementptr inbounds (%"(Int32 | Nil)", ptr @"A::b", i32 0, i32 1), align 4
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"A::b", i64 4), align 4
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"A::b", i64 12), align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*A::sum:Int32"() #1 {
+alloca:
+  %total = alloca i32, align 4
+  %a = alloca %"(Int32 | Nil)", align 8
+  %b = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 0, ptr %total, align 4
+  %0 = load %"(Int32 | Nil)", ptr @"A::a", align 8
+  store %"(Int32 | Nil)" %0, ptr %a, align 8
+  %1 = getelementptr inbounds i8, ptr %a, i64 4
+  store i32 0, ptr %1, align 4
+  %2 = load i32, ptr @"A::a", align 4
+  %3 = load i32, ptr @"Nil:type_id", align 4
+  %4 = icmp eq i32 %2, %3
+  %5 = xor i1 %4, true
+  %6 = and i1 true, %5
+  br i1 %6, label %then, label %else
+
+then:                                             ; preds = %entry
+  %7 = load i32, ptr %total, align 4
+  %8 = getelementptr inbounds %"(Int32 | Nil)", ptr %a, i32 0, i32 1
+  %9 = load i32, ptr %8, align 4
+  %10 = add i32 %7, %9
+  store i32 %10, ptr %total, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %11 = load %"(Int32 | Nil)", ptr @"A::b", align 8
+  store %"(Int32 | Nil)" %11, ptr %b, align 8
+  %12 = getelementptr inbounds i8, ptr %b, i64 4
+  store i32 0, ptr %12, align 4
+  %13 = load i32, ptr @"A::b", align 4
+  %14 = load i32, ptr @"Nil:type_id", align 4
+  %15 = icmp eq i32 %13, %14
+  %16 = xor i1 %15, true
+  %17 = and i1 true, %16
+  br i1 %17, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  %18 = load i32, ptr %total, align 4
+  %19 = getelementptr inbounds %"(Int32 | Nil)", ptr %b, i32 0, i32 1
+  %20 = load i32, ptr %19, align 4
+  %21 = add i32 %18, %20
+  store i32 %21, ptr %total, align 4
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %22 = load i32, ptr %total, align 4
+  ret i32 %22
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

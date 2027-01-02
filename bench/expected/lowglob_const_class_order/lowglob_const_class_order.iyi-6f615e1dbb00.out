@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_const_class_order.o -o @TMP0@/lowglob_const_class_order  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

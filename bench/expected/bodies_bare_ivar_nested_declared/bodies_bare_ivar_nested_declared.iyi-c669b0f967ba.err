@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_bare_ivar_nested_declared.iyi:23:13
+
+ 23 | puts Holder.new(Box(Int32).new).talk
+                  ^--
+Error: instance variable '@b' of Holder must be Box(Int32), not Nil

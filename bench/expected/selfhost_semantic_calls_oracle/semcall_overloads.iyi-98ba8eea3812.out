@@ -1,0 +1,4 @@
+identify(instance(Dog)) => main::identify(Dog) -> String [cover all]
+identify(instance(Animal)) => main::identify(Animal) -> String [cover all]
+pick(1) => main::pick(Int32) -> String [cover all]
+pick("a") => main::pick((Int32 | String)) -> String [cover all]

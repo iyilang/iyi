@@ -1,0 +1,64 @@
+{
+  "module": "std/derives",
+  "doc": "Two example derives, `described` and `shown`, and the `Show` trait one of\nthem asks about.\n\n```iyi\nimport std/derives::{described}\n\nstruct Point\n  @x : Int32\n  @y : Int32\n\n  def initialize(@x : Int32, @y : Int32)\n  end\n\n  derive described\nend\n\nPoint.new(3, 4).described # => \"Point(@x=3 @y=4 )\"\n```\n\nA derive is an exported macro that takes one argument: the declaration it\nis attached to. Write `derive name` (or `derive a, b` for several) as the\nlast line of a class or struct body; the macro runs once, there, and the\nmethods it writes become the type's own. It reads that declaration's name\nand its fields, each field with the type it was written as. It never sees\na type it was not given, and it never runs in the consumer: a module that\nimports the type calls the derived methods like any other.\n\n* `described`: writes `described`, the type's name and every field.\n* `shown`: writes `shown`, only the fields whose type implements `Show`.\n* `Show` and `Name`: a trait and a type implementing it, for `shown`.\n\nTo write your own, copy `described`: a `pub macro` taking `declaration`,\nwhose body reads `declaration[:name]` (the type's name, a string) and\nloops over `declaration[:fields]`, each with `field[:name]` (written with\nits `@`) and `field[:type]`. A field declared by a macro call such as\n`getter` exists only once that call has run, so `derive` goes below it;\nabove it, the derive refuses with a message saying which way to move.\nA misspelt derive, or one outside a class or struct body, is a compile\nerror naming it.",
+  "interface_hash": "0bd71513e4690922a2c2ca09a3019cfc",
+  "functions": [],
+  "types": [
+    {
+      "name": "Name",
+      "kind": "struct",
+      "doc": "A piece of text that implements `Show` by wrapping itself in `<>`.\n\n```iyi\nimport std/derives::{Name}\n\nName.new(\"hi\").show # => \"<hi>\"\n```",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@text",
+          "type": "::String"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "text : String"
+          ],
+          "doc": "A name holding *text*.",
+          "rendered": "def initialize(text : String)"
+        }
+      ]
+    },
+    {
+      "name": "Show",
+      "kind": "trait",
+      "doc": "Something that can render itself as text for `shown`.\n\n```iyi\nimport std/derives::{Show}\n\nstruct Celsius\n  @degrees : Int32\n\n  def initialize(@degrees : Int32)\n  end\nend\n\nimpl Show for Celsius\n  def show : String\n    @degrees.to_s + \"C\"\n  end\nend\n\nCelsius.new(21).show # => \"21C\"\n```",
+      "visibility": "pub",
+      "methods": [
+        {
+          "name": "show",
+          "parameters": [],
+          "returns": "String",
+          "required": true,
+          "doc": "The value as text.",
+          "rendered": "abstract def show : String"
+        }
+      ]
+    }
+  ],
+  "macros": [
+    {
+      "name": "described",
+      "doc": "Renders a value as its type name and its fields. One macro, any declaration:\nthe fields come from whichever type the derive is written in.\n\nWrites `described : String`: the type's name, then `(`, then each field\nas `@name=value ` (the value's `to_s`, a space after each), then `)`.\n\n```iyi\nimport std/derives::{described}\n\nclass Span\n  @from : Int32\n  @label : String\n\n  def initialize(@from : Int32, @label : String)\n  end\n\n  derive described\nend\n\nSpan.new(1, \"range\").described # => \"Span(@from=1 @label=range )\"\n```",
+      "rendered": "pub macro described(declaration)"
+    },
+    {
+      "name": "shown",
+      "doc": "Renders the fields whose type implements `Show`, each through its `show`.\n\nWrites `shown : String`: `@name=` and the field's `show`, then a space,\nfor each such field in order; the other fields are skipped, and a type\nwith none answers `\"\"`. It shows how a derive asks whether a field's type\nimplements a trait. The code it writes names `Show`, so the module that\nwrites `derive shown` imports `Show` too.\n\n```iyi\nimport std/derives::{Name, Show, shown}\n\nstruct Tag\n  getter label : Name\n  @count : Int32\n\n  def initialize(@label : Name, @count : Int32)\n  end\n\n  derive shown\nend\n\nTag.new(Name.new(\"hi\"), 2).shown # => \"@label=<hi> \"\n```",
+      "rendered": "pub macro shown(declaration)"
+    }
+  ],
+  "impls": [
+    {
+      "trait": "Std::Derives::Show",
+      "type": "Std::Derives::Name"
+    }
+  ]
+}

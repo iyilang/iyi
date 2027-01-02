@@ -1,0 +1,15 @@
+1:1 Assign Int32
+1:1 Var Int32
+1:5 Cast Int32
+1:5 NumberLiteral Int32
+1:10 Path Int32
+2:1 Assign (String | Nil)
+2:1 Var (String | Nil)
+2:5 NilableCast (String | Nil)
+2:5 NumberLiteral Int32
+2:11 Path String
+3:1 Assign String
+3:1 Var String
+3:5 Cast String
+3:5 StringLiteral String
+3:12 Path String

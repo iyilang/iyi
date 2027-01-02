@@ -1,0 +1,1 @@
+ERROR: Ints already implements Container, and a trait with associated types can be implemented only once for a type: Elem is an output of the impl, so a second answer would make a call on Ints ambiguous — see SPEC.md II.6

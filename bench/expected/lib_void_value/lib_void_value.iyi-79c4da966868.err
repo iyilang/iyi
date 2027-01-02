@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In lib_void_value.iyi:6:15
+
+ 6 | x = LibRandom.seed(1_u32)
+                   ^---
+Error: assigning Void return value of lib fun call has no effect

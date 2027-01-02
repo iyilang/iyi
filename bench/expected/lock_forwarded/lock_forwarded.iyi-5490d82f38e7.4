@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In lock_forwarded.iyi:38:10
+
+ 38 | mu.lock(&blk)
+               ^--
+Error: the block Mutex#lock runs behind the Mutex's lock is given a proc, `&blk`, and what a proc captured is not written in its type: give it the block itself, written here, so what it captures is checked (SPEC.md III.4.4)

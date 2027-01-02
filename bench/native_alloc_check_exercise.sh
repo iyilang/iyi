@@ -20,7 +20,7 @@ require_test_host || exit 1
 . bench/lib/mutation.sh || exit 1
 export IYI_PATH="$(native_path "$REPO/src")"
 unset IYI_NATIVE_REGALLOC IYI_NATIVE_PEEPHOLE IYI_NATIVE_LIVENESS IYI_NATIVE_MIR_CLEAN IYI_VERIFY_PASSES IYI_TIME_PASSES
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/native-alloc-check.XXXXXX") || exit 1
 WORK_NATIVE=$(native_path "$WORK") || exit 1
 trap 'rm -rf "$WORK"' EXIT INT TERM

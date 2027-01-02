@@ -1,0 +1,184 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Counter = type { i32, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Counter:type_id" = internal constant i32 6
+@"Nil:type_id" = internal constant i32 0
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*collect:Int32"() #4
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*collect:Int32"() #1 {
+alloca:
+  %counter = alloca ptr, align 8
+  %current = alloca ptr, align 8
+  %flag = alloca i1, align 1
+  %i = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store ptr null, ptr %counter, align 8
+  store i1 false, ptr %flag, align 1
+  %0 = load i1, ptr %flag, align 1
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  %1 = load ptr, ptr %counter, align 8
+  store ptr %1, ptr %current, align 8
+  %2 = load ptr, ptr %current, align 8
+  %3 = icmp ne ptr %2, null
+  br i1 %3, label %then1, label %else2
+
+else:                                             ; preds = %entry
+  store i32 0, ptr %i, align 4
+  br label %while
+
+then1:                                            ; preds = %then
+  %4 = load ptr, ptr %current, align 8
+  %5 = call i32 @"*Counter#increment:Int32"(ptr %4)
+  br label %exit
+
+else2:                                            ; preds = %then
+  %6 = call ptr @"*Counter::new:Counter"()
+  store ptr %6, ptr %current, align 8
+  %7 = load ptr, ptr %current, align 8
+  %8 = call i32 @"*Counter#increment:Int32"(ptr %7)
+  br label %exit
+
+exit:                                             ; preds = %else2, %then1
+  %9 = load ptr, ptr %current, align 8
+  store ptr %9, ptr %counter, align 8
+  br label %exit3
+
+exit3:                                            ; preds = %fail, %exit
+  %10 = phi ptr [ %9, %exit ], [ null, %fail ]
+  %11 = load ptr, ptr %counter, align 8
+  %12 = icmp eq ptr %11, null
+  %13 = load i32, ptr @"Nil:type_id", align 4
+  %14 = load i32, ptr @"Counter:type_id", align 4
+  %15 = select i1 %12, i32 %13, i32 %14
+  %16 = load i32, ptr @"Nil:type_id", align 4
+  %17 = icmp eq i32 %16, %15
+  br i1 %17, label %then7, label %else8
+
+while:                                            ; preds = %exit6, %else
+  %18 = load i32, ptr %i, align 4
+  %19 = icmp slt i32 %18, 3
+  br i1 %19, label %body, label %fail
+
+body:                                             ; preds = %while
+  %20 = load ptr, ptr %counter, align 8
+  store ptr %20, ptr %current, align 8
+  %21 = load ptr, ptr %current, align 8
+  %22 = icmp ne ptr %21, null
+  br i1 %22, label %then4, label %else5
+
+fail:                                             ; preds = %while
+  br label %exit3
+
+then4:                                            ; preds = %body
+  %23 = load ptr, ptr %current, align 8
+  %24 = call i32 @"*Counter#increment:Int32"(ptr %23)
+  br label %exit6
+
+else5:                                            ; preds = %body
+  %25 = call ptr @"*Counter::new:Counter"()
+  store ptr %25, ptr %current, align 8
+  %26 = load ptr, ptr %current, align 8
+  %27 = call i32 @"*Counter#increment:Int32"(ptr %26)
+  br label %exit6
+
+exit6:                                            ; preds = %else5, %then4
+  %28 = load ptr, ptr %current, align 8
+  store ptr %28, ptr %counter, align 8
+  %29 = load i32, ptr %i, align 4
+  %30 = add i32 %29, 1
+  store i32 %30, ptr %i, align 4
+  br label %while
+
+then7:                                            ; preds = %exit3
+  br label %exit9
+
+else8:                                            ; preds = %exit3
+  %31 = load ptr, ptr %counter, align 8
+  %32 = getelementptr inbounds %Counter, ptr %31, i32 0, i32 1
+  %33 = load i32, ptr %32, align 4
+  br label %exit9
+
+exit9:                                            ; preds = %else8, %then7
+  %34 = phi i32 [ 0, %then7 ], [ %33, %else8 ]
+  ret i32 %34
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Counter#increment:Int32"(ptr %self) #1 {
+entry:
+  %0 = getelementptr inbounds %Counter, ptr %self, i32 0, i32 1
+  %1 = load i32, ptr %0, align 4
+  %2 = add i32 %1, 1
+  %3 = getelementptr inbounds %Counter, ptr %self, i32 0, i32 1
+  store i32 %2, ptr %3, align 4
+  ret i32 %2
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Counter::new:Counter"() #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Counter, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Counter, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Counter, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Counter:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call i32 @"*Counter#initialize:Int32"(ptr %3)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Counter#initialize:Int32"(ptr %self) #1 {
+entry:
+  %0 = getelementptr inbounds %Counter, ptr %self, i32 0, i32 1
+  store i32 0, ptr %0, align 4
+  ret i32 0
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

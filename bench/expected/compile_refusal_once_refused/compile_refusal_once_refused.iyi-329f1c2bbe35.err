@@ -1,0 +1,19 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_refusal_once_refused.iyi:24:5
+
+ 24 | x.nope
+        ^---
+Error: undefined method 'nope' for Int32
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_refusal_once_refused.iyi:27:25
+
+ 27 | def second(x : Int32) : Int32
+                              ^----
+Error: method ::second must return Int32 but it is returning String
+
+String is not in the declared type
+
+2 errors, one per definition that does not type

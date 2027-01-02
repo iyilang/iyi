@@ -1,0 +1,1 @@
+ERROR: can't implement T1 for T2, it's a trait. A trait is implemented for a type, and a trait is not one — to give every implementer of T2 a default T1, iyi has no blanket impls (SPEC.md II.7)

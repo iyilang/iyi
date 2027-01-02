@@ -1,0 +1,1 @@
+ERROR: can't implement Top for Int32 in ImplOrphan::Bare: neither belongs to a module, so there is no module this impl could be at home in. Every module that can name both is free to write it, and they would disagree with no error and no complaint at link time. This is R-3, the orphan rule — see SPEC.md IV.4

@@ -1,0 +1,5 @@
+In magic_names/pragma_bad.iyi:4:1
+
+ 4 | #<loc:
+     ^
+Error: expected #<loc:push>, #<loc:pop> or #<loc:"...">

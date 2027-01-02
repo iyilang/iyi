@@ -1,0 +1,12 @@
+In ivar_loop_mismatch.iyi:13:12
+
+ 13 | puts Meter.new
+                 ^--
+Error: instantiating 'Meter.new()'
+
+
+In ivar_loop_mismatch.iyi:7:7
+
+ 7 | @start = 1
+     ^-----
+Error: instance variable '@start' of Meter must be String, not Int32

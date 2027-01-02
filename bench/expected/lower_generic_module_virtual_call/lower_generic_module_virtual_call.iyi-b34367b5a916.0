@@ -1,0 +1,1239 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(Int32 | Kid.class)" = type { i32, [1 x i64] }
+%Base = type { i32 }
+%"Gb(Int32)" = type { i32 }
+%"Gb(Int64)" = type { i32 }
+%Sub = type { i32 }
+%Kid = type { i32 }
+%Pl = type { i32 }
+%"Hb(Int8)" = type { i32 }
+%P2 = type { i32 }
+%"Fix(Int32)" = type { i32 }
+%Solo = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Base:type_id" = internal constant i32 13
+@"Gb(Int32).class:type_id" = internal constant i32 65
+@"Gb(Int32):type_id" = internal constant i32 8
+@"Gb(Int64).class:type_id" = internal constant i32 66
+@"Gb(Int64):type_id" = internal constant i32 9
+@"Sub:type_id" = internal constant i32 6
+@"Kid:type_id" = internal constant i32 11
+@"Pl:type_id" = internal constant i32 12
+@"Gb(UInt8):type_id" = internal constant i32 7
+@"Gb(UInt8).class:type_id" = internal constant i32 63
+@"Sub.class:type_id" = internal constant i32 64
+@"Kid.class:type_id" = internal constant i32 67
+@"Hb(Int8).class:type_id" = internal constant i32 74
+@"Hb(Int8):type_id" = internal constant i32 17
+@"P2:type_id" = internal constant i32 19
+@"Int32.class:type_id" = internal constant i32 83
+@"Int64.class:type_id" = internal constant i32 85
+@"UInt8.class:type_id" = internal constant i32 80
+@"Fix(Int32).class:type_id" = internal constant i32 71
+@"Fix(Int32):type_id" = internal constant i32 15
+@"Solo:type_id" = internal constant i32 14
+@"main:type_id" = internal constant i32 108
+@"Int32:type_id" = internal constant i32 26
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %h = alloca i32, align 4
+  %i = alloca i32, align 4
+  %o = alloca ptr, align 8
+  %bits = alloca i32, align 4
+  %c = alloca i32, align 4
+  %q = alloca ptr, align 8
+  %u = alloca ptr, align 8
+  %mk = alloca %"(Int32 | Kid.class)", align 8
+  %0 = alloca %"(Int32 | Kid.class)", align 8
+  %1 = alloca %"(Int32 | Kid.class)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i32 0, ptr %h, align 4
+  store i32 0, ptr %i, align 4
+  br label %while
+
+while:                                            ; preds = %exit72, %entry
+  %2 = load i32, ptr %i, align 4
+  %3 = icmp slt i32 %2, 6
+  br i1 %3, label %body, label %fail
+
+body:                                             ; preds = %while
+  %4 = load i32, ptr %i, align 4
+  %5 = call ptr @.2A.pick.3C.Int32.3E..3A.Base.2B.(i32 %4)
+  store ptr %5, ptr %o, align 8
+  store i32 0, ptr %bits, align 4
+  %6 = load ptr, ptr %o, align 8
+  %7 = load i32, ptr %6, align 4
+  %8 = call i1 @"~match<(Gb(Int32)+ | Gb(Int64)+ | Gb(T) | Gb(UInt8)+ | Kid)>"(i32 %7)
+  br i1 %8, label %then, label %else
+
+fail:                                             ; preds = %while
+  store i32 0, ptr %i, align 4
+  br label %while73
+
+then:                                             ; preds = %body
+  %9 = load i32, ptr %bits, align 4
+  %10 = load ptr, ptr %o, align 8
+  %11 = load i32, ptr %10, align 4
+  %12 = call i1 @"~match<Gb(Int32)+>"(i32 %11)
+  br i1 %12, label %current_def, label %next_def
+
+else:                                             ; preds = %body
+  br label %exit54
+
+current_def:                                      ; preds = %then
+  br label %exit
+
+next_def:                                         ; preds = %then
+  %13 = call i1 @"~match<Gb(Int64)+>"(i32 %11)
+  br i1 %13, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def13, %current_def11, %current_def9, %current_def7, %current_def5, %current_def3, %current_def1, %current_def
+  %14 = phi i32 [ 1, %current_def ], [ 1, %current_def1 ], [ 1, %current_def3 ], [ 1, %current_def5 ], [ 1, %current_def7 ], [ 1, %current_def9 ], [ 1, %current_def11 ], [ 1, %current_def13 ]
+  %15 = add i32 %9, %14
+  %16 = load ptr, ptr %o, align 8
+  %17 = load i32, ptr %16, align 4
+  %18 = call i1 @"~match<Gb(Int32)+>"(i32 %17)
+  br i1 %18, label %current_def15, label %next_def16
+
+current_def1:                                     ; preds = %next_def
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  %19 = load i32, ptr @"Gb(Int32):type_id", align 4
+  %20 = icmp eq i32 %19, %11
+  br i1 %20, label %current_def3, label %next_def4
+
+current_def3:                                     ; preds = %next_def2
+  br label %exit
+
+next_def4:                                        ; preds = %next_def2
+  %21 = load i32, ptr @"Gb(Int64):type_id", align 4
+  %22 = icmp eq i32 %21, %11
+  br i1 %22, label %current_def5, label %next_def6
+
+current_def5:                                     ; preds = %next_def4
+  br label %exit
+
+next_def6:                                        ; preds = %next_def4
+  %23 = load i32, ptr @"Gb(UInt8):type_id", align 4
+  %24 = icmp eq i32 %23, %11
+  br i1 %24, label %current_def7, label %next_def8
+
+current_def7:                                     ; preds = %next_def6
+  br label %exit
+
+next_def8:                                        ; preds = %next_def6
+  %25 = load i32, ptr @"Sub:type_id", align 4
+  %26 = icmp eq i32 %25, %11
+  br i1 %26, label %current_def9, label %next_def10
+
+current_def9:                                     ; preds = %next_def8
+  br label %exit
+
+next_def10:                                       ; preds = %next_def8
+  %27 = call i1 @"~match<Gb(UInt8)+>"(i32 %11)
+  br i1 %27, label %current_def11, label %next_def12
+
+current_def11:                                    ; preds = %next_def10
+  br label %exit
+
+next_def12:                                       ; preds = %next_def10
+  %28 = load i32, ptr @"Kid:type_id", align 4
+  %29 = icmp eq i32 %28, %11
+  br i1 %29, label %current_def13, label %next_def14
+
+current_def13:                                    ; preds = %next_def12
+  br label %exit
+
+next_def14:                                       ; preds = %next_def12
+  unreachable
+
+current_def15:                                    ; preds = %exit
+  br label %exit17
+
+next_def16:                                       ; preds = %exit
+  %30 = call i1 @"~match<Gb(Int64)+>"(i32 %17)
+  br i1 %30, label %current_def18, label %next_def19
+
+exit17:                                           ; preds = %current_def32, %current_def30, %current_def28, %current_def26, %current_def24, %current_def22, %current_def20, %current_def18, %current_def15
+  %31 = phi i32 [ 5, %current_def15 ], [ 5, %current_def18 ], [ 5, %current_def20 ], [ 5, %current_def22 ], [ 5, %current_def24 ], [ 6, %current_def26 ], [ 6, %current_def28 ], [ 5, %current_def30 ], [ 3, %current_def32 ]
+  %32 = mul i32 %31, 4
+  %33 = add i32 %15, %32
+  store i32 %33, ptr %bits, align 4
+  %34 = load ptr, ptr %o, align 8
+  %35 = load i32, ptr %34, align 4
+  %36 = call i1 @"~match<Gb(Int32)+>"(i32 %35)
+  br i1 %36, label %current_def34, label %next_def35
+
+current_def18:                                    ; preds = %next_def16
+  br label %exit17
+
+next_def19:                                       ; preds = %next_def16
+  %37 = load i32, ptr @"Gb(Int32):type_id", align 4
+  %38 = icmp eq i32 %37, %17
+  br i1 %38, label %current_def20, label %next_def21
+
+current_def20:                                    ; preds = %next_def19
+  br label %exit17
+
+next_def21:                                       ; preds = %next_def19
+  %39 = load i32, ptr @"Gb(Int64):type_id", align 4
+  %40 = icmp eq i32 %39, %17
+  br i1 %40, label %current_def22, label %next_def23
+
+current_def22:                                    ; preds = %next_def21
+  br label %exit17
+
+next_def23:                                       ; preds = %next_def21
+  %41 = load i32, ptr @"Gb(UInt8):type_id", align 4
+  %42 = icmp eq i32 %41, %17
+  br i1 %42, label %current_def24, label %next_def25
+
+current_def24:                                    ; preds = %next_def23
+  br label %exit17
+
+next_def25:                                       ; preds = %next_def23
+  %43 = load i32, ptr @"Sub:type_id", align 4
+  %44 = icmp eq i32 %43, %17
+  br i1 %44, label %current_def26, label %next_def27
+
+current_def26:                                    ; preds = %next_def25
+  br label %exit17
+
+next_def27:                                       ; preds = %next_def25
+  %45 = load i32, ptr @"Sub:type_id", align 4
+  %46 = icmp eq i32 %45, %17
+  br i1 %46, label %current_def28, label %next_def29
+
+current_def28:                                    ; preds = %next_def27
+  br label %exit17
+
+next_def29:                                       ; preds = %next_def27
+  %47 = call i1 @"~match<Gb(UInt8)+>"(i32 %17)
+  br i1 %47, label %current_def30, label %next_def31
+
+current_def30:                                    ; preds = %next_def29
+  br label %exit17
+
+next_def31:                                       ; preds = %next_def29
+  %48 = load i32, ptr @"Kid:type_id", align 4
+  %49 = icmp eq i32 %48, %17
+  br i1 %49, label %current_def32, label %next_def33
+
+current_def32:                                    ; preds = %next_def31
+  br label %exit17
+
+next_def33:                                       ; preds = %next_def31
+  unreachable
+
+current_def34:                                    ; preds = %exit17
+  %50 = load i32, ptr %34, align 4
+  %51 = call i32 @"~metaclass"(i32 %50)
+  br label %exit36
+
+next_def35:                                       ; preds = %exit17
+  %52 = call i1 @"~match<Gb(Int64)+>"(i32 %35)
+  br i1 %52, label %current_def37, label %next_def38
+
+exit36:                                           ; preds = %current_def49, %current_def47, %current_def45, %current_def43, %current_def41, %current_def39, %current_def37, %current_def34
+  %53 = phi i32 [ %51, %current_def34 ], [ %58, %current_def37 ], [ %61, %current_def39 ], [ %64, %current_def41 ], [ %67, %current_def43 ], [ %70, %current_def45 ], [ %73, %current_def47 ], [ %76, %current_def49 ]
+  store i32 %53, ptr %c, align 4
+  %54 = load i32, ptr %c, align 4
+  %55 = load i32, ptr @"Sub.class:type_id", align 4
+  %56 = icmp eq i32 %55, %54
+  br i1 %56, label %then51, label %else52
+
+current_def37:                                    ; preds = %next_def35
+  %57 = load i32, ptr %34, align 4
+  %58 = call i32 @"~metaclass"(i32 %57)
+  br label %exit36
+
+next_def38:                                       ; preds = %next_def35
+  %59 = load i32, ptr @"Gb(Int32):type_id", align 4
+  %60 = icmp eq i32 %59, %35
+  br i1 %60, label %current_def39, label %next_def40
+
+current_def39:                                    ; preds = %next_def38
+  %61 = load i32, ptr @"Gb(Int32).class:type_id", align 4
+  br label %exit36
+
+next_def40:                                       ; preds = %next_def38
+  %62 = load i32, ptr @"Gb(Int64):type_id", align 4
+  %63 = icmp eq i32 %62, %35
+  br i1 %63, label %current_def41, label %next_def42
+
+current_def41:                                    ; preds = %next_def40
+  %64 = load i32, ptr @"Gb(Int64).class:type_id", align 4
+  br label %exit36
+
+next_def42:                                       ; preds = %next_def40
+  %65 = load i32, ptr @"Gb(UInt8):type_id", align 4
+  %66 = icmp eq i32 %65, %35
+  br i1 %66, label %current_def43, label %next_def44
+
+current_def43:                                    ; preds = %next_def42
+  %67 = load i32, ptr @"Gb(UInt8).class:type_id", align 4
+  br label %exit36
+
+next_def44:                                       ; preds = %next_def42
+  %68 = load i32, ptr @"Sub:type_id", align 4
+  %69 = icmp eq i32 %68, %35
+  br i1 %69, label %current_def45, label %next_def46
+
+current_def45:                                    ; preds = %next_def44
+  %70 = load i32, ptr @"Sub.class:type_id", align 4
+  br label %exit36
+
+next_def46:                                       ; preds = %next_def44
+  %71 = call i1 @"~match<Gb(UInt8)+>"(i32 %35)
+  br i1 %71, label %current_def47, label %next_def48
+
+current_def47:                                    ; preds = %next_def46
+  %72 = load i32, ptr %34, align 4
+  %73 = call i32 @"~metaclass"(i32 %72)
+  br label %exit36
+
+next_def48:                                       ; preds = %next_def46
+  %74 = load i32, ptr @"Kid:type_id", align 4
+  %75 = icmp eq i32 %74, %35
+  br i1 %75, label %current_def49, label %next_def50
+
+current_def49:                                    ; preds = %next_def48
+  %76 = load i32, ptr @"Kid.class:type_id", align 4
+  br label %exit36
+
+next_def50:                                       ; preds = %next_def48
+  unreachable
+
+then51:                                           ; preds = %exit36
+  %77 = load i32, ptr %bits, align 4
+  %78 = add i32 %77, 64
+  store i32 %78, ptr %bits, align 4
+  br label %exit53
+
+else52:                                           ; preds = %exit36
+  br label %exit53
+
+exit53:                                           ; preds = %else52, %then51
+  br label %exit54
+
+exit54:                                           ; preds = %else, %exit53
+  %79 = load ptr, ptr %o, align 8
+  %80 = load i32, ptr %79, align 4
+  %81 = call i1 @"~match<(Gb(Int32)+ | Gb(Int64)+ | Gb(T) | Gb(UInt8)+)>"(i32 %80)
+  br i1 %81, label %then55, label %else56
+
+then55:                                           ; preds = %exit54
+  %82 = load i32, ptr %bits, align 4
+  %83 = load ptr, ptr %o, align 8
+  %84 = load i32, ptr %83, align 4
+  %85 = call i1 @"~match<Gb(Int32)+>"(i32 %84)
+  br i1 %85, label %current_def57, label %next_def58
+
+else56:                                           ; preds = %exit54
+  br label %exit72
+
+current_def57:                                    ; preds = %then55
+  br label %exit59
+
+next_def58:                                       ; preds = %then55
+  %86 = call i1 @"~match<Gb(Int64)+>"(i32 %84)
+  br i1 %86, label %current_def60, label %next_def61
+
+exit59:                                           ; preds = %current_def70, %current_def68, %current_def66, %current_def64, %current_def62, %current_def60, %current_def57
+  %87 = phi i32 [ 2, %current_def57 ], [ 2, %current_def60 ], [ 2, %current_def62 ], [ 2, %current_def64 ], [ 2, %current_def66 ], [ 2, %current_def68 ], [ 2, %current_def70 ]
+  %88 = add i32 %82, %87
+  store i32 %88, ptr %bits, align 4
+  br label %exit72
+
+current_def60:                                    ; preds = %next_def58
+  br label %exit59
+
+next_def61:                                       ; preds = %next_def58
+  %89 = load i32, ptr @"Gb(Int32):type_id", align 4
+  %90 = icmp eq i32 %89, %84
+  br i1 %90, label %current_def62, label %next_def63
+
+current_def62:                                    ; preds = %next_def61
+  br label %exit59
+
+next_def63:                                       ; preds = %next_def61
+  %91 = load i32, ptr @"Gb(Int64):type_id", align 4
+  %92 = icmp eq i32 %91, %84
+  br i1 %92, label %current_def64, label %next_def65
+
+current_def64:                                    ; preds = %next_def63
+  br label %exit59
+
+next_def65:                                       ; preds = %next_def63
+  %93 = load i32, ptr @"Gb(UInt8):type_id", align 4
+  %94 = icmp eq i32 %93, %84
+  br i1 %94, label %current_def66, label %next_def67
+
+current_def66:                                    ; preds = %next_def65
+  br label %exit59
+
+next_def67:                                       ; preds = %next_def65
+  %95 = load i32, ptr @"Sub:type_id", align 4
+  %96 = icmp eq i32 %95, %84
+  br i1 %96, label %current_def68, label %next_def69
+
+current_def68:                                    ; preds = %next_def67
+  br label %exit59
+
+next_def69:                                       ; preds = %next_def67
+  %97 = call i1 @"~match<Gb(UInt8)+>"(i32 %84)
+  br i1 %97, label %current_def70, label %next_def71
+
+current_def70:                                    ; preds = %next_def69
+  br label %exit59
+
+next_def71:                                       ; preds = %next_def69
+  unreachable
+
+exit72:                                           ; preds = %else56, %exit59
+  %98 = load i32, ptr %h, align 4
+  %99 = mul i32 %98, 5
+  %100 = load i32, ptr %bits, align 4
+  %101 = add i32 %99, %100
+  store i32 %101, ptr %h, align 4
+  %102 = load i32, ptr %i, align 4
+  %103 = add i32 %102, 1
+  store i32 %103, ptr %i, align 4
+  br label %while
+
+while73:                                          ; preds = %exit83, %fail
+  %104 = load i32, ptr %i, align 4
+  %105 = icmp slt i32 %104, 2
+  br i1 %105, label %body74, label %fail75
+
+body74:                                           ; preds = %while73
+  %106 = load i32, ptr %i, align 4
+  %107 = call ptr @.2A.pick2.3C.Int32.3E..3A.Base2.2B.(i32 %106)
+  store ptr %107, ptr %q, align 8
+  %108 = load i32, ptr %h, align 4
+  %109 = mul i32 %108, 5
+  %110 = load ptr, ptr %q, align 8
+  %111 = load i32, ptr %110, align 4
+  %112 = call i1 @"~match<(Hb(Int8) | Hb(T))>"(i32 %111)
+  br i1 %112, label %then76, label %else77
+
+fail75:                                           ; preds = %while73
+  %113 = load i32, ptr %h, align 4
+  %114 = mul i32 %113, 5
+  %115 = call ptr @.2A.Kid.5E.Reference.3A..3A.new.3A.Kid() #3
+  %116 = call i32 @.2A.wt.3C.Kid.3E..3A.Int32(ptr %115) #3
+  %117 = mul i32 %116, 32
+  %118 = add i32 %114, %117
+  store i32 %118, ptr %h, align 4
+  %119 = load i32, ptr %h, align 4
+  %120 = mul i32 %119, 5
+  %121 = load i32, ptr @"Gb(Int64).class:type_id", align 4
+  %122 = call ptr @.2A.Gb.28.Int64.29..5E.Gb.28.T.29..3A..3A.new.3A.Gb.28.Int64.29.(i32 %121) #3
+  %123 = call i32 @.2A.wt.3C.Gb.28.Int64.29..3E..3A.Int32(ptr %122) #3
+  %124 = mul i32 %123, 32
+  %125 = add i32 %120, %124
+  store i32 %125, ptr %h, align 4
+  %126 = load i32, ptr %h, align 4
+  %127 = mul i32 %126, 5
+  %128 = call ptr @.2A.Sub.3A..3A.new.3A.Sub() #3
+  %129 = call i32 @.2A.wt.3C.Sub.3E..3A.Int32(ptr %128) #3
+  %130 = mul i32 %129, 32
+  %131 = add i32 %127, %130
+  store i32 %131, ptr %h, align 4
+  %132 = load i32, ptr %h, align 4
+  %133 = mul i32 %132, 5
+  %134 = call ptr @.2A.Pl.5E.Reference.3A..3A.new.3A.Pl() #3
+  %135 = add i32 %133, 0
+  store i32 %135, ptr %h, align 4
+  %136 = load i32, ptr %h, align 4
+  %137 = mul i32 %136, 5
+  %138 = load i32, ptr @"Fix(Int32).class:type_id", align 4
+  %139 = call ptr @.2A.Fix.28.Int32.29..5E.Fix.28.A.29..3A..3A.new.3A.Fix.28.Int32.29.(i32 %138) #3
+  %140 = call i32 @.2A.wt.3C.Fix.28.Int32.29..3E..3A.Int32(ptr %139) #3
+  %141 = mul i32 %140, 32
+  %142 = add i32 %137, %141
+  store i32 %142, ptr %h, align 4
+  %143 = load i32, ptr %h, align 4
+  %144 = icmp eq i32 %143, 0
+  br i1 %144, label %then84, label %else85
+
+then76:                                           ; preds = %body74
+  %145 = load ptr, ptr %q, align 8
+  %146 = load i32, ptr %145, align 4
+  %147 = load i32, ptr @"Hb(Int8):type_id", align 4
+  %148 = icmp eq i32 %147, %146
+  br i1 %148, label %current_def78, label %next_def79
+
+else77:                                           ; preds = %body74
+  br label %exit83
+
+current_def78:                                    ; preds = %then76
+  br label %exit80
+
+next_def79:                                       ; preds = %then76
+  %149 = load i32, ptr @"Hb(Int8):type_id", align 4
+  %150 = icmp eq i32 %149, %146
+  br i1 %150, label %current_def81, label %next_def82
+
+exit80:                                           ; preds = %current_def81, %current_def78
+  %151 = phi i32 [ 2, %current_def78 ], [ 2, %current_def81 ]
+  br label %exit83
+
+current_def81:                                    ; preds = %next_def79
+  br label %exit80
+
+next_def82:                                       ; preds = %next_def79
+  unreachable
+
+exit83:                                           ; preds = %else77, %exit80
+  %152 = phi i32 [ %151, %exit80 ], [ 0, %else77 ]
+  %153 = add i32 %109, %152
+  store i32 %153, ptr %h, align 4
+  %154 = load i32, ptr %i, align 4
+  %155 = add i32 %154, 1
+  store i32 %155, ptr %i, align 4
+  br label %while73
+
+then84:                                           ; preds = %fail75
+  %156 = call ptr @.2A.P2.5E.Reference.3A..3A.new.3A.P2() #3
+  br label %exit86
+
+else85:                                           ; preds = %fail75
+  %157 = call ptr @.2A.Solo.5E.Reference.3A..3A.new.3A.Solo() #3
+  br label %exit86
+
+exit86:                                           ; preds = %else85, %then84
+  %158 = phi ptr [ %156, %then84 ], [ %157, %else85 ]
+  store ptr %158, ptr %u, align 8
+  %159 = load i32, ptr %h, align 4
+  %160 = mul i32 %159, 5
+  %161 = load i32, ptr @"main:type_id", align 4
+  %162 = load i32, ptr @"main:type_id", align 4
+  %163 = load ptr, ptr %u, align 8
+  %164 = load i32, ptr %163, align 4
+  %165 = load i32, ptr @"Solo:type_id", align 4
+  %166 = icmp eq i32 %165, %164
+  %167 = and i1 true, %166
+  br i1 %167, label %current_def87, label %next_def88
+
+current_def87:                                    ; preds = %exit86
+  br label %exit89
+
+next_def88:                                       ; preds = %exit86
+  %168 = call i1 @"~match<(P2 | Solo)>"(i32 %164)
+  %169 = and i1 true, %168
+  br i1 %169, label %current_def90, label %next_def91
+
+exit89:                                           ; preds = %current_def90, %current_def87
+  %170 = phi i32 [ 1, %current_def87 ], [ 0, %current_def90 ]
+  %171 = mul i32 %170, 32
+  %172 = add i32 %160, %171
+  store i32 %172, ptr %h, align 4
+  %173 = load i32, ptr %h, align 4
+  %174 = icmp eq i32 %173, 0
+  br i1 %174, label %then92, label %else93
+
+current_def90:                                    ; preds = %next_def88
+  br label %exit89
+
+next_def91:                                       ; preds = %next_def88
+  unreachable
+
+then92:                                           ; preds = %exit89
+  %175 = load i32, ptr @"Int32:type_id", align 4
+  %176 = getelementptr inbounds %"(Int32 | Kid.class)", ptr %0, i32 0, i32 0
+  store i32 %175, ptr %176, align 4
+  %177 = getelementptr inbounds %"(Int32 | Kid.class)", ptr %0, i32 0, i32 1
+  store i32 1, ptr %177, align 4
+  %178 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %178, align 4
+  %179 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %179, align 4
+  br label %exit94
+
+else93:                                           ; preds = %exit89
+  %180 = load i32, ptr @"Kid.class:type_id", align 4
+  %181 = load i32, ptr @"Kid.class:type_id", align 4
+  %182 = getelementptr inbounds %"(Int32 | Kid.class)", ptr %1, i32 0, i32 0
+  store i32 %181, ptr %182, align 4
+  %183 = getelementptr inbounds %"(Int32 | Kid.class)", ptr %1, i32 0, i32 1
+  store i32 %180, ptr %183, align 4
+  %184 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %184, align 4
+  %185 = getelementptr inbounds i8, ptr %1, i64 12
+  store i32 0, ptr %185, align 4
+  br label %exit94
+
+exit94:                                           ; preds = %else93, %then92
+  %186 = phi ptr [ %0, %then92 ], [ %1, %else93 ]
+  %187 = load %"(Int32 | Kid.class)", ptr %186, align 8
+  store %"(Int32 | Kid.class)" %187, ptr %mk, align 8
+  %188 = getelementptr inbounds i8, ptr %mk, i64 4
+  store i32 0, ptr %188, align 4
+  %189 = load i32, ptr %h, align 4
+  %190 = mul i32 %189, 5
+  %191 = getelementptr inbounds %"(Int32 | Kid.class)", ptr %mk, i32 0, i32 0
+  %192 = load i32, ptr %191, align 4
+  %193 = load i32, ptr @"Int32:type_id", align 4
+  %194 = icmp eq i32 %193, %192
+  br i1 %194, label %then95, label %else96
+
+then95:                                           ; preds = %exit94
+  br label %exit97
+
+else96:                                           ; preds = %exit94
+  br label %exit97
+
+exit97:                                           ; preds = %else96, %then95
+  %195 = phi i32 [ 1, %then95 ], [ 2, %else96 ]
+  %196 = add i32 %190, %195
+  store i32 %196, ptr %h, align 4
+  %197 = load i32, ptr %h, align 4
+  %198 = and i32 %197, 255
+  call void @exit(i32 %198)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.pick.3C.Int32.3E..3A.Base.2B.(i32 %i) #0 {
+entry:
+  %0 = icmp eq i32 %i, 0
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  %1 = call ptr @.2A.Base.5E.Reference.3A..3A.new.3A.Base()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %2 = icmp eq i32 %i, 1
+  br i1 %2, label %then1, label %else2
+
+exit:                                             ; preds = %exit3, %then
+  %3 = phi ptr [ %1, %then ], [ %7, %exit3 ]
+  ret ptr %3
+
+then1:                                            ; preds = %else
+  %4 = load i32, ptr @"Gb(Int32).class:type_id", align 4
+  %5 = call ptr @.2A.Gb.28.Int32.29..5E.Gb.28.T.29..3A..3A.new.3A.Gb.28.Int32.29.(i32 %4)
+  br label %exit3
+
+else2:                                            ; preds = %else
+  %6 = icmp eq i32 %i, 2
+  br i1 %6, label %then4, label %else5
+
+exit3:                                            ; preds = %exit6, %then1
+  %7 = phi ptr [ %5, %then1 ], [ %11, %exit6 ]
+  br label %exit
+
+then4:                                            ; preds = %else2
+  %8 = load i32, ptr @"Gb(Int64).class:type_id", align 4
+  %9 = call ptr @.2A.Gb.28.Int64.29..5E.Gb.28.T.29..3A..3A.new.3A.Gb.28.Int64.29.(i32 %8)
+  br label %exit6
+
+else5:                                            ; preds = %else2
+  %10 = icmp eq i32 %i, 3
+  br i1 %10, label %then7, label %else8
+
+exit6:                                            ; preds = %exit9, %then4
+  %11 = phi ptr [ %9, %then4 ], [ %14, %exit9 ]
+  br label %exit3
+
+then7:                                            ; preds = %else5
+  %12 = call ptr @.2A.Sub.3A..3A.new.3A.Sub()
+  br label %exit9
+
+else8:                                            ; preds = %else5
+  %13 = icmp eq i32 %i, 4
+  br i1 %13, label %then10, label %else11
+
+exit9:                                            ; preds = %exit12, %then7
+  %14 = phi ptr [ %12, %then7 ], [ %17, %exit12 ]
+  br label %exit6
+
+then10:                                           ; preds = %else8
+  %15 = call ptr @.2A.Kid.5E.Reference.3A..3A.new.3A.Kid()
+  br label %exit12
+
+else11:                                           ; preds = %else8
+  %16 = call ptr @.2A.Pl.5E.Reference.3A..3A.new.3A.Pl()
+  br label %exit12
+
+exit12:                                           ; preds = %else11, %then10
+  %17 = phi ptr [ %15, %then10 ], [ %16, %else11 ]
+  br label %exit9
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Base.5E.Reference.3A..3A.new.3A.Base() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Base, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Base, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Base, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Base:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Gb.28.Int32.29..5E.Gb.28.T.29..3A..3A.new.3A.Gb.28.Int32.29.(i32 %self) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Gb(Int32).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"Gb(Int32)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"Gb(Int32)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"Gb(Int32)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Gb(Int32):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Gb.28.Int64.29..5E.Gb.28.T.29..3A..3A.new.3A.Gb.28.Int64.29.(i32 %self) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Gb(Int64).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"Gb(Int64)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"Gb(Int64)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"Gb(Int64)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Gb(Int64):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Sub.3A..3A.new.3A.Sub() #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Sub, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Sub, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Sub, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Sub:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Kid.5E.Reference.3A..3A.new.3A.Kid() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Kid, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Kid, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Kid, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Kid:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Pl.5E.Reference.3A..3A.new.3A.Pl() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Pl, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Pl, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Pl, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Pl:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+define internal i1 @"~match<(Gb(Int32)+ | Gb(Int64)+ | Gb(T) | Gb(UInt8)+ | Kid)>"(i32 %0) {
+entry:
+  %1 = call i1 @"~match<Gb(Int32)+>"(i32 %0)
+  %2 = call i1 @"~match<Gb(Int64)+>"(i32 %0)
+  %3 = or i1 %1, %2
+  %4 = call i1 @"~match<(Gb(Int32) | Gb(Int64) | Gb(UInt8) | Sub)>"(i32 %0)
+  %5 = or i1 %3, %4
+  %6 = call i1 @"~match<Gb(UInt8)+>"(i32 %0)
+  %7 = or i1 %5, %6
+  %8 = load i32, ptr @"Kid:type_id", align 4
+  %9 = icmp eq i32 %8, %0
+  %10 = or i1 %7, %9
+  ret i1 %10
+}
+
+define internal i1 @"~match<Gb(Int32)+>"(i32 %0) {
+entry:
+  %1 = icmp sge i32 %0, 8
+  %2 = icmp sle i32 %0, 8
+  %3 = and i1 %1, %2
+  ret i1 %3
+}
+
+define internal i1 @"~match<Gb(Int64)+>"(i32 %0) {
+entry:
+  %1 = icmp sge i32 %0, 9
+  %2 = icmp sle i32 %0, 9
+  %3 = and i1 %1, %2
+  ret i1 %3
+}
+
+define internal i1 @"~match<(Gb(Int32) | Gb(Int64) | Gb(UInt8) | Sub)>"(i32 %0) {
+entry:
+  %1 = load i32, ptr @"Gb(Int32):type_id", align 4
+  %2 = icmp eq i32 %1, %0
+  %3 = load i32, ptr @"Gb(Int64):type_id", align 4
+  %4 = icmp eq i32 %3, %0
+  %5 = or i1 %2, %4
+  %6 = load i32, ptr @"Gb(UInt8):type_id", align 4
+  %7 = icmp eq i32 %6, %0
+  %8 = or i1 %5, %7
+  %9 = load i32, ptr @"Sub:type_id", align 4
+  %10 = icmp eq i32 %9, %0
+  %11 = or i1 %8, %10
+  ret i1 %11
+}
+
+define internal i1 @"~match<Gb(UInt8)+>"(i32 %0) {
+entry:
+  %1 = icmp sge i32 %0, 6
+  %2 = icmp sle i32 %0, 7
+  %3 = and i1 %1, %2
+  ret i1 %3
+}
+
+define internal i32 @"~metaclass"(i32 %0) {
+entry:
+  switch i32 %0, label %otherwise [
+    i32 0, label %type_0
+    i32 1, label %type_1
+    i32 2, label %type_2
+    i32 3, label %type_3
+    i32 4, label %type_4
+    i32 5, label %type_5
+    i32 6, label %type_6
+    i32 7, label %type_7
+    i32 8, label %type_8
+    i32 9, label %type_9
+    i32 10, label %type_10
+    i32 11, label %type_11
+    i32 12, label %type_12
+    i32 13, label %type_13
+    i32 14, label %type_14
+    i32 15, label %type_15
+    i32 16, label %type_16
+    i32 17, label %type_17
+    i32 18, label %type_18
+    i32 19, label %type_19
+    i32 20, label %type_20
+    i32 21, label %type_21
+    i32 22, label %type_22
+    i32 23, label %type_23
+    i32 24, label %type_24
+    i32 25, label %type_25
+    i32 26, label %type_26
+    i32 27, label %type_27
+    i32 28, label %type_28
+    i32 29, label %type_29
+    i32 30, label %type_30
+    i32 31, label %type_31
+    i32 32, label %type_32
+    i32 33, label %type_33
+    i32 34, label %type_34
+    i32 35, label %type_35
+    i32 36, label %type_36
+    i32 37, label %type_37
+    i32 38, label %type_38
+    i32 39, label %type_39
+    i32 40, label %type_40
+    i32 41, label %type_41
+    i32 42, label %type_42
+    i32 43, label %type_43
+    i32 44, label %type_44
+    i32 45, label %type_45
+    i32 46, label %type_46
+    i32 47, label %type_47
+    i32 48, label %type_48
+    i32 49, label %type_49
+    i32 50, label %type_50
+    i32 51, label %type_51
+    i32 52, label %type_52
+    i32 53, label %type_53
+  ]
+
+type_0:                                           ; preds = %entry
+  ret i32 92
+
+type_1:                                           ; preds = %entry
+  ret i32 56
+
+type_2:                                           ; preds = %entry
+  ret i32 57
+
+type_3:                                           ; preds = %entry
+  ret i32 58
+
+type_4:                                           ; preds = %entry
+  ret i32 59
+
+type_5:                                           ; preds = %entry
+  ret i32 60
+
+type_6:                                           ; preds = %entry
+  ret i32 64
+
+type_7:                                           ; preds = %entry
+  ret i32 63
+
+type_8:                                           ; preds = %entry
+  ret i32 65
+
+type_9:                                           ; preds = %entry
+  ret i32 66
+
+type_10:                                          ; preds = %entry
+  ret i32 62
+
+type_11:                                          ; preds = %entry
+  ret i32 67
+
+type_12:                                          ; preds = %entry
+  ret i32 68
+
+type_13:                                          ; preds = %entry
+  ret i32 61
+
+type_14:                                          ; preds = %entry
+  ret i32 69
+
+type_15:                                          ; preds = %entry
+  ret i32 71
+
+type_16:                                          ; preds = %entry
+  ret i32 70
+
+type_17:                                          ; preds = %entry
+  ret i32 74
+
+type_18:                                          ; preds = %entry
+  ret i32 73
+
+type_19:                                          ; preds = %entry
+  ret i32 75
+
+type_20:                                          ; preds = %entry
+  ret i32 72
+
+type_21:                                          ; preds = %entry
+  ret i32 55
+
+type_22:                                          ; preds = %entry
+  ret i32 79
+
+type_23:                                          ; preds = %entry
+  ret i32 80
+
+type_24:                                          ; preds = %entry
+  ret i32 81
+
+type_25:                                          ; preds = %entry
+  ret i32 82
+
+type_26:                                          ; preds = %entry
+  ret i32 83
+
+type_27:                                          ; preds = %entry
+  ret i32 84
+
+type_28:                                          ; preds = %entry
+  ret i32 85
+
+type_29:                                          ; preds = %entry
+  ret i32 86
+
+type_30:                                          ; preds = %entry
+  ret i32 87
+
+type_31:                                          ; preds = %entry
+  ret i32 88
+
+type_32:                                          ; preds = %entry
+  ret i32 78
+
+type_33:                                          ; preds = %entry
+  ret i32 90
+
+type_34:                                          ; preds = %entry
+  ret i32 91
+
+type_35:                                          ; preds = %entry
+  ret i32 89
+
+type_36:                                          ; preds = %entry
+  ret i32 77
+
+type_37:                                          ; preds = %entry
+  ret i32 93
+
+type_38:                                          ; preds = %entry
+  ret i32 94
+
+type_39:                                          ; preds = %entry
+  ret i32 95
+
+type_40:                                          ; preds = %entry
+  ret i32 97
+
+type_41:                                          ; preds = %entry
+  ret i32 98
+
+type_42:                                          ; preds = %entry
+  ret i32 96
+
+type_43:                                          ; preds = %entry
+  ret i32 99
+
+type_44:                                          ; preds = %entry
+  ret i32 100
+
+type_45:                                          ; preds = %entry
+  ret i32 101
+
+type_46:                                          ; preds = %entry
+  ret i32 103
+
+type_47:                                          ; preds = %entry
+  ret i32 104
+
+type_48:                                          ; preds = %entry
+  ret i32 102
+
+type_49:                                          ; preds = %entry
+  ret i32 105
+
+type_50:                                          ; preds = %entry
+  ret i32 106
+
+type_51:                                          ; preds = %entry
+  ret i32 107
+
+type_52:                                          ; preds = %entry
+  ret i32 76
+
+type_53:                                          ; preds = %entry
+  ret i32 54
+
+otherwise:                                        ; preds = %entry
+  unreachable
+}
+
+define internal i1 @"~match<(Gb(Int32)+ | Gb(Int64)+ | Gb(T) | Gb(UInt8)+)>"(i32 %0) {
+entry:
+  %1 = call i1 @"~match<Gb(Int32)+>"(i32 %0)
+  %2 = call i1 @"~match<Gb(Int64)+>"(i32 %0)
+  %3 = or i1 %1, %2
+  %4 = call i1 @"~match<(Gb(Int32) | Gb(Int64) | Gb(UInt8) | Sub)>"(i32 %0)
+  %5 = or i1 %3, %4
+  %6 = call i1 @"~match<Gb(UInt8)+>"(i32 %0)
+  %7 = or i1 %5, %6
+  ret i1 %7
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.pick2.3C.Int32.3E..3A.Base2.2B.(i32 %i) #0 {
+entry:
+  %0 = icmp eq i32 %i, 0
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  %1 = load i32, ptr @"Hb(Int8).class:type_id", align 4
+  %2 = call ptr @.2A.Hb.28.Int8.29..5E.Hb.28.T.29..3A..3A.new.3A.Hb.28.Int8.29.(i32 %1)
+  br label %exit
+
+else:                                             ; preds = %entry
+  %3 = call ptr @.2A.P2.5E.Reference.3A..3A.new.3A.P2()
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %4 = phi ptr [ %2, %then ], [ %3, %else ]
+  ret ptr %4
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Hb.28.Int8.29..5E.Hb.28.T.29..3A..3A.new.3A.Hb.28.Int8.29.(i32 %self) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Hb(Int8).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"Hb(Int8)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"Hb(Int8)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"Hb(Int8)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Hb(Int8):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.P2.5E.Reference.3A..3A.new.3A.P2() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%P2, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%P2, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %P2, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"P2:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+define internal i1 @"~match<(Hb(Int8) | Hb(T))>"(i32 %0) {
+entry:
+  %1 = load i32, ptr @"Hb(Int8):type_id", align 4
+  %2 = icmp eq i32 %1, %0
+  %3 = load i32, ptr @"Hb(Int8):type_id", align 4
+  %4 = icmp eq i32 %3, %0
+  %5 = or i1 %2, %4
+  ret i1 %5
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.wt.3C.Kid.3E..3A.Int32(ptr %x) #0 {
+entry:
+  %0 = load i32, ptr @"Int32.class:type_id", align 4
+  ret i32 1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.wt.3C.Gb.28.Int64.29..3E..3A.Int32(ptr %x) #0 {
+entry:
+  %0 = load i32, ptr @"Int64.class:type_id", align 4
+  ret i32 2
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.wt.3C.Sub.3E..3A.Int32(ptr %x) #0 {
+entry:
+  %0 = load i32, ptr @"UInt8.class:type_id", align 4
+  ret i32 3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Fix.28.Int32.29..5E.Fix.28.A.29..3A..3A.new.3A.Fix.28.Int32.29.(i32 %self) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Fix(Int32).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"Fix(Int32)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"Fix(Int32)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"Fix(Int32)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Fix(Int32):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.wt.3C.Fix.28.Int32.29..3E..3A.Int32(ptr %x) #0 {
+entry:
+  %0 = load i32, ptr @"Int64.class:type_id", align 4
+  ret i32 2
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Solo.5E.Reference.3A..3A.new.3A.Solo() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Solo, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Solo, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Solo, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Solo:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+define internal i1 @"~match<(P2 | Solo)>"(i32 %0) {
+entry:
+  %1 = load i32, ptr @"P2:type_id", align 4
+  %2 = icmp eq i32 %1, %0
+  %3 = load i32, ptr @"Solo:type_id", align 4
+  %4 = icmp eq i32 %3, %0
+  %5 = or i1 %2, %4
+  ret i1 %5
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

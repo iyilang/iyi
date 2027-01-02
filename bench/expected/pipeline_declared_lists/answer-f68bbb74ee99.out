@@ -1,0 +1,23 @@
+(Int32 | String)
+(Int32 | String)
+x
+1
+(Int32 | Nil)
+nil
+(Int32 | Nil)
+nil
+(Int32 | Nil)
+nil
+(Int32 | Nil)
+nil
+(Int32 | String)
+(Int32 | Nil)
+0
+(Int32 | Nil)
+nil
+x
+(Int32 | Nil)
+0
+(Int32 | Nil)
+nil
+1

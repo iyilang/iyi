@@ -1,0 +1,7 @@
+ok - a walk of a range answers nil when its break is not taken
+ok - a walk of a range answers the value of the break it takes
+ok - a character's bytes and a text's lines
+ok - slices, tuples and named tuples
+ok - files and directories opened for a block
+ok - the characters of a case mapping, and a field written by a block
+6 named tests: 6 passed, 0 failed

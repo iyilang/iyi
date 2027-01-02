@@ -1,0 +1,5 @@
+Def: consume
+  visibility: public
+  abstract: false
+  args: [value : MissingType]
+  return_type: Int32

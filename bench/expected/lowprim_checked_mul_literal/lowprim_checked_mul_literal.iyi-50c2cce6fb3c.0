@@ -1,0 +1,257 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %a = alloca i8, align 1
+  %b = alloca i16, align 2
+  %c = alloca i64, align 8
+  %d = alloca i128, align 16
+  %r = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call { i32, i1 } @llvm.umul.with.overflow.i32(i32 5, i32 9)
+  %1 = extractvalue { i32, i1 } %0, 0
+  %2 = extractvalue { i32, i1 } %0, 1
+  %3 = trunc i32 %1 to i8
+  %4 = zext i8 %3 to i32
+  %5 = icmp ne i32 %1, %4
+  %6 = or i1 %2, %5
+  %7 = call i1 @llvm.expect.i1(i1 %6, i1 false)
+  br i1 %7, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %8 = trunc i32 %1 to i8
+  %9 = icmp ugt i8 %8, -128
+  %10 = call i1 @llvm.expect.i1(i1 %9, i1 false)
+  br i1 %10, label %overflow1, label %normal2
+
+overflow1:                                        ; preds = %normal
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal2:                                          ; preds = %normal
+  %11 = sub i8 0, %8
+  %12 = select i1 true, i8 %11, i8 %8
+  store i8 %12, ptr %a, align 1
+  %13 = call i1 @llvm.expect.i1(i1 false, i1 false)
+  br i1 %13, label %overflow3, label %normal4
+
+overflow3:                                        ; preds = %normal2
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal4:                                          ; preds = %normal2
+  %14 = call { i16, i1 } @llvm.umul.with.overflow.i16(i16 7, i16 3)
+  %15 = extractvalue { i16, i1 } %14, 0
+  %16 = extractvalue { i16, i1 } %14, 1
+  %17 = call i1 @llvm.expect.i1(i1 %16, i1 false)
+  br i1 %17, label %overflow5, label %normal6
+
+overflow5:                                        ; preds = %normal4
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal6:                                          ; preds = %normal4
+  store i16 %15, ptr %b, align 2
+  %18 = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 2, i64 4)
+  %19 = extractvalue { i64, i1 } %18, 0
+  %20 = extractvalue { i64, i1 } %18, 1
+  %21 = call i1 @llvm.expect.i1(i1 %20, i1 false)
+  br i1 %21, label %overflow7, label %normal8
+
+overflow7:                                        ; preds = %normal6
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal8:                                          ; preds = %normal6
+  %22 = icmp ugt i64 %19, -9223372036854775808
+  %23 = call i1 @llvm.expect.i1(i1 %22, i1 false)
+  br i1 %23, label %overflow9, label %normal10
+
+overflow9:                                        ; preds = %normal8
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal10:                                         ; preds = %normal8
+  %24 = sub i64 0, %19
+  %25 = select i1 true, i64 %24, i64 %19
+  store i64 %25, ptr %c, align 8
+  %26 = call i1 @llvm.expect.i1(i1 false, i1 false)
+  br i1 %26, label %overflow11, label %normal12
+
+overflow11:                                       ; preds = %normal10
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal12:                                         ; preds = %normal10
+  %27 = call { i128, i1 } @llvm.umul.with.overflow.i128(i128 6, i128 5)
+  %28 = extractvalue { i128, i1 } %27, 0
+  %29 = extractvalue { i128, i1 } %27, 1
+  %30 = call i1 @llvm.expect.i1(i1 %29, i1 false)
+  br i1 %30, label %overflow13, label %normal14
+
+overflow13:                                       ; preds = %normal12
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal14:                                         ; preds = %normal12
+  store i128 %28, ptr %d, align 8
+  store i32 0, ptr %r, align 4
+  %31 = load i8, ptr %a, align 1
+  %32 = icmp eq i8 %31, -45
+  br i1 %32, label %then, label %else
+
+then:                                             ; preds = %normal14
+  %33 = load i32, ptr %r, align 4
+  %34 = add i32 %33, 1
+  store i32 %34, ptr %r, align 4
+  br label %exit
+
+else:                                             ; preds = %normal14
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %35 = load i16, ptr %b, align 2
+  %36 = icmp eq i16 %35, 21
+  br i1 %36, label %then15, label %else16
+
+then15:                                           ; preds = %exit
+  %37 = load i32, ptr %r, align 4
+  %38 = add i32 %37, 2
+  store i32 %38, ptr %r, align 4
+  br label %exit17
+
+else16:                                           ; preds = %exit
+  br label %exit17
+
+exit17:                                           ; preds = %else16, %then15
+  %39 = load i64, ptr %c, align 8
+  %40 = icmp eq i64 %39, -8
+  br i1 %40, label %then18, label %else19
+
+then18:                                           ; preds = %exit17
+  %41 = load i32, ptr %r, align 4
+  %42 = add i32 %41, 4
+  store i32 %42, ptr %r, align 4
+  br label %exit20
+
+else19:                                           ; preds = %exit17
+  br label %exit20
+
+exit20:                                           ; preds = %else19, %then18
+  %43 = load i128, ptr %d, align 8
+  %44 = icmp eq i128 %43, 30
+  br i1 %44, label %then21, label %else22
+
+then21:                                           ; preds = %exit20
+  %45 = load i32, ptr %r, align 4
+  %46 = add i32 %45, 8
+  store i32 %46, ptr %r, align 4
+  br label %exit23
+
+else22:                                           ; preds = %exit20
+  br label %exit23
+
+exit23:                                           ; preds = %else22, %then21
+  %47 = call i128 @.2A.wide_literal.3A.Int128() #5
+  %48 = icmp eq i128 %47, -33
+  br i1 %48, label %then24, label %else25
+
+then24:                                           ; preds = %exit23
+  %49 = load i32, ptr %r, align 4
+  %50 = add i32 %49, 16
+  store i32 %50, ptr %r, align 4
+  br label %exit26
+
+else25:                                           ; preds = %exit23
+  br label %exit26
+
+exit26:                                           ; preds = %else25, %then24
+  %51 = load i32, ptr %r, align 4
+  call void @exit(i32 %51)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable
+define internal void @__crystal_raise_overflow() #0 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32) #2
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(none)
+declare i1 @llvm.expect.i1(i1, i1) #3
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare { i16, i1 } @llvm.umul.with.overflow.i16(i16, i16) #2
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64) #2
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare { i128, i1 } @llvm.umul.with.overflow.i128(i128, i128) #2
+
+; Function Attrs: uwtable
+define internal i128 @.2A.wide_literal.3A.Int128() #1 {
+entry:
+  %0 = call { i128, i1 } @llvm.umul.with.overflow.i128(i128 3, i128 11)
+  %1 = extractvalue { i128, i1 } %0, 0
+  %2 = extractvalue { i128, i1 } %0, 1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = icmp ugt i128 %1, -170141183460469231731687303715884105728
+  %5 = call i1 @llvm.expect.i1(i1 %4, i1 false)
+  br i1 %5, label %overflow1, label %normal2
+
+overflow1:                                        ; preds = %normal
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal2:                                          ; preds = %normal
+  %6 = sub i128 0, %1
+  %7 = select i1 true, i128 %6, i128 %1
+  ret i128 %7
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #4
+
+attributes #0 = { noreturn uwtable }
+attributes #1 = { uwtable }
+attributes #2 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #3 = { nocallback nofree nosync nounwind willreturn memory(none) }
+attributes #4 = { noreturn }
+attributes #5 = { noinline }

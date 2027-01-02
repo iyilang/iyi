@@ -1,0 +1,1 @@
+cc @TMP0@/grp-aarch64-apple-darwin/preempt_paths.o -o @TMP0@/grp-aarch64-apple-darwin/preempt_paths  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

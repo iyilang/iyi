@@ -1,0 +1,49 @@
+In accept_colon_warnings.iyi:2:5
+
+ 2 | @x: Int32 = 1
+       ^
+Warning: space required before colon in type declaration (run `iyi fmt` to fix this)
+
+In accept_colon_warnings.iyi:3:10
+
+ 3 | @@count: Int32 = 2
+            ^
+Warning: space required before colon in type declaration (run `iyi fmt` to fix this)
+
+In accept_colon_warnings.iyi:5:8
+
+ 5 | def x: Int32
+          ^
+Warning: space required before colon in return type restriction (run `iyi fmt` to fix this)
+
+In accept_colon_warnings.iyi:9:25
+
+ 9 | def add(value : Int32): Int32
+                           ^
+Warning: space required before colon in return type restriction (run `iyi fmt` to fix this)
+
+In accept_colon_warnings.iyi:13:17
+
+ 13 | def run(&block: Int32 -> Int32): Int32
+                    ^
+Warning: space required before colon in type restriction (run `iyi fmt` to fix this)
+
+In accept_colon_warnings.iyi:13:34
+
+ 13 | def run(&block: Int32 -> Int32): Int32
+                                     ^
+Warning: space required before colon in return type restriction (run `iyi fmt` to fix this)
+
+In accept_colon_warnings.iyi:18:6
+
+ 18 | total: Int32 = 1
+           ^
+Warning: space required before colon in type declaration (run `iyi fmt` to fix this)
+
+In accept_colon_warnings.iyi:20:6
+
+ 20 | puts 9223372036854775808
+           ^
+Warning: 9223372036854775808 doesn't fit in an Int64, try using the suffix u64 or i128
+
+A total of 8 warnings were found.

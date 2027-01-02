@@ -1,0 +1,7 @@
+In @TMP0@/marked/compile_order.iyi:1:1
+
+ 1 | @[Unsafe("fixture declares C functions for the runtime test")]
+     ^--------------------------------------------------------------
+Warning: `@TMP0@/marked/compile_order.iyi` is marked @[Unsafe] and does nothing unsafe: remove the mark, so the compiler checks this module (SPEC.md III.13)
+
+A total of 1 warnings were found.

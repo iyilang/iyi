@@ -1,0 +1,9 @@
+3:1 Def Nil
+7:1 Assign Int32
+7:1 Var Int32
+7:5 Call Int32
+7:19 NumberLiteral Int32
+8:1 Assign String
+8:1 Var String
+8:5 Call String
+8:19 StringLiteral String

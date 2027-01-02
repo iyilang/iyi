@@ -1,0 +1,21 @@
+5:1 Assign Nil
+5:1 Path Int32
+5:10 NumberLiteral Int32
+7:1 UninitializedVar StaticArray(Int32, 0)
+7:1 Var StaticArray(Int32, 0)
+7:22 Generic StaticArray(Int32, 0)
+7:22 Path StaticArray
+7:34 Path Int32
+7:41 NumberLiteral Int32
+8:1 UninitializedVar StaticArray(UInt8, 2147483647)
+8:1 Var StaticArray(UInt8, 2147483647)
+8:22 Generic StaticArray(UInt8, 2147483647)
+8:22 Path StaticArray
+8:34 Path UInt8
+8:41 NumberLiteral Int32
+9:1 UninitializedVar StaticArray(UInt8, 2147483647)
+9:1 Var StaticArray(UInt8, 2147483647)
+9:22 Generic StaticArray(UInt8, 2147483647)
+9:22 Path StaticArray
+9:34 Path UInt8
+9:41 Path Int32

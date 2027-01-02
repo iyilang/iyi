@@ -1,0 +1,30 @@
+# The lowering rules the own-source mutation proofs break: a module that is a namespace, a struct passed by value and
+# a union of references, which lowers to one pointer.
+module Names
+end
+
+struct Pair
+  @left : Int32
+  @right : Int64
+
+  def initialize
+    @left = 0
+    @right = 0_i64
+  end
+end
+
+class One
+end
+
+class Two
+end
+
+class Holder
+  @pair : Pair
+  @either : One | Two
+
+  def initialize
+    @pair = Pair.new
+    @either = One.new
+  end
+end

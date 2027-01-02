@@ -1,0 +1,1 @@
+cc @TMP0@/lower_string_collide.o -o @TMP0@/lower_string_collide  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,1 @@
+cc @TMP0@/lower_static_array_return.o -o @TMP0@/lower_static_array_return  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

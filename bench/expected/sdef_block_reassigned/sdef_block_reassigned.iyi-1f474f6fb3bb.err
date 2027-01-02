@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In sdef_block_reassigned.iyi:38:20
+
+ 38 | IyiThread.start(&block).join
+                       ^----
+Error: the block IyiThread.start runs on another thread is given a proc, `&block`, and what a proc captured is not written in its type: give it the block itself, written here, so what it captures is checked (SPEC.md III.4.4)

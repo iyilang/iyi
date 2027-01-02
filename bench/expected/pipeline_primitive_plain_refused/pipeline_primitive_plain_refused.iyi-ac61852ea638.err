@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_primitive_plain_refused.iyi:5:8
+
+ 5 | struct Storage < Value
+            ^
+Error: BUG: Expected ReferenceStorageType to be a generic type

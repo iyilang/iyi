@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In reach_claimed_twice.iyi:5:1
+
+ 5 | @[UnsafeReach("set once")]
+     ^
+Error: `ITEMS` is marked both @[SafeReach] and @[UnsafeReach]; it takes one: SafeReach when the compiler can prove it, UnsafeReach where it cannot and that is allowed (SPEC.md III.4.4)

@@ -1,0 +1,24 @@
+Type: Hdr (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: inst
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: self.label
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: self.size
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Type: Hdr::SIZE (constant)
+    visibility: public
+    abstract: false
+    const_value: 4_i32

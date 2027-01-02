@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/cg_float_arith.iyi:1:1
+
+ 1 | fun float_add(a : Float64, b : Float64) : Float64
+     ^
+Error: `fun float_add` is a C function the compiler does not check, and `bench/fixtures/cg_float_arith.iyi` is not marked unsafe (2 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

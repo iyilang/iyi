@@ -1,0 +1,70 @@
+Array(Array(String)) [["pear", "fig", "apple"], ["pear", "fig", "apple"], ["pear", "fig", "apple"], ["pear", "fig", "apple"]]
+Bool true
+(Bool | String) true
+Array(Array(Tuple(String, Int32))) [[{"pear", 3}, {"fig", 1}, {"apple", 2}]]
+Array(Int32) [3]
+(Int32 | Nil) nil
+Nil nil ["3", "1", "2", "3", "1", "2", "3", "1", "2"]
+Nil nil ["[{\"pear\", 3}]", "[{\"fig\", 1}]", "[{\"apple\", 2}]"]
+Array(Array(Int32)) [[3, 1], [1, 2]]
+Nil nil ["pear-fig-1", "fig-apple-2"]
+Nil nil ["k"]
+Array(Array(Tuple(String, Int32))) [[{"pear", 3}, {"fig", 1}, {"apple", 2}]]
+Nil nil ["pear-3"]
+Nil nil ["3", "1", "2"]
+Int32 3 ["pear-3-3", "fig-1-3", "apple-2-3"]
+Bool false
+(Tuple(String, Int32) | Nil) {"pear", 3}
+(String | Nil) "3"
+Tuple(String, Int32) {"pear", 3}
+Array(Tuple(String, Int32)) [{"pear", 3}]
+(Int32 | Nil) 3
+Array(Int32) [3, 3, 1, 1, 2, 2]
+Hash(String, Array(Int32)) {"3" => [3], "skip" => [1], "2" => [2]}
+Array(Array(Tuple(String, Int32))) [[{"pear", 3}, {"fig", 1}], [{"apple", 2}, {"apple", 2}]]
+Array(Array(Tuple(String, Int32))) [[{"pear", 3}, {"fig", 1}, {"apple", 2}]]
+Bool true
+(Int32 | String | Nil) 0
+Hash(String, Int32) {"3" => 3, "1" => 1, "2" => 2}
+String "{\"pear\", 3}, {\"fig\", 1}, {\"apple\", 2}"
+Array(String | Nil) ["pear", nil, nil]
+Array(String) ["0", "1", "2"]
+Int32 3
+(Int32 | Nil) 3
+Tuple(String, Int32) {"pear", 3}
+(Tuple(String, Int32) | Nil) {"pear", 3}
+String "no"
+(String | Nil) "early"
+Int32 1
+(Int32 | Nil) 1
+(Tuple(String, Int32) | Nil) nil
+(Tuple(String, Int32) | Nil) {"apple", 2}
+String "apple"
+(String | Nil) "apple"
+Tuple(Int32, Int32) {1, 3}
+Tuple(Int32 | Nil, Int32 | Nil) {1, 3}
+Tuple(Tuple(String, Int32), Tuple(String, Int32)) { {"apple", 2}, {"pear", 3} }
+Tuple(Tuple(String, Int32) | Nil, Tuple(String, Int32) | Nil) { {"fig", 1}, {"pear", 3} }
+Tuple(String, String) {"k", "k"}
+Tuple(String | Nil, String | Nil) {"apple", "pear"}
+Bool false
+(Bool | Nil) nil
+Array(Array(Tuple(String, Int32))) [[{"pear", 3}, {"fig", 1}, {"apple", 2}], []]
+Bool true
+Int32 6
+Int32 3
+(Tuple(String, Int32) | Nil) {"pear", 3}
+(Array(Int32) | String) "early"
+Array(Tuple(String, Int32)) [{"pear", 3}]
+Int32 3
+Array(Int32) []
+Array(Tuple(String, Int32)) []
+Array(Int32) [1, 2, 3]
+Int32 6
+Int32 18
+Array(Tuple(String, Int32)) [{"pear", 3}]
+Array(Int32) [3]
+Hash(Tuple(String, Int32), Int32) { {"pear", 3} => 1, {"fig", 1} => 1, {"apple", 2} => 1 }
+Hash(Tuple(String, Int32), Int32) { {"3", 3} => 1, {"1", 1} => 1, {"2", 2} => 1 }
+Array(Tuple(String, Int32)) [{"pear", 3}, {"fig", 1}, {"apple", 2}]
+Hash(String, Int32) {"3" => 3, "1" => 1, "2" => 2}

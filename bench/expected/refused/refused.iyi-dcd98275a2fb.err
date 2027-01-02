@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In magic_names/lib/where/refuses.iyi:4:11
+
+ 4 | puts {{ read_file("nothere/x.txt") }}
+             ^--------
+Error: `read_file` at @REPO@/bench/fixtures/magic_names/lib/where/refuses.iyi:4 cannot access "nothere/x.txt": compile-time paths must stay inside the macro's package or the standard library

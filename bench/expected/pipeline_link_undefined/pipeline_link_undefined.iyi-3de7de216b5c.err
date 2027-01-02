@@ -1,0 +1,8 @@
+ld.lld: error: undefined symbol: iyi_no_such_c_function
+>>> referenced by pipeline_link_undefined.iyi:10 (@REPO@/bench/fixtures/pipeline_link_undefined.iyi:10)
+>>>               _main.o0.o:(main)
+ld.lld: error: undefined symbol: iyi_no_such_c_function
+>>> referenced by pipeline_link_undefined.iyi:10 (@REPO@/bench/fixtures/pipeline_link_undefined.iyi:10)
+>>>               _main.o0.o:(main)
+collect2: error: ld returned 1 exit status
+Error: execution of command failed with exit status 1: cc "${@}" -o @TMP0@/pipeline_link_undefined.hosted  -rdynamic -fuse-ld=lld 

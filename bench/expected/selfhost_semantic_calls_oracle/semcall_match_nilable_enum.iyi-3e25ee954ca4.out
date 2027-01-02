@@ -1,0 +1,3 @@
+match_visibility(instance(MatchVisibility)) => main::match_visibility((MatchVisibility | Nil)) -> Nil [cover all]
+match_visibility(nil) => main::match_visibility((MatchVisibility | Nil)) -> Nil [cover all]
+match_visibility(instance(Int32)) => none

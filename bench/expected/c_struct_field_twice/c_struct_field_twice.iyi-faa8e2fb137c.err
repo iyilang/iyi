@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In c_struct_field_twice.iyi:7:5
+
+ 7 | x : Int32
+     ^
+Error: struct Main::LibShapes::Point already defines a field named 'x'

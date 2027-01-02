@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_ambiguous_value_refused.iyi:20:16
+
+ 20 | LibC.putchar(f(x) + 64)
+                     ^
+Error: ambiguous call, implicit cast of UInt32 matches all of Int64, UInt64, Float64

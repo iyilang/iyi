@@ -1,0 +1,20 @@
+Array(String) ["x", "y"]
+Array(String) ["x", "y"]
+Bool true
+a
+1
+b
+["x", "y"]
+c
+{"d" => true}
+Nil nil
+Array(String) ["a=1", "b=[\"x\", \"y\"]", "c={\"d\" => true}"]
+Int64 1
+Std::Yaml::Any "y"
+String "a: 1\nb:\n  - x\n  - \"y\"\nc:\n  d: true\n"
+Array(Int32) [1, 2]
+(Std::Yaml::Any | Nil) nil
+Int32 2
+String "a:\n  - 1\n  - 2\nb:\n  - 3\n"
+String "- 1\n- 2\n"
+(Std::Yaml::Any | Nil) nil

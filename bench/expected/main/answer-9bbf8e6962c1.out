@@ -1,0 +1,12 @@
+given (Float64 | String)
+given (Bool | Float64)
+given (Bool | Float64 | String)
+stopped (Float64 | String)
+stopped (Bool | Float64 | String)
+stopped (Float64 | String)
+nested (Float64 | Int32)
+nested (Bool | Int32)
+asked Nil
+widened (Int64 | Nil) nil
+widened (Int64 | String) "s"
+circled (Int32 | Int64) 12

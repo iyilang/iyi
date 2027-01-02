@@ -1,0 +1,32 @@
+module        boot/config
+source        @REPO@/samples/iyi/boot/config.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           1 line(s)
+initialiser   1 line(s)
+hashes
+  interface      3df696ecb9c3d3aef6af34311ccf2450
+  implementation 96854726065e658f051f8587bc5b46ad
+  source         5625e4ce2db68612d605914f3d4762fe
+imports       (none)
+library       iyi's prelude
+extend self   true
+exports
+  def name : String
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies   (none)
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

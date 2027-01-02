@@ -1,0 +1,5 @@
+In rescue_after_error.iyi:8:6
+
+ 8 | puts missing_name
+          ^-----------
+Error: undefined local variable or method 'missing_name' for top-level

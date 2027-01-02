@@ -1,0 +1,28 @@
+Type: WriterScope (module)
+  visibility: public
+  abstract: false
+  Type: WriterScope::Cursor (class)
+    visibility: public
+    abstract: false
+    superclass: Reference
+    parents: [Reference]
+  Type: WriterScope::Writer (class)
+    visibility: public
+    abstract: false
+    superclass: Reference
+    parents: [Reference]
+    Def: run
+      visibility: public
+      abstract: false
+      args: []
+      return_type: nil
+Type: Yielder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: each
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil

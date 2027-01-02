@@ -13,7 +13,7 @@ set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/bench/lib/host.sh" || exit 1
 require_test_host || exit 1
-HOSTED="${IYI_COMPILER:-$REPO/bin/iyi}"
+HOSTED="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

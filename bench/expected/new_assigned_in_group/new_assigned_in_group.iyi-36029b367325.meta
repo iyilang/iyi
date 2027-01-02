@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_assigned_after.hosted.txt",
+   "new_assigned_in_group.iyi-36029b367325.0"
+  ],
+  [
+   "@TMP0@/boundary/new_const_array.hosted.txt",
+   "new_assigned_in_group.iyi-36029b367325.1"
+  ],
+  [
+   "@TMP0@/boundary/new_const_share.hosted",
+   "new_assigned_in_group.iyi-36029b367325.2"
+  ],
+  [
+   "@TMP0@/boundary/new_const_share.hosted.txt",
+   "new_assigned_in_group.iyi-36029b367325.3"
+  ]
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_crossing_named.hosted.txt",
+   "sdef_elements_box.iyi-81e3289cd664.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.hosted",
+   "sdef_elements_box.iyi-81e3289cd664.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.hosted.txt",
+   "sdef_elements_box.iyi-81e3289cd664.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_twin.iyi",
+   "sdef_elements_box.iyi-81e3289cd664.3"
+  ]
+ ]
+}

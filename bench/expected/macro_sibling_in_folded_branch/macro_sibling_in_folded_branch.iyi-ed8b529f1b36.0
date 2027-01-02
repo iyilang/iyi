@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/boundary/untyped_nested_block_param.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "untyped_nested_block_param/untyped_nested_block_param.iyi-64464722850c" "$@"

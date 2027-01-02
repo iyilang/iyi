@@ -1,0 +1,7 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+7:1 Call Nil
+7:6 Call Int32
+7:6 Path Bare.class
+7:16 NumberLiteral Int32
+7:25 BoolLiteral Bool

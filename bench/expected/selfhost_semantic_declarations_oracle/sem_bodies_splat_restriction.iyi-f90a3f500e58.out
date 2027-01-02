@@ -1,0 +1,10 @@
+Def: plain
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Int32
+Def: take
+  visibility: public
+  abstract: false
+  args: [first : Int32, rest : *T]
+  return_type: Int32

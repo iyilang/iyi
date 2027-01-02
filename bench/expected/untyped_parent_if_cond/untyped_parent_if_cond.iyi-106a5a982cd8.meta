@@ -1,0 +1,37 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/subclass_owning_receiverless.native-boundary-compiler",
+   "untyped_parent_if_cond.iyi-106a5a982cd8.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_assign.iyi",
+   "untyped_parent_if_cond.iyi-106a5a982cd8.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_call_itself.hosted.txt",
+   "untyped_parent_if_cond.iyi-106a5a982cd8.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_if_cond.hosted.txt",
+   "untyped_parent_if_cond.iyi-106a5a982cd8.3"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_statement.iyi",
+   "untyped_parent_if_cond.iyi-106a5a982cd8.4"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_tuple.iyi",
+   "untyped_parent_if_cond.iyi-106a5a982cd8.5"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_while_cond.hosted.txt",
+   "untyped_parent_if_cond.iyi-106a5a982cd8.6"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_while_cond.iyi",
+   "untyped_parent_if_cond.iyi-106a5a982cd8.7"
+  ]
+ ]
+}

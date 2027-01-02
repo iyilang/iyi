@@ -1,0 +1,229 @@
+Expressions keyword=none
+  Assign
+    target:
+      ClassVar name="@@registry"
+    value:
+      NumberLiteral value="0" kind=i32
+  Assign
+    target:
+      InstanceVar name="@handler"
+    value:
+      NilLiteral
+  Assign
+    target:
+      Var name="on_event"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="filter"
+    value:
+      ProcPointer name="__iyi_win_fault" global=false
+        args:
+          Generic
+            name:
+              Path names=Pointer global=true
+            type_vars:
+              Path names=Void global=false
+  Assign
+    target:
+      Var name="ctrl"
+    value:
+      ProcPointer name="__iyi_win_console_ctrl" global=false
+        args:
+          Path names=Int32 global=false
+  Assign
+    target:
+      Var name="plain"
+    value:
+      ProcPointer name="handle_all" global=false
+  Assign
+    target:
+      Var name="typed"
+    value:
+      ProcPointer name="handle_one" global=false
+        args:
+          Path names=Int32 global=false
+          Union parens=false
+            types:
+              Path names=String global=false
+              Path names=Nil global=true
+  Assign
+    target:
+      Var name="global_plain"
+    value:
+      ProcPointer name="handle_global" global=true
+  Assign
+    target:
+      Var name="global_typed"
+    value:
+      ProcPointer name="handle_global" global=true
+        args:
+          Path names=Int32 global=false
+  Assign
+    target:
+      Var name="local_method"
+    value:
+      ProcPointer name="to_s" global=false
+        obj:
+          Var name="on_event"
+  Assign
+    target:
+      Var name="local_typed"
+    value:
+      ProcPointer name="add" global=false
+        obj:
+          Var name="on_event"
+        args:
+          Path names=Int32 global=false
+          Path names=Float64 global=false
+  Assign
+    target:
+      Var name="self_method"
+    value:
+      ProcPointer name="describe" global=false
+        obj:
+          Var name="self"
+  Assign
+    target:
+      Var name="ivar_method"
+    value:
+      ProcPointer name="call" global=false
+        obj:
+          InstanceVar name="@handler"
+        args:
+          Path names=String global=false
+  Assign
+    target:
+      Var name="cvar_method"
+    value:
+      ProcPointer name="bump" global=false
+        obj:
+          ClassVar name="@@registry"
+        args:
+          Path names=Int32 global=false
+  Assign
+    target:
+      Var name="const_method"
+    value:
+      ProcPointer name="open" global=false
+        obj:
+          Path names=Store global=false
+        args:
+          Path names=String global=false
+  Assign
+    target:
+      Var name="const_path"
+    value:
+      ProcPointer name="open" global=false
+        obj:
+          Path names=Registry::Store global=false
+        args:
+          Path names=String global=false
+  Assign
+    target:
+      Var name="const_generic"
+    value:
+      ProcPointer name="new" global=false
+        obj:
+          Generic
+            name:
+              Path names=Array global=false
+            type_vars:
+              Path names=Int32 global=false
+  Assign
+    target:
+      Var name="global_const"
+    value:
+      ProcPointer name="close" global=false
+        obj:
+          Path names=Registry::Store global=true
+  Assign
+    target:
+      Var name="setter_plain"
+    value:
+      ProcPointer name="reset=" global=false
+  Assign
+    target:
+      Var name="setter_local"
+    value:
+      ProcPointer name="value=" global=false
+        obj:
+          Var name="on_event"
+  Assign
+    target:
+      Var name="setter_ivar"
+    value:
+      ProcPointer name="value=" global=false
+        obj:
+          InstanceVar name="@handler"
+  Def name="wire"
+    args:
+      Arg name="target"
+        restriction:
+          Path names=Registry global=false
+      Arg name="extra"
+        restriction:
+          Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="attach"
+          value:
+            ProcPointer name="attach" global=false
+              obj:
+                Var name="target"
+              args:
+                Path names=Int32 global=false
+        Assign
+          target:
+            Var name="detach"
+          value:
+            ProcPointer name="detach" global=false
+              obj:
+                Var name="target"
+        Call name="register"
+          args:
+            ProcPointer name="handle_one" global=false
+              args:
+                Path names=Int32 global=false
+                Union parens=false
+                  types:
+                    Path names=String global=false
+                    Path names=Nil global=true
+            ProcPointer name="attach" global=false
+              obj:
+                Var name="target"
+              args:
+                Path names=Int32 global=false
+            ProcPointer name="call" global=false
+              obj:
+                InstanceVar name="@handler"
+        Var name="attach"
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Holder global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            ClassVar name="@@shared"
+          value:
+            Call name="new"
+              obj:
+                Path names=Registry global=false
+        Assign
+          target:
+            InstanceVar name="@hook"
+          value:
+            NilLiteral
+        Def name="fire"
+          body:
+            Expressions keyword=none
+              ProcPointer name="call" global=false
+                obj:
+                  InstanceVar name="@hook"
+              ProcPointer name="reset" global=false
+                obj:
+                  ClassVar name="@@shared"

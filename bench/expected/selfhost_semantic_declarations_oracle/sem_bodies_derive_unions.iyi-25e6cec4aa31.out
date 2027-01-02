@@ -1,0 +1,131 @@
+Type: Box (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: Box#@v
+    type: T
+  IvarOrder: [@v]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [v : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [v : T]
+    return_type: nil
+Type: C (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [M, Reference]
+Type: GB2 (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Ref
+  parents: [Ref]
+Type: GBase (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  parents: [Reference]
+Type: GK (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: GBase(T)
+  parents: [GBase(T)]
+Type: Kid (class)
+  visibility: public
+  abstract: false
+  superclass: Ref
+  parents: [Ref]
+Type: M (module)
+  visibility: public
+  abstract: false
+Type: Merged (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: Merged#@two_insts
+    type: Ref+
+  Ivar: Merged#@apart
+    type: (GK(Int32) | GK(String))
+  Ivar: Merged#@tuples
+    type: Tuple(Int32 | String)
+  Ivar: Merged#@named
+    type: NamedTuple(a: Int32 | String, b: Ref)
+  Ivar: Merged#@mod
+    type: M
+  Ivar: Merged#@at_reference
+    type: (GBase(Int32) | Ref)
+  IvarOrder: [@two_insts, @apart, @tuples, @named, @mod, @at_reference]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [two_insts : GB2(Int32) | GB2(String), apart : GK(Int32) | GK(String), tuples : ::Tuple(Int32) | ::Tuple(String), named : ::NamedTuple(a: Int32, b: Ref) | ::NamedTuple(b: Kid, a: String), mod : M | C, at_reference : GBase(Int32) | Ref]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [two_insts : GB2(Int32) | GB2(String), apart : GK(Int32) | GK(String), tuples : ::Tuple(Int32) | ::Tuple(String), named : ::NamedTuple(a: Int32, b: Ref) | ::NamedTuple(b: Kid, a: String), mod : M | C, at_reference : GBase(Int32) | Ref]
+    return_type: nil
+Type: Name (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: Name#@text
+    type: String
+  IvarOrder: [@text]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [text : String]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [text : String]
+    return_type: nil
+Type: Parens (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: Parens#@opt_out
+    type: Proc((Name | Nil))
+  Ivar: Parens#@union_in
+    type: Proc((Int32 | String), Nil)
+  Ivar: Parens#@boxed
+    type: Box(Proc((Int32 | String)))
+  Ivar: Parens#@written
+    type: Proc((Name | Nil), Nil)
+  Ivar: Parens#@written_out
+    type: Proc((Int32 | String))
+  Ivar: Parens#@tup
+    type: Tuple(Int32 | String, Ref)
+  Ivar: Parens#@arg
+    type: Box(Int32 | String)
+  IvarOrder: [@opt_out, @union_in, @boxed, @written, @written_out, @tup, @arg]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [opt_out : (-> Name | ::Nil), union_in : (Int32 | String -> Nil), boxed : Box((-> Int32 | String)), written : Proc(Name | ::Nil, Nil), written_out : Proc(Int32 | String), tup : Tuple(Int32 | String, Ref), arg : Box(Int32 | String)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [opt_out : (-> Name | ::Nil), union_in : (Int32 | String -> Nil), boxed : Box((-> Int32 | String)), written : Proc(Name | ::Nil, Nil), written_out : Proc(Int32 | String), tup : Tuple(Int32 | String, Ref), arg : Box(Int32 | String)]
+    return_type: nil
+Type: Ref (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]

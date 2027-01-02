@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_dead_refuse_yield_top.iyi:7:3
+
+ 7 | yield a
+     ^
+Error: can't use `yield` outside a method

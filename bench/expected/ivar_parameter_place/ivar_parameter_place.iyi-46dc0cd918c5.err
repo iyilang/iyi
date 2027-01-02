@@ -1,0 +1,15 @@
+Showing last frame. Use --error-trace for full trace.
+
+In ivar_parameter_place.iyi:2:11
+
+ 2 | def set(@start)
+             ^-----
+Error: can't infer the type of instance variable '@start' of Meter
+
+Could you add a type annotation like this
+
+    class Meter
+      @start : Type
+    end
+
+replacing `Type` with the expected type of `@start`?

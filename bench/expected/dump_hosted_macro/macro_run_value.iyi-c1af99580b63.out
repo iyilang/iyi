@@ -1,0 +1,8 @@
+site 0 MacroExpression 5:3 text="[\"a\", \"1\", \"s\", \"c\", \"it's \\\"q\\\"\", \"\", \"[1, 2]\"]\n"
+site 1 MacroExpression 6:3 text=""
+site 2 MacroExpression 6:46 text="11"
+site 3 MacroExpression 6:59 text="\"[\\\"second\\\"]\\n\""
+site 4 MacroExpression 6:77 text="\"MacroId\""
+site 5 MacroIf 7:3 text="branch yes"
+site 6 MacroFor 0:0 text="[\"1\"]\n[\"2\"]\n"
+output text="  [\"a\", \"1\", \"s\", \"c\", \"it's \\\"q\\\"\", \"\", \"[1, 2]\"]\n\n  11 \"[\\\"second\\\"]\\n\" \"MacroId\"\n  branch yes\n  [\"1\"]\n[\"2\"]\n\n"

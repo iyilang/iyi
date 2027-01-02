@@ -1,0 +1,65 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %value = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.recursive_named_inferred.3C.Int32.2C..20.Int32.3E..3A.Int32(i32 3, i32 2) #2
+  store i32 %0, ptr %value, align 4
+  %1 = load i32, ptr %value, align 4
+  %2 = add i32 %1, 48
+  %3 = call i32 @putchar(i32 %2)
+  %4 = load i32, ptr %value, align 4
+  call void @exit(i32 %4)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.recursive_named_inferred.3C.Int32.2C..20.Int32.3E..3A.Int32(i32 %n, i32 %step) #0 {
+entry:
+  %0 = icmp eq i32 %n, 0
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = sub i32 %n, 1
+  %2 = call i32 @.2A.recursive_named_inferred.3C.Int32.2C..20.Int32.3E..3A.Int32(i32 %1, i32 %step)
+  %3 = add i32 %2, %step
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %4 = phi i32 [ 0, %then ], [ %3, %else ]
+  ret i32 %4
+}
+
+declare i32 @putchar(i32)
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

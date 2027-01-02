@@ -1,0 +1,16 @@
+== Animal
+type_id: 9
+type_range: 6 9
+metaclass_id: 50
+== Dog
+type_id: 6
+type_range: 6 6
+metaclass_id: 51
+== Cat
+type_id: 7
+type_range: 7 7
+metaclass_id: 52
+== Bird
+type_id: 8
+type_range: 8 8
+metaclass_id: 53

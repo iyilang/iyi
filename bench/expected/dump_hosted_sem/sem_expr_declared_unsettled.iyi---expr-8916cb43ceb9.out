@@ -1,0 +1,283 @@
+Expressions: (Int32 | String)
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  TypeDeclaration: Int32
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a1
+    value:
+      Var: (Int32 | String)
+        name: a2
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a2
+    value:
+      Var: (Int32 | String)
+        name: a3
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a3
+    value:
+      Var: (Int32 | String)
+        name: a4
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a4
+    value:
+      Var: (Int32 | String)
+        name: a5
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a5
+    value:
+      Var: (Int32 | String)
+        name: a6
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a6
+    value:
+      Var: (Int32 | String)
+        name: a7
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a7
+    value:
+      Var: (Int32 | String)
+        name: a8
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a8
+    value:
+      Var: (Int32 | String)
+        name: a9
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a9
+    value:
+      Var: (Int32 | String)
+        name: a10
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a10
+    value:
+      Var: (Int32 | String)
+        name: a11
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a11
+    value:
+      Var: (Int32 | String)
+        name: a12
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a12
+    value:
+      Var: (Int32 | String)
+        name: a13
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a13
+    value:
+      Var: (Int32 | String)
+        name: a14
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a14
+    value:
+      Var: (Int32 | String)
+        name: a15
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a15
+    value:
+      Var: (Int32 | String)
+        name: a16
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a16
+    value:
+      Var: (Int32 | String)
+        name: a17
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a17
+    value:
+      Var: (Int32 | String)
+        name: a18
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a18
+    value:
+      Var: (Int32 | String)
+        name: a19
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a19
+    value:
+      Var: (Int32 | String)
+        name: a20
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a20
+    value:
+      Var: (Int32 | String)
+        name: a21
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a21
+    value:
+      Var: (Int32 | String)
+        name: a22
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a22
+    value:
+      Var: (Int32 | String)
+        name: a23
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a23
+    value:
+      Var: (Int32 | String)
+        name: a24
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a24
+    value:
+      Var: (Int32 | String)
+        name: a25
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a25
+    value:
+      Var: (Int32 | String)
+        name: a26
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a26
+    value:
+      Var: (Int32 | String)
+        name: a27
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a27
+    value:
+      Var: (Int32 | String)
+        name: a28
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a28
+    value:
+      Var: (Int32 | String)
+        name: a29
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a29
+    value:
+      Var: (Int32 | String)
+        name: a30
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a30
+    value:
+      Var: (Int32 | String)
+        name: a31
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a31
+    value:
+      Var: (Int32 | String)
+        name: a32
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a32
+    value:
+      Var: (Int32 | String)
+        name: a33
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a33
+    value:
+      Var: (Int32 | String)
+        name: a34
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a34
+    value:
+      Var: (Int32 | String)
+        name: a35
+  Assign: String
+    target:
+      Var: String
+        name: a35
+    value:
+      StringLiteral: String
+        value: "s"
+  Var: (Int32 | String)
+    name: a1

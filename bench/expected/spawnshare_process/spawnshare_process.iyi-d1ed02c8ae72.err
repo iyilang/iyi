@@ -1,0 +1,2 @@
+@REPO@/src/std/process.iyi:1018:28: note: spawn stays in its spawner's unit (SPEC.md III.4.18): the block captures `child : Std::Process::ProcessChild`, which is not Share: Std::Process::ProcessChild's field @exit_code is assigned in `record_end` (SPEC.md III.4.4)
+@REPO@/src/std/process.iyi:1020:11: note: spawn stays in its spawner's unit (SPEC.md III.4.18): line 1021: the block captures `child : Std::Process::ProcessChild`, which is not Share: Std::Process::ProcessChild's field @exit_code is assigned in `record_end` (SPEC.md III.4.4)

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_virtual_struct_self.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_virtual_struct_self.iyi-27bd7b90b0f3.0"
+  ],
+  [
+   "@TMP0@/lowcall_virtual_struct_self.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_virtual_struct_self.iyi-27bd7b90b0f3.1"
+  ]
+ ]
+}

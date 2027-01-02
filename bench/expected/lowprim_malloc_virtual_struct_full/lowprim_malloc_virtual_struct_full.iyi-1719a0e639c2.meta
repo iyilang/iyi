@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_malloc_virtual_struct_full.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_malloc_virtual_struct_full.iyi-1719a0e639c2.0"
+  ],
+  [
+   "@TMP0@/lowprim_malloc_virtual_struct_full.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_malloc_virtual_struct_full.iyi-1719a0e639c2.1"
+  ]
+ ]
+}

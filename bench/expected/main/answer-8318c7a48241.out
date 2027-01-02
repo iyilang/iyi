@@ -1,0 +1,25 @@
+(Bool | Char | String)
+Int32
+(Bool | Char | Float64 | Nil)
+(Int32 | String | Nil)
+three
+(Char | String)
+1
+(Char | String | Nil)
+3
+1
+(Bool | Char | String)
+(Bool | Char | String)
+(Float64 | Int32)
+s
+2.5
+(Char | String | Nil)
+(Float64 | Int32)
+2.5
+(Char | Float64 | String)
+(Int32 | Nil)
+(Bool | Char | Float64 | Int32 | String)
+(Bool | Float64)
+2.5
+(Char | Float64 | String)
+2.5

@@ -1,0 +1,1 @@
+ERROR: can't implement a trait for Proc(Int32, String), it's a function

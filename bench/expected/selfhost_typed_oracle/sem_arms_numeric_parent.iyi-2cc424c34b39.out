@@ -1,0 +1,9 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+7:1 ClassDef Nil
+8:3 Def Nil
+13:1 Call Nil
+13:6 Call Int32
+13:6 Call Child
+13:6 Path Child.class
+13:22 NumberLiteral Int32

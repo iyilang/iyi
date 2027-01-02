@@ -1,0 +1,87 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Nil = type {}
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %answer = alloca i32, align 4
+  %value = alloca i32, align 4
+  %site = alloca %Nil, align 8
+  %matched = alloca %Nil, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.block_local.3C.Nil.3E..3A.Int32(%Nil zeroinitializer) #2
+  %1 = icmp eq i32 %0, 3
+  br i1 %1, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  call void @exit(i32 1)
+  unreachable
+
+exit:                                             ; preds = %then
+  %2 = load %Nil, ptr %site, align 1
+  store i32 7, ptr %value, align 4
+  %3 = load i32, ptr %value, align 4
+  %4 = add i32 %3, 1
+  store i32 %4, ptr %answer, align 4
+  %5 = load i32, ptr %answer, align 4
+  %6 = icmp eq i32 %5, 8
+  br i1 %6, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  call void @exit(i32 2)
+  unreachable
+
+exit3:                                            ; preds = %then1
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.block_local.3C.Nil.3E..3A.Int32(%Nil %site) #0 {
+alloca:
+  %value = alloca i32, align 4
+  %matched = alloca %Nil, align 8
+  %value1 = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 3, ptr %value1, align 4
+  %0 = load i32, ptr %value1, align 4
+  store i32 %0, ptr %value, align 4
+  %1 = load i32, ptr %value, align 4
+  ret i32 %1
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

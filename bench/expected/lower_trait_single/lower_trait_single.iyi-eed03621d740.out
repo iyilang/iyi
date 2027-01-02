@@ -1,0 +1,1 @@
+cc @TMP0@/lower_trait_single.o -o @TMP0@/lower_trait_single  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_noreturn_operand.o -o @TMP0@/lowcall_noreturn_operand  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

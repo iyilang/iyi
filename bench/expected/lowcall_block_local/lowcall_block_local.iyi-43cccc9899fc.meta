@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_block_local.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_block_local.iyi-43cccc9899fc.0"
+  ],
+  [
+   "@TMP0@/lowcall_block_local.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_block_local.iyi-43cccc9899fc.1"
+  ]
+ ]
+}

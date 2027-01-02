@@ -1,0 +1,14 @@
+In forall_wanted.iyi:4:6
+
+ 4 | puts g(1)
+          ^
+Error: instantiating 'g(Int32)'
+
+
+In forall_wanted.iyi:1:11
+
+ 1 | def g(x : T) : T
+               ^
+Error: undefined constant T
+
+`T` names no type here: a method's own type parameter is introduced by `forall` after the return type, `def f(x : T) : T forall T` (SPEC.md II.7)

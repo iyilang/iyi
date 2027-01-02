@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_return_mismatch.iyi:4:15
+
+ 4 | def label : Int32
+                 ^----
+Error: method BodiesReturnOwner#label must return Int32 but it is returning String
+
+String is not in the declared type

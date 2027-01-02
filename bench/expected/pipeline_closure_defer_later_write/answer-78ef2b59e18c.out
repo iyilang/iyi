@@ -1,0 +1,14 @@
+Array(Float64 | Nil)
+Array(Int32 | String)
+2.5
+Array(Int32 | Symbol)
+Array(Int32 | Symbol)
+Array(Int32 | String)
+Array(Float64 | Int32)
+Array(Int32 | String | Nil)
+2.5
+d
+Array(Float64 | Int32 | Nil)
+Array(Char | Float64)
+Array(Float64)
+(Array(Int32) | Float64)

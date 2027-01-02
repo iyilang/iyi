@@ -1,0 +1,33 @@
+Nil
+  Value
+    Object
+Object
+Reference
+  Object
+Value
+  Object
+Int32
+  Int
+    Number
+      Value
+        Object
+String
+  Reference
+    Object
+Mine
+  Reference
+    Object
+Object.class
+  Class
+    Value
+      Object
+Mine.class
+  Reference.class
+    Object.class
+      Class
+        Value
+Int32.class
+  Int.class
+    Number.class
+      Value.class
+        Object.class

@@ -1,0 +1,17 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'mk'
+
+Code in @TMP0@/marked/compile_dynamic_macro.iyi:13:3
+
+ 13 | mk
+      ^
+Called macro defined in @TMP0@/marked/compile_dynamic_macro.iyi:2:1
+
+ 2 | macro mk
+
+Which expanded to:
+
+ > 1 | def made : Int32
+           ^---
+Error: can't declare def dynamically

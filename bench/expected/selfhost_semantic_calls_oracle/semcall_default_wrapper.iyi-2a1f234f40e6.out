@@ -1,0 +1,9 @@
+wrap_first(40) => wrap_first(a) { b = 2; nil }
+wrap_first(40, 3) => self
+wrap_second(1) => wrap_second(a) { b = 2; wrap_second(a, b) }
+wrap_second(1, b: 3) => self
+wrap_second(a: 1) => wrap_second:a(a) { b = 2; wrap_second(a, b) }
+wrap_second(b: 3, a: 1) => wrap_second:b:a(b, a) { wrap_second(a, b) }
+wrap_yield(1) { |x| x } => wrap_yield(a) { b = 2; yield a }
+wrap_magic(1) => self
+wrap_magic(1, line: 2) => self

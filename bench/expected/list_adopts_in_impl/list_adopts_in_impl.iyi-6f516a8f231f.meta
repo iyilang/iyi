@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/array_size_assigned.hosted",
+   "list_adopts_in_impl.iyi-6f516a8f231f.0"
+  ],
+  [
+   "@TMP0@/boundary/array_size_assigned.hosted.txt",
+   "list_adopts_in_impl.iyi-6f516a8f231f.1"
+  ],
+  [
+   "@TMP0@/boundary/mutex_field_read.hosted",
+   "list_adopts_in_impl.iyi-6f516a8f231f.2"
+  ],
+  [
+   "@TMP0@/boundary/mutex_field_read.hosted.txt",
+   "list_adopts_in_impl.iyi-6f516a8f231f.3"
+  ],
+  [
+   "@TMP0@/boundary/shared_proc_public_method.iyi",
+   "list_adopts_in_impl.iyi-6f516a8f231f.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/list_adopts_in_impl.hosted"
+}

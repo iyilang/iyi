@@ -1,0 +1,8 @@
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@p
+    type: (Pointer(Int32) | Nil)
+  IvarOrder: [@p]
+  parents: [Reference]

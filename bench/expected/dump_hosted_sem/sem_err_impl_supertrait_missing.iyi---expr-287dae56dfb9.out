@@ -1,0 +1,1 @@
+ERROR: impl Ord for N needs an impl of Cmp for N first: Ord requires its implementers to implement it — see SPEC.md II.6

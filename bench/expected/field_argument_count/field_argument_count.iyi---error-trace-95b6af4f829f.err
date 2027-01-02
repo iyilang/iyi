@@ -1,0 +1,5 @@
+In field_argument_count.iyi:2:11
+
+ 2 | @open : Hash(String)
+             ^
+Error: wrong number of type vars for Hash(K, V) (given 1, expected 2)

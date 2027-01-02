@@ -1,0 +1,11 @@
+{"a"} Tuple(String)
+{} Tuple()
+{1, "b"}
+[{"a", 7}] Array(Tuple(String, Int32)) { {1} => {1, "a"} } {1, "a"} (Tuple(Int32) | Tuple(Int32, String)) 1..7 {"a", 7}
+[{"a", 7}] Array(Tuple(String, Int32)) { {1} => {1, "a"} } {1} (Tuple(Int32) | Tuple(Int32, String)) 1..7 {"a", 7}
+{1, "a"}
+{"a", 'c'}
+{"a", 'c'}
+nil
+Tuple(String, Char)
+Tuple(Int32, String)

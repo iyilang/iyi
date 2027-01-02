@@ -1,0 +1,1 @@
+cc @TMP0@/lower_indirect_defer_sysv.o -o @TMP0@/lower_indirect_defer_sysv  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_symbol_cvar_init.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_symbol_cvar_init.iyi-a2a16a4c56bb.0"
+  ],
+  [
+   "@TMP0@/lowcall_symbol_cvar_init.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_symbol_cvar_init.iyi-a2a16a4c56bb.1"
+  ]
+ ]
+}

@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In import_in_body_under.iyi:7:5
+
+ 7 | hammer
+     ^-----
+Error: undefined local variable or method 'hammer' for Barn
+
+`hammer` is exported by `parts/tools`, and this file has not brought it into scope. Import it by name, `import parts/tools::{hammer}`, or call it as `Parts::Tools.hammer` (SPEC.md R-2b)

@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_char_ord.o -o @TMP0@/lowprim_char_ord  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

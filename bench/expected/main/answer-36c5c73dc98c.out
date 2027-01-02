@@ -1,0 +1,58 @@
+call
+call, end
+call, left
+late site, opened
+late site, end
+late site, left
+if, end
+if, left
+1
+for, end
+for 2, left
+for 1, left
+for 0, left
+opened
+nested, middle
+two, between
+nested, end
+two, second
+two, first
+only, left
+nested, left
+2
+returned, left
+returned, end
+returned, left
+early
+late
+round 1, left
+round 2
+round 2, left
+round 3, left
+3
+1
+s1
+widened, left
+s1
+block 1
+block 1, left
+block 2, left
+block 3
+block 3, left
+branch
+branch, end
+branch, left
+after the branch
+after the branch
+value, left
+6
+value, left
+program branch, end
+program branch, left
+program, end
+panics, left
+1
+panics, left
+true
+program site, left
+program, left

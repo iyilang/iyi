@@ -1,0 +1,15 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_ivar_default_param_refused.iyi:9:5
+
+ 9 | @v = a
+     ^-
+Error: can't infer the type of instance variable '@v' of Svc
+
+Could you add a type annotation like this
+
+    class Svc
+      @v : Type
+    end
+
+replacing `Type` with the expected type of `@v`?

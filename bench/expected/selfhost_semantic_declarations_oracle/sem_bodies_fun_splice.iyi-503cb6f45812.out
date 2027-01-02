@@ -1,0 +1,12 @@
+Def: inner_def
+  visibility: public
+  abstract: false
+  args: [x : Int32]
+  return_type: Int32
+Def: splice_entry
+  visibility: public
+  real_name: splice_entry
+  varargs: false
+  abstract: false
+  args: [x]
+  return_type: Int32

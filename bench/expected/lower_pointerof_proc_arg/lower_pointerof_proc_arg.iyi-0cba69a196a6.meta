@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_pointerof_proc_arg.cross.x86_64-pc-windows-msvc.ll",
+   "lower_pointerof_proc_arg.iyi-0cba69a196a6.0"
+  ],
+  [
+   "@TMP0@/lower_pointerof_proc_arg.cross.x86_64-pc-windows-msvc.o",
+   "lower_pointerof_proc_arg.iyi-0cba69a196a6.1"
+  ]
+ ]
+}

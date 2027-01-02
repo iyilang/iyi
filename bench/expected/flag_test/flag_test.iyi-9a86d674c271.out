@@ -1,0 +1,4 @@
+flags/flag_test.iyi: fail
+  false
+  false
+0 passed, 1 failed — a failing test prints above

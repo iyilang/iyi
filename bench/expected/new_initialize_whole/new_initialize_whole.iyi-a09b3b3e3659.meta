@@ -1,0 +1,29 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_initialize_by_another.hosted",
+   "new_initialize_whole.iyi-a09b3b3e3659.0"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_by_another.hosted.txt",
+   "new_initialize_whole.iyi-a09b3b3e3659.1"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_kept_block.hosted",
+   "new_initialize_whole.iyi-a09b3b3e3659.2"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_kept_block.hosted.txt",
+   "new_initialize_whole.iyi-a09b3b3e3659.3"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_self_left.hosted",
+   "new_initialize_whole.iyi-a09b3b3e3659.4"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_self_left.hosted.txt",
+   "new_initialize_whole.iyi-a09b3b3e3659.5"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_initialize_whole.hosted"
+}

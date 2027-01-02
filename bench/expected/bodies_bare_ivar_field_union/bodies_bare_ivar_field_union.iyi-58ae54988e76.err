@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_bare_ivar_field_union.iyi:10:8
+
+ 10 | @b : Box | Nil
+           ^--
+Error: can't use Box(T) in unions yet, use a more specific type

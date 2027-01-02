@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In in_forwarded_proc.iyi:39:25
+
+ 39 | g.spawn(in: counter, &blk)
+                            ^--
+Error: the block spawn(in: counter) runs in another unit is given a proc, `&blk`, and what a proc captured is not written in its type: give it the block itself, written here, so what it captures is checked (SPEC.md III.4.4)

@@ -1,0 +1,10 @@
+Def: trace
+  visibility: public
+  abstract: false
+  args: [file = __FILE__, line = __LINE__]
+  return_type: nil
+Def: where
+  visibility: public
+  abstract: false
+  args: [file = __FILE__]
+  return_type: nil

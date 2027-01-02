@@ -1,0 +1,1 @@
+ERROR: can't declare instance variables in Slot because Cell extends it

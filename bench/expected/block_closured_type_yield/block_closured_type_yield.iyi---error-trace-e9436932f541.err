@@ -1,0 +1,8 @@
+In block_closured_type_yield.iyi:9:28
+
+ 9 | puts told(1) { |x| count + x }, later.call
+                                ^
+Error: expected argument #1 to 'String#+' to be String, not Int32
+
+Overloads are:
+ - String#+(other : String)

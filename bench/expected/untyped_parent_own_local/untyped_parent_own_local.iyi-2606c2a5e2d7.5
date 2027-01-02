@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In untyped_parent_new.iyi:40:9
+
+ 40 | arr << v.size
+      ^--
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread captures `arr : Array(Int32)`, which is not Share: Array(Int32)'s field @size is assigned in `append` (SPEC.md III.4.4)

@@ -1,0 +1,5 @@
+Type: Thing (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference, TraitUnit::Maker::Maker]

@@ -1,0 +1,12 @@
+In macro_raise_class.iyi:2:6
+
+ 2 | {% raise "no such kind: #{kind}" %}
+        ^----
+Error: no such kind: :red
+
+
+In macro_raise_class.iyi:6:9
+
+ 6 | class A
+           ^
+Error: no such kind: :red

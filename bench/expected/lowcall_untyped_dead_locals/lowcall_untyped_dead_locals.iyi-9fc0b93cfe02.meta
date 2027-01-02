@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_untyped_dead_locals.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_untyped_dead_locals.iyi-9fc0b93cfe02.0"
+  ],
+  [
+   "@TMP0@/lowcall_untyped_dead_locals.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_untyped_dead_locals.iyi-9fc0b93cfe02.1"
+  ]
+ ]
+}

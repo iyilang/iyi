@@ -1,0 +1,50 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="items"
+    value:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+        NumberLiteral value="3" kind=i32
+  Call name="map"
+    obj:
+      Var name="items"
+    block:
+      Block args=[x] splat=none:
+        Call name="*"
+          obj:
+            Var name="x"
+          args:
+            NumberLiteral value="2" kind=i32
+  Call name="each"
+    obj:
+      Var name="items"
+    block:
+      Block args=[] splat=none:
+        NumberLiteral value="42" kind=i32
+  Call name="each_with_index"
+    obj:
+      Var name="items"
+    block:
+      Block args=[item, idx] splat=none:
+        Call name="+"
+          obj:
+            Var name="item"
+          args:
+            Var name="idx"
+  Call name="outer"
+    block:
+      Block args=[a] splat=none:
+        Call name="inner"
+          block:
+            Block args=[b] splat=none:
+              Call name="+"
+                obj:
+                  Var name="a"
+                args:
+                  Var name="b"
+  Call name="variadic"
+    block:
+      Block args=[rest] splat=0:
+        Var name="rest"

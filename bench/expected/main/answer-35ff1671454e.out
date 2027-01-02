@@ -1,0 +1,61 @@
+wide Array(Int32)
+wide Array(Int32)
+wide Array(Int32 | String)
+of Char
+wide Array(Int32)
+wide Array(Int32)
+wide Array(Int32 | String)
+wide Nil
+any Array(Char)
+items Array(Int32)
+items Array(Int32)
+items Array(Int32 | String)
+items Char
+any Int32
+items Array(Int32)
+items Array(Int32)
+items Array(Int32 | String)
+any Array(Char)
+wide Tuple(Array(Int32))
+wide Tuple(Array(Int32), Array(Int32 | String) | Array(Int32))
+wide Tuple(Array(Int32 | String) | Array(Int32))
+any Tuple(Array(Int32), Char)
+wide Array(Int32)
+wide Array(Int32)
+any Array(Char)
+nested Array(Array(Int32))
+nested Array(Array(Int32 | String))
+any Array(Array(Char))
+nested Nil
+table Hash(Int32, Int32)
+table Hash(Int32 | String, Int32)
+any Hash(Int32, Char)
+table Int32
+pets Array(Dog)
+any Array(Animal)
+any Array(Animal)
+barks Array(Barks)
+barks Nil
+animals DogCrate
+animals Crate(Animal)
+wide Array(Int32)
+items Array(Int32)
+items Array(Int32)
+wide Array(Int32 | String)
+items Array(Int32 | String)
+items Array(Int32 | String)
+any Char
+items Char
+any Char
+wide Nil
+any Nil
+any Nil
+gives String
+gives String
+no proc
+wide
+takes an Int32
+takes an Int32
+other
+proc
+items

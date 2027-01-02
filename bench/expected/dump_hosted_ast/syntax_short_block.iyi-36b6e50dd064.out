@@ -1,0 +1,360 @@
+Expressions keyword=none
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg0] splat=none:
+        Call name="ready?"
+          obj:
+            Call name="verdict"
+              obj:
+                Var name="__arg0"
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg1] splat=none:
+        Call name="c"
+          obj:
+            Call name="b"
+              obj:
+                Call name="a"
+                  obj:
+                    Var name="__arg1"
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg2] splat=none:
+        Call name="[]"
+          obj:
+            Var name="__arg2"
+          args:
+            NumberLiteral value="0" kind=i32
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg3] splat=none:
+        Call name="[]?"
+          obj:
+            Var name="__arg3"
+          args:
+            NumberLiteral value="0" kind=i32
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg4] splat=none:
+        Call name="[]="
+          obj:
+            Var name="__arg4"
+          args:
+            NumberLiteral value="0" kind=i32
+            NumberLiteral value="1" kind=i32
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg5] splat=none:
+        ReadInstanceVar name="@v"
+          obj:
+            Var name="__arg5"
+  Call name="select"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg6] splat=none:
+        IsA nil_check=false
+          obj:
+            Var name="__arg6"
+          const:
+            Path names=Int32 global=false
+  Call name="select"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg7] splat=none:
+        Call name="succ"
+          obj:
+            Cast
+              obj:
+                Var name="__arg7"
+              to:
+                Path names=Int32 global=false
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg8] splat=none:
+        NilableCast
+          obj:
+            Var name="__arg8"
+          to:
+            Path names=Int32 global=false
+  Call name="select"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg9] splat=none:
+        RespondsTo name="foo"
+          obj:
+            Var name="__arg9"
+  Call name="select"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg10] splat=none:
+        IsA nil_check=true
+          obj:
+            Var name="__arg10"
+          const:
+            Path names=Nil global=true
+  Call name="select"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg11] splat=none:
+        Not
+          Var name="__arg11"
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg12] splat=none:
+        Call name="name="
+          obj:
+            Var name="__arg12"
+          args:
+            NumberLiteral value="1" kind=i32
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg13] splat=none:
+        Call name="name="
+          obj:
+            Var name="__arg13"
+          args:
+            NumberLiteral value="1" kind=i32
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg14] splat=none:
+        Call name="foo"
+          obj:
+            Call name="name="
+              obj:
+                Var name="__arg14"
+              args:
+                NumberLiteral value="1" kind=i32
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg15] splat=none:
+        Call name="b"
+          obj:
+            Call name="[]"
+              obj:
+                Call name="a"
+                  obj:
+                    Var name="__arg15"
+              args:
+                NumberLiteral value="0" kind=i32
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg16] splat=none:
+        Call name="[]="
+          obj:
+            Call name="a"
+              obj:
+                Var name="__arg16"
+          args:
+            NumberLiteral value="0" kind=i32
+            NumberLiteral value="3" kind=i32
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg17] splat=none:
+        Call name="+"
+          obj:
+            Var name="__arg17"
+          args:
+            NumberLiteral value="1" kind=i32
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg18] splat=none:
+        Call name="%"
+          obj:
+            Var name="__arg18"
+          args:
+            NumberLiteral value="2" kind=i32
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg19] splat=none:
+        Call name="a"
+          obj:
+            Var name="__arg19"
+          block:
+            Block args=[y] splat=none:
+              Var name="y"
+  Call name="map"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg20] splat=none:
+        Propagate
+          Call name="c"
+            obj:
+              Call name="b?"
+                obj:
+                  Call name="a"
+                    obj:
+                      Var name="__arg20"
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg21] splat=none:
+        Call name="ready?"
+          obj:
+            Call name="verdict"
+              obj:
+                Var name="__arg21"
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg22] splat=none:
+        Call name="b"
+          obj:
+            Call name="a"
+              obj:
+                Var name="__arg22"
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg23] splat=none:
+        Call name="[]"
+          obj:
+            Var name="__arg23"
+          args:
+            NumberLiteral value="0" kind=i32
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg24] splat=none:
+        Call name="[]="
+          obj:
+            Var name="__arg24"
+          args:
+            NumberLiteral value="0" kind=i32
+            NumberLiteral value="1" kind=i32
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg25] splat=none:
+        ReadInstanceVar name="@v"
+          obj:
+            Var name="__arg25"
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg26] splat=none:
+        IsA nil_check=false
+          obj:
+            Var name="__arg26"
+          const:
+            Path names=Int32 global=false
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg27] splat=none:
+        Call name="succ"
+          obj:
+            Cast
+              obj:
+                Var name="__arg27"
+              to:
+                Path names=Int32 global=false
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg28] splat=none:
+        IsA nil_check=true
+          obj:
+            Var name="__arg28"
+          const:
+            Path names=Nil global=true
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg29] splat=none:
+        Call name="name="
+          obj:
+            Var name="__arg29"
+          args:
+            NumberLiteral value="1" kind=i32
+  Call name="each"
+    obj:
+      Call name="x"
+    block:
+      Block args=[__arg30] splat=none:
+        Call name="name="
+          obj:
+            Var name="__arg30"
+          args:
+            NumberLiteral value="1" kind=i32
+  Call name="foo"
+    obj:
+      Call name="x"
+    args:
+      NumberLiteral value="1" kind=i32
+    block:
+      Block args=[__arg31] splat=none:
+        Call name="b"
+          obj:
+            Call name="a"
+              obj:
+                Var name="__arg31"
+  Call name="foo"
+    obj:
+      Call name="x"
+    named_args:
+      NamedArgument name="a":
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[__arg32] splat=none:
+        Call name="b"
+          obj:
+            Call name="a"
+              obj:
+                Var name="__arg32"
+  Call name="foo"
+    obj:
+      Call name="x"
+    args:
+      NumberLiteral value="1" kind=i32
+    block:
+      Block args=[__arg33] splat=none:
+        Call name="b"
+          obj:
+            Call name="a"
+              obj:
+                Var name="__arg33"

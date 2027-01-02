@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_type_arg_object.iyi:2:35
+
+ 2 | x = [] of NamedTuple(a: Int32, b: Reference)
+                                       ^--------
+Error: can't use Reference as generic type argument yet, use a more specific type

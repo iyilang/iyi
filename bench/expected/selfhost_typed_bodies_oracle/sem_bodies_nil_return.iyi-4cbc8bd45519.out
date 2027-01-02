@@ -1,0 +1,3 @@
+1:1 discard()|2:3 NumberLiteral Int32
+5:1 number()|6:3 NumberLiteral Int32
+10:3 write()|11:5 NumberLiteral UInt64

@@ -1,0 +1,4 @@
+make_box.set(instance(UInt64)) => Box(UInt64)::set(UInt64) -> needs body typing [cover all]
+make_box.get => Box(UInt64)::get() -> UInt64 [cover all]
+make_holder.w.set(instance(UInt64)) => Box(UInt64)::set(UInt64) -> needs body typing [cover all]
+make_holder.w.get => Box(UInt64)::get() -> UInt64 [cover all]

@@ -27,7 +27,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-c-abi.XXXXXX")" || exit 1
 WORK="$(cd "$WORK" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 CHECK="$REPO/bench/native_c_abi.py"
 TOOL="$WORK/tool$EXE"
 DRIVER="$WORK/driver$EXE"

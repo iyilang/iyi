@@ -1,0 +1,28 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="__temp_1"
+    value:
+      Call name="x"
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      Call name="==="
+        obj:
+          NumberLiteral value="1" kind=i32
+        args:
+          Var name="__temp_1"
+    then:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_2"
+          value:
+            Var name="__temp_1"
+        Assign
+          target:
+            Var name="it"
+          value:
+            Var name="__temp_2"
+        Call name="a"
+    else:
+      Nop

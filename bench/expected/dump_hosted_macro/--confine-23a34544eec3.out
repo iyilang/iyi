@@ -1,0 +1,1 @@
+error 2:4 message="Error opening file with mode 'r': '@TMP0@/confine/layout/app/quoted\\\\\\\"dir/missing': No such file or directory"

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In scalar_superclass.iyi:1:11
+
+ 1 | class B < Float64
+               ^------
+Error: Float64 is not a class, it's a struct

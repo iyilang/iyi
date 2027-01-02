@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In expected_alias.iyi:6:7
+
+ 6 | store("a")
+           ^
+Error: expected argument #1 to 'store' to be Json, not String
+
+Overloads are:
+ - store(x : Json)

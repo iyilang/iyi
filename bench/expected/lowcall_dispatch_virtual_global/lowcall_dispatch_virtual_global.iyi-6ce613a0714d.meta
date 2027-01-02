@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_dispatch_virtual_global.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_dispatch_virtual_global.iyi-6ce613a0714d.0"
+  ],
+  [
+   "@TMP0@/lowcall_dispatch_virtual_global.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_dispatch_virtual_global.iyi-6ce613a0714d.1"
+  ]
+ ]
+}

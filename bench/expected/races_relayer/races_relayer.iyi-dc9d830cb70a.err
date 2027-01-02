@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In app/races_relayer.iyi:7:23
+
+ 7 | g.spawn(unit: :new) { puts relayed("a") }
+                         ^
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread (races_relayer.iyi:7) reaches `@@seen : Array(String)` (not Share; module `app/tally`) through `relayed` → `count` → `Tally.add` → `@@seen.size`: Array(String)'s field @size is assigned in `append`. A parallel unit may not reach module state that is not Share (SPEC.md III.4.5). The change goes in app/tally, whose artifact recorded it: keep the value behind a `Mutex` (std/mutex), or say why every thread may reach it with `@[SafeReach("...")]`, which the compiler proves (SPEC.md III.4.4, III.4.15)

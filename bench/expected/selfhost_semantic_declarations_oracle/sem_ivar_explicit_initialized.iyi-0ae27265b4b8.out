@@ -1,0 +1,68 @@
+Type: Base (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Base#@a
+    type: Int32
+  IvarOrder: [@a]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+Type: BodyAssigned (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: BodyAssigned#@s
+    type: String
+  IvarOrder: [@s]
+  parents: [Reference]
+Type: Defaulted (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Defaulted#@n
+    type: Int32
+  IvarOrder: [@n]
+  parents: [Reference]
+Type: Pair (class)
+  visibility: public
+  abstract: false
+  type_vars: [A, B]
+  superclass: Reference
+  Ivar: Pair#@left
+    type: (A | Nil)
+  Ivar: Pair#@right
+    type: B
+  IvarOrder: [@left, @right]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [right : B]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [right : B]
+    return_type: nil
+Type: Plain (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Plain#@x
+    type: (Int32 | Nil)
+  IvarOrder: [@x]
+  parents: [Reference]
+Type: Sub (class)
+  visibility: public
+  abstract: false
+  superclass: Base
+  parents: [Base]

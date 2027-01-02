@@ -1,0 +1,12 @@
+In derive_macro_program.iyi:9:3
+
+ 9 | derive counts
+     ^-----
+Error: expanding macro
+
+
+In parts/derives.iyi:23:31
+
+ 23 | {% count = field[:type].all_subclasses.size %}
+                              ^-------------
+Error: `all_subclasses` is not available to a derive: it answers with the whole program, and a derive may only read the declaration it is attached to and what that declaration's types implement — see SPEC.md II.4

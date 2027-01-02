@@ -1,0 +1,9 @@
+1:1 ImportDecl Nil
+1:1 UsingDecl Nil
+3:1 ClassDef Nil
+6:1 ImplDef Nil
+9:1 Assign TraitUnit::Maker::Box
+9:1 Var TraitUnit::Maker::Box
+9:8 Call TraitUnit::Maker::Box
+9:8 Call Thing
+9:8 Path Thing.class

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/seminl_reach/type_const_forward_direct.iyi:6:20
+
+ 6 | {% if REC_HEAP > TAKEN * 8 || (TAKEN + CLASSES) * 8 > PARTITION_BYTES %}
+                      ^----
+Error: undefined constant TAKEN

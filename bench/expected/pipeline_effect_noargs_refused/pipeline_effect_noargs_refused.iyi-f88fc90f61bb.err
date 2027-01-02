@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_effect_noargs_refused.iyi:2:1
+
+ 2 | @[Effect]
+     ^
+Error: @[Effect] requires at least one argument specifying the effect kind

@@ -1,0 +1,185 @@
+{
+  "module": "calc/ast",
+  "interface_hash": "f66b8ed716aaa59b6314aa61b1c6925f",
+  "functions": [],
+  "types": [
+    {
+      "name": "Binary",
+      "kind": "class",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@op",
+          "type": "::Char"
+        },
+        {
+          "name": "@left",
+          "type": "(::Calc::Ast::Binary | ::Calc::Ast::Name | ::Calc::Ast::Number)"
+        },
+        {
+          "name": "@right",
+          "type": "(::Calc::Ast::Binary | ::Calc::Ast::Name | ::Calc::Ast::Number)"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "op : Char",
+            "left : Number | Name | Binary",
+            "right : Number | Name | Binary"
+          ],
+          "rendered": "def initialize(op : Char, left : Number | Name | Binary, right : Number | Name | Binary)"
+        },
+        {
+          "name": "left",
+          "parameters": [],
+          "returns": "Number | Name | Binary",
+          "rendered": "def left : Number | Name | Binary"
+        },
+        {
+          "name": "op",
+          "parameters": [],
+          "returns": "Char",
+          "rendered": "def op : Char"
+        },
+        {
+          "name": "right",
+          "parameters": [],
+          "returns": "Number | Name | Binary",
+          "rendered": "def right : Number | Name | Binary"
+        }
+      ]
+    },
+    {
+      "name": "DividedByZero",
+      "kind": "struct",
+      "visibility": "pub",
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [],
+          "rendered": "def initialize"
+        }
+      ]
+    },
+    {
+      "name": "Name",
+      "kind": "struct",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@name",
+          "type": "::String"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "name : String"
+          ],
+          "rendered": "def initialize(name : String)"
+        },
+        {
+          "name": "name",
+          "parameters": [],
+          "returns": "String",
+          "rendered": "def name : String"
+        }
+      ]
+    },
+    {
+      "name": "Node",
+      "kind": "trait",
+      "doc": "The one thing every node can do. A trait rather than a base class, because\nthere is nothing to inherit and R-3 has no opinion to break here.",
+      "visibility": "pub",
+      "methods": [
+        {
+          "name": "evaluate",
+          "parameters": [
+            "scope : Hash(String, Int32)"
+          ],
+          "returns": "Int32 | UnknownName | DividedByZero",
+          "required": true,
+          "rendered": "abstract def evaluate(scope : Hash(String, Int32)) : Int32 | UnknownName | DividedByZero"
+        }
+      ]
+    },
+    {
+      "name": "Number",
+      "kind": "struct",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@value",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "value : Int32"
+          ],
+          "rendered": "def initialize(value : Int32)"
+        },
+        {
+          "name": "value",
+          "parameters": [],
+          "returns": "Int32",
+          "rendered": "def value : Int32"
+        }
+      ]
+    },
+    {
+      "name": "UnknownName",
+      "kind": "struct",
+      "doc": "What an evaluated program can go wrong with. Both are ordinary members of the\nunion an evaluation returns (SPEC.md III.1), so a caller either handles them\nor propagates with `!`.",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@name",
+          "type": "::String"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "name : String"
+          ],
+          "rendered": "def initialize(name : String)"
+        },
+        {
+          "name": "name",
+          "parameters": [],
+          "returns": "String",
+          "rendered": "def name : String"
+        }
+      ]
+    }
+  ],
+  "impls": [
+    {
+      "trait": "Error",
+      "type": "Calc::Ast::UnknownName"
+    },
+    {
+      "trait": "Error",
+      "type": "Calc::Ast::DividedByZero"
+    },
+    {
+      "trait": "Calc::Ast::Node",
+      "type": "Calc::Ast::Number"
+    },
+    {
+      "trait": "Calc::Ast::Node",
+      "type": "Calc::Ast::Name"
+    },
+    {
+      "trait": "Calc::Ast::Node",
+      "type": "Calc::Ast::Binary"
+    }
+  ]
+}

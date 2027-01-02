@@ -1,0 +1,13 @@
+{
+ "files": [
+  [
+   "@TMP0@/diff/exe/addr_fold-a25f4eaa.hosted",
+   "coalesce_spill.iyi--o-42d58d1aeb17.0"
+  ],
+  [
+   "@TMP0@/diff/exe/store_imm-5a1cb366.hosted",
+   "coalesce_spill.iyi--o-42d58d1aeb17.1"
+  ]
+ ],
+ "program": "@TMP0@/diff/exe/coalesce_spill-225657ab.hosted"
+}

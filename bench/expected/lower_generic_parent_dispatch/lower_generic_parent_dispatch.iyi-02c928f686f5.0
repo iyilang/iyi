@@ -1,0 +1,275 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%DispK1 = type { i32 }
+%DispK2 = type { i32 }
+%DispSquare = type { i32 }
+%DispCircle = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"DispK1:type_id" = internal constant i32 6
+@"DispK2:type_id" = internal constant i32 7
+@"Int32:type_id" = internal constant i32 19
+@"DispSquare:type_id" = internal constant i32 10
+@"DispCircle:type_id" = internal constant i32 11
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @"*disp_pick<Bool>:DispGen(Int32)+"(i1 false) #4
+  %1 = load i32, ptr %0, align 4
+  %2 = load i32, ptr @"Int32:type_id", align 4
+  %3 = load i32, ptr @"DispK2:type_id", align 4
+  %4 = icmp eq i32 %3, %1
+  br i1 %4, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  %5 = call i32 @"*DispK2#calc<Int32>:Int32"(ptr %0, i32 1) #4
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %6 = call i1 @"~match<DispGen(Int32)+>"(i32 %1)
+  br i1 %6, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def1, %current_def
+  %7 = phi i32 [ %5, %current_def ], [ %13, %current_def1 ]
+  %8 = call ptr @"*disp_pick<Bool>:DispGen(Int32)+"(i1 true) #4
+  %9 = load i32, ptr %8, align 4
+  %10 = load i32, ptr @"Int32:type_id", align 4
+  %11 = load i32, ptr @"DispK2:type_id", align 4
+  %12 = icmp eq i32 %11, %9
+  br i1 %12, label %current_def3, label %next_def4
+
+current_def1:                                     ; preds = %next_def
+  %13 = call i32 @"*DispGen(Int32)+^DispGen(T)#calc<Int32>:Int32"(ptr %0, i32 1) #4
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  unreachable
+
+current_def3:                                     ; preds = %exit
+  %14 = call i32 @"*DispK2#calc<Int32>:Int32"(ptr %8, i32 2) #4
+  br label %exit5
+
+next_def4:                                        ; preds = %exit
+  %15 = call i1 @"~match<DispGen(Int32)+>"(i32 %9)
+  br i1 %15, label %current_def6, label %next_def7
+
+exit5:                                            ; preds = %current_def6, %current_def3
+  %16 = phi i32 [ %14, %current_def3 ], [ %24, %current_def6 ]
+  %17 = add i32 %7, %16
+  %18 = call ptr @"*disp_pick<Bool>:DispGen(Int32)+"(i1 true) #4
+  %19 = add i32 %17, 20
+  %20 = call ptr @"*disp_shape<Bool>:DispShape(Int32)+"(i1 true) #4
+  %21 = load i32, ptr %20, align 4
+  %22 = load i32, ptr @"DispCircle:type_id", align 4
+  %23 = icmp eq i32 %22, %21
+  br i1 %23, label %current_def8, label %next_def9
+
+current_def6:                                     ; preds = %next_def4
+  %24 = call i32 @"*DispGen(Int32)+^DispGen(T)#calc<Int32>:Int32"(ptr %8, i32 2) #4
+  br label %exit5
+
+next_def7:                                        ; preds = %next_def4
+  unreachable
+
+current_def8:                                     ; preds = %exit5
+  br label %exit10
+
+next_def9:                                        ; preds = %exit5
+  %25 = load i32, ptr @"DispSquare:type_id", align 4
+  %26 = icmp eq i32 %25, %21
+  br i1 %26, label %current_def11, label %next_def12
+
+exit10:                                           ; preds = %current_def11, %current_def8
+  %27 = phi i32 [ 4, %current_def8 ], [ 3, %current_def11 ]
+  %28 = add i32 %19, %27
+  %29 = call ptr @"*disp_shape<Bool>:DispShape(Int32)+"(i1 false) #4
+  %30 = load i32, ptr %29, align 4
+  %31 = load i32, ptr @"DispCircle:type_id", align 4
+  %32 = icmp eq i32 %31, %30
+  br i1 %32, label %current_def13, label %next_def14
+
+current_def11:                                    ; preds = %next_def9
+  br label %exit10
+
+next_def12:                                       ; preds = %next_def9
+  unreachable
+
+current_def13:                                    ; preds = %exit10
+  br label %exit15
+
+next_def14:                                       ; preds = %exit10
+  %33 = load i32, ptr @"DispSquare:type_id", align 4
+  %34 = icmp eq i32 %33, %30
+  br i1 %34, label %current_def16, label %next_def17
+
+exit15:                                           ; preds = %current_def16, %current_def13
+  %35 = phi i32 [ 4, %current_def13 ], [ 3, %current_def16 ]
+  %36 = add i32 %28, %35
+  call void @exit(i32 %36)
+  unreachable
+
+current_def16:                                    ; preds = %next_def14
+  br label %exit15
+
+next_def17:                                       ; preds = %next_def14
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*disp_pick<Bool>:DispGen(Int32)+"(i1 %b) #1 {
+entry:
+  br i1 %b, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @"*DispK1::new:DispK1"()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = call ptr @"*DispK2::new:DispK2"()
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %2 = phi ptr [ %0, %then ], [ %1, %else ]
+  ret ptr %2
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*DispK1::new:DispK1"() #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%DispK1, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%DispK1, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %DispK1, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"DispK1:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*DispK2::new:DispK2"() #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%DispK2, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%DispK2, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %DispK2, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"DispK2:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*DispK2#calc<Int32>:Int32"(ptr %self, i32 %x) #1 {
+entry:
+  %0 = add i32 %x, 4
+  ret i32 %0
+}
+
+define internal i1 @"~match<DispGen(Int32)+>"(i32 %0) #0 {
+entry:
+  %1 = icmp sge i32 %0, 6
+  %2 = icmp sle i32 %0, 8
+  %3 = and i1 %1, %2
+  ret i1 %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*DispGen(Int32)+^DispGen(T)#calc<Int32>:Int32"(ptr %self, i32 %x) #1 {
+entry:
+  %0 = add i32 %x, 1
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*disp_shape<Bool>:DispShape(Int32)+"(i1 %b) #1 {
+entry:
+  br i1 %b, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @"*DispSquare::new:DispSquare"()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = call ptr @"*DispCircle::new:DispCircle"()
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %2 = phi ptr [ %0, %then ], [ %1, %else ]
+  ret ptr %2
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*DispSquare::new:DispSquare"() #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%DispSquare, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%DispSquare, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %DispSquare, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"DispSquare:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*DispCircle::new:DispCircle"() #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%DispCircle, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%DispCircle, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %DispCircle, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"DispCircle:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

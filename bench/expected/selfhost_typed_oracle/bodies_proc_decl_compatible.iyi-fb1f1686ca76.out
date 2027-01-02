@@ -1,0 +1,20 @@
+2:1 LibDef Nil
+3:3 FunDef Nil
+6:1 TypeDeclaration Proc(Int32)
+6:1 Var (Proc(Int32) | Proc(Nil))
+6:5 Generic Proc(Nil)
+6:5 Path Proc
+6:10 Path Nil
+6:17 ProcLiteral Proc(Int32)
+6:17 Def Int32
+6:22 NumberLiteral Int32
+7:1 TypeDeclaration Proc(NoReturn)
+7:1 Var (Proc(Nil) | Proc(NoReturn))
+7:5 Generic Proc(Nil)
+7:5 Path Proc
+7:10 Path Nil
+7:17 ProcLiteral Proc(NoReturn)
+7:17 Def NoReturn
+7:22 Call NoReturn
+7:22 Path LibProcFixture
+7:42 NumberLiteral Int32

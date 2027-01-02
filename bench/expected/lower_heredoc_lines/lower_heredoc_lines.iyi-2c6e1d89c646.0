@@ -1,0 +1,97 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%String = type { i32, i32, i32, i8 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"'code after the open...'" = private constant { i32, i32, i32, [22 x i8] } { i32 1, i32 21, i32 21, [22 x i8] c"code after the opener\00" }
+@"'first body'" = private constant { i32, i32, i32, [11 x i8] } { i32 1, i32 10, i32 10, [11 x i8] c"first body\00" }
+@"'second body'" = private constant { i32, i32, i32, [12 x i8] } { i32 1, i32 11, i32 11, [12 x i8] c"second body\00" }
+@"'An apple A day'" = private constant { i32, i32, i32, [15 x i8] } { i32 1, i32 14, i32 14, [15 x i8] c"An apple A day\00" }
+@"'see USAGE here'" = private constant { i32, i32, i32, [15 x i8] } { i32 1, i32 14, i32 14, [15 x i8] c"see USAGE here\00" }
+@"'\0Aa blank first line...'" = private constant { i32, i32, i32, [20 x i8] } { i32 1, i32 19, i32 19, [20 x i8] c"\0Aa blank first line\00" }
+@"'continued'" = private constant { i32, i32, i32, [10 x i8] } { i32 1, i32 9, i32 9, [10 x i8] c"continued\00" }
+@"''" = private constant { i32, i32, i32, [1 x i8] } { i32 1, i32 0, i32 0, [1 x i8] zeroinitializer }
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %s = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.String.23.to_unsafe.3A.Pointer.28.UInt8.29.(ptr @"'code after the open...'") #2
+  %1 = call i32 @puts(ptr %0)
+  call void @.2A.show.3C.String.2C..20.String.3E..3A.Nil(ptr @"'first body'", ptr @"'second body'") #2
+  %2 = call ptr @.2A.String.23.to_unsafe.3A.Pointer.28.UInt8.29.(ptr @"'An apple A day'") #2
+  %3 = call i32 @puts(ptr %2)
+  %4 = call ptr @.2A.String.23.to_unsafe.3A.Pointer.28.UInt8.29.(ptr @"'see USAGE here'") #2
+  %5 = call i32 @puts(ptr %4)
+  %6 = call ptr @.2A.String.23.to_unsafe.3A.Pointer.28.UInt8.29.(ptr @"'\0Aa blank first line...'") #2
+  %7 = call i32 @puts(ptr %6)
+  store ptr @"'continued'", ptr %s, align 8
+  %8 = load ptr, ptr %s, align 8
+  %9 = call ptr @.2A.String.23.to_unsafe.3A.Pointer.28.UInt8.29.(ptr %8) #2
+  %10 = call i32 @puts(ptr %9)
+  %11 = call i32 @.2A.String.23.bytesize.3A.Int32(ptr @"''") #2
+  %12 = load ptr, ptr %s, align 8
+  %13 = call i32 @.2A.String.23.bytesize.3A.Int32(ptr %12) #2
+  %14 = add i32 %11, %13
+  call void @exit(i32 %14)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.String.23.to_unsafe.3A.Pointer.28.UInt8.29.(ptr %self) #0 {
+entry:
+  %0 = getelementptr inbounds %String, ptr %self, i32 0, i32 3
+  ret ptr %0
+}
+
+declare i32 @puts(ptr)
+
+; Function Attrs: uwtable
+define internal void @.2A.show.3C.String.2C..20.String.3E..3A.Nil(ptr %a, ptr %b) #0 {
+entry:
+  %0 = call ptr @.2A.String.23.to_unsafe.3A.Pointer.28.UInt8.29.(ptr %a)
+  %1 = call i32 @puts(ptr %0)
+  %2 = call ptr @.2A.String.23.to_unsafe.3A.Pointer.28.UInt8.29.(ptr %b)
+  %3 = call i32 @puts(ptr %2)
+  ret void
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.String.23.bytesize.3A.Int32(ptr %self) #0 {
+alloca:
+  %value = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = getelementptr inbounds %String, ptr %self, i32 0, i32 1
+  %1 = load i32, ptr %0, align 4
+  store i32 %1, ptr %value, align 4
+  %2 = load i32, ptr %value, align 4
+  ret i32 %2
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

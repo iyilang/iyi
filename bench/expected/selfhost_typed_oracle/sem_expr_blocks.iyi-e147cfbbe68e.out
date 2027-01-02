@@ -1,0 +1,7 @@
+1:1 Def Nil
+5:1 Assign Int32
+5:1 Var Int32
+5:7 Call Int32
+5:17 Block Int32
+5:21 Var Int32
+6:3 Var Int32

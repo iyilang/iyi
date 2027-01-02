@@ -1,0 +1,49 @@
+Set(Tuple(Int32, Int32)) Set{{3, 3}, {1, 1}}
+Set(Tuple(Int32, Int32)) Set{{3, 3}, {1, 1}, {2, 2}}
+Set(Color) Set{Green, Red, Blue}
+Set(Color) Set{Green, Red, Blue}
+Set(Tuple(Int32, Int32)) Set{{2, 2}}
+Set(Tuple(Int32, Int32)) Set{{3, 3}, {1, 1}, {2, 2}}
+Set(Color) Set{Green, Red, Blue}
+Set(Color) Set{Green, Red, Blue}
+Bool false
+Bool true
+Set(Color) Set{Blue}
+Set(String) Set{}
+Bool false
+Bool false
+Set(Symbol) Set{:b, :a, :c}
+Set(Int64) Set{3, 1, 12}
+Bool true
+Bool true
+Bool false
+Bool false
+Set(Item) Set{Item(b, 2), Item(a, 1), Item(c, 3), Item(b, 2)}
+Set(Char) Set{'c', 'a', 'b'}
+Nil nil ["3", "1", "2"]
+Nil nil ["3", "1", "2"]
+Nil nil ["3-3", "1-1", "2-2"]
+Bool false
+Bool false
+Bool true
+Bool true
+String "Set{:b, :a, :c}"
+String "Set{Item(b, 2), Item(a, 1), Item(c, 3), Item(b, 2)}"
+Bool true
+Bool true
+Bool false
+Bool false
+Bool true
+Bool false
+Int32 3
+Int32 3
+Bool false
+Bool true
+Bool true
+Bool true
+Array(Color) [Green, Red, Blue]
+Array(Int64) [3, 1, 12]
+String "Set{3, 1, 12}"
+String "Set{3, 1, 2}"
+Set(Color) Set{Green, Red, Blue}
+Set(Symbol) Set{:b, :a, :c}

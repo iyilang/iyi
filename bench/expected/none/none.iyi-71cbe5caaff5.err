@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In none.iyi:2:1
+
+ 2 | import lib/n::{nf}
+     ^
+Error: `lib/n` is imported, but lib/n.iyi has no `module lib/n` header, and an import's names are the `pub` ones under it: write `module lib/n` at its top (SPEC.md R-1)

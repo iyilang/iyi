@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_closure_refused_again.iyi:12:47
+
+ 12 | puts held { |n| first.is_a?(String) ? first.size : n }
+                                                  ^---
+Error: undefined method 'size' for Int32

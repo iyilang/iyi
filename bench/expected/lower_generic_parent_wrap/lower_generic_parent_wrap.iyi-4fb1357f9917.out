@@ -1,0 +1,1 @@
+cc @TMP0@/lower_generic_parent_wrap.o -o @TMP0@/lower_generic_parent_wrap  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

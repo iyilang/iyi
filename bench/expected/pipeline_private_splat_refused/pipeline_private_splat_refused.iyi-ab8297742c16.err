@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_private_splat_refused.iyi:9:16
+
+ 9 | def pick(*xs : Shelf::Inn) : String
+                    ^---------
+Error: private constant Shelf::Inn referenced

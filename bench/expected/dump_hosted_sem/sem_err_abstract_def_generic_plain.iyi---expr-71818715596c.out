@@ -1,0 +1,1 @@
+ERROR: abstract `def Sink#put(value : Crate(Int32))` must be implemented by Ints

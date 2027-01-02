@@ -1,0 +1,161 @@
+29:1 ucol_pick(Int32)|30:3 If (Ty | Nil)
+29:1 ucol_pick(Int32)|30:6 Call Bool
+29:1 ucol_pick(Int32)|30:6 Var Int32
+29:1 ucol_pick(Int32)|30:11 NumberLiteral Int32
+29:1 ucol_pick(Int32)|31:5 Call Meta
+29:1 ucol_pick(Int32)|31:5 Path Meta.class
+29:1 ucol_pick(Int32)|32:3 If (Ty | Nil)
+29:1 ucol_pick(Int32)|32:9 Call Bool
+29:1 ucol_pick(Int32)|32:9 Var Int32
+29:1 ucol_pick(Int32)|32:14 NumberLiteral Int32
+29:1 ucol_pick(Int32)|33:5 Call GMeta
+29:1 ucol_pick(Int32)|33:5 Path GMeta.class
+29:1 ucol_pick(Int32)|34:3 If (Plain | Nil)
+29:1 ucol_pick(Int32)|34:9 Call Bool
+29:1 ucol_pick(Int32)|34:9 Var Int32
+29:1 ucol_pick(Int32)|34:14 NumberLiteral Int32
+29:1 ucol_pick(Int32)|35:5 Call Plain
+29:1 ucol_pick(Int32)|35:5 Path Plain.class
+29:1 ucol_pick(Int32)|37:5 NilLiteral Nil
+51:1 ucol_keep((GMeta | Ty | Nil))|52:3 Expressions (GMeta | Ty | Nil)
+51:1 ucol_keep((GMeta | Ty | Nil))|52:3 Assign Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|52:3 Var Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|52:7 NumberLiteral Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|53:3 If (Int32 | Nil)
+51:1 ucol_keep((GMeta | Ty | Nil))|53:20 IsA Bool
+51:1 ucol_keep((GMeta | Ty | Nil))|53:20 Var (GMeta | Ty | Nil)
+51:1 ucol_keep((GMeta | Ty | Nil))|53:3 Assign Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|53:3 Var Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|53:7 Call Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|53:7 Var Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|53:11 NumberLiteral Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|54:3 If (Int32 | Nil)
+51:1 ucol_keep((GMeta | Ty | Nil))|54:6 Assign (GMeta | Ty | Nil)
+51:1 ucol_keep((GMeta | Ty | Nil))|54:6 Var (GMeta | Ty | Nil)
+51:1 ucol_keep((GMeta | Ty | Nil))|54:11 Var (GMeta | Ty | Nil)
+51:1 ucol_keep((GMeta | Ty | Nil))|55:5 Assign Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|55:5 Var Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|55:9 Call Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|55:9 Var Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|55:13 Call Int32
+51:1 ucol_keep((GMeta | Ty | Nil))|55:13 Var (GMeta | Ty)
+51:1 ucol_keep((GMeta | Ty | Nil))|57:3 Var (GMeta | Ty | Nil)
+18:3 tag()|19:5 NumberLiteral Int32
+24:3 tag()|25:5 NumberLiteral Int32
+12:3 tag()|13:5 NumberLiteral Int32
+6:3 tag()|7:5 NumberLiteral Int32
+61:1 ucol_assign((GMeta | Ty | Nil))|62:3 Expressions (Ty | Nil)
+61:1 ucol_assign((GMeta | Ty | Nil))|62:3 If Nil
+61:1 ucol_assign((GMeta | Ty | Nil))|62:6 IsA Bool
+61:1 ucol_assign((GMeta | Ty | Nil))|62:6 Var (GMeta | Ty | Nil)
+61:1 ucol_assign((GMeta | Ty | Nil))|63:5 Assign Nil
+61:1 ucol_assign((GMeta | Ty | Nil))|63:5 Var Nil
+61:1 ucol_assign((GMeta | Ty | Nil))|63:9 NilLiteral Nil
+61:1 ucol_assign((GMeta | Ty | Nil))|65:3 Var (Ty | Nil)
+68:1 ucol_loop((GMeta | Ty | Nil))|69:3 Expressions (Ty | Nil)
+68:1 ucol_loop((GMeta | Ty | Nil))|69:3 Assign Int32
+68:1 ucol_loop((GMeta | Ty | Nil))|69:3 Var Int32
+68:1 ucol_loop((GMeta | Ty | Nil))|69:7 NumberLiteral Int32
+68:1 ucol_loop((GMeta | Ty | Nil))|70:3 If Nil
+68:1 ucol_loop((GMeta | Ty | Nil))|70:10 IsA Bool
+68:1 ucol_loop((GMeta | Ty | Nil))|70:10 Var (GMeta | Ty | Nil)
+68:1 ucol_loop((GMeta | Ty | Nil))|71:5 While Nil
+68:1 ucol_loop((GMeta | Ty | Nil))|71:11 Call Bool
+68:1 ucol_loop((GMeta | Ty | Nil))|71:11 Var Int32
+68:1 ucol_loop((GMeta | Ty | Nil))|71:15 NumberLiteral Int32
+68:1 ucol_loop((GMeta | Ty | Nil))|72:7 Assign Int32
+68:1 ucol_loop((GMeta | Ty | Nil))|72:7 Var Int32
+68:1 ucol_loop((GMeta | Ty | Nil))|72:11 Call Int32
+68:1 ucol_loop((GMeta | Ty | Nil))|72:11 Var Int32
+68:1 ucol_loop((GMeta | Ty | Nil))|72:15 NumberLiteral Int32
+68:1 ucol_loop((GMeta | Ty | Nil))|75:3 Var (Ty | Nil)
+78:1 ucol_block((GMeta | Ty | Nil))|79:3 Expressions (Ty | Nil)
+78:1 ucol_block((GMeta | Ty | Nil))|79:3 Assign Int32
+78:1 ucol_block((GMeta | Ty | Nil))|79:3 Var Int32
+78:1 ucol_block((GMeta | Ty | Nil))|79:7 NumberLiteral Int32
+78:1 ucol_block((GMeta | Ty | Nil))|80:3 If (Int32 | Nil)
+78:1 ucol_block((GMeta | Ty | Nil))|80:10 IsA Bool
+78:1 ucol_block((GMeta | Ty | Nil))|80:10 Var (GMeta | Ty | Nil)
+78:1 ucol_block((GMeta | Ty | Nil))|81:5 Call Int32
+78:1 ucol_block((GMeta | Ty | Nil))|81:16 Block Int32
+78:1 ucol_block((GMeta | Ty | Nil))|81:19 Var Int32
+78:1 ucol_block((GMeta | Ty | Nil))|81:22 Assign Int32
+78:1 ucol_block((GMeta | Ty | Nil))|81:22 Var Int32
+78:1 ucol_block((GMeta | Ty | Nil))|81:26 Call Int32
+78:1 ucol_block((GMeta | Ty | Nil))|81:26 Var Int32
+78:1 ucol_block((GMeta | Ty | Nil))|81:30 Var Int32
+78:1 ucol_block((GMeta | Ty | Nil))|83:3 Var (Ty | Nil)
+45:1 ucol_twice()|46:3 Expressions Int32
+45:1 ucol_twice()|46:3 Yield Int32
+45:1 ucol_twice()|46:9 NumberLiteral Int32
+45:1 ucol_twice()|47:3 Yield Int32
+45:1 ucol_twice()|47:9 NumberLiteral Int32
+87:1 ucol_early((GMeta | Ty | Nil))|88:3 Expressions (Ty | Nil)
+87:1 ucol_early((GMeta | Ty | Nil))|88:3 If Nil
+87:1 ucol_early((GMeta | Ty | Nil))|88:10 IsA Bool
+87:1 ucol_early((GMeta | Ty | Nil))|88:10 Var (GMeta | Ty | Nil)
+87:1 ucol_early((GMeta | Ty | Nil))|89:5 If Nil
+87:1 ucol_early((GMeta | Ty | Nil))|89:22 Var Ty+
+87:1 ucol_early((GMeta | Ty | Nil))|89:5 Call NoReturn
+87:1 ucol_early((GMeta | Ty | Nil))|91:3 Var (Ty | Nil)
+41:1 ucol_fail()|42:3 Call NoReturn
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|95:3 Expressions (GMeta | Ty | Nil)
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|95:3 If Nil
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|95:6 And Bool
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|95:6 IsA Bool
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|95:6 Var (GMeta | Ty | Nil)
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|95:14 Path Meta
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|95:23 Call Bool
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|95:23 Var Int32
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|95:27 NumberLiteral Int32
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|96:5 Call NoReturn
+94:1 ucol_and((GMeta | Ty | Nil),Int32)|98:3 Var (GMeta | Ty | Nil)
+103:1 ucol_dead((GMeta | Ty | Nil))|104:3 Expressions (GMeta | Ty | Nil)
+103:1 ucol_dead((GMeta | Ty | Nil))|104:3 Assign Int32
+103:1 ucol_dead((GMeta | Ty | Nil))|104:3 Var Int32
+103:1 ucol_dead((GMeta | Ty | Nil))|104:7 NumberLiteral Int32
+103:1 ucol_dead((GMeta | Ty | Nil))|105:3 If (Int32 | Nil)
+103:1 ucol_dead((GMeta | Ty | Nil))|105:6 IsA Bool
+103:1 ucol_dead((GMeta | Ty | Nil))|105:6 Var (GMeta | Ty | Nil)
+103:1 ucol_dead((GMeta | Ty | Nil))|105:14 Path Int32
+103:1 ucol_dead((GMeta | Ty | Nil))|106:5 Assign Int32
+103:1 ucol_dead((GMeta | Ty | Nil))|106:5 Var Int32
+103:1 ucol_dead((GMeta | Ty | Nil))|106:9 NumberLiteral Int32
+103:1 ucol_dead((GMeta | Ty | Nil))|108:3 Var (GMeta | Ty | Nil)
+113:1 ucol_untyped((GMeta | Ty | Nil))|114:3 Expressions (Ty | Nil)
+113:1 ucol_untyped((GMeta | Ty | Nil))|114:3 Assign (Ty | Nil)
+113:1 ucol_untyped((GMeta | Ty | Nil))|114:3 Var (Ty | Nil)
+113:1 ucol_untyped((GMeta | Ty | Nil))|114:7 Call (Ty | Nil)
+113:1 ucol_untyped((GMeta | Ty | Nil))|114:17 NumberLiteral Int32
+113:1 ucol_untyped((GMeta | Ty | Nil))|115:3 Assign Int32
+113:1 ucol_untyped((GMeta | Ty | Nil))|115:3 Var Int32
+113:1 ucol_untyped((GMeta | Ty | Nil))|115:7 NumberLiteral Int32
+113:1 ucol_untyped((GMeta | Ty | Nil))|116:3 If (Int32 | Nil)
+113:1 ucol_untyped((GMeta | Ty | Nil))|116:6 IsA Bool
+113:1 ucol_untyped((GMeta | Ty | Nil))|116:6 Var (GMeta | Ty | Nil)
+113:1 ucol_untyped((GMeta | Ty | Nil))|117:5 Assign Int32
+113:1 ucol_untyped((GMeta | Ty | Nil))|117:5 Var Int32
+113:1 ucol_untyped((GMeta | Ty | Nil))|117:9 NumberLiteral Int32
+113:1 ucol_untyped((GMeta | Ty | Nil))|119:5 If Nil
+113:1 ucol_untyped((GMeta | Ty | Nil))|119:8 IsA Bool
+113:1 ucol_untyped((GMeta | Ty | Nil))|119:8 Var (Ty | Nil)
+113:1 ucol_untyped((GMeta | Ty | Nil))|119:16 Path Int32
+113:1 ucol_untyped((GMeta | Ty | Nil))|123:3 Var (Ty | Nil)
+128:1 ucol_left(Bool,Bool)|129:3 Expressions (String | Nil)
+128:1 ucol_left(Bool,Bool)|129:3 If (String | Nil)
+128:1 ucol_left(Bool,Bool)|129:6 Var Bool
+128:1 ucol_left(Bool,Bool)|130:5 If Nil
+128:1 ucol_left(Bool,Bool)|130:8 Var Bool
+128:1 ucol_left(Bool,Bool)|131:7 Expressions NoReturn
+128:1 ucol_left(Bool,Bool)|131:7 Assign Int32
+128:1 ucol_left(Bool,Bool)|131:7 Var Int32
+128:1 ucol_left(Bool,Bool)|131:14 NumberLiteral Int32
+128:1 ucol_left(Bool,Bool)|132:7 Return NoReturn
+128:1 ucol_left(Bool,Bool)|132:14 Var Int32
+128:1 ucol_left(Bool,Bool)|135:5 Assign String
+128:1 ucol_left(Bool,Bool)|135:5 Var String
+128:1 ucol_left(Bool,Bool)|135:12 StringLiteral String
+128:1 ucol_left(Bool,Bool)|137:3 Assign (String | Nil)
+128:1 ucol_left(Bool,Bool)|137:3 Var (String | Nil)
+128:1 ucol_left(Bool,Bool)|137:10 Var (String | Nil)
+128:1 ucol_left(Bool,Bool)|138:3 Var (String | Nil)

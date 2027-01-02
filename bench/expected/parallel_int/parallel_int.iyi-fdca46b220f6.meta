@@ -1,0 +1,45 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/parallel_box_capture.hosted.txt",
+   "parallel_int.iyi-fdca46b220f6.0"
+  ],
+  [
+   "@TMP0@/boundary/parallel_box_element.hosted.txt",
+   "parallel_int.iyi-fdca46b220f6.1"
+  ],
+  [
+   "@TMP0@/boundary/parallel_forwarded_box.hosted.txt",
+   "parallel_int.iyi-fdca46b220f6.2"
+  ],
+  [
+   "@TMP0@/boundary/parallel_forwarded_box.iyi",
+   "parallel_int.iyi-fdca46b220f6.3"
+  ],
+  [
+   "@TMP0@/boundary/parallel_int.hosted.txt",
+   "parallel_int.iyi-fdca46b220f6.4"
+  ],
+  [
+   "@TMP0@/boundary/plain_box_stays.iyi",
+   "parallel_int.iyi-fdca46b220f6.5"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.hosted",
+   "parallel_int.iyi-fdca46b220f6.6"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.iyi",
+   "parallel_int.iyi-fdca46b220f6.7"
+  ],
+  [
+   "@TMP0@/boundary/sdef_trusted_block.native-boundary-compiler",
+   "parallel_int.iyi-fdca46b220f6.8.gz"
+  ],
+  [
+   "@TMP0@/boundary/share_serial_unknown.iyi",
+   "parallel_int.iyi-fdca46b220f6.9"
+  ]
+ ],
+ "program": "@TMP0@/boundary/parallel_int.hosted"
+}

@@ -1,0 +1,4 @@
+DefaultScope.read() => read() { value = VALUE; read(value) }
+DefaultScope.earlier(1) => earlier(first) { second = first; earlier(first, second) }
+DefaultScope.loc() => self
+DefaultBox.new() => new() { value = 3; generated body }

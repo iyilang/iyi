@@ -1,0 +1,11 @@
+Def name="f"
+  body:
+    ExceptionHandler implicit=true suffix=false
+      body:
+        NumberLiteral value="1" kind=i32
+      rescues:
+        Rescue name=nil
+          body:
+            NumberLiteral value="2" kind=i32
+      ensure:
+        NumberLiteral value="3" kind=i32

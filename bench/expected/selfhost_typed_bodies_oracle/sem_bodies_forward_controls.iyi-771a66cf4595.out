@@ -1,0 +1,63 @@
+2:1 control_keep()|3:3 Expressions Nil
+2:1 control_keep()|3:3 Assign Proc(Bool, Nil)
+2:1 control_keep()|3:3 Var Proc(Bool, Nil)
+2:1 control_keep()|3:10 Var Proc(Bool, Nil)
+2:1 control_keep()|4:3 NilLiteral Nil
+20:1 control_forward()|21:3 Expressions Nil
+20:1 control_forward()|21:3 Call Nil
+20:1 control_forward()|21:17 Var Proc(Bool, Nil)
+20:1 control_forward()|21:17 Block Nil
+20:1 control_forward()|21:17 Var Bool
+20:1 control_forward()|21:17 Var Bool
+20:1 control_forward()|22:3 Call Nil
+20:1 control_forward()|22:17 Var Proc(Bool, Nil)
+20:1 control_forward()|22:17 Block Nil
+20:1 control_forward()|22:17 Var Bool
+20:1 control_forward()|22:17 Var Bool
+20:1 control_forward()|23:3 Call Nil
+20:1 control_forward()|23:18 Var Proc(Bool, Nil)
+20:1 control_forward()|23:18 Block Nil
+20:1 control_forward()|23:18 Var Bool
+20:1 control_forward()|23:18 Call Nil
+20:1 control_forward()|23:18 Var Proc(Bool, Nil)
+20:1 control_forward()|23:18 Var Bool
+20:1 control_forward()|24:3 Call Nil
+20:1 control_forward()|24:18 Var Proc(Bool, Nil)
+20:1 control_forward()|24:18 Block Nil
+20:1 control_forward()|24:18 Var Bool
+20:1 control_forward()|24:18 Call Nil
+20:1 control_forward()|24:18 Var Proc(Bool, Nil)
+20:1 control_forward()|24:18 Var Bool
+20:1 control_forward()|25:3 Call Nil
+20:1 control_forward()|25:17 BoolLiteral Bool
+20:1 control_forward()|25:23 BoolLiteral Bool
+20:1 control_forward()|25:31 Var Proc(Bool, Nil)
+20:1 control_forward()|25:31 Block Nil
+20:1 control_forward()|25:31 Var Bool
+20:1 control_forward()|25:31 Var Bool
+8:1 control_yield()|9:3 Yield Nil
+8:1 control_yield()|9:9 BoolLiteral Bool
+8:1 control_yield()|9:3 Yield Nil
+8:1 control_yield()|9:9 BoolLiteral Bool
+13:1 control_mixed(Bool,Bool)|14:3 Expressions Nil
+13:1 control_mixed(Bool,Bool)|14:3 If Nil
+13:1 control_mixed(Bool,Bool)|14:6 Var Bool
+13:1 control_mixed(Bool,Bool)|15:5 Call Nil
+13:1 control_mixed(Bool,Bool)|15:19 BoolLiteral Bool
+13:1 control_mixed(Bool,Bool)|15:33 BoolLiteral Bool
+13:1 control_mixed(Bool,Bool)|15:40 Var Proc(Bool, Nil)
+13:1 control_mixed(Bool,Bool)|15:40 Block Nil
+13:1 control_mixed(Bool,Bool)|15:40 Var Bool
+13:1 control_mixed(Bool,Bool)|15:40 Var Bool
+13:1 control_mixed(Bool,Bool)|17:3 NilLiteral Nil
+13:1 control_mixed(Bool,Bool)|14:3 Expressions Nil
+13:1 control_mixed(Bool,Bool)|14:3 If Nil
+13:1 control_mixed(Bool,Bool)|14:6 Var Bool
+13:1 control_mixed(Bool,Bool)|15:5 Call Nil
+13:1 control_mixed(Bool,Bool)|15:19 BoolLiteral Bool
+13:1 control_mixed(Bool,Bool)|15:33 BoolLiteral Bool
+13:1 control_mixed(Bool,Bool)|15:40 Var Proc(Bool, Nil)
+13:1 control_mixed(Bool,Bool)|15:40 Block Nil
+13:1 control_mixed(Bool,Bool)|15:40 Var Bool
+13:1 control_mixed(Bool,Bool)|15:40 Var Bool
+13:1 control_mixed(Bool,Bool)|17:3 NilLiteral Nil

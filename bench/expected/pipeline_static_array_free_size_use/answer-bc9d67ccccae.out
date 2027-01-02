@@ -1,0 +1,48 @@
+2
+5
+5
+3
+StaticArray(Int32, 3)
+8:4:[4, 5]
+2:1:[1, 2]
+10
+2
+3
+Int32
+3
+4
+0
+1000
+3
+4
+3
+Int32
+3
+3
+3
+4
+[3, 6, 9]
+true
+false
+6
+three
+other
+small
+big
+3
+3
+3
+3
+6
+[4, 5]
+true
+false
+3
+4
+3
+StaticArray(Int32, 3)
+6
+big
+small
+StaticArray(Int32, 3)
+5

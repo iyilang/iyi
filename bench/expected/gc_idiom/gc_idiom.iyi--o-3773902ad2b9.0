@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/idiom_overlap-472e69bc.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "idiom_overlap/idiom_overlap.iyi--o-d7b2a1273848" "$@"

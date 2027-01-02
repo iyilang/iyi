@@ -1,0 +1,168 @@
+Bool true
+Bool true
+UInt8 1
+Int128 0
+Int8 65
+Int16 18
+UInt64 18
+Int64 8
+Int8 5
+Int128 13
+UInt64 13
+Int8 5
+Int64 -13
+Int64 8
+UInt64 3
+Int8 -5
+Float32 5.6
+Float64 -2.4
+Bool true
+Bool false
+UInt8 28
+Int8 -10
+Bool false
+Bool true
+Int32 -1
+Int32 1
+Bool false
+Bool false
+Bool false
+Bool false
+Bool false
+Bool true
+Bool true
+Bool false
+Int128 24
+UInt8 3
+Float64 0.0
+Float64 2.220446049250313e-16
+Float64 Infinity
+Float64 1.7976931348623157e+308
+Float64 NaN
+Int32 1
+Int32 0
+Int16 8
+UInt64 42
+Int8 5
+UInt8 49
+Int8 25
+UInt32 12
+UInt64 54
+Bool false
+Bool false
+Int32 1
+Int32 0
+Int32 7
+Int32 6
+Bool false
+Bool false
+Char '\a'
+Char '*'
+Int128 2
+Int64 1
+UInt8 65
+UInt64 12
+Array(Int32) [3, 6]
+Array(Int32) [9]
+Tuple(Int32, Int32) {42, 0}
+Bool false
+Bool true
+String "99.000"
+String "-42.000"
+UInt64 3
+UInt32 1
+String "-5"
+String "-42"
+String "-5B"
+String "-42B"
+Bool false
+Bool false
+String "-5"
+String "-42"
+UInt64 42
+UInt32 36
+Int32 5
+Int32 0
+UInt32 27
+UInt64 504
+Bool false
+Bool true
+Bool true
+Bool false
+Int32 2
+Int32 3
+Bool true
+Bool false
+Int8 -5
+UInt8 7
+Int32 -1
+Int32 1
+Nil nil ["0"]
+Nil nil ["0", "2", "3", "4", "5", "6"]
+Nil nil ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41"]
+Float64 13.0
+Float64 9.0
+Float32 13.0
+Float32 13.0
+Float64 13.0
+Float64 13.0
+Int32 13
+Int32 13
+Int128 13
+Int128 13
+(Int128 | Nil) 13
+Int128 13
+Int16 13
+Int16 13
+Int16 13
+(Int16 | Nil) 13
+Int32 13
+Int32 13
+(Int32 | Nil) 13
+(Int32 | Nil) 13
+Int64 13
+Int64 13
+Int64 13
+(Int64 | Nil) 13
+Int8 13
+Int8 13
+(Int8 | Nil) 13
+(Int8 | Nil) 13
+Int32 13
+(Int32 | Nil) 13
+String "99"
+String "7"
+String "9"
+String "63"
+UInt32 13
+UInt32 13
+UInt128 13
+UInt128 13
+(UInt128 | Nil) 13
+UInt128 13
+UInt16 13
+UInt16 13
+(UInt16 | Nil) 13
+(UInt16 | Nil) 13
+UInt32 13
+UInt32 13
+(UInt32 | Nil) 13
+UInt32 13
+UInt64 13
+UInt64 13
+(UInt64 | Nil) 13
+(UInt64 | Nil) 13
+UInt8 13
+UInt8 13
+(UInt8 | Nil) 13
+(UInt8 | Nil) 13
+UInt32 13
+UInt32 13
+Int32 0
+Int32 1
+UInt8 104
+Int128 104
+Bool false
+Bool false
+UInt8 242
+Int32 -14

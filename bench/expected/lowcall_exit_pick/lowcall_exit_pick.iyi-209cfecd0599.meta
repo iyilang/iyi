@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_exit_pick.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_exit_pick.iyi-209cfecd0599.0"
+  ],
+  [
+   "@TMP0@/lowcall_exit_pick.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_exit_pick.iyi-209cfecd0599.1"
+  ]
+ ]
+}

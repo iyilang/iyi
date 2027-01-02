@@ -1,0 +1,30 @@
+nil
+1
+nil
+(Int32 | String)
+(Tuple(Int32, NoReturn) | Nil)
+(Int32 | String)
+(Int32 | Nil)
+(Char | Nil)
+nil
+set
+nil
+nil
+nil
+1
+nil
+"d"
+nil
+5
+nil
+nil
+nil
+"w"
+5
+nil
+nil
+1
+nil
+(String | Nil)
+nil
+nil

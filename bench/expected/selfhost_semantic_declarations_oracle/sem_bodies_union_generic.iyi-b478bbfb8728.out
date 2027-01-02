@@ -1,0 +1,15 @@
+Type: Item (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: Taker (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: take
+    visibility: public
+    abstract: false
+    args: [items : Array(Item) | Item]
+    return_type: Int32

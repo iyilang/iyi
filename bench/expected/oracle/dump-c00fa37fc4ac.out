@@ -1,0 +1,189 @@
+module        std/enumerable
+source        @REPO@/src/std/enumerable.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           48 line(s)
+initialiser   none
+hashes
+  interface      c4f88168ed39ef6d5a3146c078e30adc
+  implementation 54e2070c8fe8a3ee6e699a48fcb0c977
+  source         ac177add586a9007ab7407e2718c2048
+imports
+  std/traits — interface 736d1703a8259b0ec3f15c6fc28a682d, implementation de8a7286f3049ee50e23a60de17e9b80
+library       iyi's prelude
+extend self   true
+names imported
+  import std/traits::{Comparable, Num, Hashable}
+exports
+  pub trait Enumerable
+    type Elem
+    def accumulate(initial : U, & : (U, Elem -> U)) : Array(U) forall U
+    def all?(& : (Elem -> Bool)) : Bool
+    def any?(& : (Elem -> Bool)) : Bool
+    def chunk_while(& : (Elem, Elem -> Bool)) : Array(Array(Elem))
+    def compact_map(& : (Elem -> U | ::Nil)) : Array(U) forall U
+    def count(& : (Elem -> Bool)) : Int32
+    def cycle(n : Int32, & : (Elem -> Nil)) : Nil
+    abstract def each(& : (Elem -> Nil)) : Nil
+    def each_cons(n : Int32, & : (Array(Elem) -> Nil)) : Nil
+    def each_cons(n : Int32) : Array(Array(Elem))
+    def each_cons_pair(& : (Elem, Elem -> Nil)) : Nil
+    def each_slice(n : Int32, & : (Array(Elem) -> Nil)) : Nil
+    def each_slice(n : Int32) : Array(Array(Elem))
+    def each_step(n : Int32, & : (Elem -> Nil)) : Nil
+    def each_with_index(& : (Elem, Int32 -> Nil)) : Nil
+    def each_with_object(obj : U, & : (Elem, U -> Nil)) : U forall U
+    def empty? : Bool
+    def find(& : (Elem -> Bool)) : Elem | ::Nil
+    def find_value(& : (Elem -> U | ::Nil)) : U | ::Nil forall U
+    def first(n : Int32) : Array(Elem)
+    def first : Elem
+    def first? : Elem | ::Nil
+    def flat_map(& : (Elem -> Array(U))) : Array(U) forall U
+    def group_by(& : (Elem -> U)) : Hash(U, Array(Elem)) forall U : Hashable
+    def in_groups_of(n : Int32, filler : Elem) : Array(Array(Elem))
+    def in_slices_of(n : Int32) : Array(Array(Elem))
+    def includes?(value : Elem) : Bool
+    def index(& : (Elem -> Bool)) : Int32 | ::Nil
+    def index_by(& : (Elem -> U)) : Hash(U, Elem) forall U : Hashable
+    def join(separator : String = "") : String
+    def map(& : (Elem -> U)) : Array(U) forall U
+    def map_with_index(& : (Elem, Int32 -> U)) : Array(U) forall U
+    def max : Elem where Elem : Comparable
+    def max? : Elem | ::Nil where Elem : Comparable
+    def max_by(& : (Elem -> U)) : Elem forall U : Comparable
+    def max_by?(& : (Elem -> U)) : Elem | ::Nil forall U : Comparable
+    private def max_by_entry(& : (Elem -> U)) : Tuple(Elem | ::Nil, U | ::Nil) forall U : Comparable
+    def max_of(& : (Elem -> U)) : U forall U : Comparable
+    def max_of?(& : (Elem -> U)) : U | ::Nil forall U : Comparable
+    def min : Elem where Elem : Comparable
+    def min? : Elem | ::Nil where Elem : Comparable
+    def min_by(& : (Elem -> U)) : Elem forall U : Comparable
+    def min_by?(& : (Elem -> U)) : Elem | ::Nil forall U : Comparable
+    private def min_by_entry(& : (Elem -> U)) : Tuple(Elem | ::Nil, U | ::Nil) forall U : Comparable
+    def min_of(& : (Elem -> U)) : U forall U : Comparable
+    def min_of?(& : (Elem -> U)) : U | ::Nil forall U : Comparable
+    def minmax : Tuple(Elem, Elem) where Elem : Comparable
+    def minmax? : Tuple(Elem | ::Nil, Elem | ::Nil) where Elem : Comparable
+    def minmax_by(& : (Elem -> U)) : Tuple(Elem, Elem) forall U : Comparable
+    def minmax_by?(& : (Elem -> U)) : Tuple(Elem | ::Nil, Elem | ::Nil) forall U : Comparable
+    private def minmax_by_entry(& : (Elem -> U)) : Tuple(Elem | ::Nil, Elem | ::Nil, U | ::Nil) forall U : Comparable
+    def minmax_of(& : (Elem -> U)) : Tuple(U, U) forall U : Comparable
+    def minmax_of?(& : (Elem -> U)) : Tuple(U | ::Nil, U | ::Nil) forall U : Comparable
+    def none?(& : (Elem -> Bool)) : Bool
+    def one?(& : (Elem -> Bool)) : Bool
+    def partition(& : (Elem -> Bool)) : Array(Array(Elem))
+    def present? : Bool
+    def product : Elem where Elem : Num
+    def reduce(initial : U, & : (U, Elem -> U)) : U forall U
+    def reduce?(& : (Elem, Elem -> Elem)) : Elem | ::Nil
+    def reject(& : (Elem -> Bool)) : Array(Elem)
+    def select(& : (Elem -> Bool)) : Array(Elem)
+    def size : Int32
+    def skip(n : Int32) : Array(Elem)
+    def skip_while(& : (Elem -> Bool)) : Array(Elem)
+    def sorted : Array(Elem) where Elem : Comparable
+    def sum : Elem where Elem : Num
+    def sum_by(& : (Elem -> U)) : U forall U : Num
+    def take(n : Int32) : Array(Elem)
+    def take_while(& : (Elem -> Bool)) : Array(Elem)
+    def tally : Hash(Elem, Int32) where Elem : Hashable
+    def tally_by(& : (Elem -> U)) : Hash(U, Int32) forall U : Hashable
+    def to_a : Array(Elem)
+    def to_h(& : (Elem -> Tuple(K, V))) : Hash(K, V) forall K : Hashable, V
+    def zip(other : O) : Array(Tuple(Elem, O::Elem)) forall O : Enumerable
+  impl ::Std::Enumerable::Enumerable for ::Array(T) forall T
+    type Elem = T
+  impl ::Std::Enumerable::Enumerable for ::Set(T) forall T
+    type Elem = T
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies
+  Enumerable#accumulate(initial : U)& : (U, Elem -> U)
+  Enumerable#all?()& : (Elem -> Bool)
+  Enumerable#any?()& : (Elem -> Bool)
+  Enumerable#chunk_while()& : (Elem, Elem -> Bool)
+  Enumerable#compact_map()& : (Elem -> U | ::Nil)
+  Enumerable#count()& : (Elem -> Bool)
+  Enumerable#cycle(n : Int32)& : (Elem -> Nil)
+  Enumerable#each_cons(n : Int32)
+  Enumerable#each_cons(n : Int32)& : (Array(Elem) -> Nil)
+  Enumerable#each_cons_pair()& : (Elem, Elem -> Nil)
+  Enumerable#each_slice(n : Int32)
+  Enumerable#each_slice(n : Int32)& : (Array(Elem) -> Nil)
+  Enumerable#each_step(n : Int32)& : (Elem -> Nil)
+  Enumerable#each_with_index()& : (Elem, Int32 -> Nil)
+  Enumerable#each_with_object(obj : U)& : (Elem, U -> Nil)
+  Enumerable#empty?()
+  Enumerable#find()& : (Elem -> Bool)
+  Enumerable#find_value()& : (Elem -> U | ::Nil)
+  Enumerable#first()
+  Enumerable#first(n : Int32)
+  Enumerable#first?()
+  Enumerable#flat_map()& : (Elem -> Array(U))
+  Enumerable#group_by()& : (Elem -> U)
+  Enumerable#in_groups_of(n : Int32, filler : Elem)
+  Enumerable#in_slices_of(n : Int32)
+  Enumerable#includes?(value : Elem)
+  Enumerable#index()& : (Elem -> Bool)
+  Enumerable#index_by()& : (Elem -> U)
+  Enumerable#join(separator : String = "")
+  Enumerable#map()& : (Elem -> U)
+  Enumerable#map_with_index()& : (Elem, Int32 -> U)
+  Enumerable#max()
+  Enumerable#max?()
+  Enumerable#max_by()& : (Elem -> U)
+  Enumerable#max_by?()& : (Elem -> U)
+  Enumerable#max_by_entry()& : (Elem -> U)
+  Enumerable#max_of()& : (Elem -> U)
+  Enumerable#max_of?()& : (Elem -> U)
+  Enumerable#min()
+  Enumerable#min?()
+  Enumerable#min_by()& : (Elem -> U)
+  Enumerable#min_by?()& : (Elem -> U)
+  Enumerable#min_by_entry()& : (Elem -> U)
+  Enumerable#min_of()& : (Elem -> U)
+  Enumerable#min_of?()& : (Elem -> U)
+  Enumerable#minmax()
+  Enumerable#minmax?()
+  Enumerable#minmax_by()& : (Elem -> U)
+  Enumerable#minmax_by?()& : (Elem -> U)
+  Enumerable#minmax_by_entry()& : (Elem -> U)
+  Enumerable#minmax_of()& : (Elem -> U)
+  Enumerable#minmax_of?()& : (Elem -> U)
+  Enumerable#none?()& : (Elem -> Bool)
+  Enumerable#one?()& : (Elem -> Bool)
+  Enumerable#partition()& : (Elem -> Bool)
+  Enumerable#present?()
+  Enumerable#product()
+  Enumerable#reduce(initial : U)& : (U, Elem -> U)
+  Enumerable#reduce?()& : (Elem, Elem -> Elem)
+  Enumerable#reject()& : (Elem -> Bool)
+  Enumerable#select()& : (Elem -> Bool)
+  Enumerable#size()
+  Enumerable#skip(n : Int32)
+  Enumerable#skip_while()& : (Elem -> Bool)
+  Enumerable#sorted()
+  Enumerable#sum()
+  Enumerable#sum_by()& : (Elem -> U)
+  Enumerable#take(n : Int32)
+  Enumerable#take_while()& : (Elem -> Bool)
+  Enumerable#tally()
+  Enumerable#tally_by()& : (Elem -> U)
+  Enumerable#to_a()
+  Enumerable#to_h()& : (Elem -> Tuple(K, V))
+  Enumerable#zip(other : O)
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

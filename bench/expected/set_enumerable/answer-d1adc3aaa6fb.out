@@ -1,0 +1,66 @@
+Array(Int32) [3, 1, 1, 1]
+Bool false
+Bool false
+Array(Array(Symbol)) [[:b], [:a], [:c]]
+Array(String) []
+Int32 0
+(String | Nil) "early" []
+Nil nil ["[Green, Red]", "[Red, Blue]"]
+Array(Array(Symbol)) [[:b, :a], [:a, :c]]
+Nil nil ["b", "a"]
+Nil nil ["[Green]", "[Red]", "[Blue]"]
+Array(Array(Item)) [[Item(b, 2), Item(a, 1)], [Item(c, 3), Item(b, 2)]]
+Nil nil ["Green", "Blue"]
+Nil nil ["0", "1", "2"]
+Int32 3 ["b-3", "a-3", "c-3"]
+Bool false
+(Color | Nil) nil
+(String | Nil) "k"
+String "pear"
+Array(Color) [Green, Red]
+(String | Nil) "pear"
+(Array(Symbol) | String) "early"
+Hash(String, Array(Symbol)) {"b" => [:b], "a" => [:a], "c" => [:c]}
+Array(Array(Symbol)) [[:b, :a], [:c, :c]]
+Array(Array(String)) [["pear", "fig"], ["apple"]]
+Bool false
+(Int32 | String | Nil) "early"
+Hash(Int32, Color) {1 => Green, 0 => Red, 2 => Blue}
+String "b, a, c"
+Array(Int32 | String) ["s", "s", "s"]
+Array(String) ["Green", "Red", "Blue"]
+(Int32 | Nil) 3
+Symbol :c
+(Item | Nil) Item(c, 3)
+String "early"
+(String | Nil) nil
+Int32 1
+Color Red
+(Symbol | Nil) :a
+String "no"
+(String | Nil) "Blue"
+Tuple(String, String) {"apple", "pear"}
+Tuple(String | Nil, String | Nil) {"apple", "pear"}
+Tuple(Color, Color) {Green, Green}
+(Tuple(Color | Nil, Color | Nil) | Nil) nil
+Tuple(String, String) {"Blue", "Red"}
+Tuple(String | Nil, String | Nil) {"skip", "skip"}
+Bool false
+(Bool | Nil) nil
+Array(Array(String)) [[], ["pear", "fig", "apple"]]
+Bool true
+Int32 2
+(Symbol | Nil) :c
+(Array(Symbol) | Nil) nil
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3), Item(b, 2)]
+Int32 3
+Array(Color) [Blue]
+Array(Color) [Green, Red, Blue]
+Array(Int32) [1, 2, 3]
+Int32 8
+Array(Symbol) [:b, :a]
+Array(Color) []
+Hash(String, Int32) {"pear" => 1, "fig" => 1, "apple" => 1}
+Hash(String | Nil, Int32) {nil => 3}
+Array(Symbol) [:b, :a, :c]
+(Hash(String, Int32) | Nil) nil

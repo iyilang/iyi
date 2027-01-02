@@ -1,0 +1,5 @@
+In parent_parameter_include.iyi:6:24
+
+ 6 | include Listed(Array(E))
+                          ^
+Error: undefined constant E

@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/subclass_owning_receiverless.iyi",
+   "untyped_parent_else.iyi-58e20538106c.0"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_lock.hosted.txt",
+   "untyped_parent_else.iyi-58e20538106c.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_new.hosted.txt",
+   "untyped_parent_else.iyi-58e20538106c.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_own_local.iyi",
+   "untyped_parent_else.iyi-58e20538106c.3"
+  ]
+ ]
+}

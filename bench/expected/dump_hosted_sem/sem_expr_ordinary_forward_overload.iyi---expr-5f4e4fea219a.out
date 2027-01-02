@@ -1,0 +1,21 @@
+Expressions: String
+  ClassDef: Nil
+    name: OrdinaryValue
+  Def: Nil
+    name: ordinary_choose
+  Def: Nil
+    name: ordinary_choose
+  ClassDef: Nil
+    name: OrdinarySpecific
+  Call: String
+    name: ordinary_choose
+    args:
+      Call: OrdinarySpecific
+        name: new
+        obj:
+          Path: OrdinarySpecific.class
+            names: [OrdinarySpecific]
+    target_def: ordinary_choose: String
+    target_body:
+      StringLiteral: String
+        value: "broad"

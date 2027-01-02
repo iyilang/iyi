@@ -1,0 +1,11 @@
+Type: Box (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: value
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+    previous: value

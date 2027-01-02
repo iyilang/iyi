@@ -1,0 +1,18 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'make'
+
+Code in macro_def.iyi:7:1
+
+ 7 | make held
+     ^
+Called macro defined in macro_def.iyi:1:1
+
+ 1 | macro make(name)
+
+Which expanded to:
+
+   1 | def held : Int32
+ > 2 |   1.zork
+           ^---
+Error: undefined method 'zork' for Int32

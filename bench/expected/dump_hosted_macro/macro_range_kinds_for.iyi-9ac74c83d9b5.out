@@ -1,0 +1,2 @@
+error 0:0 message="range begin and end must be both NumberLiteral or both CharLiteral, not NumberLiteral..StringLiteral"
+output text="  "

@@ -1,0 +1,13 @@
+2:1 LibDef Nil
+3:3 FunDef Nil
+6:1 ClassDef Nil
+9:1 ImplDef Nil
+10:3 Def Nil
+15:1 Def Nil
+19:1 Def Nil
+23:1 Assign (Bad | Int32)
+23:1 Var (Bad | Int32)
+23:8 Call (Bad | Int32)
+23:17 NumberLiteral Int32
+24:1 Call NoReturn
+24:7 NumberLiteral Int32

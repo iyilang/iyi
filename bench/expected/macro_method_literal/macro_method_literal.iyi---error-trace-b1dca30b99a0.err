@@ -1,0 +1,12 @@
+In macro_method_literal.iyi:5:1
+
+ 5 | m 1
+     ^
+Error: expanding macro
+
+
+In macro_method_literal.iyi:2:10
+
+ 2 | {{ "a".foo }}
+            ^--
+Error: undefined macro method 'StringLiteral#foo'

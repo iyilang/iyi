@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_with_yield_undefined.iyi:23:54
+
+ 23 | puts TcWyOuter.new.outer { TcWyInner.new.inner { v + w } }
+                                                           ^
+Error: undefined local variable or method 'w' for TcWyInner (with ... yield) and top-level (current scope)

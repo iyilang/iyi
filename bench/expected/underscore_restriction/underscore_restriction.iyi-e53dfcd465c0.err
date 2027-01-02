@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In underscore_restriction.iyi:7:22
+
+ 7 | open(Box(Int32).new, 'c')
+                          ^
+Error: expected argument #2 to 'open' to be Array(_) | Float64, not Char
+
+Overloads are:
+ - open(box : Box(_), at : Array(_) | Float64)

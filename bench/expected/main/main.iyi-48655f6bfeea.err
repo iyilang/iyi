@@ -1,0 +1,1 @@
+Error: @TMP0@/mp_h/proj/app/iyi.mod:2: `require` takes a path and a version, as `require <path> v1.2.3`, a short name after `as` if it wants one, and what the package may reach after `reaches` - `reaches std/file, C`

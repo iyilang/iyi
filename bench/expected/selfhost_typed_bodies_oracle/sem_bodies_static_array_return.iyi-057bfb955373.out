@@ -1,0 +1,48 @@
+12:1 sa_words()|13:3 Expressions StaticArray(UInt64, 4)
+12:1 sa_words()|13:3 UninitializedVar StaticArray(UInt64, 4)
+12:1 sa_words()|13:3 Var StaticArray(UInt64, 4)
+12:1 sa_words()|13:25 Generic StaticArray(UInt64, 4)
+12:1 sa_words()|13:25 Path StaticArray
+12:1 sa_words()|13:25 Path UInt64
+12:1 sa_words()|13:32 NumberLiteral Int32
+12:1 sa_words()|14:3 Var StaticArray(UInt64, 4)
+17:1 sa_bytes()|18:3 Expressions StaticArray(UInt8, 2)
+17:1 sa_bytes()|18:3 UninitializedVar StaticArray(UInt8, 2)
+17:1 sa_bytes()|18:3 Var StaticArray(UInt8, 2)
+17:1 sa_bytes()|18:25 Generic StaticArray(UInt8, 2)
+17:1 sa_bytes()|18:25 Path StaticArray
+17:1 sa_bytes()|18:37 Path UInt8
+17:1 sa_bytes()|18:44 NumberLiteral Int32
+17:1 sa_bytes()|19:3 Var StaticArray(UInt8, 2)
+22:1 sa_maybe(Bool)|23:3 If (StaticArray(UInt64, 4) | Nil)
+22:1 sa_maybe(Bool)|23:6 Var Bool
+22:1 sa_maybe(Bool)|24:5 Expressions StaticArray(UInt64, 4)
+22:1 sa_maybe(Bool)|24:5 UninitializedVar StaticArray(UInt64, 4)
+22:1 sa_maybe(Bool)|24:5 Var StaticArray(UInt64, 4)
+22:1 sa_maybe(Bool)|24:27 Generic StaticArray(UInt64, 4)
+22:1 sa_maybe(Bool)|24:27 Path StaticArray
+22:1 sa_maybe(Bool)|24:27 Path UInt64
+22:1 sa_maybe(Bool)|24:34 NumberLiteral Int32
+22:1 sa_maybe(Bool)|25:5 Var StaticArray(UInt64, 4)
+29:1 sa_herd()|30:3 Expressions StaticArray(SaAnimal, 2)
+29:1 sa_herd()|30:3 UninitializedVar StaticArray(SaAnimal, 2)
+29:1 sa_herd()|30:3 Var StaticArray(SaAnimal, 2)
+29:1 sa_herd()|30:24 Generic StaticArray(SaAnimal, 2)
+29:1 sa_herd()|30:24 Path StaticArray
+29:1 sa_herd()|30:24 Path SaAnimal
+29:1 sa_herd()|30:33 NumberLiteral Int32
+29:1 sa_herd()|31:3 Var StaticArray(SaAnimal, 2)
+34:1 sa_pair()|35:3 TupleLiteral Tuple(UInt64, Bool)
+34:1 sa_pair()|35:4 NumberLiteral UInt64
+34:1 sa_pair()|35:11 BoolLiteral Bool
+38:1 sa_twice(UInt8)|39:3 TupleLiteral Tuple(UInt8, UInt8)
+38:1 sa_twice(UInt8)|39:4 Var UInt8
+38:1 sa_twice(UInt8)|39:11 Var UInt8
+42:1 sa_discard()|43:3 Expressions StaticArray(UInt64, 4)
+42:1 sa_discard()|43:3 UninitializedVar StaticArray(UInt64, 4)
+42:1 sa_discard()|43:3 Var StaticArray(UInt64, 4)
+42:1 sa_discard()|43:25 Generic StaticArray(UInt64, 4)
+42:1 sa_discard()|43:25 Path StaticArray
+42:1 sa_discard()|43:25 Path UInt64
+42:1 sa_discard()|43:32 NumberLiteral Int32
+42:1 sa_discard()|44:3 Var StaticArray(UInt64, 4)

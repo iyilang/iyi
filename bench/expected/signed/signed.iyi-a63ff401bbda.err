@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In signed.iyi:3:12
+
+ 3 | puts count | n
+                ^
+Error: `UInt32 | Int32`: integer operands of different types; convert one: `count | n.to_u32`, or `count.to_i32 | n`
+
+iyi does not choose a type for mixed integer arithmetic (SPEC.md, "0.1.0", item 3)

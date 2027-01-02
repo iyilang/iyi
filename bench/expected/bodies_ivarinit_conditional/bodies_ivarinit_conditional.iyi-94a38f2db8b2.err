@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_ivarinit_conditional.iyi:12:14
+
+ 12 | puts Counter.new(true).count
+                   ^--
+Error: instance variable '@count' of Counter must be Int32, not Nil

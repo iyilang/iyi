@@ -1,0 +1,16 @@
+String "yes"
+String "Q Q c=x"
+String "3 5 c=x"
+(Array(String | Nil) | Nil) ["a=1", "a", "1"]
+(Array(String | Nil) | Nil) ["a", "1"]
+(Std::Regex::Regex::MatchData | Nil) Regex::MatchData("a=1" 1:"a" 2:"1")
+Bool false
+Bool true
+(Int32 | Nil) 0
+String "\\2=\\1 \\2=\\1 c=x"
+String "A=1 BB=22 c=x"
+Array(Std::Regex::Regex::MatchData) [Regex::MatchData("a=1" 1:"a" 2:"1"), Regex::MatchData("bb=22" 1:"bb" 2:"22")]
+Array(String) ["a=1", "bb=22"]
+Array(String) ["", " ", " c=x"]
+String "Q bb=22 c=x"
+(Int32 | Nil) 0

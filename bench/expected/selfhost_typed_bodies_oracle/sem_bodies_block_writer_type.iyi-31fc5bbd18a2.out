@@ -1,0 +1,7 @@
+6:5 run()|7:7 Call WriterScope::Cursor
+6:5 run()|7:7 Call Yielder
+6:5 run()|7:7 Path Yielder.class
+6:5 run()|7:24 Block WriterScope::Cursor
+6:5 run()|8:9 Call WriterScope::Cursor
+6:5 run()|8:9 Path WriterScope::Cursor.class
+15:3 each()|16:5 Yield WriterScope::Cursor

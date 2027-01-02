@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In macro_raise_hook.iyi:11:7
+
+ 11 | class A
+            ^
+Error: not here

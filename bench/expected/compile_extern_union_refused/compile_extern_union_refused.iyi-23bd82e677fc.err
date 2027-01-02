@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_extern_union_refused.iyi:5:17
+
+ 5 | @[Extern(union: 5)]
+                     ^
+Error: Extern 'union' annotation must be a boolean, not NumberLiteral

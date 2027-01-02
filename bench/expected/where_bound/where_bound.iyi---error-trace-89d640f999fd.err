@@ -1,0 +1,5 @@
+In where_bound.iyi:29:9
+
+ 29 | Raw.new.biggest
+              ^------
+Error: Int32 does not implement Cmp, required by `where Elem : Cmp` in `biggest`

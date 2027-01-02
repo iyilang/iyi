@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_return_super_grandparent.iyi:5:15
+
+ 5 | def label : T
+                 ^
+Error: method BodiesSuperGrandBase(Int32)#label must return Int32 but it is returning String
+
+String is not in the declared type

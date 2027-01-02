@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_crossing_named.hosted.txt",
+   "sdef_elements_int.iyi-4c0e318a17dd.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.hosted",
+   "sdef_elements_int.iyi-4c0e318a17dd.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.hosted.txt",
+   "sdef_elements_int.iyi-4c0e318a17dd.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_box.hosted.txt",
+   "sdef_elements_int.iyi-4c0e318a17dd.3"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_twin.iyi",
+   "sdef_elements_int.iyi-4c0e318a17dd.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/sdef_elements_int.hosted"
+}

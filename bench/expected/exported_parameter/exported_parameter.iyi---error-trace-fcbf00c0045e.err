@@ -1,0 +1,9 @@
+In exported_parameter.iyi:4:9
+
+ 4 | pub def twice(x)
+             ^----
+Error: `twice` is exported and does not say what `x` is
+
+R-2 asks an exported signature for full types, so that a module reading it from a `.iyimod` infers nothing. Nothing here can be recovered from the body, because the body is what stays behind.
+
+Annotate the parameter, or leave the def unexported.

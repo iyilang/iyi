@@ -1,0 +1,29 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/claim_name_only_read.native-boundary-compiler",
+   "new_trait_channel.iyi-b7c3d9fa4e4e.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_again.iyi",
+   "new_trait_channel.iyi-b7c3d9fa4e4e.1"
+  ],
+  [
+   "@TMP0@/boundary/new_module_field.hosted",
+   "new_trait_channel.iyi-b7c3d9fa4e4e.2"
+  ],
+  [
+   "@TMP0@/boundary/new_module_field.hosted.txt",
+   "new_trait_channel.iyi-b7c3d9fa4e4e.3"
+  ],
+  [
+   "@TMP0@/boundary/new_module_frozen.hosted",
+   "new_trait_channel.iyi-b7c3d9fa4e4e.4"
+  ],
+  [
+   "@TMP0@/boundary/new_module_frozen.hosted.txt",
+   "new_trait_channel.iyi-b7c3d9fa4e4e.5"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_trait_channel.hosted"
+}

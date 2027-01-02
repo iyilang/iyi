@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_mul_mixed.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_mul_mixed.iyi-d31dd4c65b7a.0"
+  ],
+  [
+   "@TMP0@/lowprim_mul_mixed.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_mul_mixed.iyi-d31dd4c65b7a.1"
+  ]
+ ]
+}

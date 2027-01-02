@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_recursion_mutual.o -o @TMP0@/lowcall_recursion_mutual  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowconst_float_nan.cross.x86_64-pc-windows-msvc.ll",
+   "lowconst_float_nan.iyi-968d45e204d7.0"
+  ],
+  [
+   "@TMP0@/lowconst_float_nan.cross.x86_64-pc-windows-msvc.o",
+   "lowconst_float_nan.iyi-968d45e204d7.1"
+  ]
+ ]
+}

@@ -1,0 +1,17 @@
+10:1 Def in top#top(Int32) closure=0 self=0 vars= mut=
+15:3 Def in Box#initialize(Int32) closure=0 self=0 vars= mut=
+15:3 Def in Box.class#new(Int32) closure=0 self=0 vars= mut=
+18:3 Def in Box#twice(Int32) closure=0 self=0 vars= mut=
+22:3 Def in Box.class#half(Int32) closure=0 self=0 vars= mut=
+26:3 Def in Box#implicit(Int32) closure=1 self=1 vars=n:Int32 mut=
+27:9 Block in Box#implicit(Int32) closure=- self=- vars= mut=
+27:9 Proc in Box#implicit(Int32) closure=1 self=- vars= mut=
+30:3 Def in Box#literal(Int32) closure=1 self=1 vars=n:Int32 mut=
+31:9 Proc in Box#literal(Int32) closure=1 self=- vars= mut=
+35:3 Def in Box#program_def(Int32) closure=0 self=0 vars=n:Int32 mut=
+36:9 Block in Box#program_def(Int32) closure=- self=- vars= mut=
+36:9 Proc in Box#program_def(Int32) closure=1 self=- vars= mut=
+39:3 Def in Box.class#class_scope(Int32) closure=0 self=0 vars=n:Int32 mut=
+40:9 Block in Box.class#class_scope(Int32) closure=- self=- vars= mut=
+40:9 Proc in Box.class#class_scope(Int32) closure=1 self=- vars= mut=
+6:1 Def in top#run() closure=0 self=0 vars= mut=

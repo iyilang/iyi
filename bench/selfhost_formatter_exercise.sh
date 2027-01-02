@@ -15,7 +15,7 @@ if [ -z "$PY" ]; then
   echo "  FAILED: Python is required for the comparisons" >&2
   exit 1
 fi
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 . "$REPO/bench/lib/mutation.sh" || exit 1
 FMT="$REPO/src/compiler/tools/formatter.iyi"
 COMMAND_SRC="$REPO/src/compiler/command/format.iyi"

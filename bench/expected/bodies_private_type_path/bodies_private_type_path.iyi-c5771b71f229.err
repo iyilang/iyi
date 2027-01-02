@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_private_type_path.iyi:16:6
+
+ 16 | puts TcHidden::Inn.new.inner
+           ^------------
+Error: private constant TcHidden::Inn referenced

@@ -1,0 +1,1 @@
+cc @TMP0@/lowconst_path_macro.o -o @TMP0@/lowconst_path_macro  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

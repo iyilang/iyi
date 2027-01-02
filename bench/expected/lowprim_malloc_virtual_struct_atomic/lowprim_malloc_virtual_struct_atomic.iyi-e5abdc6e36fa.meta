@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_malloc_virtual_struct_atomic.ll",
+   "lowprim_malloc_virtual_struct_atomic.iyi-e5abdc6e36fa.0"
+  ],
+  [
+   "@TMP0@/lowprim_malloc_virtual_struct_atomic.o",
+   "lowprim_malloc_virtual_struct_atomic.iyi-e5abdc6e36fa.1"
+  ]
+ ]
+}

@@ -1,0 +1,2 @@
+error 4:13 message="range begin and end must be both NumberLiteral or both CharLiteral, not NumberLiteral..Call"
+output text="  "

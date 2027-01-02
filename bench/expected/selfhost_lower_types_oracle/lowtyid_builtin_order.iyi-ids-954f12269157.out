@@ -1,0 +1,20 @@
+== Nil
+type_id: 0
+type_range: 0 0
+metaclass_id: 64
+== Bool
+type_id: 23
+type_range: 23 23
+metaclass_id: 65
+== Char
+type_id: 24
+type_range: 24 24
+metaclass_id: 66
+== Pointer(UInt8)
+type_id: 26
+type_range: 26 26
+metaclass_id: 69
+== Pointer(Pointer(UInt8))
+type_id: 27
+type_range: 27 27
+metaclass_id: 70

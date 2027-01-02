@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/untyped_parent_assign.hosted.txt",
+   "untyped_parent_tuple.iyi-fcf5171c7193.0"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_operand.iyi",
+   "untyped_parent_tuple.iyi-fcf5171c7193.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_statement.hosted.txt",
+   "untyped_parent_tuple.iyi-fcf5171c7193.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_while_cond.hosted.txt",
+   "untyped_parent_tuple.iyi-fcf5171c7193.3"
+  ]
+ ]
+}

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_cfield_unsafe_refused.iyi:5:5
+
+ 5 | count : Int32
+     ^
+Error: invoked 'to_unsafe' to convert from String to Int32, but got Pointer(UInt8)

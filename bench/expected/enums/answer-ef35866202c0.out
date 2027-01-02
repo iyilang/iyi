@@ -1,0 +1,24 @@
+level: Warn
+spelled: Error
+same: true
+other: false
+verdict: loud
+warn? true
+error? false
+at least info: true
+below error: true
+Debug Info Warn Error 
+names: 4
+parsed: Error
+lenient: Warn
+unknown: nil
+value: 3
+from 1: Info
+from 9: nil
+mode: Read | Write
+read: true
+append: false
+none: None
+masked: Write
+warns: 2
+errors: 1

@@ -1,0 +1,138 @@
+Def: run
+  visibility: public
+  abstract: false
+  args: [items : Array(Show)]
+  return_type: Nil
+Type: A (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: A#@v
+    type: Int32
+  IvarOrder: [@v]
+  parents: [Show, Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [v : Int32]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [v : Int32]
+    return_type: nil
+  Def: show
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+Type: Box (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: Box#@v
+    type: T
+  IvarOrder: [@v]
+  parents: [Show, Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [v : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [v : T]
+    return_type: nil
+  Def: show
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@item
+    type: Show
+  IvarOrder: [@item]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [item : Show]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [item : Show]
+    return_type: nil
+  Def: say
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+Type: Label (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Label#@named
+    type: Named
+  IvarOrder: [@named]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [named : Named]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [named : Named]
+    return_type: nil
+  Def: text
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+Type: Named (trait)
+  visibility: public
+  abstract: false
+  Def: name
+    visibility: public
+    abstract: true
+    args: []
+    return_type: String
+Type: Show (trait)
+  visibility: public
+  abstract: false
+  Def: show
+    visibility: public
+    abstract: true
+    args: []
+    return_type: String
+Type: Tag (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: Tag#@v
+    type: T
+  IvarOrder: [@v]
+  parents: [Named, Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [v : T]
+    return_type: nil
+  Def: name
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+  Def: new
+    visibility: public
+    abstract: false
+    args: [v : T]
+    return_type: nil

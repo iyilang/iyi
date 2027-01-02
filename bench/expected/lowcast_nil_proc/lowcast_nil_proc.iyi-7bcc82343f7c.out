@@ -1,0 +1,1 @@
+cc @TMP0@/lowcast_nil_proc.o -o @TMP0@/lowcast_nil_proc  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

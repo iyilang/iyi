@@ -1,0 +1,12 @@
+In plain_type_result.iyi:4:1
+
+ 4 | def origin : Point(Int32)
+     ^-----
+Error: instantiating 'origin()'
+
+
+In plain_type_result.iyi:4:14
+
+ 4 | def origin : Point(Int32)
+                  ^
+Error: Point is not a generic type, it's a struct

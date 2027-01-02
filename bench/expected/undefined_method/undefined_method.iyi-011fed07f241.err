@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In undefined_method.iyi:2:9
+
+ 2 | count.to_sting
+           ^-------
+Error: undefined method 'to_sting' for Int32
+
+`to_s` is the spelling here: `1.to_s`.

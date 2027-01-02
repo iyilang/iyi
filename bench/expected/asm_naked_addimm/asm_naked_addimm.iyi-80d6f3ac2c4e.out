@@ -1,0 +1,1 @@
+cc @TMP0@/asm_naked_addimm.oracle.o -o @TMP0@/asm_naked_addimm.oracle  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

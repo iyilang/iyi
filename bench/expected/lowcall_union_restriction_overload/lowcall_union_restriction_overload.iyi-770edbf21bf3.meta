@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_union_restriction_overload.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_union_restriction_overload.iyi-770edbf21bf3.0"
+  ],
+  [
+   "@TMP0@/lowcall_union_restriction_overload.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_union_restriction_overload.iyi-770edbf21bf3.1"
+  ]
+ ]
+}

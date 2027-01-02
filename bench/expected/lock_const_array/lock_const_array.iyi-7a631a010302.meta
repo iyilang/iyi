@@ -1,0 +1,17 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/get_answer_box.iyi",
+   "lock_const_array.iyi-7a631a010302.0"
+  ],
+  [
+   "@TMP0@/boundary/lock_box_capture.hosted.txt",
+   "lock_const_array.iyi-7a631a010302.1"
+  ],
+  [
+   "@TMP0@/boundary/lock_forwarded.iyi",
+   "lock_const_array.iyi-7a631a010302.2"
+  ]
+ ]
+}

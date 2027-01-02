@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_meta_dynamic.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_meta_dynamic.iyi-f68aff91dcc0.0"
+  ],
+  [
+   "@TMP0@/lowcall_meta_dynamic.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_meta_dynamic.iyi-f68aff91dcc0.1"
+  ]
+ ]
+}

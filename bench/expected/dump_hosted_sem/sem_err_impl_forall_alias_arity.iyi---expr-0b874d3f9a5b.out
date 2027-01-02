@@ -1,0 +1,1 @@
+ERROR: wrong number of type vars for Pair(A, B) (given 1, expected 2). Write `impl Show for P(A, B) forall A, B`

@@ -1,0 +1,1 @@
+cc @TMP0@/lowwait_proc_c_ivar.o -o @TMP0@/lowwait_proc_c_ivar  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

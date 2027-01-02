@@ -1,0 +1,5 @@
+In impl_trait_overload.iyi:13:6
+
+ 13 | impl Ordered for Card
+           ^
+Error: impl Ordered for Card does not answer Ordered#<=>(other : self): Ordered#<=>(other : Array(Int32)) takes other parameters, so a call through Ordered has no method to run. Write the method with the requirement's parameters; where it says `self`, Card will do

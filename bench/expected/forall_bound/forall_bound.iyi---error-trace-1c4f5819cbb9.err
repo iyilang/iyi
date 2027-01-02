@@ -1,0 +1,5 @@
+In forall_bound.iyi:10:1
+
+ 10 | render('a')
+      ^-----
+Error: Char does not implement Showable, required by `T` in `render`

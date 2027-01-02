@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_generic_metaclass_virtual_single_broken.iyi:8:7
+
+ 8 | puts [GB(Int32)].size
+           ^---------
+Error: expected argument #2 to 'Pointer(GB(Int32).class)#[]=' to be GB(Int32).class, not GB(Int32).class
+
+Overloads are:
+ - Pointer(T)#[]=(offset : Int32, value : T)

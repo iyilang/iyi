@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_float_to_int_sat.o -o @TMP0@/lowprim_float_to_int_sat  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

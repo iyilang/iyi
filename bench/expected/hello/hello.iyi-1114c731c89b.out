@@ -1,0 +1,1 @@
+cc @TMP0@/hello-wasm32-wasi.wasm -o @TMP0@/hello-wasm32-wasi  --target=wasm32-wasi -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,15 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Def Nil
+6:3 Def Nil
+11:3 Def Nil
+15:3 Def Nil
+21:1 Assign Int32
+21:1 Var Int32
+21:16 Call Int32
+21:16 Path ProcScope.class
+22:1 Assign Int32
+22:1 Var Int32
+22:19 Call Int32
+22:19 Call ProcScope
+22:19 Path ProcScope.class

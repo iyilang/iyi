@@ -1,0 +1,1 @@
+cc @TMP0@/value.o -o @TMP0@/value  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

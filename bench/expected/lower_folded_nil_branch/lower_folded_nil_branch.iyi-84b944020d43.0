@@ -1,0 +1,175 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Nil = type {}
+%Leaf = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Leaf:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %__temp_3 = alloca i1, align 1
+  %__temp_2 = alloca i1, align 1
+  %__temp_1 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @"*Leaf^Reference::new:Leaf"() #4
+  %1 = call i32 @"*pick<Leaf, Nil>:Int32"(ptr %0, %Nil zeroinitializer) #4
+  %2 = icmp eq i32 %1, 2
+  store i1 %2, ptr %__temp_3, align 1
+  br i1 %2, label %then5, label %else6
+
+then:                                             ; preds = %exit8
+  call void @exit(i32 42)
+  unreachable
+
+else:                                             ; preds = %exit8
+  call void @exit(i32 1)
+  unreachable
+
+then1:                                            ; preds = %exit7
+  %3 = call ptr @"*Leaf^Reference::new:Leaf"() #4
+  %4 = call i32 @"*pick_nil<Leaf, Int32>:Int32"(ptr %3, i32 3) #4
+  %5 = icmp eq i32 %4, 1
+  br label %exit8
+
+else2:                                            ; preds = %exit7
+  %6 = load i1, ptr %__temp_1, align 1
+  br label %exit8
+
+then3:                                            ; preds = %exit
+  %7 = call ptr @"*Leaf^Reference::new:Leaf"() #4
+  %8 = call i32 @"*pick_nil<Leaf, Nil>:Int32"(ptr %7, %Nil zeroinitializer) #4
+  %9 = icmp eq i32 %8, 2
+  br label %exit7
+
+else4:                                            ; preds = %exit
+  %10 = load i1, ptr %__temp_2, align 1
+  br label %exit7
+
+then5:                                            ; preds = %entry
+  %11 = call ptr @"*Leaf^Reference::new:Leaf"() #4
+  %12 = call i32 @"*pick<Leaf, Int32>:Int32"(ptr %11, i32 3) #4
+  %13 = icmp eq i32 %12, 1
+  br label %exit
+
+else6:                                            ; preds = %entry
+  %14 = load i1, ptr %__temp_3, align 1
+  br label %exit
+
+exit:                                             ; preds = %else6, %then5
+  %15 = phi i1 [ %13, %then5 ], [ %14, %else6 ]
+  store i1 %15, ptr %__temp_2, align 1
+  br i1 %15, label %then3, label %else4
+
+exit7:                                            ; preds = %else4, %then3
+  %16 = phi i1 [ %9, %then3 ], [ %10, %else4 ]
+  store i1 %16, ptr %__temp_1, align 1
+  br i1 %16, label %then1, label %else2
+
+exit8:                                            ; preds = %else2, %then1
+  %17 = phi i1 [ %5, %then1 ], [ %6, %else2 ]
+  br i1 %17, label %then, label %else
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Leaf^Reference::new:Leaf"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Leaf, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Leaf:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*pick<Leaf, Nil>:Int32"(ptr %site, %Nil %f) #1 {
+entry:
+  %0 = call i32 @"*record<(Leaf | Nil)>:Int32"(ptr null)
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*record<(Leaf | Nil)>:Int32"(ptr %n) #1 {
+entry:
+  %0 = icmp ne ptr %n, null
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %1 = phi i32 [ 1, %then ], [ 2, %else ]
+  ret i32 %1
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*pick<Leaf, Int32>:Int32"(ptr %site, i32 %f) #1 {
+entry:
+  br i1 true, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %0 = phi ptr [ %site, %then ], [ null, %else ]
+  %1 = call i32 @"*record<(Leaf | Nil)>:Int32"(ptr %0)
+  ret i32 %1
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*pick_nil<Leaf, Nil>:Int32"(ptr %site, %Nil %f) #1 {
+entry:
+  %0 = call i32 @"*record<(Leaf | Nil)>:Int32"(ptr null)
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*pick_nil<Leaf, Int32>:Int32"(ptr %site, i32 %f) #1 {
+entry:
+  %0 = call i32 @"*record<(Leaf | Nil)>:Int32"(ptr %site)
+  ret i32 %0
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

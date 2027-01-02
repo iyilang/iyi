@@ -1,0 +1,40 @@
+module        std/derives
+source        @REPO@/src/std/derives.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           39 line(s)
+initialiser   none
+hashes
+  interface      0bd71513e4690922a2c2ca09a3019cfc
+  implementation 485c8cab4f14326e3ac4842d6ad2050c
+  source         6db268ef57ddf7db835b9014ef9b2da9
+imports       (none)
+library       iyi's prelude
+extend self   true
+exports
+  pub struct Name
+    @text : ::String
+    def initialize(text : String)
+  pub trait Show
+    abstract def show : String
+  impl ::Std::Derives::Show for ::Std::Derives::Name
+    def show : String
+reaches       (nothing unsafe)
+macros
+  pub macro described(declaration)
+  pub macro shown(declaration)
+mono bodies   (none)
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

@@ -1,0 +1,3 @@
+expression_wide(instance(Int32).abs) => main::expression_wide(Int64) -> Nil [cover all]
+expression_narrow(instance(Int32).abs) => none
+expression_unsigned(instance(Int32).abs) => none

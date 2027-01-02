@@ -1,0 +1,5 @@
+In call_convention_twice.iyi:6:3
+
+ 6 | @[CallConvention("Fast")]
+     ^
+Error: call convention already specified

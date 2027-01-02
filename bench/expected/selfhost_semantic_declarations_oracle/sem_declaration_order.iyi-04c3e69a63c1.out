@@ -1,0 +1,135 @@
+Def: order_arity
+  visibility: public
+  abstract: false
+  args: [x : Int32, y : Int32]
+  return_type: Int32
+Def: order_arity
+  visibility: public
+  abstract: false
+  args: [x : Int32]
+  return_type: Int32
+Def: order_block
+  visibility: public
+  abstract: false
+  args: [x : Object]
+  return_type: String
+Def: order_block
+  visibility: public
+  abstract: false
+  args: [x : String]
+  return_type: String
+Def: order_class
+  visibility: public
+  abstract: false
+  args: [x : OrderLeaf]
+  return_type: String
+Def: order_class
+  visibility: public
+  abstract: false
+  args: [x : OrderBase]
+  return_type: String
+Def: order_forward
+  visibility: public
+  abstract: false
+  args: [x : Object]
+  return_type: String
+Def: order_forward
+  visibility: public
+  abstract: false
+  args: [x : OrderFuture]
+  return_type: String
+Def: order_generic
+  visibility: public
+  abstract: false
+  args: [x : Int32]
+  return_type: Int32
+Def: order_generic
+  visibility: public
+  abstract: false
+  args: [x : Array(UInt8)]
+  return_type: Int32
+Def: order_generic
+  visibility: public
+  abstract: false
+  args: [x : Array(T)]
+  return_type: Int32
+Def: order_meta
+  visibility: public
+  abstract: false
+  args: [x : OrderLeaf.class]
+  return_type: String
+Def: order_meta
+  visibility: public
+  abstract: false
+  args: [x : Class]
+  return_type: String
+Def: order_named
+  visibility: public
+  abstract: false
+  args: [, item : String]
+  return_type: String
+Def: order_named
+  visibility: public
+  abstract: false
+  args: [, item : Object]
+  return_type: String
+Def: order_splat
+  visibility: public
+  abstract: false
+  args: [item : Int32]
+  return_type: String
+Def: order_splat
+  visibility: public
+  abstract: false
+  args: [items]
+  return_type: String
+Def: order_unrelated
+  visibility: public
+  abstract: false
+  args: [x : String]
+  return_type: String
+Def: order_unrelated
+  visibility: public
+  abstract: false
+  args: [x : Int32]
+  return_type: String
+Type: OrderBase (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: OrderFuture (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: OrderLeaf (class)
+  visibility: public
+  abstract: false
+  superclass: OrderBase
+  parents: [OrderBase]
+Type: OrderMethods (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: pick
+    visibility: public
+    abstract: false
+    args: [x : OrderLeaf]
+    return_type: String
+  Def: pick
+    visibility: public
+    abstract: false
+    args: [x : OrderBase]
+    return_type: String
+  Def: self.pick
+    visibility: public
+    abstract: false
+    args: [x : OrderLeaf]
+    return_type: String
+  Def: self.pick
+    visibility: public
+    abstract: false
+    args: [x : OrderBase]
+    return_type: String

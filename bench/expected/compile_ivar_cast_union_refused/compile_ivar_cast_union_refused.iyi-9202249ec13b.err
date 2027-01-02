@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_ivar_cast_union_refused.iyi:3:15
+
+ 3 | @v = a.as(Object | Reference)
+               ^-----
+Error: can't use Object in unions yet, use a more specific type

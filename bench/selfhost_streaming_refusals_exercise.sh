@@ -8,7 +8,7 @@ cd "$REPO"
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
 unset IYI_TEST_RECORD_FLUSH IYI_TEST_RECORD_BARRIER
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 WORK="$(mktemp -d)"
 child=""
 stop_child() {

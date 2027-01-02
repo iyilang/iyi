@@ -1,0 +1,1 @@
+cc @TMP0@/lowconst_fold_int.o -o @TMP0@/lowconst_fold_int  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

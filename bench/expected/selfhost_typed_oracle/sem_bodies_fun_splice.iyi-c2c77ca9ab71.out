@@ -1,0 +1,5 @@
+3:1 Def Nil
+9:1 FunDef Nil
+10:3 MacroIf Int32
+17:1 Call Int32
+17:14 NumberLiteral Int32

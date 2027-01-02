@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_indirect_extern_win64.ll",
+   "lower_indirect_extern.iyi-9e6a729e4a1c.0"
+  ],
+  [
+   "@TMP0@/lower_indirect_extern_win64.o",
+   "lower_indirect_extern.iyi-9e6a729e4a1c.1"
+  ]
+ ]
+}

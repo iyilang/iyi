@@ -1,0 +1,30 @@
+6:3 run()|7:5 Expressions Int32
+6:3 run()|7:5 Assign Proc(Int32, Int32)
+6:3 run()|7:5 Var Proc(Int32, Int32)
+6:3 run()|7:9 ProcLiteral Proc(Int32, Int32)
+6:3 run()|7:9 Def Int32
+6:3 run()|7:12 Arg Int32
+6:3 run()|7:16 Path Int32
+6:3 run()|7:25 Call Int32
+6:3 run()|7:32 Var Int32
+6:3 run()|8:5 Call Int32
+6:3 run()|8:5 Var Proc(Int32, Int32)
+6:3 run()|8:12 NumberLiteral Int32
+2:3 helper(Int32)|3:5 Call Int32
+2:3 helper(Int32)|3:5 Var Int32
+2:3 helper(Int32)|3:9 NumberLiteral Int32
+15:3 run()|16:5 Expressions Int32
+15:3 run()|16:5 Assign Proc(Int32, Int32)
+15:3 run()|16:5 Var Proc(Int32, Int32)
+15:3 run()|16:9 ProcLiteral Proc(Int32, Int32)
+15:3 run()|16:9 Def Int32
+15:3 run()|16:12 Arg Int32
+15:3 run()|16:16 Path Int32
+15:3 run()|16:25 Call Int32
+15:3 run()|16:31 Var Int32
+15:3 run()|17:5 Call Int32
+15:3 run()|17:5 Var Proc(Int32, Int32)
+15:3 run()|17:12 NumberLiteral Int32
+11:3 twice(Int32)|12:5 Call Int32
+11:3 twice(Int32)|12:5 Var Int32
+11:3 twice(Int32)|12:9 NumberLiteral Int32

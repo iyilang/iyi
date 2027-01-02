@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_undefined_virtual.iyi:10:13
+
+ 10 | puts arr[0].zzz
+                  ^--
+Error: undefined method 'zzz' for TcBase (compile-time type is TcBase+)

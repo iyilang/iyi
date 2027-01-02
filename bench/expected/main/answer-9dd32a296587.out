@@ -1,0 +1,27 @@
+closed (Circle | Square)
+closed
+false
+false
+closed (Circle | Square)
+closed
+true
+true
+open Shape
+open 3
+true
+false
+closed (Circle | Square)
+closed
+false
+false
+number
+nothing
+true
+3
+7
+false
+2
+Nil
+
+true
+false true true false

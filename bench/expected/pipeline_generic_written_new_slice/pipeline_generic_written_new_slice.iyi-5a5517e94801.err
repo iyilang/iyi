@@ -1,0 +1,7 @@
+In bench/fixtures/pipeline_generic_written_new_slice.iyi:4:1
+
+ 4 | @[Unsafe("it builds Slices over memory they allocate themselves")]
+     ^------------------------------------------------------------------
+Warning: `bench/pipeline_generic_written_new_slice` is marked @[Unsafe] and does nothing unsafe: remove the mark, so the compiler checks this module (SPEC.md III.13)
+
+A total of 1 warnings were found.

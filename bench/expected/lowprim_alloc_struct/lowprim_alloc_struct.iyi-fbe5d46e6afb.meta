@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_alloc_struct.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_alloc_struct.iyi-fbe5d46e6afb.0"
+  ],
+  [
+   "@TMP0@/lowprim_alloc_struct.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_alloc_struct.iyi-fbe5d46e6afb.1"
+  ]
+ ]
+}

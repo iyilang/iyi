@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pathmacro_alias_in_def.iyi:13:5
+
+ 13 | F.mac
+        ^--
+Error: private macro 'mac' called for F

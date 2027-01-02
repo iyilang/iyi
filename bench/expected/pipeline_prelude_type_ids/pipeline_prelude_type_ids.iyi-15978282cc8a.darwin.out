@@ -1,0 +1,1 @@
+cc @TMP0@/prelude_class_h/hosted.o -o @TMP0@/prelude_class_h/hosted  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

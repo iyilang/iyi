@@ -1,0 +1,64 @@
+Type: MatchAtomic (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: MatchAtomic#@value
+    type: T
+  IvarOrder: [@value]
+  parents: [Struct]
+  Def: add
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: T
+  Def: compare_and_set
+    visibility: public
+    abstract: false
+    args: [expected : T, desired : T]
+    return_type: Tuple(T, Bool)
+  Def: get
+    visibility: public
+    abstract: false
+    args: []
+    return_type: T
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: set
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: Nil
+Type: MatchAtomicOps (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Struct]
+  Def: self.cmpxchg
+    visibility: public
+    abstract: false
+    args: [pointer : Pointer(T), expected : T, desired : T]
+    return_type: Tuple(T, Bool)
+  Def: self.load
+    visibility: public
+    abstract: false
+    args: [pointer : Pointer(T)]
+    return_type: T
+  Def: self.rmw
+    visibility: public
+    abstract: false
+    args: [pointer : Pointer(T), value : T]
+    return_type: T
+  Def: self.store
+    visibility: public
+    abstract: false
+    args: [pointer : Pointer(T), value : T]
+    return_type: Nil

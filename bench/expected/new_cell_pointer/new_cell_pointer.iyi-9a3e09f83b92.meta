@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/claim_class_var_name.iyi",
+   "new_cell_pointer.iyi-9a3e09f83b92.0"
+  ],
+  [
+   "@TMP0@/boundary/claim_name_only_read.iyi",
+   "new_cell_pointer.iyi-9a3e09f83b92.1"
+  ],
+  [
+   "@TMP0@/boundary/claim_other_name.hosted",
+   "new_cell_pointer.iyi-9a3e09f83b92.2.gz"
+  ],
+  [
+   "@TMP0@/boundary/new_cell_locked.native-boundary-compiler",
+   "new_cell_pointer.iyi-9a3e09f83b92.3.gz"
+  ],
+  [
+   "@TMP0@/boundary/new_cell_set_before.native-boundary-compiler",
+   "new_cell_pointer.iyi-9a3e09f83b92.4.gz"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_cell_pointer.hosted"
+}

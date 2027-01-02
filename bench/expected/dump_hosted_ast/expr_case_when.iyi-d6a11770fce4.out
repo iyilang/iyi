@@ -1,0 +1,87 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="status"
+    value:
+      NumberLiteral value="200" kind=i32
+  Assign
+    target:
+      Var name="res1"
+    value:
+      Case exhaustive=false
+        cond:
+          Var name="status"
+        whens:
+          When
+            conds:
+              NumberLiteral value="200" kind=i32
+              NumberLiteral value="201" kind=i32
+              NumberLiteral value="204" kind=i32
+            body:
+              StringLiteral value="success"
+          When
+            conds:
+              NumberLiteral value="400" kind=i32
+              NumberLiteral value="404" kind=i32
+            body:
+              StringLiteral value="client error"
+          When
+            conds:
+              NumberLiteral value="500" kind=i32
+            body:
+              StringLiteral value="server error"
+        else:
+          StringLiteral value="unknown"
+  Assign
+    target:
+      Var name="val"
+    value:
+      NumberLiteral value="42" kind=i32
+  Assign
+    target:
+      Var name="res2"
+    value:
+      Case exhaustive=false
+        whens:
+          When
+            conds:
+              Call name="<"
+                obj:
+                  Var name="val"
+                args:
+                  NumberLiteral value="0" kind=i32
+            body:
+              StringLiteral value="negative"
+          When
+            conds:
+              Call name="=="
+                obj:
+                  Var name="val"
+                args:
+                  NumberLiteral value="0" kind=i32
+            body:
+              StringLiteral value="zero"
+          When
+            conds:
+              Call name=">"
+                obj:
+                  Var name="val"
+                args:
+                  NumberLiteral value="0" kind=i32
+            body:
+              StringLiteral value="positive"
+  Assign
+    target:
+      Var name="res3"
+    value:
+      Case exhaustive=false
+        cond:
+          Var name="status"
+        whens:
+          When
+            conds:
+              NumberLiteral value="200" kind=i32
+            body:
+              StringLiteral value="ok"
+        else:
+          StringLiteral value="not ok"

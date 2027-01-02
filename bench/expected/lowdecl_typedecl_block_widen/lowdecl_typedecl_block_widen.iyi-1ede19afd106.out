@@ -1,0 +1,1 @@
+cc @TMP0@/lowdecl_typedecl_block_widen.o -o @TMP0@/lowdecl_typedecl_block_widen  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

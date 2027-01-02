@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_fun_real_name.iyi:8:5
+
+ 8 | fun pick(x : Int32) : Int32
+         ^---
+Error: fun redefinition with different signature (was `fun pick_c = pick(x : Int32) : Int64` at @REPO@/bench/fixtures/pipeline_fun_real_name.iyi:5:3)

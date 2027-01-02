@@ -1,0 +1,17 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_dead_untyped_branch.iyi",
+   "new_block_local_box.iyi-07ded93fd9ed.0"
+  ],
+  [
+   "@TMP0@/boundary/new_generic_def.hosted.txt",
+   "new_block_local_box.iyi-07ded93fd9ed.1"
+  ],
+  [
+   "@TMP0@/boundary/new_param_shadow.hosted",
+   "new_block_local_box.iyi-07ded93fd9ed.2.gz"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_block_local_box.hosted"
+}

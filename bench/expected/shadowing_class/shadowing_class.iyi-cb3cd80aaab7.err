@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In shadowing_class.iyi:10:13
+
+ 10 | puts String.build(1)
+                  ^----
+Error: undefined method 'build' for App::String.class
+
+`App::String` is a new type, declared at shadowing_class.iyi:4, that shadows `::String`, and `build` is on `::String`. A method is added to `::String` with `class ::String`.

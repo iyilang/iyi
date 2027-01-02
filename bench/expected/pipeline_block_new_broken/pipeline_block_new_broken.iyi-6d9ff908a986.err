@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_block_new_broken.iyi:15:32
+
+ 15 | puts Mapper(Int32).new { |i| i.upcase }.apply(21)
+                                     ^-----
+Error: undefined method 'upcase' for Int32

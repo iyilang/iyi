@@ -267,7 +267,7 @@ sys.stdout.buffer.write("".join("\t".join(row) + "\n" for row in rows).encode("u
 PY
 
 build_table_tool() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path "$REPO/src/compiler/tools/native_amd64.iyi")"
+  ./bench/lib/hosted build -o "$(native_path "$1")" "$(native_path "$REPO/src/compiler/tools/native_amd64.iyi")"
 }
 
 echo "== 0. build the x86_64 table tool"

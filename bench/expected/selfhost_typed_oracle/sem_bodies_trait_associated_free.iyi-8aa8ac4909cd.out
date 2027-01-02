@@ -1,0 +1,58 @@
+1:1 TraitDef Nil
+2:3 Expressions Nil
+2:3 AssocTypeDecl Nil
+4:3 Def Nil
+6:3 Def Nil
+10:3 Def Nil
+14:3 Def Nil
+18:3 Def Nil
+25:1 ClassDef Nil
+26:3 Expressions Nil
+26:3 Def Nil
+29:3 Def Nil
+34:1 ImplDef Nil
+35:3 AssocTypeDecl Nil
+38:1 ClassDef Nil
+39:3 Def Nil
+44:1 ImplDef Nil
+45:3 AssocTypeDecl Nil
+48:1 Assign Holder(String)
+48:1 Var Holder(String)
+48:10 Call Holder(String)
+48:10 Generic Holder(String).class
+48:10 Path Holder(T).class
+48:17 Path String
+48:29 StringLiteral String
+49:1 Assign Tuple(String, Int32)
+49:1 Var Tuple(String, Int32)
+49:9 Call Tuple(String, Int32)
+49:9 Var Holder(String)
+49:22 Block Int32
+49:25 Var String
+49:32 NumberLiteral Int32
+50:1 Assign Tuple(Int32, String)
+50:1 Var Tuple(Int32, String)
+50:9 Call Tuple(Int32, String)
+50:9 Call Ints
+50:9 Path Ints.class
+50:24 Block String
+50:27 Var Int32
+50:34 StringLiteral String
+51:1 Assign Tuple(String, Int32)
+51:1 Var Tuple(String, Int32)
+51:8 Call Tuple(String, Int32)
+51:8 Var Holder(String)
+51:25 Call Ints
+51:25 Path Ints.class
+52:1 Assign Tuple(Int32, String)
+52:1 Var Tuple(Int32, String)
+52:9 Call Tuple(Int32, String)
+52:9 Call Ints
+52:9 Path Ints.class
+52:28 Var Holder(String)
+53:1 Assign Array(Tuple(Int32, String))
+53:1 Var Array(Tuple(Int32, String))
+53:10 Call Array(Tuple(Int32, String))
+53:10 Call Ints
+53:10 Path Ints.class
+53:23 Var Holder(String)

@@ -1,0 +1,9 @@
+(Int32 | String)
+(Int32 | String)
+(Int32 | String)
+4
+4
+Proc((Square | Nil))
+false
+2
+1!

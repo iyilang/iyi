@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_mix_narrow_left.o -o @TMP0@/lowprim_mix_narrow_left  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

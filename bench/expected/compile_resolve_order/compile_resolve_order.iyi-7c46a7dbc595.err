@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/resolve_order_b.iyi:2:7
+
+ 2 | def value : Int32
+         ^----
+Error: ResolveOrderService#value is resolve_order_a's method, and this replaces it (@REPO@/bench/fixtures/resolve_order_a.iyi:2). A `.iyi` file may add a method to a type it did not declare — `def blank?` on `::String` is an addition — and may not redefine one it has: the definition that goes is one other code calls, so every program built with it gets this one instead. Give it a name resolve_order_a does not use: resolve_order_a's own code calls the one it wrote (SPEC.md R-3)

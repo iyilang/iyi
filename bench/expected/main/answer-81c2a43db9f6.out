@@ -1,0 +1,8 @@
+StaticArray(UInt8, 24)
+StaticArray(UInt8, 12)
+StaticArray(UInt8, 16)
+StaticArray(UInt8, 16)
+StaticArray(UInt8, 16)
+true
+true
+16

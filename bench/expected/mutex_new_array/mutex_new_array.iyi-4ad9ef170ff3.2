@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In lock_self_ivar.iyi:40:13
+
+ 40 | mu.lock { |v| @items << v; nil }
+              ^
+Error: the block Mutex#lock runs behind the Mutex's lock captures `self : Svc`, which is not Share: Svc's field @items : Array(Int32) is not shareable: Array(Int32)'s field @size is assigned in `append`; whatever the block can reach, the value behind the lock can reach, and the lock no longer guards it (SPEC.md III.4.4)

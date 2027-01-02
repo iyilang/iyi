@@ -1,0 +1,2 @@
+ok - accepts `uninitialized` in a module marked @[Unsafe]
+1 named tests: 1 passed, 0 failed

@@ -1,0 +1,30 @@
+Def: contract
+  visibility: public
+  abstract: false
+  args: [code : Int32]
+  return_type: Int32 | Bad
+Def: plain
+  visibility: public
+  abstract: false
+  args: [code : Int32]
+  return_type: Int32
+Type: Bad (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Error, Struct]
+  Def: message
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+Type: LibC (lib)
+  visibility: public
+  abstract: false
+  Def: exit
+    visibility: public
+    real_name: exit
+    varargs: false
+    abstract: false
+    args: [status]
+    return_type: NoReturn

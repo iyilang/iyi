@@ -1,0 +1,57 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Pointer(Int32) | Nil)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Nil:type_id" = internal constant i32 0
+@"Pointer(Int32):type_id" = internal constant i32 27
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %a = alloca i32, align 4
+  %p = alloca %"(Pointer(Int32) | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i32 1, ptr %a, align 4
+  %0 = load i32, ptr @"Nil:type_id", align 4
+  %1 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %p, i32 0, i32 0
+  store i32 %0, ptr %1, align 4
+  %2 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %p, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %2, align 8
+  %3 = getelementptr inbounds i8, ptr %p, i64 4
+  store i32 0, ptr %3, align 4
+  %4 = load i32, ptr @"Pointer(Int32):type_id", align 4
+  %5 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %p, i32 0, i32 0
+  store i32 %4, ptr %5, align 4
+  %6 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %p, i32 0, i32 1
+  store ptr %a, ptr %6, align 8
+  %7 = getelementptr inbounds i8, ptr %p, i64 4
+  store i32 0, ptr %7, align 4
+  %8 = load i32, ptr @"Nil:type_id", align 4
+  %9 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %p, i32 0, i32 0
+  store i32 %8, ptr %9, align 4
+  %10 = getelementptr inbounds %"(Pointer(Int32) | Nil)", ptr %p, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %10, align 8
+  %11 = getelementptr inbounds i8, ptr %p, i64 4
+  store i32 0, ptr %11, align 4
+  ret void
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }

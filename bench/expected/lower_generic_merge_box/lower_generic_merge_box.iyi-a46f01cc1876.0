@@ -1,0 +1,152 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Base = type { i32 }
+%"Box(Int32)" = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Base:type_id" = internal constant i32 8
+@"Box(Int32).class:type_id" = internal constant i32 51
+@"Box(Int32):type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.gp.3C.Bool.3E..3A.Base.2B.(i1 true) #3
+  %1 = load i32, ptr %0, align 4
+  %2 = load i32, ptr @"Box(Int32):type_id", align 4
+  %3 = icmp eq i32 %2, %1
+  br i1 %3, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %4 = call i1 @"~match<Base+>"(i32 %1)
+  br i1 %4, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def1, %current_def
+  %5 = phi i32 [ 4, %current_def ], [ 1, %current_def1 ]
+  %6 = call ptr @.2A.gp.3C.Bool.3E..3A.Base.2B.(i1 false) #3
+  %7 = load i32, ptr %6, align 4
+  %8 = load i32, ptr @"Box(Int32):type_id", align 4
+  %9 = icmp eq i32 %8, %7
+  br i1 %9, label %current_def3, label %next_def4
+
+current_def1:                                     ; preds = %next_def
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  unreachable
+
+current_def3:                                     ; preds = %exit
+  br label %exit5
+
+next_def4:                                        ; preds = %exit
+  %10 = call i1 @"~match<Base+>"(i32 %7)
+  br i1 %10, label %current_def6, label %next_def7
+
+exit5:                                            ; preds = %current_def6, %current_def3
+  %11 = phi i32 [ 4, %current_def3 ], [ 1, %current_def6 ]
+  %12 = mul i32 %11, 10
+  %13 = add i32 %5, %12
+  call void @exit(i32 %13)
+  unreachable
+
+current_def6:                                     ; preds = %next_def4
+  br label %exit5
+
+next_def7:                                        ; preds = %next_def4
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.gp.3C.Bool.3E..3A.Base.2B.(i1 %b) #0 {
+entry:
+  br i1 %b, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @.2A.Base.5E.Reference.3A..3A.new.3A.Base()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %2 = call ptr @.2A.Box.28.Int32.29..5E.Box.28.T.29..3A..3A.new.3A.Box.28.Int32.29.(i32 %1)
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %3 = phi ptr [ %0, %then ], [ %2, %else ]
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Base.5E.Reference.3A..3A.new.3A.Base() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Base, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Base, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Base, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Base:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Box.28.Int32.29..5E.Box.28.T.29..3A..3A.new.3A.Box.28.Int32.29.(i32 %self) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"Box(Int32)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"Box(Int32)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"Box(Int32)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Box(Int32):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+define internal i1 @"~match<Base+>"(i32 %0) {
+entry:
+  %1 = icmp sge i32 %0, 6
+  %2 = icmp sle i32 %0, 8
+  %3 = and i1 %1, %2
+  ret i1 %3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

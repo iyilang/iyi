@@ -1,0 +1,76 @@
+12:3 sift()|13:5 Call Sift(Nat, Int32)
+12:3 sift()|13:5 Generic Sift(Nat, Int32).class
+12:3 sift()|13:5 Path Sift(I, T).class
+12:3 sift()|13:10 Self Nat
+12:3 sift()|13:16 Path Int32
+12:3 sift()|13:26 Var Nat
+12:3 sift()|13:32 Var Proc(Int32, Bool)
+18:3 new(Nat,Proc(Int32, Bool))|18:3 Expressions Sift(Nat, Int32)
+18:3 new(Nat,Proc(Int32, Bool))|18:3 Assign Sift(Nat, Int32)
+18:3 new(Nat,Proc(Int32, Bool))|18:3 Call Sift(Nat, Int32)
+18:3 new(Nat,Proc(Int32, Bool))|18:3 Generic Sift(Nat, Int32).class
+18:3 new(Nat,Proc(Int32, Bool))|18:3 Path Nat
+18:3 new(Nat,Proc(Int32, Bool))|18:3 Path Int32
+18:3 new(Nat,Proc(Int32, Bool))|18:3 Call Proc(Int32, Bool)
+18:3 new(Nat,Proc(Int32, Bool))|18:3 Var Nat
+18:3 new(Nat,Proc(Int32, Bool))|18:3 Var Proc(Int32, Bool)
+18:3 new(Nat,Proc(Int32, Bool))|18:3 RespondsTo Bool
+18:3 new(Nat,Proc(Int32, Bool))|18:3 Path GC:Module
+18:3 initialize(Nat,Proc(Int32, Bool))|19:3 Expressions Proc(Int32, Bool)
+18:3 initialize(Nat,Proc(Int32, Bool))|18:18 Assign Nat
+18:3 initialize(Nat,Proc(Int32, Bool))|18:18 InstanceVar Nat
+18:3 initialize(Nat,Proc(Int32, Bool))|18:18 Var Nat
+18:3 initialize(Nat,Proc(Int32, Bool))|18:29 Assign Proc(Int32, Bool)
+18:3 initialize(Nat,Proc(Int32, Bool))|18:29 InstanceVar Proc(Int32, Bool)
+18:3 initialize(Nat,Proc(Int32, Bool))|18:29 Var Proc(Int32, Bool)
+31:3 new()|31:3 Expressions Nat
+31:3 new()|31:3 Assign Nat
+31:3 new()|31:3 Call Nat
+31:3 new()|31:3 Call Int32
+31:3 new()|31:3 RespondsTo Bool
+31:3 new()|31:3 Path GC:Module
+31:3 initialize()|32:5 Assign Int32
+31:3 initialize()|32:5 InstanceVar Int32
+31:3 initialize()|32:16 NumberLiteral Int32
+21:3 next()|22:5 Expressions Int32
+21:3 next()|22:5 Assign Int32
+21:3 next()|22:5 Var Int32
+21:3 next()|22:12 Call Int32
+21:3 next()|22:12 InstanceVar Nat
+21:3 next()|23:5 While Nil
+21:3 next()|23:11 Not Bool
+21:3 next()|23:11 Call Bool
+21:3 next()|23:11 InstanceVar Proc(Int32, Bool)
+21:3 next()|23:22 Var Int32
+21:3 next()|24:7 Assign Int32
+21:3 next()|24:7 Var Int32
+21:3 next()|24:14 Call Int32
+21:3 next()|24:14 InstanceVar Nat
+21:3 next()|26:5 Var Int32
+39:3 next()|40:5 Expressions Int32
+39:3 next()|40:5 Assign Int32
+39:3 next()|40:5 InstanceVar Int32
+39:3 next()|40:16 Call Int32
+39:3 next()|40:16 InstanceVar Int32
+39:3 next()|40:27 NumberLiteral Int32
+39:3 next()|41:5 InstanceVar Int32
+46:3 new(Proc(String, Bool),Proc(String, String))|46:3 Expressions Keep(String)
+46:3 new(Proc(String, Bool),Proc(String, String))|46:3 Assign Keep(String)
+46:3 new(Proc(String, Bool),Proc(String, String))|46:3 Call Keep(String)
+46:3 new(Proc(String, Bool),Proc(String, String))|46:3 Generic Keep(String).class
+46:3 new(Proc(String, Bool),Proc(String, String))|46:3 Path String
+46:3 new(Proc(String, Bool),Proc(String, String))|46:3 Call Proc(String, String)
+46:3 new(Proc(String, Bool),Proc(String, String))|46:3 Var Proc(String, Bool)
+46:3 new(Proc(String, Bool),Proc(String, String))|46:3 Var Proc(String, String)
+46:3 new(Proc(String, Bool),Proc(String, String))|46:3 RespondsTo Bool
+46:3 new(Proc(String, Bool),Proc(String, String))|46:3 Path GC:Module
+46:3 initialize(Proc(String, Bool),Proc(String, String))|47:3 Expressions Proc(String, String)
+46:3 initialize(Proc(String, Bool),Proc(String, String))|46:18 Assign Proc(String, Bool)
+46:3 initialize(Proc(String, Bool),Proc(String, String))|46:18 InstanceVar Proc(String, Bool)
+46:3 initialize(Proc(String, Bool),Proc(String, String))|46:18 Var Proc(String, Bool)
+46:3 initialize(Proc(String, Bool),Proc(String, String))|46:37 Assign Proc(String, String)
+46:3 initialize(Proc(String, Bool),Proc(String, String))|46:37 InstanceVar Proc(String, String)
+46:3 initialize(Proc(String, Bool),Proc(String, String))|46:37 Var Proc(String, String)
+49:3 check(String)|50:5 Call Bool
+49:3 check(String)|50:5 InstanceVar Proc(String, Bool)
+49:3 check(String)|50:16 Var String

@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_untyped_dead_locals.o -o @TMP0@/lowcall_untyped_dead_locals  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

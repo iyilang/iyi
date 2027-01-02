@@ -1,0 +1,2 @@
+site 0 MacroIf 2:3 text="\n    puts 1\n  "
+output text="  \n    puts 1\n  \n"

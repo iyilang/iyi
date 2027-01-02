@@ -15,7 +15,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 TOOL_SRC="$REPO/src/compiler/tools/compile_native.iyi"
 BACKEND_SRC="$REPO/src/compiler/backend/backend.iyi"
 FIXTURE="$REPO/bench/fixtures/backend_select_exit.iyi"
@@ -28,9 +28,9 @@ trap 'rm -rf "$WORK"' EXIT
 status=0
 TARGETS="aarch64-apple-darwin x86_64-linux-gnu aarch64-linux-gnu x86_64-pc-windows-msvc wasm32-wasi"
 
-echo "== 1. build the native tool from its source with ./bin/iyi"
+echo "== 1. build the native tool from its source with ./bench/lib/hosted"
 if ! "$IYI" build -o "$WORK_NATIVE/tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/tool.build.log" 2>&1; then
-  echo "FAIL: ./bin/iyi could not build $TOOL_SRC"
+  echo "FAIL: ./bench/lib/hosted could not build $TOOL_SRC"
   cat "$WORK/tool.build.log"
   exit 1
 fi

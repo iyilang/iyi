@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/cg_classes.iyi:34:1
+
+ 34 | fun class_counter_get(initial : Int32) : Int32
+      ^
+Error: `fun class_counter_get` is a C function the compiler does not check, and `bench/fixtures/cg_classes.iyi` is not marked unsafe (2 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

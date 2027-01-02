@@ -1,0 +1,64 @@
+Expressions: Symbol
+  Assign: Nil
+    target:
+      Var: Nil
+        name: a
+    value:
+      NilLiteral: Nil
+        value: nil
+  Assign: Bool
+    target:
+      Var: Bool
+        name: b
+    value:
+      BoolLiteral: Bool
+        value: true
+  Assign: Bool
+    target:
+      Var: Bool
+        name: c
+    value:
+      BoolLiteral: Bool
+        value: false
+  Assign: Int32
+    target:
+      Var: Int32
+        name: d
+    value:
+      NumberLiteral: Int32
+        value: 42
+  Assign: Int64
+    target:
+      Var: Int64
+        name: e
+    value:
+      NumberLiteral: Int64
+        value: 100_i64
+  Assign: Float64
+    target:
+      Var: Float64
+        name: f
+    value:
+      NumberLiteral: Float64
+        value: 3.14
+  Assign: Char
+    target:
+      Var: Char
+        name: g
+    value:
+      CharLiteral: Char
+        value: 'z'
+  Assign: String
+    target:
+      Var: String
+        name: h
+    value:
+      StringLiteral: String
+        value: "hello"
+  Assign: Symbol
+    target:
+      Var: Symbol
+        name: i
+    value:
+      SymbolLiteral: Symbol
+        value: :my_symbol

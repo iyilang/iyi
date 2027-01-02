@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_implicit_raise.iyi:17:3
+
+ 17 | __crystal_raise(ex.as(Void*))
+      ^--------------
+Error: undefined method '__crystal_raise' for top-level

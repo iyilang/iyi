@@ -1,0 +1,17 @@
+no element (Array(Int32) | String)
+-1
+0 (Array(Int32) | String) (Array(Int32) | String)
+one (Array(Int32) | String) (Array(Int32) | String)
+base rest (Array(Int32) | String)
+Int32 of Array(Int32)
+2
+1 (Array(Int32) | String) (Array(Int32) | String)
+one (Array(Int32) | String) (Array(Int32) | String)
+base Int32 Array(Int32)
+Int32 of (Array(Int32) | Int32)
+Int32 of Array(Int32)
+no element (Array(Char) | Hash(Int32, Int32))
+1 Int32 Hash(String, Int32)
+one Char Pr(Char)
+Int32 of Array(Int32)
+[1, 1]

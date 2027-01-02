@@ -1,0 +1,12 @@
+In unreached_generic.iyi:5:19
+
+ 5 | puts Bench.new(1).holds(2)
+                       ^----
+Error: instantiating 'Shop::UnreachedGeneric::Bench(Int32)#holds(Int32)'
+
+
+In shop/unreached_generic.iyi:8:19
+
+ 8 | x.is_a?(Array(Tool))
+                   ^---
+Error: `Parts::Tools` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)

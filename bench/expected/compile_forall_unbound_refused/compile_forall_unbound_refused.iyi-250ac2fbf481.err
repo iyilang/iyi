@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_forall_unbound_refused.iyi:3:3
+
+ 3 | T.new
+     ^
+Error: undefined constant T

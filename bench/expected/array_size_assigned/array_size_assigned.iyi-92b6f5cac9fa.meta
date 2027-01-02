@@ -1,0 +1,33 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/list_adopts_in_impl.iyi",
+   "array_size_assigned.iyi-92b6f5cac9fa.0"
+  ],
+  [
+   "@TMP0@/boundary/mutex_field_read.hosted",
+   "array_size_assigned.iyi-92b6f5cac9fa.1"
+  ],
+  [
+   "@TMP0@/boundary/mutex_field_read.hosted.txt",
+   "array_size_assigned.iyi-92b6f5cac9fa.2"
+  ],
+  [
+   "@TMP0@/boundary/new_early_constant.native-boundary-compiler",
+   "array_size_assigned.iyi-92b6f5cac9fa.3.gz"
+  ],
+  [
+   "@TMP0@/boundary/shared_proc_public_method.iyi",
+   "array_size_assigned.iyi-92b6f5cac9fa.4"
+  ],
+  [
+   "@TMP0@/boundary/unit_of_subclass.hosted",
+   "array_size_assigned.iyi-92b6f5cac9fa.5"
+  ],
+  [
+   "@TMP0@/boundary/unit_of_subclass.hosted.txt",
+   "array_size_assigned.iyi-92b6f5cac9fa.6"
+  ]
+ ],
+ "program": "@TMP0@/boundary/array_size_assigned.hosted"
+}

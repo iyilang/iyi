@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In module_function_name.iyi:43:19
+
+ 43 | each_shared { b.n; nil }
+                    ^
+Error: the block SdefFile.each_shared keeps, which may run on other threads captures `b : SdefFile::Box`, which is not Share: SdefFile::Box's field @n is given a setter `n=` (SPEC.md III.4.4)

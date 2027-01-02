@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_block_forward_broken.iyi:10:6
+
+ 10 | puts outer { |a| a }
+           ^----
+Error: wrong number of block parameters (given 1, expected 0)

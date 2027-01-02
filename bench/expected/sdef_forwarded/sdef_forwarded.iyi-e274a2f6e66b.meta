@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_block_reassigned.iyi",
+   "sdef_forwarded.iyi-e274a2f6e66b.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_int.native-boundary-compiler",
+   "sdef_forwarded.iyi-e274a2f6e66b.1.gz"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_twin.hosted.txt",
+   "sdef_forwarded.iyi-e274a2f6e66b.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_inner_box.iyi",
+   "sdef_forwarded.iyi-e274a2f6e66b.3"
+  ]
+ ]
+}

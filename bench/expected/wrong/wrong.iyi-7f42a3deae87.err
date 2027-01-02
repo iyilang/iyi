@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In app/wrong.iyi:6:14
+
+ 6 | puts Box.new("three").area
+                  ^
+Error: expected argument #1 to 'App::Shapes::Box.new' to be Int32, not String
+
+Overloads are:
+ - App::Shapes::Box.new(side : Int32)

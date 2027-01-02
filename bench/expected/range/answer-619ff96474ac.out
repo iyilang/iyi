@@ -1,0 +1,20 @@
+Bool true
+Nil nil []
+(String | Nil) "early" []
+Nil nil ["a", "b", "c", "d", "e"]
+Bool false
+Bool true
+Array(Int32) [97, 98, 99, 100, 101]
+Array(Int64) [1, 2, 3, 4]
+Array(Int32) [1, 2, 3, 4, 5]
+Array(Char) ['a', 'b', 'c', 'd', 'e']
+Array(UInt8) [2, 4]
+(Array(Int64) | Nil) nil
+Int32 5
+Int32 4
+Int32 6
+Int64 10
+Array(UInt8) [1, 2, 3, 4]
+Array(Int32) [1, 2, 3, 4, 5]
+String "1...5"
+String "'a'..'e'"

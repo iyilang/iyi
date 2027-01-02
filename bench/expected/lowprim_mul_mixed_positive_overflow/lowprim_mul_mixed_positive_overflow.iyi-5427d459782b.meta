@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_mul_mixed_positive_overflow.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_mul_mixed_positive_overflow.iyi-5427d459782b.0"
+  ],
+  [
+   "@TMP0@/lowprim_mul_mixed_positive_overflow.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_mul_mixed_positive_overflow.iyi-5427d459782b.1"
+  ]
+ ]
+}

@@ -1,0 +1,126 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="r1"
+    value:
+      RangeLiteral exclusive=false
+        from:
+          NumberLiteral value="1" kind=i32
+        to:
+          NumberLiteral value="5" kind=i32
+  Assign
+    target:
+      Var name="r2"
+    value:
+      RangeLiteral exclusive=true
+        from:
+          NumberLiteral value="1" kind=i32
+        to:
+          NumberLiteral value="5" kind=i32
+  Assign
+    target:
+      Var name="r3"
+    value:
+      RangeLiteral exclusive=false
+        from:
+          Nop
+        to:
+          NumberLiteral value="10" kind=i32
+  Assign
+    target:
+      Var name="r4"
+    value:
+      RangeLiteral exclusive=true
+        from:
+          Nop
+        to:
+          NumberLiteral value="10" kind=i32
+  Assign
+    target:
+      Var name="r5"
+    value:
+      RangeLiteral exclusive=false
+        from:
+          NumberLiteral value="20" kind=i32
+        to:
+          Nop
+  Assign
+    target:
+      Var name="r6"
+    value:
+      RangeLiteral exclusive=true
+        from:
+          NumberLiteral value="20" kind=i32
+        to:
+          Nop
+  Assign
+    target:
+      Var name="t1"
+    value:
+      TupleLiteral
+        NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="t2"
+    value:
+      TupleLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="t3"
+    value:
+      TupleLiteral
+        NumberLiteral value="1" kind=i32
+        StringLiteral value="two"
+        NumberLiteral value="3.0" kind=f64
+  Assign
+    target:
+      Var name="t4"
+    value:
+      NamedTupleLiteral
+        entry key="x":
+          NumberLiteral value="10" kind=i32
+        entry key="y":
+          NumberLiteral value="20" kind=i32
+  Assign
+    target:
+      Var name="t5"
+    value:
+      NamedTupleLiteral
+        entry key="name":
+          StringLiteral value="test"
+        entry key="valid":
+          BoolLiteral value=true
+        entry key="values":
+          TupleLiteral
+            NumberLiteral value="1" kind=i32
+            NumberLiteral value="2" kind=i32
+  Call name="func"
+    args:
+      TupleLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+      NamedTupleLiteral
+        entry key="a":
+          NumberLiteral value="10" kind=i32
+        entry key="b":
+          NumberLiteral value="20" kind=i32
+  Call name="[]"
+    obj:
+      Call name="slice"
+    args:
+      RangeLiteral exclusive=false
+        from:
+          NumberLiteral value="1" kind=i32
+        to:
+          NumberLiteral value="4" kind=i32
+  Call name="[]"
+    obj:
+      Call name="slice"
+    args:
+      RangeLiteral exclusive=true
+        from:
+          Nop
+        to:
+          NumberLiteral value="10" kind=i32

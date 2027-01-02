@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_mul_mixed_wide_overflow.ll",
+   "lowprim_mul_mixed_wide_overflow.iyi-20a7ea865c7f.0"
+  ],
+  [
+   "@TMP0@/lowprim_mul_mixed_wide_overflow.o",
+   "lowprim_mul_mixed_wide_overflow.iyi-20a7ea865c7f.1"
+  ]
+ ]
+}

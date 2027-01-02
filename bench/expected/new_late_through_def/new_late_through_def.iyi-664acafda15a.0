@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/boundary/new_constant_between.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "new_constant_between/new_constant_between.iyi-b0f4a0ef5a40" "$@"

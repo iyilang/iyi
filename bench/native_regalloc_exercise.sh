@@ -56,7 +56,7 @@ FIX_CG=bench/fixtures/native_cg
 FIX_RA=bench/fixtures/native_regalloc
 DRV="$WORK/native_cg$EXE"
 build_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path src/compiler/tools/native_cg.iyi)" \
+  ./bench/lib/hosted build -o "$(native_path "$1")" "$(native_path src/compiler/tools/native_cg.iyi)" \
     >"$WORK/build.$(basename "$1").log" 2>&1
 }
 
@@ -230,7 +230,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
         fail "$ir has no equivalent $iy"
         continue
       fi
-      if ! ./bin/iyi build -o "$(native_path "$hosted")" "$(native_path "$iy")" >"$WORK/$key.hosted.log" 2>&1; then
+      if ! ./bench/lib/hosted build -o "$(native_path "$hosted")" "$(native_path "$iy")" >"$WORK/$key.hosted.log" 2>&1; then
         cat "$WORK/$key.hosted.log"
         fail "$key: the hosted compiler does not build the twin"
         continue
@@ -536,7 +536,7 @@ check_liveness_mutant() {
 # removal changes fall-through, so compare the carried and fresh allocations.
 check_liveness_graph_change() {
   local ignored=$1 exe="$WORK/liveness-graph-$RANDOM$EXE" result
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/liveness_changed_fallthrough.iyi")" >"$WORK/liveness-graph-build.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/liveness_changed_fallthrough.iyi")" >"$WORK/liveness-graph-build.log" 2>&1; then
     cat "$WORK/liveness-graph-build.log"
     return 2
   fi
@@ -557,7 +557,7 @@ check_liveness_graph_change() {
 # invalid proof, not a detected liveness defect.
 check_liveness_revisit_kind() {
   local ignored=$1 expected=$2 exe="$WORK/liveness-revisit-$RANDOM$EXE" result
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/liveness_revisit.iyi")" >"$WORK/liveness-revisit-build.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/liveness_revisit.iyi")" >"$WORK/liveness-revisit-build.log" 2>&1; then
     cat "$WORK/liveness-revisit-build.log"
     return 2
   fi
@@ -801,7 +801,7 @@ PY
 # the copy preference gives the result its source's register.
 check_copy_hint() {
   local ignored=$1 exe="$WORK/copy-hint-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_hint.iyi")" >"$WORK/copy-hint.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_hint.iyi")" >"$WORK/copy-hint.log" 2>&1; then
     cat "$WORK/copy-hint.log"
     return 2
   fi
@@ -818,7 +818,7 @@ check_copy_hint() {
 
 check_copy_class() {
   local ignored=$1 exe="$WORK/copy-class-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_class.iyi")" >"$WORK/copy-class.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_class.iyi")" >"$WORK/copy-class.log" 2>&1; then
     cat "$WORK/copy-class.log"
     return 2
   fi
@@ -840,7 +840,7 @@ fi
 # for either instruction set whatever the host: the fixture builds the MIR for both and counts the merges.
 check_copy_redefined() {
   local ignored=$1 exe="$WORK/copy-redefined-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_redefined.iyi")" >"$WORK/copy-redefined.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_redefined.iyi")" >"$WORK/copy-redefined.log" 2>&1; then
     cat "$WORK/copy-redefined.log"
     return 2
   fi
@@ -863,7 +863,7 @@ fi
 # slot whose value has a register all keep it. For either instruction set whatever the host.
 check_spill_store_overwritten() {
   local ignored=$1 exe="$WORK/spill-store-overwritten-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_store_overwritten.iyi")" >"$WORK/spill-store-overwritten.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_store_overwritten.iyi")" >"$WORK/spill-store-overwritten.log" 2>&1; then
     cat "$WORK/spill-store-overwritten.log"
     return 2
   fi
@@ -886,7 +886,7 @@ fi
 # result by the calling convention alone.
 check_caller_saved_cross() {
   local ignored=$1 exe="$WORK/caller-saved-cross-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/caller_saved_cross.iyi")" >"$WORK/caller-saved-cross.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/caller_saved_cross.iyi")" >"$WORK/caller-saved-cross.log" 2>&1; then
     cat "$WORK/caller-saved-cross.log"
     return 2
   fi
@@ -908,7 +908,7 @@ fi
 # instruction set whatever the host: the fixture allocates two waves of values and runs the result.
 check_spill_share() {
   local ignored=$1 exe="$WORK/spill-share-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_share.iyi")" >"$WORK/spill-share.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_share.iyi")" >"$WORK/spill-share.log" 2>&1; then
     cat "$WORK/spill-share.log"
     return 2
   fi
@@ -930,7 +930,7 @@ fi
 # and one that spills keeps them for its reloads.
 check_scratch_free() {
   local ignored=$1 exe="$WORK/scratch-free-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/scratch_free.iyi")" >"$WORK/scratch-free.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/scratch_free.iyi")" >"$WORK/scratch-free.log" 2>&1; then
     cat "$WORK/scratch-free.log"
     return 2
   fi
@@ -951,7 +951,7 @@ fi
 # A 16-byte value has a register ahead of every other one, and a slot and accesses of 16 bytes where it has none.
 check_wide_spill() {
   local ignored=$1 exe="$WORK/wide-spill-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/wide_spill.iyi")" >"$WORK/wide-spill.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/wide_spill.iyi")" >"$WORK/wide-spill.log" 2>&1; then
     cat "$WORK/wide-spill.log"
     return 2
   fi
@@ -973,7 +973,7 @@ fi
 # has changed since.
 check_spill_store_redundant() {
   local ignored=$1 exe="$WORK/spill-store-redundant-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_store_redundant.iyi")" >"$WORK/spill-store-redundant.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_store_redundant.iyi")" >"$WORK/spill-store-redundant.log" 2>&1; then
     cat "$WORK/spill-store-redundant.log"
     return 2
   fi
@@ -999,7 +999,7 @@ fi
 # loop that asks at its head whether it goes on makes its call every turn, and a call ahead of a loop is none that is rarely made.
 check_cold_cross() {
   local ignored=$1 exe="$WORK/cold-cross-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cold_cross.iyi")" >"$WORK/cold-cross.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cold_cross.iyi")" >"$WORK/cold-cross.log" 2>&1; then
     cat "$WORK/cold-cross.log"
     return 2
   fi
@@ -1020,7 +1020,7 @@ fi
 # Random functions, allocated and walked: every read finds in its register the write its value holds.
 check_allocation_walk() {
   local ignored=$1 exe="$WORK/allocation-walk-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/allocation_walk.iyi")" >"$WORK/allocation-walk.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/allocation_walk.iyi")" >"$WORK/allocation-walk.log" 2>&1; then
     cat "$WORK/allocation-walk.log"
     return 2
   fi
@@ -1046,7 +1046,7 @@ fi
 # A copy between two spilled values moves nothing when they share a slot and is a load and a store when they do not.
 check_spill_copy_slots() {
   local ignored=$1 exe="$WORK/spill-copy-slots-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_copy_slots.iyi")" >"$WORK/spill-copy-slots.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_copy_slots.iyi")" >"$WORK/spill-copy-slots.log" 2>&1; then
     cat "$WORK/spill-copy-slots.log"
     return 2
   fi
@@ -1069,7 +1069,7 @@ fi
 # peephole under the System V and the Win64 clobber sets, on any host.
 check_peephole_call_clobber() {
   local ignored=$1 exe="$WORK/peephole-call-clobber-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/peephole_call_clobber.iyi")" >"$WORK/peephole-call-clobber.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/peephole_call_clobber.iyi")" >"$WORK/peephole-call-clobber.log" 2>&1; then
     cat "$WORK/peephole-call-clobber.log"
     return 2
   fi
@@ -1091,7 +1091,7 @@ fi
 # nothing else touches the value meanwhile.
 check_memory_update() {
   local ignored=$1 exe="$WORK/memory-update-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/memory_update.iyi")" >"$WORK/memory-update.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/memory_update.iyi")" >"$WORK/memory-update.log" 2>&1; then
     cat "$WORK/memory-update.log"
     return 2
   fi
@@ -1109,7 +1109,7 @@ fi
 # `test $mask, r` is as short as the mask allows, and no shorter: its sign flag is the wide value's.
 check_mask_width() {
   local ignored=$1 exe="$WORK/mask-width-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/mask_width.iyi")" >"$WORK/mask-width.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/mask_width.iyi")" >"$WORK/mask-width.log" 2>&1; then
     cat "$WORK/mask-width.log"
     return 2
   fi
@@ -1128,7 +1128,7 @@ fi
 # program leaves either to these passes changes with every rule before them.
 check_placed() {
   local ignored=$1 exe="$WORK/placed-$RANDOM$EXE" line
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/placed.iyi")" >"$WORK/placed.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/placed.iyi")" >"$WORK/placed.log" 2>&1; then
     cat "$WORK/placed.log"
     return 2
   fi
@@ -1148,7 +1148,7 @@ fi
 # Without the edge, w takes v's register inside carry.
 check_fallthrough_liveness() {
   local ignored=$1 exe="$WORK/fallthrough-liveness-$RANDOM$EXE"
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/fallthrough_liveness.iyi")" \
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/fallthrough_liveness.iyi")" \
        >"$WORK/fallthrough-liveness.log" 2>&1; then
     cat "$WORK/fallthrough-liveness.log"
     return 2
@@ -1204,7 +1204,7 @@ PY
 # through carry; without it, or without a word's highest bit, w or sink takes v's register.
 check_live_row_bits() {
   local ignored=$1 exe="$WORK/live-row-bits-$RANDOM$EXE"
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/live_row_bits.iyi")" \
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/live_row_bits.iyi")" \
        >"$WORK/live-row-bits.log" 2>&1; then
     cat "$WORK/live-row-bits.log"
     return 2
@@ -1264,7 +1264,7 @@ PY
 
 check_fpr_frame() {
   local ignored=$1 exe="$WORK/fpr-frame-$RANDOM$EXE" values
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/fpr_frame_probe.iyi")" >"$WORK/fpr-frame.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/fpr_frame_probe.iyi")" >"$WORK/fpr-frame.log" 2>&1; then
     cat "$WORK/fpr-frame.log"
     return 2
   fi
@@ -1348,7 +1348,7 @@ PY
 
 check_typed_fpr_provenance() {
   local ignored=$1 exe="$WORK/typed-provenance-$RANDOM$EXE" values
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/fpr_typed_provenance.iyi")" >"$WORK/typed-provenance.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/fpr_typed_provenance.iyi")" >"$WORK/typed-provenance.log" 2>&1; then
     cat "$WORK/typed-provenance.log"
     return 2
   fi
@@ -1436,7 +1436,7 @@ check_fixed_staging() {
 
 check_dead_spills() {
   local ignored=$1 exe="$WORK/dead-spills-$RANDOM$EXE" result
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/dead_spills.iyi")" >"$WORK/dead-spills.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/dead_spills.iyi")" >"$WORK/dead-spills.log" 2>&1; then
     cat "$WORK/dead-spills.log"
     return 2
   fi
@@ -1450,7 +1450,7 @@ check_dead_spills() {
 
 check_odd_fpr_frame() {
   local ignored=$1 exe="$WORK/fpr-odd-$RANDOM$EXE" result
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/fpr_odd_frame.iyi")" >"$WORK/fpr-odd.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/fpr_odd_frame.iyi")" >"$WORK/fpr-odd.log" 2>&1; then
     cat "$WORK/fpr-odd.log"
     return 2
   fi
@@ -1464,7 +1464,7 @@ check_odd_fpr_frame() {
 
 check_spill_weights() {
   local ignored=$1 exe="$WORK/spill-weights-$RANDOM$EXE" values
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_weights.iyi")" >"$WORK/spill-weights.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_weights.iyi")" >"$WORK/spill-weights.log" 2>&1; then
     cat "$WORK/spill-weights.log"
     return 2
   fi
@@ -1488,7 +1488,7 @@ PY
 
 check_reload_carried() {
   local ignored=$1 exe="$WORK/reload-carried-$RANDOM$EXE" values
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/reload_carried.iyi")" >"$WORK/reload-carried.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/reload_carried.iyi")" >"$WORK/reload-carried.log" 2>&1; then
     cat "$WORK/reload-carried.log"
     return 2
   fi
@@ -1504,7 +1504,7 @@ check_reload_carried() {
 
 check_reload_reuse() {
   local ignored=$1 exe="$WORK/reload-reuse-$RANDOM$EXE" values
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/reload_reuse.iyi")" >"$WORK/reload-reuse.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/reload_reuse.iyi")" >"$WORK/reload-reuse.log" 2>&1; then
     cat "$WORK/reload-reuse.log"
     return 2
   fi
@@ -1601,7 +1601,7 @@ homes: 0 1 2 3 4 5 6 7 8 12 13 14 15 19
 asm: 9 10 11 12 13 14 15
 arg: hoisted=0 body_movimm=1
 scratch: initial=-1 pinned=7 limited=2 x86_hoisted=0'
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/mir_constants.iyi")" >"$WORK/mir_constants.build.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/mir_constants.iyi")" >"$WORK/mir_constants.build.log" 2>&1; then
     cat "$WORK/mir_constants.build.log"
     return 2
   fi
@@ -1774,7 +1774,7 @@ fi
 # redefined while the destination is still read stays. The fixture prints the merge count and the moves it leaves.
 check_copy_rename() {
   local ignored=$1 exe="$WORK/copy-rename-$RANDOM$EXE" out="$WORK/copy-rename.out"
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_rename.iyi")" >"$WORK/copy-rename.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_rename.iyi")" >"$WORK/copy-rename.log" 2>&1; then
     cat "$WORK/copy-rename.log"
     return 2
   fi
@@ -1801,7 +1801,7 @@ PY
 # A copy on a way seldom taken, between a value that lives across a call and one that lives across none, is left as it is.
 check_copy_rare() {
   local ignored=$1 exe="$WORK/copy-rare-$RANDOM$EXE" out="$WORK/copy-rare.out"
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_rare.iyi")" >"$WORK/copy-rare.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_rare.iyi")" >"$WORK/copy-rare.log" 2>&1; then
     cat "$WORK/copy-rare.log"
     return 2
   fi
@@ -1822,7 +1822,7 @@ every run 1" ]; then
 # copy into an unread spilled value is dropped, and a store to a slot that no reload reads is removed.
 check_spill_copies() {
   local ignored=$1 exe="$WORK/spill-copies-$RANDOM$EXE" out="$WORK/spill-copies.out"
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_copies.iyi")" >"$WORK/spill-copies.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/spill_copies.iyi")" >"$WORK/spill-copies.log" 2>&1; then
     cat "$WORK/spill-copies.log"
     return 2
   fi
@@ -1861,7 +1861,7 @@ PY
 # dead-store pass then removes both stores, so a missing store is the same failure.
 check_stale_copy() {
   local ignored=$1 exe="$WORK/stale-copy-$RANDOM$EXE" out="$WORK/stale-copy.out"
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/stale_copy.iyi")" >"$WORK/stale-copy.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/stale_copy.iyi")" >"$WORK/stale-copy.log" 2>&1; then
     cat "$WORK/stale-copy.log"
     return 2
   fi
@@ -1894,7 +1894,7 @@ PY
 # two; this fixture does, with MIR written by hand.
 check_staged_scratch() {
   local ignored=$1 exe="$WORK/staged-scratch-$RANDOM$EXE" out="$WORK/staged-scratch.out"
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/staged_scratch.iyi")" >"$WORK/staged-scratch.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/staged_scratch.iyi")" >"$WORK/staged-scratch.log" 2>&1; then
     cat "$WORK/staged-scratch.log"
     return 2
   fi
@@ -1957,7 +1957,7 @@ fi
 # only a spilled one is rebuilt at each use.
 check_remat_home() {
   local ignored=$1 exe="$WORK/remat-home-$RANDOM$EXE" out="$WORK/remat-home.out" first
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/remat_home.iyi")" >"$WORK/remat-home.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/remat_home.iyi")" >"$WORK/remat-home.log" 2>&1; then
     cat "$WORK/remat-home.log"
     return 2
   fi
@@ -1989,7 +1989,7 @@ fi
 # value's home is a register an instruction names, and the frame saves every callee-saved register the function writes.
 check_named_regs() {
   local ignored=$1 exe="$WORK/named-regs-$RANDOM$EXE" values expected
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/named_regs.iyi")" >"$WORK/named-regs.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/named_regs.iyi")" >"$WORK/named-regs.log" 2>&1; then
     cat "$WORK/named-regs.log"
     return 2
   fi
@@ -2009,7 +2009,7 @@ else
 fi
 check_cross_target() {
   local ignored=$1 exe="$WORK/cross-target-$RANDOM$EXE" values expected
-  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cross_target.iyi")" >"$WORK/cross-target.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cross_target.iyi")" >"$WORK/cross-target.log" 2>&1; then
     cat "$WORK/cross-target.log"
     return 2
   fi

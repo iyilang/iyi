@@ -1,0 +1,45 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/get_answer_box.hosted.txt",
+   "lock_share_assign.iyi-d81dfd063ebf.0"
+  ],
+  [
+   "@TMP0@/boundary/get_answer_box.iyi",
+   "lock_share_assign.iyi-d81dfd063ebf.1"
+  ],
+  [
+   "@TMP0@/boundary/get_answer_int.iyi",
+   "lock_share_assign.iyi-d81dfd063ebf.2"
+  ],
+  [
+   "@TMP0@/boundary/lock_box_capture.hosted.txt",
+   "lock_share_assign.iyi-d81dfd063ebf.3"
+  ],
+  [
+   "@TMP0@/boundary/lock_const_array.hosted.txt",
+   "lock_share_assign.iyi-d81dfd063ebf.4"
+  ],
+  [
+   "@TMP0@/boundary/lock_const_array.iyi",
+   "lock_share_assign.iyi-d81dfd063ebf.5"
+  ],
+  [
+   "@TMP0@/boundary/lock_forwarded.hosted.txt",
+   "lock_share_assign.iyi-d81dfd063ebf.6"
+  ],
+  [
+   "@TMP0@/boundary/lock_forwarded.iyi",
+   "lock_share_assign.iyi-d81dfd063ebf.7"
+  ],
+  [
+   "@TMP0@/boundary/lock_share_assign.hosted.txt",
+   "lock_share_assign.iyi-d81dfd063ebf.8"
+  ],
+  [
+   "@TMP0@/boundary/thread_proc_argument.hosted.txt",
+   "lock_share_assign.iyi-d81dfd063ebf.9"
+  ]
+ ],
+ "program": "@TMP0@/boundary/lock_share_assign.hosted"
+}

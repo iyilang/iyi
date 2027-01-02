@@ -1,0 +1,25 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/lock_const_array.iyi",
+   "lock_box_capture.iyi-ee9f62be4815.0"
+  ],
+  [
+   "@TMP0@/boundary/lock_share_assign.iyi",
+   "lock_box_capture.iyi-ee9f62be4815.1"
+  ],
+  [
+   "@TMP0@/boundary/thread_forwarded.hosted.txt",
+   "lock_box_capture.iyi-ee9f62be4815.2"
+  ],
+  [
+   "@TMP0@/boundary/thread_proc_argument.hosted.txt",
+   "lock_box_capture.iyi-ee9f62be4815.3"
+  ],
+  [
+   "@TMP0@/boundary/thread_self_ivar.hosted.txt",
+   "lock_box_capture.iyi-ee9f62be4815.4"
+  ]
+ ]
+}

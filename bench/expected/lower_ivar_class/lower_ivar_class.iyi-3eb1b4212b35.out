@@ -1,0 +1,1 @@
+cc @TMP0@/lower_ivar_class.o -o @TMP0@/lower_ivar_class  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

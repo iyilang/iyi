@@ -1,0 +1,5 @@
+In c_struct_as_union.iyi:9:3
+
+ 9 | union Point
+     ^
+Error: Point is already defined as struct

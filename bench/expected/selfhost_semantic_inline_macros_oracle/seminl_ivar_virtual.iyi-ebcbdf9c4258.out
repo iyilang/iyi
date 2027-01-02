@@ -1,0 +1,28 @@
+Type: SeminlAnimal (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: SeminlDog (class)
+  visibility: public
+  abstract: false
+  superclass: SeminlAnimal
+  parents: [SeminlAnimal]
+Type: SeminlOwner (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: SeminlOwner#@animal
+    type: SeminlAnimal+
+  IvarOrder: [@animal]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [animal : SeminlAnimal]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [animal : SeminlAnimal]
+    return_type: nil

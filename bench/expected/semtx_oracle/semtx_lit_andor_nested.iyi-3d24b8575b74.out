@@ -1,0 +1,174 @@
+Def name="check_nested"
+  args:
+    Arg name="node"
+      restriction:
+        Path names=ASTNode global=false
+    Arg name="other"
+      restriction:
+        Path names=ASTNode global=false
+  return_type:
+    Path names=ASTNode global=false
+  body:
+    Expressions keyword=none
+      Or
+        left:
+          Call name=">"
+            obj:
+              Call name="size"
+                obj:
+                  Var name="node"
+            args:
+              NumberLiteral value="0" kind=i32
+        right:
+          Expressions keyword=paren
+            And
+              left:
+                Call name=">"
+                  obj:
+                    Call name="size"
+                      obj:
+                        Var name="other"
+                  args:
+                    NumberLiteral value="0" kind=i32
+              right:
+                Call name="=="
+                  obj:
+                    Call name="name"
+                      obj:
+                        Var name="node"
+                  args:
+                    Call name="name"
+                      obj:
+                        Var name="other"
+      Assign
+        target:
+          Var name="combined"
+        value:
+          Or
+            left:
+              And
+                left:
+                  Call name=">"
+                    obj:
+                      Call name="size"
+                        obj:
+                          Var name="node"
+                    args:
+                      NumberLiteral value="0" kind=i32
+                right:
+                  Call name=">"
+                    obj:
+                      Call name="size"
+                        obj:
+                          Var name="other"
+                    args:
+                      NumberLiteral value="0" kind=i32
+            right:
+              Call name="=="
+                obj:
+                  Call name="name"
+                    obj:
+                      Var name="node"
+                args:
+                  Call name="name"
+                    obj:
+                      Var name="other"
+      Call name="run"
+        args:
+          And
+            left:
+              Call name=">"
+                obj:
+                  Call name="size"
+                    obj:
+                      Var name="node"
+                args:
+                  NumberLiteral value="0" kind=i32
+            right:
+              IsA
+                obj:
+                  Var name="other"
+                const:
+                  Path names=Var global=false
+          Or
+            left:
+              Call name=">"
+                obj:
+                  Call name="size"
+                    obj:
+                      Var name="other"
+                args:
+                  NumberLiteral value="0" kind=i32
+            right:
+              IsA
+                obj:
+                  Var name="node"
+                const:
+                  Path names=Var global=false
+      Call name="each"
+        obj:
+          Var name="node"
+        block:
+          Block args=[item] splat=none:
+            Or
+              left:
+                And
+                  left:
+                    IsA
+                      obj:
+                        Var name="item"
+                      const:
+                        Path names=Var global=false
+                  right:
+                    Call name=">"
+                      obj:
+                        Call name="size"
+                          obj:
+                            Call name="name"
+                              obj:
+                                Var name="item"
+                      args:
+                        NumberLiteral value="0" kind=i32
+              right:
+                Call name=">"
+                  obj:
+                    Call name="size"
+                      obj:
+                        Var name="item"
+                  args:
+                    NumberLiteral value="0" kind=i32
+      Assign
+        target:
+          Var name="x"
+        value:
+          And
+            left:
+              Call name=">"
+                obj:
+                  Call name="size"
+                    obj:
+                      Call name="name"
+                        obj:
+                          Var name="node"
+                args:
+                  NumberLiteral value="0" kind=i32
+            right:
+              Expressions keyword=paren
+                Or
+                  left:
+                    Call name=">"
+                      obj:
+                        Call name="size"
+                          obj:
+                            Call name="name"
+                              obj:
+                                Var name="other"
+                      args:
+                        NumberLiteral value="0" kind=i32
+                  right:
+                    IsA
+                      obj:
+                        Var name="node"
+                      const:
+                        Path names=Var global=false
+      Var name="x"

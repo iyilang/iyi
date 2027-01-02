@@ -1,0 +1,1 @@
+cc @TMP0@/hosted/asm_addone.o -o @TMP0@/hosted/asm_addone  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

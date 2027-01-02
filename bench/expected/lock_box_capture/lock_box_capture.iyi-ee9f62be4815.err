@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In lock_box_capture.iyi:37:15
+
+ 37 | mu.lock { |v| b.n; nil }
+                    ^
+Error: the block Mutex#lock runs behind the Mutex's lock captures `b : Box`, which is not Share: Box's field @n is given a setter `n=`; whatever the block can reach, the value behind the lock can reach, and the lock no longer guards it (SPEC.md III.4.4)

@@ -1,0 +1,8 @@
+In free_name_union.iyi:6:14
+
+ 6 | puts pair(1, given)
+                  ^----
+Error: expected argument #2 to 'pair' to be Int32, not (Int32 | String)
+
+Overloads are:
+ - pair(a : T, b : T) forall T

@@ -1,0 +1,35 @@
+Main::Tool < Reference, 1 true
+Reference Object
+Main::Tool
+Main::Saw < Main::Tool, 2 true
+Main::Saw < Main::Tool, 2 true
+Main::Tool < Reference, 1 true
+Main::Saw < Main::Tool, 2 true
+Main::Tool < Reference, 1 true
+Main::Tool < Reference, 1 true
+Reference Object
+Main::Tool
+Main::Tool < Reference, 1 true
+Main::Tool < Reference, 1 true
+Main::Tool < Reference, 1 true
+Main::Tool < Reference, 1 true
+Main::Tool < Reference, 1 true
+Array(Int32 | Main::Tool) Array(Int32 | Main::Tool)
+Tuple(Int32 | Main::Tool, Int32) Tuple(Int32 | Main::Tool, Int32)
+Array(Array(Int32 | Main::Tool)) Array(Array(Int32 | Main::Tool))
+Proc((Int32 | Main::Tool)) Proc((Int32 | Main::Tool))
+Array(Main::Tool) Array(Main::Tool)
+Array(Int32 | Main::Saw) Array(Int32 | Main::Saw)
+Main::Rack(Array(Int32 | Main::Tool)) Array(Int32 | Main::Tool) Array(Int32 | Main::Tool) [Array(Int32 | Main::Tool)]
+Main::Rack(Main::Tool) Main::Tool Main::Tool [Main::Tool]
+Main::Case(T)
+Tuple(Main::Case(T), Int32)
+NamedTuple(a: Main::Case(T))
+Proc(Main::Case(T))
+Tuple(Tuple(Main::Case(T), Int32), Int32)
+Tuple(Main::Case(T) | Nil)
+Tuple(Main::Case(T), Main::Kept(T):Module, Class)
+Tuple(Main::Case(T), Int32)
+Tuple(Main::Case(T), Int32) Tuple(Main::Case(T), Int32)
+(Char | Tuple(Main::Case(T), Int32)) (Char | Tuple(Main::Case(T), Int32))
+Tuple(Main::Shelf, Int32)

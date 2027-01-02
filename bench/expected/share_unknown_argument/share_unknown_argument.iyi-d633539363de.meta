@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/plain_box_stays.native-boundary-compiler",
+   "share_unknown_argument.iyi-d633539363de.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/share_elements_no_block.hosted.txt",
+   "share_unknown_argument.iyi-d633539363de.1"
+  ],
+  [
+   "@TMP0@/boundary/share_no_block.hosted.txt",
+   "share_unknown_argument.iyi-d633539363de.2"
+  ],
+  [
+   "@TMP0@/boundary/share_positional.iyi",
+   "share_unknown_argument.iyi-d633539363de.3"
+  ]
+ ]
+}

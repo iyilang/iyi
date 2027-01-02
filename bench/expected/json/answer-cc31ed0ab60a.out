@@ -1,0 +1,6 @@
+Std::Json::Any {"a":[1,2.5,null,"x"]}
+Std::Json::Any {"a":[1,2.5,null,"x"]}
+(Std::Json::Any | Nil) {"a":[1,2.5,null,"x"]}
+(Std::Json::Any | Nil) {"a":[1,2.5,null,"x"]}
+String "2"
+String "1"

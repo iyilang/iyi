@@ -1,0 +1,23 @@
+{
+  "module": "app/formal",
+  "doc": "A second module, exporting a `title` of its own. See `../modules.iyi`.",
+  "interface_hash": "f80a29e72cd562564e3997f559bc143b",
+  "functions": [
+    {
+      "name": "address",
+      "parameters": [
+        "name : String"
+      ],
+      "returns": "String",
+      "rendered": "def address(name : String) : String"
+    },
+    {
+      "name": "title",
+      "parameters": [],
+      "returns": "String",
+      "rendered": "def title : String"
+    }
+  ],
+  "types": [],
+  "impls": []
+}

@@ -1,0 +1,11 @@
+String "/usr/lib/x.tar.gz"
+Std::Path::Path Path["a/b"]
+Std::Path::Path Path["/usr/lib/x.tar.gz/b/c"]
+/
+usr
+lib
+x.tar.gz
+Nil nil
+Array(String) ["/a", "/usr/lib/x.tar.gz"]
+Array(String) ["/", "/usr", "/usr/lib"]
+Array(Int32) [1, 3, 3, 8]

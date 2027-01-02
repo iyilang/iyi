@@ -1,0 +1,1 @@
+cc @TMP0@/lower_string_fields.o -o @TMP0@/lower_string_fields  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

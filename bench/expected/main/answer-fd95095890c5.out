@@ -1,0 +1,10 @@
+[true, false, true, true, true]
+[true, false, false, false, true]
+[false, false, false, true, false]
+[false, false, true, true, false]
+["capped 1", "other", "shelf 2", "shelf 0", "capped 0"]
+3
+cat
+animal
+stone
+0

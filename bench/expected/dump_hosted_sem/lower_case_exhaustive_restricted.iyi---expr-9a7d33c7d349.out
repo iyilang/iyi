@@ -1,0 +1,1 @@
+ERROR: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/lower_case_exhaustive_restricted.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

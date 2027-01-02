@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/lowcallwait_generic_bare_type_param.iyi:14:12
+
+ 14 | sizeof(T)
+             ^
+Error: can't infer the type parameter T for the generic class Cell(T). Please provide it explicitly

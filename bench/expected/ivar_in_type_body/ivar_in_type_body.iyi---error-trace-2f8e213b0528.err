@@ -1,0 +1,5 @@
+In ivar_in_type_body.iyi:4:8
+
+ 4 | puts @start
+          ^-----
+Error: can't use instance variables at the top level

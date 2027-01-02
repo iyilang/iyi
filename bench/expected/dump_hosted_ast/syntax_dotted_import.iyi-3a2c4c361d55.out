@@ -1,0 +1,19 @@
+Expressions keyword=none
+  ModuleHeader path="app"
+  ImportDecl path="github.com/acme/lib" exported=false glob=false names=nil
+  ImportDecl path="github.com/acme/lib/util" exported=false glob=false names=[helper, Thing]
+  ImportDecl path="github.com/acme-co/net-kit/http" exported=false glob=true names=nil
+  ImportDecl path="std/json" exported=false glob=false names=nil
+  ModuleDef
+    name:
+      Path names=App global=false
+    body:
+      Expressions keyword=none
+        Extend
+          name:
+            Self
+        UsingDecl path="github.com/acme/lib/util" names=[helper, Thing]
+        UsingDecl path="github.com/acme-co/net-kit/http" names=nil
+        Call name="puts"
+          args:
+            NumberLiteral value="1" kind=i32

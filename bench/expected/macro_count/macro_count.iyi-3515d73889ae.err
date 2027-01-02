@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In macro_count.iyi:4:6
+
+ 4 | puts twice(1, 2)
+          ^----
+Error: wrong number of arguments for macro 'twice' (given 2, expected 1)

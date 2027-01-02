@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_indirect_extern_darwin.ll",
+   "lower_indirect_extern.iyi-e658465b567a.0"
+  ],
+  [
+   "@TMP0@/lower_indirect_extern_darwin.o",
+   "lower_indirect_extern.iyi-e658465b567a.1"
+  ]
+ ]
+}

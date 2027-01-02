@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_closure_self_nested.cross.x86_64-pc-windows-msvc.ll",
+   "lower_closure_self_nested.iyi-b2e8ab94a3ff.0"
+  ],
+  [
+   "@TMP0@/lower_closure_self_nested.cross.x86_64-pc-windows-msvc.o",
+   "lower_closure_self_nested.iyi-b2e8ab94a3ff.1"
+  ]
+ ]
+}

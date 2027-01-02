@@ -1,0 +1,18 @@
+Type: GlobEntry (class)
+  visibility: public
+  abstract: false
+  superclass: GlobImport::Unit::Base
+  Ivar: GlobEntry#@shape
+    type: GlobImport::Unit::Shape
+  IvarOrder: [@shape]
+  parents: [GlobImport::Unit::Base]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [shape : Shape]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [shape : Shape]
+    return_type: nil

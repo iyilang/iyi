@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_recursive_named_mixed.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_recursive_named_mixed.iyi-d8005a2906be.0"
+  ],
+  [
+   "@TMP0@/lowcall_recursive_named_mixed.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_recursive_named_mixed.iyi-d8005a2906be.1"
+  ]
+ ]
+}

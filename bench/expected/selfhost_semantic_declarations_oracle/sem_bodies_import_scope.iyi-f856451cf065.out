@@ -1,0 +1,15 @@
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: again
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: read
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_module_initialize_refused.iyi:17:32
+
+ 17 | [Base, Kid].each { |kind| kind.new(3) }
+                                     ^--
+Error: wrong number of arguments for 'Kid#initialize' (given 1, expected 2)

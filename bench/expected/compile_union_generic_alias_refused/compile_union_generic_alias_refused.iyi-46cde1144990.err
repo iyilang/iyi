@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_union_generic_alias_refused.iyi:3:23
+
+ 3 | alias Mixed = Int32 | Pointer
+                           ^------
+Error: can't use Pointer(T) in unions yet, use a more specific type

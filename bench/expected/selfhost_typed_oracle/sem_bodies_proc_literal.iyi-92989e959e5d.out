@@ -1,0 +1,8 @@
+1:1 Assign Proc(Int32, Int32)
+1:1 Var Proc(Int32, Int32)
+1:7 ProcLiteral Proc(Int32, Int32)
+1:7 Def Int32
+1:10 Arg Int32
+1:14 Path Int32
+1:23 Var Int32
+2:1 Var Proc(Int32, Int32)

@@ -1,0 +1,54 @@
+foo
+[1, "b"]
+[k]
+2
+[x]
+x + 1
+
+
+false
+a
+b
+c
+x
+Int32
+5
+
+v
+Int32
+v
+String
+p
+q
+["a", 1, "b"]
+[Int32]
+i
+
+z
+[[1]]
+3
+[Foo, Bar]
+true
+Path
+[, , 2]
+Int32
+e : (Int32 ->)
+d
+1
+:public
+false
+ArrayLiteral 8-0:15
+ArrayLiteral 18-0:28
+TupleLiteral 31-0:36
+TupleLiteral 39-0:41
+NamedTupleLiteral 44-0:49
+HashLiteral 52-0:61
+HashLiteral 64-0:83
+Expressions 86-0:92
+HashLiteral 95-2:1
+Call 4-0:8
+Call 11-0:12
+Assign 15-0:19
+Assign 22-0:27
+ArrayLiteral 30-0:36
+Cast 39-0:49

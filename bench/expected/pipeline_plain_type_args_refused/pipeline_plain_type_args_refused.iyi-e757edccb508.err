@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_plain_type_args_refused.iyi:3:18
+
+ 3 | getter title : String(UInt8)
+                    ^
+Error: String is not a generic type, it's a class

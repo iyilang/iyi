@@ -1,0 +1,13 @@
+{
+ "files": [
+  [
+   "@TMP0@/diff/exe/imm_mul64-41db1253.hosted",
+   "imm_usub32.iyi--o-4edf8748c185.0"
+  ],
+  [
+   "@TMP0@/diff/exe/imm_uadd32-a366ff69.hosted",
+   "imm_usub32.iyi--o-4edf8748c185.1"
+  ]
+ ],
+ "program": "@TMP0@/diff/exe/imm_usub32-f1a4ffe9.hosted"
+}

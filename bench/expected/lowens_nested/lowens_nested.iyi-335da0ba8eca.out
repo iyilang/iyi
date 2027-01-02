@@ -1,0 +1,1 @@
+cc @TMP0@/nested.o -o @TMP0@/nested  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

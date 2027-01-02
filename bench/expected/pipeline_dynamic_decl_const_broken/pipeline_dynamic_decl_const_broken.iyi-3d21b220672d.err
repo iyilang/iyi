@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_dynamic_decl_const_broken.iyi:6:12
+
+ 6 | run_once { INNER_LIMIT = 5 }
+                ^
+Error: can't declare constant dynamically

@@ -1,0 +1,235 @@
+Bool true
+Bool true
+Bool false
+Bool false
+Bool false
+Bool false
+Bool false
+String "Tuesday"
+Bool true
+Bool false
+Bool true
+Bool false
+Std::Time::Location #<Time::Location +00:00:03>
+Std::Time::Location #<Time::Location +00:00:02>
+Std::Time::Location #<Time::Location pear>
+Std::Time::Location #<Time::Location apple>
+Bool true
+Bool true
+String "#<Time::Location +01:00>"
+String "#<Time::Location UTC>"
+(Std::Time::Location | Std::Time::LocationError) no time zone named "pear": looked in /usr/share/zoneinfo, /usr/share/lib/zoneinfo, /etc/zoneinfo
+(Std::Time::Location | Std::Time::LocationError) no time zone named "fig": looked in /usr/share/zoneinfo, /usr/share/lib/zoneinfo, /etc/zoneinfo
+Bool false
+Bool false
+Std::Time::Location::Zone +01:00
+Std::Time::Location::Zone UTC
+(Std::Time::Location | Std::Time::LocationError) apple: not a TIME_ZONE_INFORMATION: 5 bytes, not 172
+(Std::Time::Location | Std::Time::LocationError) fig: not a TIME_ZONE_INFORMATION: 3 bytes, not 172
+(Std::Time::Location | Std::Time::LocationError) pear: not a TZif file: 4 bytes is shorter than its header
+(Std::Time::Location | Std::Time::LocationError) fig: not a TZif file: 3 bytes is shorter than its header
+Int64 12
+Int64 3
+String "+01:00"
+String "UTC"
+Bool false
+Bool true
+Std::Time::Span 01:03:33
+Std::Time::Span 01:03:33
+Std::Time::Span -00:01:30
+Std::Time::Span -01:02:03
+Std::Time::Span 00:00:00
+Std::Time::Span 00:00:00
+Bool false
+Bool false
+Bool false
+Bool true
+Int32 1
+Int32 -1
+Bool true
+Bool false
+Bool true
+Bool false
+Bool true
+Bool true
+Int64 24
+Int64 6
+Int64 0
+Int64 0
+Std::Time::Span 12.00:00:00
+Std::Time::Span 3.00:00:00
+Int32 1
+Int32 0
+Std::Time::Span 12:00:00
+Std::Time::Span 03:00:00
+Int32 0
+Int32 0
+Int32 0
+Int32 0
+Std::Time::Span 00:00:00.012000000
+Std::Time::Span 00:00:00.003000000
+Int32 1
+Int32 2
+Std::Time::Span 00:12:00
+Std::Time::Span 00:03:00
+Int64 144
+Int64 9
+Int32 0
+Int32 0
+Int32 0
+Int32 0
+Std::Time::Span 00:00:00.000000012
+Std::Time::Span 00:00:00.000000003
+Std::Time::Span 3.03:00:00
+Int32 30
+Int32 3
+Std::Time::Span 00:00:12
+Std::Time::Span 00:00:03
+Int64 0
+Int64 0
+Int64 3723
+Int64 90
+String "01:02:03"
+String "00:01:30"
+Float64 0.043090277777777776
+Float64 0.0010416666666666667
+Float64 0.025
+Float64 1.0341666666666667
+Float64 90000.0
+Float64 3723000.0
+Float64 1.5
+Float64 62.05
+Float64 3723000000000.0
+Float64 90000000000.0
+Float64 90.0
+Float64 3723.0
+Int64 90
+Int64 3723
+Std::Time::Span 00:00:00
+Std::Time::Time 2025-01-01 00:01:29.000000005Z
+Std::Time::Time 2026-02-03 05:07:09Z
+Std::Time::Span 398.04:05:06.999999995
+Std::Time::Time 2024-12-31 22:57:56.000000005Z
+Bool false
+Bool false
+Bool false
+Bool true
+Int32 1
+Int32 0
+Bool false
+Bool true
+Bool true
+Bool false
+Bool true
+Bool true
+Tuple(Int32, Int32) {2026, 6}
+Tuple(Int32, Int32) {2025, 1}
+Tuple(Int32, Int32, Int32) {1970, 1, 13}
+Tuple(Int32, Int32, Int32) {1970, 1, 4}
+Int32 31
+Int32 3
+Std::Time::DayOfWeek Tuesday
+Std::Time::DayOfWeek Tuesday
+Int32 34
+Int32 366
+Int64 -715113
+Int64 -718371
+Int32 29
+Int32 29
+Int32 366
+Int32 366
+Int64 1
+Int64 1
+Int64 0
+Int64 0
+Std::Time::Time 1970-01-01 00:00:03.000000002Z
+Std::Time::Time 1970-01-01 00:00:03.000000003Z
+Std::Time::Time 1970-01-01 00:00:00.012000000Z
+Std::Time::Time 1970-01-01 00:00:00.001000000Z
+Int32 4
+Int32 23
+Std::Time::Time 2026-02-03 05:05:06 +01:00
+Std::Time::Time 2026-02-03 04:05:06Z
+String "2024-12-31 23:59:59.000000005Z"
+String "2026-02-03 04:05:06Z"
+Tuple(Int64, Int32) {12, 1}
+Tuple(Int64, Int32) {3, 1}
+Bool true
+Bool true
+Bool false
+Bool false
+Int32 0
+Int32 0
+Int32 0
+Int32 0
+Int32 5
+Int32 59
+Int32 12
+Int32 2
+Int32 0
+Int32 5
+Int32 5
+Int32 0
+Std::Time::Time 2024-02-03 00:00:00.000000002Z
+Std::Time::Time 2024-02-03 03:00:00Z
+String "02"
+String "01"
+String "002"
+String "001"
+String "0002"
+String "0003"
+String "000002"
+String "000001"
+String "000000002"
+String "000000003"
+(Std::Time::Time | Std::Time::TimeParseError) 2026-02-03 04:05:03Z
+(Std::Time::Time | Std::Time::TimeParseError) 2026-02-03 04:05:06 +01:00
+(Std::Time::Time | Std::Time::TimeParseError) 2026-02-03 04:05:06Z
+(Std::Time::Time | Std::Time::TimeParseError) 2026-02-03 04:05:06Z
+(Std::Time::Time | Std::Time::TimeParseError) 2026-02-03 04:05:06 +03:00 Local
+(Std::Time::Time | Std::Time::TimeParseError) 2026-02-03 04:05:06 +03:00 Local
+(Std::Time::Time | Std::Time::TimeParseError) expected a day name at byte 0 of "2026-02-03T04:05:06Z"
+(Std::Time::Time | Std::Time::TimeParseError) expected a day name at byte 0 of "2026-02-03T04:05:06Z"
+(Std::Time::Time | Std::Time::TimeParseError) expected a space at byte 2 of "2026-02-03T04:05:06Z"
+(Std::Time::Time | Std::Time::TimeParseError) expected a space at byte 2 of "2026-02-03T04:05:06Z"
+Std::Time::Time 2026-02-03 04:05:06Z
+Std::Time::Time 2026-02-03 04:05:06Z
+(Std::Time::Time | Std::Time::TimeParseError) 2026-02-03 04:05:06Z
+(Std::Time::Time | Std::Time::TimeParseError) 2026-02-03 04:05:06Z
+Int32 6
+Int32 59
+Std::Time::Time 2028-03-31 23:59:59.000000005Z
+Std::Time::Time 2029-05-03 04:05:06Z
+String "Tue, 31 Dec 2024 23:59:59 GMT"
+String "Tue, 03 Feb 2026 04:05:06 GMT"
+String "2026-02-03T04:05:06.000Z"
+String "2026-02-03 04:05:06 UTC"
+String "2024-12-31 23:59:59 UTC"
+String "2026 Feb 03 04:05:06.000 Tue +0000"
+String "2024 Dec 31 23:59:59.000 Tue +0000"
+String "2025 Jan 01 00:00:02.000 Wed +0000"
+String "2025 Jan 01 00:00:02.000 Wed +0000"
+Int64 1770091506
+Int64 1735689599
+Float64 1770091506.0
+Float64 1735689599.0
+Int64 1735689599000
+Int64 1770091506000
+Std::Time::Time 2024-12-31 23:59:59.000000005Z
+Std::Time::Time 2026-02-03 04:05:06Z
+Std::Time::Time 1970-01-01 00:00:03.000000002Z
+Std::Time::Time 1970-01-01 00:00:03.000000003Z
+Std::Time::Time 1970-01-01 00:00:00.012000000Z
+Std::Time::Time 1970-01-01 00:00:00.001000000Z
+Std::Time::Time 2024-02-03 00:00:00.000000002Z
+Std::Time::Time 2024-02-03 03:00:00Z
+Bool true
+Bool true
+Std::Time::Time 2024-02-14 00:00:00.000000002Z
+Std::Time::Time 2024-02-14 03:00:00Z
+Int64 19767
+Int64 19767
+Int32 52
+Int32 52
+Int32 2026
+Int32 2024

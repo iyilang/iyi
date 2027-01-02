@@ -1,0 +1,1 @@
+ERROR: SemErrUnexportedPathMacro does not export 'twice', and a qualified name reaches only what a module exports, from inside it too: write `twice` here, or mark it `pub` — see SPEC.md R-2

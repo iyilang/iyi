@@ -1,0 +1,8 @@
+1:1 Assign Proc(Int32)
+1:1 Var Proc(Int32)
+1:5 ProcLiteral Proc(Int32)
+1:5 Def Int32
+1:10 NumberLiteral Int32
+2:1 Call Nil
+2:6 Call Int32
+2:6 Var Proc(Int32)

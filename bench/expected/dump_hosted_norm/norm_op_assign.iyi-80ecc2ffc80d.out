@@ -1,0 +1,403 @@
+Expressions keyword=none
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Config global=false
+    body:
+      Expressions keyword=none
+        TypeDeclaration
+          var:
+            InstanceVar name="@limit"
+          declared_type:
+            Path names=Int32 global=false
+        TypeDeclaration
+          var:
+            InstanceVar name="@fallback"
+          declared_type:
+            Path names=Int32 global=false
+        TypeDeclaration
+          var:
+            InstanceVar name="@active"
+          declared_type:
+            Path names=Bool global=false
+        Def name="initialize"
+          body:
+            Expressions keyword=none
+              Assign
+                target:
+                  InstanceVar name="@limit"
+                value:
+                  NumberLiteral value="0" kind=i32
+              Assign
+                target:
+                  InstanceVar name="@fallback"
+                value:
+                  NumberLiteral value="0" kind=i32
+              Assign
+                target:
+                  InstanceVar name="@active"
+                value:
+                  BoolLiteral value=false
+        Def name="limit"
+          return_type:
+            Path names=Int32 global=false
+          body:
+            InstanceVar name="@limit"
+        Def name="limit="
+          args:
+            Arg name="limit"
+              restriction:
+                Path names=Int32 global=false
+          return_type:
+            Path names=Int32 global=false
+          body:
+            Expressions keyword=none
+              Assign
+                target:
+                  InstanceVar name="@limit"
+                value:
+                  Var name="limit"
+              InstanceVar name="@limit"
+        Def name="fallback"
+          return_type:
+            Path names=Int32 global=false
+          body:
+            InstanceVar name="@fallback"
+        Def name="fallback="
+          args:
+            Arg name="fallback"
+              restriction:
+                Path names=Int32 global=false
+          return_type:
+            Path names=Int32 global=false
+          body:
+            Expressions keyword=none
+              Assign
+                target:
+                  InstanceVar name="@fallback"
+                value:
+                  Var name="fallback"
+              InstanceVar name="@fallback"
+        Def name="active"
+          return_type:
+            Path names=Bool global=false
+          body:
+            InstanceVar name="@active"
+        Def name="active="
+          args:
+            Arg name="active"
+              restriction:
+                Path names=Bool global=false
+          return_type:
+            Path names=Bool global=false
+          body:
+            Expressions keyword=none
+              Assign
+                target:
+                  InstanceVar name="@active"
+                value:
+                  Var name="active"
+              InstanceVar name="@active"
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Grid global=false
+    body:
+      Expressions keyword=none
+        Def name="[]"
+          args:
+            Arg name="x"
+              restriction:
+                Path names=Int32 global=false
+            Arg name="y"
+              restriction:
+                Path names=Int32 global=false
+          return_type:
+            Path names=Int32 global=false
+          body:
+            NumberLiteral value="0" kind=i32
+        Def name="[]="
+          args:
+            Arg name="x"
+              restriction:
+                Path names=Int32 global=false
+            Arg name="y"
+              restriction:
+                Path names=Int32 global=false
+            Arg name="val"
+              restriction:
+                Path names=Int32 global=false
+          return_type:
+            Path names=Int32 global=false
+          body:
+            Var name="val"
+  Def name="update_metrics"
+    args:
+      Arg name="count"
+        restriction:
+          Path names=Int32 global=false
+      Arg name="factor"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="count"
+          value:
+            Call name="+"
+              obj:
+                Var name="count"
+              args:
+                NumberLiteral value="1" kind=i32
+        Assign
+          target:
+            Var name="count"
+          value:
+            Call name="-"
+              obj:
+                Var name="count"
+              args:
+                NumberLiteral value="2" kind=i32
+        Assign
+          target:
+            Var name="count"
+          value:
+            Call name="*"
+              obj:
+                Var name="count"
+              args:
+                Var name="factor"
+        Assign
+          target:
+            Var name="count"
+          value:
+            Call name="/"
+              obj:
+                Var name="count"
+              args:
+                NumberLiteral value="2" kind=i32
+        Assign
+          target:
+            Var name="count"
+          value:
+            Call name="%"
+              obj:
+                Var name="count"
+              args:
+                NumberLiteral value="10" kind=i32
+        Var name="count"
+  Def name="resolve_options"
+    args:
+      Arg name="cached"
+        restriction:
+          Path names=Int32 global=false
+      Arg name="enabled"
+        restriction:
+          Path names=Bool global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        Or
+          left:
+            Var name="cached"
+          right:
+            Assign
+              target:
+                Var name="cached"
+              value:
+                NumberLiteral value="42" kind=i32
+        And
+          left:
+            Var name="enabled"
+          right:
+            Assign
+              target:
+                Var name="enabled"
+              value:
+                BoolLiteral value=true
+        Var name="cached"
+  Def name="apply_config"
+    args:
+      Arg name="cfg"
+        restriction:
+          Path names=Config global=false
+    return_type:
+      Path names=Nil global=false
+    body:
+      Expressions keyword=none
+        Call name="limit="
+          obj:
+            Var name="cfg"
+          args:
+            Call name="+"
+              obj:
+                Call name="limit"
+                  obj:
+                    Var name="cfg"
+              args:
+                NumberLiteral value="10" kind=i32
+        Or
+          left:
+            Call name="fallback"
+              obj:
+                Var name="cfg"
+          right:
+            Call name="fallback="
+              obj:
+                Var name="cfg"
+              args:
+                NumberLiteral value="100" kind=i32
+        And
+          left:
+            Call name="active"
+              obj:
+                Var name="cfg"
+          right:
+            Call name="active="
+              obj:
+                Var name="cfg"
+              args:
+                BoolLiteral value=true
+  Def name="bump_counters"
+    args:
+      Arg name="table"
+        restriction:
+          Generic
+            name:
+              Path names=Hash global=false
+            type_vars:
+              Path names=String global=false
+              Path names=Int32 global=false
+      Arg name="key"
+        restriction:
+          Path names=String global=false
+    return_type:
+      Path names=Nil global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_aca786b7_1"
+          value:
+            Var name="key"
+        Call name="[]="
+          obj:
+            Var name="table"
+          args:
+            Var name="__temp_aca786b7_1"
+            Call name="+"
+              obj:
+                Call name="[]"
+                  obj:
+                    Var name="table"
+                  args:
+                    Var name="__temp_aca786b7_1"
+              args:
+                NumberLiteral value="1" kind=i32
+        Assign
+          target:
+            Var name="__temp_aca786b7_3"
+          value:
+            Var name="key"
+        Or
+          left:
+            Call name="[]?"
+              obj:
+                Var name="table"
+              args:
+                Var name="__temp_aca786b7_3"
+          right:
+            Call name="[]="
+              obj:
+                Var name="table"
+              args:
+                Var name="__temp_aca786b7_3"
+                NumberLiteral value="0" kind=i32
+        Assign
+          target:
+            Var name="__temp_aca786b7_5"
+          value:
+            Var name="key"
+        And
+          left:
+            Call name="[]?"
+              obj:
+                Var name="table"
+              args:
+                Var name="__temp_aca786b7_5"
+          right:
+            Call name="[]="
+              obj:
+                Var name="table"
+              args:
+                Var name="__temp_aca786b7_5"
+                NumberLiteral value="5" kind=i32
+  Def name="step_grid"
+    args:
+      Arg name="g"
+        restriction:
+          Path names=Grid global=false
+      Arg name="r"
+        restriction:
+          Path names=Int32 global=false
+      Arg name="c"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Nil global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_aca786b7_7"
+          value:
+            Var name="r"
+        Assign
+          target:
+            Var name="__temp_aca786b7_8"
+          value:
+            Var name="c"
+        Call name="[]="
+          obj:
+            Var name="g"
+          args:
+            Var name="__temp_aca786b7_7"
+            Var name="__temp_aca786b7_8"
+            Call name="+"
+              obj:
+                Call name="[]"
+                  obj:
+                    Var name="g"
+                  args:
+                    Var name="__temp_aca786b7_7"
+                    Var name="__temp_aca786b7_8"
+              args:
+                NumberLiteral value="1" kind=i32
+        Assign
+          target:
+            Var name="__temp_aca786b7_10"
+          value:
+            Var name="r"
+        Assign
+          target:
+            Var name="__temp_aca786b7_11"
+          value:
+            Var name="c"
+        Or
+          left:
+            Call name="[]?"
+              obj:
+                Var name="g"
+              args:
+                Var name="__temp_aca786b7_10"
+                Var name="__temp_aca786b7_11"
+          right:
+            Call name="[]="
+              obj:
+                Var name="g"
+              args:
+                Var name="__temp_aca786b7_10"
+                Var name="__temp_aca786b7_11"
+                NumberLiteral value="0" kind=i32

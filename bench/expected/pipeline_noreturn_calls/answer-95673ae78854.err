@@ -1,0 +1,2 @@
+iyi: panic: x
+  at @REPO@/bench/fixtures/pipeline_noreturn_calls.iyi:89

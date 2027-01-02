@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_atomic_cmpxchg.o -o @TMP0@/lowprim_atomic_cmpxchg  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

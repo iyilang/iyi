@@ -1,0 +1,11 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+7:1 ClassDef Nil
+10:1 ClassDef Nil
+13:1 Def Nil
+17:1 Call VirtualCopyA
+17:10 Call VirtualCopyA
+17:10 Path VirtualCopyA.class
+18:1 Call VirtualCopyB
+18:10 Call VirtualCopyB
+18:10 Path VirtualCopyB.class

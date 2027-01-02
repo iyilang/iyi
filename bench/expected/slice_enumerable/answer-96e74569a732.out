@@ -1,0 +1,70 @@
+Array(Int32) [3, 7, 7, 7]
+Bool false
+Bool true
+Array(Array(UInt8)) [[65, 1], [200]]
+Array(Int32) [65, 200]
+Int32 1
+Nil nil ["65", "1", "200"]
+Nil nil ["[65, 1]", "[1, 200]"]
+Array(Array(UInt8)) [[65, 1], [1, 200]]
+(String | Nil) "early" ["65-1"]
+Nil nil ["[65, 1, 200]"]
+Array(Array(UInt8)) [[65, 1], [200]]
+Nil nil ["65", "1", "200"]
+Nil nil ["65", "1", "200"]
+Int32 3 ["3", "3", "3"]
+Bool false
+(UInt8 | Nil) 65
+(String | Nil) "65"
+UInt8 65
+Array(UInt8) [65, 1]
+(Tuple(String, Int32) | Nil) {"pear", 3}
+(Array(UInt8) | Nil) nil
+Hash(Int32 | String, Array(UInt8)) {1 => [65, 200], "s" => [1]}
+Array(Array(UInt8)) [[65, 1, 200]]
+Array(Array(Int32)) [[3, 1], [2]]
+Bool true
+(Int32 | Nil) 0
+(Hash(String, UInt8) | String) "early"
+String "65, 1, 200"
+Array(Array(UInt8)) [[65], [1], [200]]
+Array(String) ["65", "1", "200"]
+UInt8 200
+(UInt8 | Nil) 200
+UInt8 1
+(UInt8 | Nil) 65
+String "65"
+(String | Nil) "65"
+UInt8 1
+(UInt8 | Nil) 1
+UInt8 1
+(UInt8 | Nil) nil
+String "apple"
+(String | Nil) "k"
+Tuple(UInt8, UInt8) {1, 200}
+Tuple(UInt8 | Nil, UInt8 | Nil) {1, 200}
+Tuple(UInt8, UInt8) {1, 65}
+Tuple(Tuple(String, Int32) | Nil, Tuple(String, Int32) | Nil) { {"fig", 1}, {"pear", 3} }
+(String | Tuple(String, String)) "early"
+Tuple(String | Nil, String | Nil) {"1", "65"}
+Bool false
+Bool false
+Array(Array(UInt8)) [[65, 200], [1]]
+Bool true
+Int32 1
+(Int32 | Nil) 3
+Array(UInt8) [65, 1]
+Array(Tuple(String, Int32)) [{"pear", 3}]
+Int32 3
+Array(Int32) [2]
+Array(Tuple(String, Int32)) []
+Array(Int32) [1, 2, 3]
+Int32 6
+Int32 6
+Array(Tuple(String, Int32)) [{"pear", 3}, {"fig", 1}]
+Array(UInt8) [65]
+Hash(UInt8, Int32) {65 => 1, 1 => 1, 200 => 1}
+Hash(Tuple(String, Int32), Int32) { {"3", 3} => 1, {"1", 1} => 1, {"2", 2} => 1 }
+Array(UInt8) [65, 1, 200]
+(Hash(String, Int32) | Nil) nil
+Array(Tuple(UInt8, Int32)) [{65, 3}, {1, 1}, {200, 2}]

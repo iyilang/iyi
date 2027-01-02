@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In proc_bare_trait.iyi:4:5
+
+ 4 | f = ->(a : Shown) { 1 }
+         ^
+Error: can't use Shown as a Proc argument type yet, use a more specific type

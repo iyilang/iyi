@@ -1,0 +1,13 @@
+In @TMP0@/marked/reopen_mod_a.iyi:1:1
+
+ 1 | @[Unsafe("fixture declares C functions for the runtime test")]
+     ^--------------------------------------------------------------
+Warning: `reopen_mod_a` is marked @[Unsafe] and does nothing unsafe: remove the mark, so the compiler checks this module (SPEC.md III.13)
+
+In @TMP0@/marked/reopen_mod_b.iyi:1:1
+
+ 1 | @[Unsafe("fixture declares C functions for the runtime test")]
+     ^--------------------------------------------------------------
+Warning: `reopen_mod_b` is marked @[Unsafe] and does nothing unsafe: remove the mark, so the compiler checks this module (SPEC.md III.13)
+
+A total of 2 warnings were found.

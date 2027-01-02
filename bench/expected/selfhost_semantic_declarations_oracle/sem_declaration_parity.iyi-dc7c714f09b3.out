@@ -1,0 +1,55 @@
+Def: describe
+  visibility: public
+  abstract: false
+  args: [value : String]
+  return_type: String
+Def: describe
+  visibility: public
+  abstract: false
+  args: [value : Object]
+  return_type: String
+Type: DumpBox (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  parents: [Struct]
+Type: DumpBoxAlias (alias)
+  visibility: public
+  abstract: false
+  aliased_type: DumpBox(Int32)
+Type: DumpIntBox (alias)
+  visibility: public
+  abstract: false
+  aliased_type: DumpBox(Int32)
+Type: DumpMarker (trait)
+  visibility: public
+  abstract: false
+Type: DumpMethods (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: describe
+    visibility: public
+    abstract: false
+    args: [value : String]
+    return_type: String
+  Def: describe
+    visibility: public
+    abstract: false
+    args: [value : Object]
+    return_type: String
+Type: DumpNamespace (module)
+  visibility: public
+  abstract: false
+  Type: DumpNamespace::NestedBox (alias)
+    visibility: public
+    abstract: false
+    aliased_type: DumpBox(Int32)
+Type: DumpSource (generic trait)
+  visibility: public
+  abstract: false
+  type_vars: [T, Item]
+  supertraits: [DumpMarker]
+  assoc_types: [Item]

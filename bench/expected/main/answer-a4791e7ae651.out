@@ -1,0 +1,63 @@
+['h', 'e', 'l', 'l', 'o', ',', ' ', 'w', 'o', 'r', 'l', 'd', '\n', 'a', 'g', 'a', 'i', 'n', ':', 'x'] of ::Char
+["hello, world", "again:x"] of ::String
+"Hello, World\nAgain:x"
+2
+"hello, world\nagain_x"
+"hello, world\nagain:xhello, world\nagain:x"
+true
+false
+"hello, world\nbgbin:x"
+"hell0, w0rld\nagain:x"
+"he<oll>, world\nagain:x"
+true
+false
+[{0 => "lo", 1 => "l"} of ::Int32 | ::String => ::String | ::Nil, {0 => "wo", 1 => "w"} of ::Int32 | ::String => ::String | ::Nil] of ::Hash(::Int32 | ::String, ::String | ::Nil)
+{0 => "hello, ", 1 => "hello", 2 => nil, "first" => "hello"} of ::Int32 | ::String => ::String | ::Nil
+"hello"
+nil
+["hello", "world\nagain:x"] of ::String
+["he", "", "o, wor", "d\nagain:x"] of ::String
+"hE1llO1, wO1rld\nA1gA1I1n:x"
+"ell"
+"hello, world\nagain"
+"Hello, world\nagain:x"
+"hello, world\nagain:x"
+"hello, world\nagain:x"
+"Call"
+43
+2
+255
+2.5
+97
+sym
+true
+false
+false
+false
+true
+x_y
+FoobarBaz
+"\xFFAB: C\x80"
+"\xFFab: c\x80"
+"\xFFab: c\x80"
+"\xFFab: C\x80"
+["\xFFaB:", "c\x80"] of ::String
+"\xFFaB_ c\x80"
+"\xFFzB: c\x80"
+"�éB: c�"
+"�zz: c�"
+"aB: c\x80"
+"\xFF"
+"�a_b: c�"
+"�É AB"
+"�é ab"
+"�é ab"
+"�é Ab"
+["\xFFé", "aB"] of ::String
+"\xFFé aB"
+"\xFFé zB"
+"�é éB"
+"�é zz"
+"é aB"
+"\xFF"
+"�é a_b"

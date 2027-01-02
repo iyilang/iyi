@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/cg_layouts.iyi:38:1
+
+ 38 | fun test_layout_offsets : Int32
+      ^
+Error: `fun test_layout_offsets` is a C function the compiler does not check, and `bench/fixtures/cg_layouts.iyi` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

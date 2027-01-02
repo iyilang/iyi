@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In parallel_box_capture.iyi:36:27
+
+ 36 | [1, 2].map_parallel { |i| b.n + i }
+                                ^
+Error: the block Array#map_parallel keeps, which may run on other threads captures `b : Box`, which is not Share: Box's field @n is given a setter `n=`. Put it behind a lock, a `Mutex(Box)` (std/mutex), or use `map`, which stays on one thread (SPEC.md III.4.4)

@@ -6,7 +6,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 require_test_host || exit 1
 if [ -z "$PY" ]; then echo 'a functional Python interpreter is required' >&2; exit 1; fi
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 export IYI_PATH="$REPO_NATIVE/src"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

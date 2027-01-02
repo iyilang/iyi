@@ -1,0 +1,186 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Parser = type { i32, i1 }
+%Lit = type { i32 }
+%If = type { i32, ptr, ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Parser:type_id" = internal constant i32 9
+@"Lit:type_id" = internal constant i32 7
+@"If:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %parser = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @"*Parser::new<Bool>:Parser"(i1 true) #4
+  store ptr %0, ptr %parser, align 8
+  %1 = load ptr, ptr %parser, align 8
+  %2 = call ptr @"*Lit^Reference::new:Lit"() #4
+  %3 = call ptr @"*Parser#parse_after<Lit>:If"(ptr %1, ptr %2) #4
+  %4 = load ptr, ptr %parser, align 8
+  %5 = call ptr @"*Parser#parse_if:If"(ptr %4) #4
+  %6 = load ptr, ptr %parser, align 8
+  %7 = call ptr @"*Lit^Reference::new:Lit"() #4
+  %8 = call ptr @"*Parser#depth<Lit>:Node+"(ptr %6, ptr %7) #4
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Parser::new<Bool>:Parser"(i1 %more) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Parser, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Parser, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Parser, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Parser:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call i1 @"*Parser#initialize<Bool>:Bool"(ptr %3, i1 %more)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i1 @"*Parser#initialize<Bool>:Bool"(ptr %self, i1 %more) #1 {
+entry:
+  %0 = getelementptr inbounds %Parser, ptr %self, i32 0, i32 1
+  store i1 %more, ptr %0, align 1
+  ret i1 %more
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Lit^Reference::new:Lit"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Lit, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Lit, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Lit, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Lit:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Parser#parse_after<Lit>:If"(ptr %self, ptr %cond) #1 {
+alloca:
+  %tail = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store ptr null, ptr %tail, align 8
+  %0 = getelementptr inbounds %Parser, ptr %self, i32 0, i32 1
+  %1 = load i1, ptr %0, align 1
+  br i1 %1, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = getelementptr inbounds %Parser, ptr %self, i32 0, i32 1
+  store i1 false, ptr %2, align 1
+  %3 = call ptr @"*Parser#parse_if:If"(ptr %self)
+  store ptr %3, ptr %tail, align 8
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %4 = load ptr, ptr %tail, align 8
+  %5 = call ptr @"*If::new<Lit, (If | Nil)>:If"(ptr %cond, ptr %4)
+  ret ptr %5
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Parser#parse_if:If"(ptr %self) #1 {
+entry:
+  %0 = call ptr @"*Lit^Reference::new:Lit"()
+  %1 = call ptr @"*Parser#parse_after<Lit>:If"(ptr %self, ptr %0)
+  ret ptr %1
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*If::new<Lit, (If | Nil)>:If"(ptr %cond, ptr %tail) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%If, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%If, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %If, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"If:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call ptr @"*If#initialize<Lit, (If | Nil)>:(If | Nil)"(ptr %3, ptr %cond, ptr %tail)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*If#initialize<Lit, (If | Nil)>:(If | Nil)"(ptr %self, ptr %cond, ptr %tail) #1 {
+entry:
+  %0 = getelementptr inbounds %If, ptr %self, i32 0, i32 1
+  store ptr %cond, ptr %0, align 8
+  %1 = getelementptr inbounds %If, ptr %self, i32 0, i32 2
+  store ptr %tail, ptr %1, align 8
+  ret ptr %tail
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Parser#depth<Lit>:Node+"(ptr %self, ptr %node) #1 {
+entry:
+  %0 = getelementptr inbounds %Parser, ptr %self, i32 0, i32 1
+  %1 = load i1, ptr %0, align 1
+  br i1 %1, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = getelementptr inbounds %Parser, ptr %self, i32 0, i32 1
+  store i1 false, ptr %2, align 1
+  %3 = call ptr @"*Parser#depth<Lit>:Node+"(ptr %self, ptr %node)
+  ret ptr %3
+
+else:                                             ; preds = %entry
+  %4 = call ptr @"*Lit^Reference::new:Lit"()
+  ret ptr %4
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

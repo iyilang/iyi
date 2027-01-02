@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_enum_reopen.iyi:8:1
+
+ 8 | enum Color
+     ^
+Error: can't reopen enum and add more constants to it

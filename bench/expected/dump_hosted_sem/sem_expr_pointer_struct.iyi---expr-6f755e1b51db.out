@@ -1,0 +1,12 @@
+Expressions: Int32
+  ClassDef: Nil
+    name: Pointer
+  ClassDef: Nil
+    name: DeferItem
+  Assign: Int32
+    target:
+      Var: Int32
+        name: x
+    value:
+      NumberLiteral: Int32
+        value: 1

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_block_lexical_locals.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_block_lexical_locals.iyi-3ca6630abb1c.0"
+  ],
+  [
+   "@TMP0@/lowcall_block_lexical_locals.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_block_lexical_locals.iyi-3ca6630abb1c.1"
+  ]
+ ]
+}

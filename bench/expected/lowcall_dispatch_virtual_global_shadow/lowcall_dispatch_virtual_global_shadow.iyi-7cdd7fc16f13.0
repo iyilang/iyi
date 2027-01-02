@@ -1,0 +1,137 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Base = type { i32 }
+%Child = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Base:type_id" = internal constant i32 7
+@"Child:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @"*choose<Bool>:Base+"(i1 false) #4
+  %1 = call i32 @"*Base+^Base#run:Int32"(ptr %0) #4
+  call void @exit(i32 %1)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @hook() #1 {
+entry:
+  ret i32 1
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*choose<Bool>:Base+"(i1 %flag) #1 {
+entry:
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @"*Base^Reference::new:Base"()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = call ptr @"*Child^Reference::new:Child"()
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %2 = phi ptr [ %0, %then ], [ %1, %else ]
+  ret ptr %2
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Base^Reference::new:Base"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Base, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Base, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Base, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Base:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Child^Reference::new:Child"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Child, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Child, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Child, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Child:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Base+^Base#run:Int32"(ptr %self) #1 {
+entry:
+  %0 = load i32, ptr %self, align 4
+  %1 = load i32, ptr @"Child:type_id", align 4
+  %2 = icmp eq i32 %1, %0
+  br i1 %2, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %3 = call i1 @"~match<Base+>"(i32 %0)
+  br i1 %3, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def1, %current_def
+  %4 = phi i32 [ 8, %current_def ], [ 2, %current_def1 ]
+  ret i32 %4
+
+current_def1:                                     ; preds = %next_def
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  unreachable
+}
+
+define internal i1 @"~match<Base+>"(i32 %0) #0 {
+entry:
+  %1 = icmp sge i32 %0, 6
+  %2 = icmp sle i32 %0, 7
+  %3 = and i1 %1, %2
+  ret i1 %3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

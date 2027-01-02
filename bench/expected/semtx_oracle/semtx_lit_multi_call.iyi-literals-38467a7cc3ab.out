@@ -1,0 +1,132 @@
+Expressions keyword=none
+  Def name="parse_pair"
+    args:
+      Arg name="x"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Generic
+        name:
+          Path names=Tuple global=false
+        type_vars:
+          Path names=Int32 global=false
+          Path names=String global=false
+    body:
+      TupleLiteral
+        Var name="x"
+        StringLiteral value="a"
+  Assign
+    target:
+      Var name="pair"
+    value:
+      Call name="parse_pair"
+        args:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="__temp_1"
+    value:
+      Call name="parse_pair"
+        args:
+          NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="number"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_1"
+        args:
+          NumberLiteral value="0" kind=i32
+  Assign
+    target:
+      Var name="text"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_1"
+        args:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="__temp_2"
+    value:
+      Var name="pair"
+  Assign
+    target:
+      Var name="number"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_2"
+        args:
+          NumberLiteral value="0" kind=i32
+  Assign
+    target:
+      Underscore
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_2"
+        args:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="__temp_3"
+    value:
+      TupleLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+        NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="_first"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_3"
+        args:
+          NumberLiteral value="0" kind=i32
+  Assign
+    target:
+      Var name="second"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_3"
+        args:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="third"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_3"
+        args:
+          NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="__temp_4"
+    value:
+      Call name="parse_pair"
+        args:
+          NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Underscore
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_4"
+        args:
+          NumberLiteral value="0" kind=i32
+  Assign
+    target:
+      Var name="text_again"
+    value:
+      Call name="[]"
+        obj:
+          Var name="__temp_4"
+        args:
+          NumberLiteral value="1" kind=i32

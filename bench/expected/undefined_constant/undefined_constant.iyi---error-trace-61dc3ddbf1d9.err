@@ -1,0 +1,14 @@
+In undefined_constant.iyi:4:1
+
+ 4 | show("a")
+     ^---
+Error: instantiating 'show(String)'
+
+
+In undefined_constant.iyi:1:14
+
+ 1 | def show(x : Strng) : Nil
+                  ^----
+Error: undefined constant Strng
+
+Did you mean 'String'?

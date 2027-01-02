@@ -1,0 +1,24 @@
+Def name="drain"
+  args:
+    Arg name="queue"
+    Arg name="sink"
+  body:
+    Select
+      When
+        conds:
+          Call name="send"
+            obj:
+              Var name="sink"
+            args:
+              Call name="receive?"
+                obj:
+                  Var name="queue"
+        body:
+          NilLiteral
+      When
+        conds:
+          Call name="empty?"
+            obj:
+              Var name="queue"
+        body:
+          NilLiteral

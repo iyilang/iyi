@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_err_generic_parent_arity.iyi:9:12
+
+ 9 | SemGpFixed.new(1, 2)
+                ^--
+Error: wrong number of arguments for 'SemGpFixed.new' (given 2, expected 1)
+
+Overloads are:
+ - SemGpFixed.new(value : T)

@@ -9,7 +9,7 @@ trap 'rm -rf "$WORK"' EXIT
 REPO_NATIVE="$(native_path "$REPO")"
 WORK_NATIVE="$(native_path "$WORK")"
 export IYI_PATH="$REPO_NATIVE/src"
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 
 # `__FILE__` and `__DIR__` are spelled as hosted spells them: with `\` on a Windows host, which an IR string constant
 # writes as `\5c`. An IR string constant ends with `\00`.

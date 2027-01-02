@@ -1,0 +1,23 @@
+Def: one
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Greet
+Type: Greet (trait)
+  visibility: public
+  abstract: false
+  Def: greet
+    visibility: public
+    abstract: true
+    args: []
+    return_type: String
+Type: User (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Greet, Struct]
+  Def: greet
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String

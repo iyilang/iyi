@@ -1,0 +1,20 @@
+Type: Arithmetic (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: first
+    visibility: public
+    abstract: false
+    args: [x : Int32]
+    return_type: Int32
+  Def: second
+    visibility: public
+    abstract: false
+    args: [x : Int32]
+    return_type: Int32
+  Def: third
+    visibility: public
+    abstract: false
+    args: [x : Int32]
+    return_type: Int32

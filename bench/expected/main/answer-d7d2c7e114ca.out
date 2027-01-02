@@ -1,0 +1,17 @@
+builds
+plain
+plain
+plain
+0
+0
+1
+2
+3
+none
+Int32
+String, Int32
+Int32, String
+Array(Int32)
+tuple of 2
+other
+other

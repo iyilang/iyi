@@ -1,0 +1,1 @@
+cc @TMP0@/lower_class_self.o -o @TMP0@/lower_class_self  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

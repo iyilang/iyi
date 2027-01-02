@@ -1,0 +1,14 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Def Nil
+6:3 Def Nil
+11:3 Def Nil
+16:1 Assign Repeater
+16:1 Var Repeater
+16:5 Call Repeater
+16:5 Path Repeater.class
+17:1 Call Int32
+17:1 Var Repeater
+17:7 Block Int32
+17:10 Var Int32
+17:13 Var Int32

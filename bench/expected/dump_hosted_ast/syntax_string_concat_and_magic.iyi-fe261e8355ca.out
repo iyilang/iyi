@@ -1,0 +1,57 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      StringLiteral value="hello world"
+  Assign
+    target:
+      Var name="b"
+    value:
+      StringInterpolation
+        StringLiteral value="count: "
+        NumberLiteral value="1" kind=i32
+        StringLiteral value=" "
+        StringLiteral value="items in "
+        NumberLiteral value="2" kind=i32
+        StringLiteral value=" boxes"
+  Assign
+    target:
+      Var name="c"
+    value:
+      StringLiteral value="part1 part2 part3"
+  Def name="panic"
+    args:
+      Arg name="msg"
+        restriction:
+          Path names=String global=false
+      Arg name="file"
+        restriction:
+          Path names=String global=false
+        default_value:
+          MagicConstant name=__file__
+      Arg name="line"
+        restriction:
+          Path names=Int32 global=false
+        default_value:
+          MagicConstant name=__line__
+      Arg name="dir"
+        restriction:
+          Path names=String global=false
+        default_value:
+          MagicConstant name=__dir__
+    body:
+      Var name="msg"
+  MacroIf
+    cond:
+      BoolLiteral value=true
+    then:
+      Expressions keyword=none
+        MacroLiteral value="\n  "
+        MacroExpression output=false
+          Call name="raise"
+            args:
+              StringLiteral value="macro error: failed with details"
+        MacroLiteral value="\n"
+    else:
+      Nop

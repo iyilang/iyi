@@ -50,7 +50,7 @@ run_program() {
 }
 EFIX="$REPO/bench/fixtures/native_win64_eh"
 WFIX="$REPO/bench/fixtures/native_win64_cg"
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 DRV="$WORK/native_cg$EXE"
 LINKER="$WORK/link_pe$EXE"
 ENTRY=__iyi_start

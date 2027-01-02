@@ -1,0 +1,1 @@
+cc @TMP0@/metaclass_arm_h/hosted.o -o @TMP0@/metaclass_arm_h/hosted  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

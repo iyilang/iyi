@@ -1,0 +1,1 @@
+cc @TMP0@/preempt_pool.o -o @TMP0@/preempt_pool  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

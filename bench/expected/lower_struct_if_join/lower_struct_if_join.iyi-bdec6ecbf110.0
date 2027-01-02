@@ -1,0 +1,130 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Point = type { i32, i32 }
+%"Tuple(Int32, Int32)" = type { i32, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal i32 @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*join_values<Bool>:Int32"(i1 true) #3
+  ret i32 %0
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  %0 = call i32 @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*join_values<Bool>:Int32"(i1 %flag) #1 {
+alloca:
+  %point = alloca %Point, align 8
+  %pair = alloca %"Tuple(Int32, Int32)", align 8
+  %0 = alloca %Point, align 8
+  %1 = alloca %Point, align 8
+  %2 = alloca %"Tuple(Int32, Int32)", align 8
+  %3 = alloca %"Tuple(Int32, Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = call %Point @"*Point::new<Int32, Int32>:Point"(i32 3, i32 4)
+  store %Point %4, ptr %0, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %5 = call %Point @"*Point::new<Int32, Int32>:Point"(i32 8, i32 9)
+  store %Point %5, ptr %1, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %6 = phi ptr [ %0, %then ], [ %1, %else ]
+  %7 = load %Point, ptr %6, align 4
+  store %Point %7, ptr %point, align 4
+  br i1 %flag, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  %8 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %2, i32 0, i32 0
+  store i32 5, ptr %8, align 4
+  %9 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %2, i32 0, i32 1
+  store i32 6, ptr %9, align 4
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  %10 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %3, i32 0, i32 0
+  store i32 1, ptr %10, align 4
+  %11 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %3, i32 0, i32 1
+  store i32 2, ptr %11, align 4
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %12 = phi ptr [ %2, %then1 ], [ %3, %else2 ]
+  %13 = load %"Tuple(Int32, Int32)", ptr %12, align 4
+  store %"Tuple(Int32, Int32)" %13, ptr %pair, align 4
+  %14 = call i32 @"*Point#sum:Int32"(ptr %point)
+  %15 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %pair, i32 0, i32 0
+  %16 = load i32, ptr %15, align 4
+  %17 = add i32 %14, %16
+  %18 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %pair, i32 0, i32 1
+  %19 = load i32, ptr %18, align 4
+  %20 = add i32 %17, %19
+  ret i32 %20
+}
+
+; Function Attrs: uwtable(sync)
+define internal %Point @"*Point::new<Int32, Int32>:Point"(i32 %x, i32 %y) #1 {
+alloca:
+  %_ = alloca %Point, align 8
+  %0 = alloca %Point, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Point, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Point, ptr %0, align 4
+  store %Point %1, ptr %_, align 4
+  %2 = call i32 @"*Point#initialize<Int32, Int32>:Int32"(ptr %_, i32 %x, i32 %y)
+  %3 = load %Point, ptr %_, align 4
+  ret %Point %3
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Point#initialize<Int32, Int32>:Int32"(ptr %self, i32 %x, i32 %y) #1 {
+entry:
+  %0 = getelementptr inbounds %Point, ptr %self, i32 0, i32 0
+  store i32 %x, ptr %0, align 4
+  %1 = getelementptr inbounds %Point, ptr %self, i32 0, i32 1
+  store i32 %y, ptr %1, align 4
+  ret i32 %y
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Point#sum:Int32"(ptr %self) #1 {
+entry:
+  %0 = getelementptr inbounds %Point, ptr %self, i32 0, i32 0
+  %1 = load i32, ptr %0, align 4
+  %2 = getelementptr inbounds %Point, ptr %self, i32 0, i32 1
+  %3 = load i32, ptr %2, align 4
+  %4 = add i32 %1, %3
+  ret i32 %4
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noinline }

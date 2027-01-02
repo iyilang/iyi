@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_typeof_union_new_broken.iyi:3:16
+
+ 3 | puts typeof(x).new
+                    ^--
+Error: can't create instance of a union type

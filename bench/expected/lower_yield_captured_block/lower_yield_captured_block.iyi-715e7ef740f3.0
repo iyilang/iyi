@@ -1,0 +1,122 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"->" = type { ptr, ptr }
+%closure_1 = type { i32 }
+%Nil = type {}
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.total.3A.Int32() #2
+  %1 = icmp eq i32 %0, 120
+  br i1 %1, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  call void @exit(i32 1)
+  unreachable
+
+exit:                                             ; preds = %then
+  call void @exit(i32 42)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.total.3A.Int32() #0 {
+alloca:
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%closure_1, ptr null, i32 1) to i64))
+  %sum = getelementptr inbounds %closure_1, ptr %1, i32 0, i32 0
+  store i32 10, ptr %sum, align 4
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @.7E.procProc.28.Int32.2C..20.Nil.29..5E.bench.2F.fixtures.2F.lower_yield_captured_block.2E.iyi.3A.20, ptr %2, align 8
+  %3 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr %1, ptr %3, align 8
+  %4 = load %"->", ptr %0, align 8
+  call void @.2A.Walker.3A..3A.each_one.3C..26.Proc.28.Int32.2C..20.Nil.29..3E..3A.Nil(%"->" %4)
+  %5 = load i32, ptr %sum, align 4
+  ret i32 %5
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable
+define internal void @.7E.procProc.28.Int32.2C..20.Nil.29..5E.bench.2F.fixtures.2F.lower_yield_captured_block.2E.iyi.3A.20(ptr %0, i32 %x) #0 {
+entry:
+  %sum = getelementptr inbounds %closure_1, ptr %0, i32 0, i32 0
+  %1 = load i32, ptr %sum, align 4
+  %2 = mul i32 %1, %x
+  store i32 %2, ptr %sum, align 4
+  ret void
+}
+
+; Function Attrs: uwtable
+define internal void @.2A.Walker.3A..3A.each_one.3C..26.Proc.28.Int32.2C..20.Nil.29..3E..3A.Nil(%"->" %block) #0 {
+entry:
+  %0 = extractvalue %"->" %block, 0
+  %1 = extractvalue %"->" %block, 1
+  %2 = icmp eq ptr %1, null
+  br i1 %2, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  %3 = call %Nil %0(i32 3)
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %4 = call %Nil %0(ptr %1, i32 3)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  call void @.2A.Walker.3A..3A.forward.3C..26.Proc.28.Int32.2C..20.Nil.29..3E..3A.Nil(%"->" %block)
+  ret void
+}
+
+; Function Attrs: uwtable
+define internal void @.2A.Walker.3A..3A.forward.3C..26.Proc.28.Int32.2C..20.Nil.29..3E..3A.Nil(%"->" %block) #0 {
+entry:
+  %0 = extractvalue %"->" %block, 0
+  %1 = extractvalue %"->" %block, 1
+  %2 = icmp eq ptr %1, null
+  br i1 %2, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  %3 = call %Nil %0(i32 4)
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %4 = call %Nil %0(ptr %1, i32 4)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  ret void
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

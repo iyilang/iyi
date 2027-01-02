@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_proc_metaclass_ivar_refused.iyi:4:10
+
+ 4 | -> { @held }.call
+          ^----
+Error: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead

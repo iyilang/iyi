@@ -1,0 +1,7 @@
+site 0 MacroExpression 2:3 text="\"Çemal\""
+site 1 MacroExpression 3:3 text="\"ÇemalÇa\""
+site 2 MacroExpression 4:3 text="\"Ssa\""
+site 3 MacroExpression 5:3 text="\"SsStraÃe\""
+site 4 MacroExpression 6:3 text="\"xyyx\""
+site 5 MacroExpression 7:3 text="\"habbb\""
+output text="  \"Çemal\"\n  \"ÇemalÇa\"\n  \"Ssa\"\n  \"SsStraÃe\"\n  \"xyyx\"\n  \"habbb\"\n"

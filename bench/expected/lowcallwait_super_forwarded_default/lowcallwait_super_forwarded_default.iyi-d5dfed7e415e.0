@@ -1,0 +1,91 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Child = type { i32, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Child:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @"*Child::new<Int32, Int32>:Child"(i32 3, i32 4) #4
+  %1 = getelementptr inbounds %Child, ptr %0, i32 0, i32 1
+  %2 = load i32, ptr %1, align 4
+  call void @exit(i32 %2)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Child::new<Int32, Int32>:Child"(i32 %a, i32 %b) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Child, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Child, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Child, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Child:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call i32 @"*Child#initialize<Int32, Int32>:Int32"(ptr %3, i32 %a, i32 %b)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Child#initialize<Int32, Int32>:Int32"(ptr %self, i32 %a, i32 %b) #1 {
+entry:
+  %0 = call i32 @"*Child^Base#initialize<Int32>:Int32"(ptr %self, i32 %a)
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Child^Base#initialize<Int32>:Int32"(ptr %self, i32 %a) #1 {
+alloca:
+  %b = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 0, ptr %b, align 4
+  %0 = load i32, ptr %b, align 4
+  %1 = call i32 @"*Child^Base#initialize<Int32, Int32>:Int32"(ptr %self, i32 %a, i32 %0)
+  ret i32 %1
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Child^Base#initialize<Int32, Int32>:Int32"(ptr %self, i32 %a, i32 %b) #1 {
+entry:
+  %0 = getelementptr inbounds %Child, ptr %self, i32 0, i32 1
+  store i32 %a, ptr %0, align 4
+  ret i32 %a
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

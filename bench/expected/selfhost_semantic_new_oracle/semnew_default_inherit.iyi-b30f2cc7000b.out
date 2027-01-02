@@ -1,0 +1,4 @@
+def Base.new(v) vis public body [Assign,Call,If,Var] init(v)
+init Base#initialize(v) vis protected
+call 12:5 Plain.new() -> Plain target new() targets 1
+call 13:5 Child.new(Int32) -> Child target new(v) targets 1

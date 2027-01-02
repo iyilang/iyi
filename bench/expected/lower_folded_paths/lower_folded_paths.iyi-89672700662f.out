@@ -1,0 +1,1 @@
+cc @TMP0@/lower_folded_paths.o -o @TMP0@/lower_folded_paths  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_self_receiver_broken.iyi:4:18
+
+ 4 | def self.all : Array(self)
+                    ^
+Error: method Child.all must return Array(Child) but it is returning Array(Base)
+
+Array(Base) is not in the declared type

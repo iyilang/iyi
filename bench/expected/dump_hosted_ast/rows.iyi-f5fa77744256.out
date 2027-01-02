@@ -1,0 +1,3 @@
+FunDef name="f" real_name="f"
+  body:
+    Nop

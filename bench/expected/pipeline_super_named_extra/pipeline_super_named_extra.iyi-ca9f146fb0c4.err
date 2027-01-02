@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_super_named_extra.iyi:14:5
+
+ 14 | super(a, **o)
+      ^----
+Error: no parameter named 'z'
+
+Overloads are:
+ - P#initialize(a : Int32)

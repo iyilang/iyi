@@ -1,0 +1,32 @@
+== Holder
+llvm_type: ptr
+llvm_type(wants_size): ptr
+llvm_struct_type: %Holder
+offsets: 0 8 16
+llvm_embedded_type: ptr
+size: 8
+align: 8
+passed_by_value: false
+ivars: @count:Int32 @next:Node @other:Node
+layout: alloc=24 cap=24 scan=8 16
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: ptr
+intrinsic_return_type: ptr
+passed_indirectly: false
+== Node
+llvm_type: ptr
+llvm_type(wants_size): ptr
+llvm_struct_type: %Node
+offsets: -
+llvm_embedded_type: ptr
+size: 8
+align: 8
+passed_by_value: false
+ivars: -
+layout: alloc=0 cap=0 scan=-
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: ptr
+intrinsic_return_type: ptr
+passed_indirectly: false

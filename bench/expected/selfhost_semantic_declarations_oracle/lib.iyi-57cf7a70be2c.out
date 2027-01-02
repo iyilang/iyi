@@ -1,0 +1,22 @@
+Type: Lib (module)
+  visibility: public
+  abstract: false
+  Type: Lib::Box (class)
+    visibility: public
+    abstract: false
+    type_vars: [T]
+    superclass: Reference
+    Ivar: Lib::Box#@value
+      type: T
+    IvarOrder: [@value]
+    parents: [Reference]
+    Def: initialize
+      visibility: public
+      abstract: false
+      args: [value : T]
+      return_type: nil
+    Def: new
+      visibility: public
+      abstract: false
+      args: [value : T]
+      return_type: nil

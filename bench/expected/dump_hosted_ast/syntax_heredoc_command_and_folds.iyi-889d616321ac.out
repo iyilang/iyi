@@ -1,0 +1,49 @@
+Expressions keyword=none
+  Def name="daemon_usage"
+    return_type:
+      Path names=String global=false
+    body:
+      StringInterpolation
+        StringLiteral value="Usage: "
+        InstanceVar name="@program_name"
+        StringLiteral value=" daemon [start|build]\n\n    "
+        InstanceVar name="@program_name"
+        StringLiteral value=" start\nDone"
+  Def name="plain_heredoc"
+    body:
+      StringInterpolation
+        StringLiteral value="one\n  two"
+  Assign
+    target:
+      Var name="x"
+    value:
+      Call name="`"
+        args:
+          StringLiteral value="id --version 2> /dev/null || true"
+  Assign
+    target:
+      Var name="y"
+    value:
+      Call name="`"
+        args:
+          StringInterpolation
+            Call name="tool"
+            StringLiteral value=" --version"
+  Assign
+    target:
+      Var name="s"
+    value:
+      StringLiteral value="x"
+  Assign
+    target:
+      Var name="t"
+    value:
+      StringLiteral value="abcd"
+  Assign
+    target:
+      Var name="u"
+    value:
+      StringInterpolation
+        StringLiteral value="pre"
+        NumberLiteral value="1" kind=i32
+        StringLiteral value="post"

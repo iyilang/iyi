@@ -44,7 +44,7 @@ fail() { echo "FAIL: $*"; failed=1; }
 DRV="$WORK/cache-driver$EXE"
 FIX=bench/fixtures/native_code_cache
 build_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path bench/native_code_cache_exercise.iyi)" >"$1.log" 2>&1
+  ./bench/lib/hosted build -o "$(native_path "$1")" "$(native_path bench/native_code_cache_exercise.iyi)" >"$1.log" 2>&1
 }
 
 # driver DRV ARG...: the driver, at most 300 seconds; 0 when it exited 0, 1 for a check it says failed, 2 for anything else. Its

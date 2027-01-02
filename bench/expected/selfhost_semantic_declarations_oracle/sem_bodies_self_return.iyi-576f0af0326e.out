@@ -1,0 +1,23 @@
+Type: Box (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Box#@v
+    type: Int32
+  IvarOrder: [@v]
+  parents: [Reference]
+  Def: copy
+    visibility: public
+    abstract: false
+    args: []
+    return_type: self
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [v : Int32]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [v : Int32]
+    return_type: nil

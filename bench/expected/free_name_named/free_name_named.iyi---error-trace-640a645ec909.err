@@ -1,0 +1,8 @@
+In free_name_named.iyi:6:17
+
+ 6 | puts pair(a: 1, b: wide)
+                     ^
+Error: expected argument 'b' to 'pair' to be Int32, not Int64
+
+Overloads are:
+ - pair(a : T, b : T) forall T

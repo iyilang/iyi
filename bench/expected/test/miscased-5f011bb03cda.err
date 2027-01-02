@@ -1,0 +1,1 @@
+Error: miscased/y_test.IYI ends in `.IYI`, and an iyi source file ends in `.iyi`: the language is read off the extension, in lower case, on every system. Rename it y_test.iyi

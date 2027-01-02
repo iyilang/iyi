@@ -1,0 +1,152 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Left = type {}
+%"(Left | Right)" = type { i32, [1 x i64] }
+%Right = type {}
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Left:type_id" = internal constant i32 33
+@"Right:type_id" = internal constant i32 34
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*pick<Bool>:Int32"(i1 false) #4
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*pick<Bool>:Int32"(i1 %flag) #1 {
+alloca:
+  %0 = alloca %Left, align 8
+  %1 = alloca %"(Left | Right)", align 8
+  %2 = alloca %Right, align 8
+  %3 = alloca %"(Left | Right)", align 8
+  %value = alloca i32, align 4
+  %value4 = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = call %Left @"*Left::new:Left"()
+  store %Left %4, ptr %0, align 1
+  %5 = load i32, ptr @"Left:type_id", align 4
+  %6 = getelementptr inbounds %"(Left | Right)", ptr %1, i32 0, i32 0
+  store i32 %5, ptr %6, align 4
+  %7 = getelementptr inbounds %"(Left | Right)", ptr %1, i32 0, i32 1
+  %8 = load %Left, ptr %0, align 1
+  store %Left %8, ptr %7, align 1
+  %9 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %9, align 4
+  %10 = getelementptr inbounds i8, ptr %1, i64 8
+  store i64 0, ptr %10, align 8
+  br label %exit
+
+else:                                             ; preds = %entry
+  %11 = call %Right @"*Right::new:Right"()
+  store %Right %11, ptr %2, align 1
+  %12 = load i32, ptr @"Right:type_id", align 4
+  %13 = getelementptr inbounds %"(Left | Right)", ptr %3, i32 0, i32 0
+  store i32 %12, ptr %13, align 4
+  %14 = getelementptr inbounds %"(Left | Right)", ptr %3, i32 0, i32 1
+  %15 = load %Right, ptr %2, align 1
+  store %Right %15, ptr %14, align 1
+  %16 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %16, align 4
+  %17 = getelementptr inbounds i8, ptr %3, i64 8
+  store i64 0, ptr %17, align 8
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %18 = phi ptr [ %1, %then ], [ %3, %else ]
+  %19 = getelementptr inbounds %"(Left | Right)", ptr %18, i32 0, i32 0
+  %20 = load i32, ptr %19, align 4
+  %21 = load i32, ptr @"Left:type_id", align 4
+  %22 = icmp eq i32 %21, %20
+  br i1 %22, label %current_def, label %next_def
+
+current_def:                                      ; preds = %exit
+  %23 = getelementptr inbounds %"(Left | Right)", ptr %18, i32 0, i32 1
+  store i32 1, ptr %value, align 4
+  %24 = load i32, ptr %value, align 4
+  %25 = add i32 %24, 40
+  br label %exit1
+
+next_def:                                         ; preds = %exit
+  %26 = load i32, ptr @"Right:type_id", align 4
+  %27 = icmp eq i32 %26, %20
+  br i1 %27, label %current_def2, label %next_def3
+
+exit1:                                            ; preds = %current_def2, %current_def
+  %28 = phi i32 [ %25, %current_def ], [ %31, %current_def2 ]
+  ret i32 %28
+
+current_def2:                                     ; preds = %next_def
+  %29 = getelementptr inbounds %"(Left | Right)", ptr %18, i32 0, i32 1
+  store i32 2, ptr %value4, align 4
+  %30 = load i32, ptr %value4, align 4
+  %31 = add i32 %30, 40
+  br label %exit1
+
+next_def3:                                        ; preds = %next_def
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define internal %Left @"*Left::new:Left"() #1 {
+alloca:
+  %x = alloca %Left, align 8
+  %0 = alloca %Left, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Left, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Left, ptr %0, align 1
+  store %Left %1, ptr %x, align 1
+  %2 = load %Left, ptr %x, align 1
+  ret %Left %2
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal %Right @"*Right::new:Right"() #1 {
+alloca:
+  %x = alloca %Right, align 8
+  %0 = alloca %Right, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Right, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Right, ptr %0, align 1
+  store %Right %1, ptr %x, align 1
+  %2 = load %Right, ptr %x, align 1
+  ret %Right %2
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

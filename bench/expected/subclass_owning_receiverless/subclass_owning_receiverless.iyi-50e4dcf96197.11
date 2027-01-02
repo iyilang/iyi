@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/boundary/untyped_parent_own_local.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "untyped_parent_own_local/untyped_parent_own_local.iyi-2606c2a5e2d7" "$@"

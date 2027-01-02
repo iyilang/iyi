@@ -1,0 +1,96 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Def Nil
+6:3 Def Nil
+11:1 ClassDef Nil
+12:3 Expressions Nil
+12:3 TypeDeclaration Nil
+14:3 Def Nil
+18:3 Def Nil
+22:3 Def Nil
+31:1 Def Nil
+35:1 Def Nil
+39:1 Def Nil
+43:1 Def Nil
+51:1 Def Nil
+66:1 Def Nil
+73:1 Def Nil
+81:1 Def Nil
+89:1 Assign FlowHolder
+89:1 Var FlowHolder
+89:10 Call FlowHolder
+89:10 Path FlowHolder.class
+89:25 NilLiteral Nil
+90:1 Assign Int32
+90:1 Var Int32
+90:5 Call Int32
+90:17 NilLiteral Nil
+90:22 Var FlowHolder
+91:1 Assign Int32
+91:1 Var Int32
+91:5 Call Int32
+91:16 NilLiteral Nil
+92:1 Assign Int32
+92:1 Var Int32
+92:5 Call Int32
+92:14 NilLiteral Nil
+93:1 Assign Int32
+93:1 Var Int32
+93:5 Call Int32
+93:17 NilLiteral Nil
+94:1 Assign Int32
+94:1 Var Int32
+94:5 Call Int32
+94:5 Var FlowHolder
+95:1 Assign (FlowItem | Nil)
+95:1 Var (FlowItem | Nil)
+95:9 Call (FlowItem | Nil)
+95:21 BoolLiteral Bool
+96:1 Assign Int32
+96:1 Var Int32
+96:10 If Int32
+96:13 Assign (FlowItem | Nil)
+96:13 Var (FlowItem | Nil)
+96:21 Var (FlowItem | Nil)
+97:12 Expressions Int32
+97:12 Assign FlowItem
+97:12 Var FlowItem
+97:21 Var FlowItem
+98:12 If Int32
+98:15 Call Bool
+98:15 Var FlowItem
+99:14 Call Int32
+99:24 Var FlowItem
+101:14 Call Int32
+101:14 Var FlowItem
+103:10 If Int32
+103:16 Assign (FlowItem | Nil)
+103:16 Var (FlowItem | Nil)
+103:24 Call (FlowItem | Nil)
+103:24 Var FlowHolder
+104:12 Call Int32
+104:12 Var FlowItem
+106:12 Call Int32
+106:26 Var Nil
+108:1 Assign Int32
+108:1 Var Int32
+108:11 If Int32
+108:14 And (Bool | Nil)
+108:15 Assign (FlowItem | Nil)
+108:15 Var (FlowItem | Nil)
+108:23 Var (FlowItem | Nil)
+108:33 Call Bool
+108:33 Var FlowItem
+109:13 Call Int32
+109:13 Var FlowItem
+111:13 NumberLiteral Int32
+113:1 Assign Int32
+113:1 Var Int32
+113:11 If Int32
+113:18 Assign (FlowItem | Nil)
+113:18 Var (FlowItem | Nil)
+113:26 Var (FlowItem | Nil)
+116:3 Call Int32
+116:3 Var FlowItem
+114:3 Call Int32
+114:17 Var Nil

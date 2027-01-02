@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In new_class_var_assigned.iyi:40:29
+
+ 40 | g.spawn(unit: :new) { @@c = 7 }
+                            ^
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread assigns `@@c`, a class variable, so every thread that reaches it shares one mutable cell: a data race (SPEC.md III.4.5). Keep the value in an `Atomic`, or behind a `Mutex` (std/mutex)

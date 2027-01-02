@@ -1,0 +1,16 @@
+1:1 Def Nil
+9:1 ClassDef Nil
+10:3 Def Nil
+15:1 Assign Int32
+15:1 Var Int32
+15:6 Call Int32
+15:13 NumberLiteral Int32
+15:16 NumberLiteral Int32
+16:1 Assign Box
+16:1 Var Box
+16:7 Call Box
+16:7 Path Box.class
+17:1 Assign Int32
+17:1 Var Int32
+17:6 Call Int32
+17:6 Var Box

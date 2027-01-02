@@ -1,0 +1,151 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="__temp_1"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="__temp_2"
+    value:
+      StringLiteral value="two"
+  Assign
+    target:
+      Var name="a"
+    value:
+      Var name="__temp_1"
+  Assign
+    target:
+      Var name="b"
+    value:
+      Var name="__temp_2"
+  Assign
+    target:
+      Var name="__temp_3"
+    value:
+      Var name="b"
+  Assign
+    target:
+      Var name="__temp_4"
+    value:
+      Var name="a"
+  Assign
+    target:
+      Var name="__temp_5"
+    value:
+      NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="c"
+    value:
+      Var name="__temp_3"
+  Assign
+    target:
+      Var name="d"
+    value:
+      Var name="__temp_4"
+  Assign
+    target:
+      Var name="e"
+    value:
+      Var name="__temp_5"
+  Assign
+    target:
+      Var name="__temp_6"
+    value:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_8"
+          value:
+            Call name="unsafe_build"
+              obj:
+                Generic
+                  name:
+                    Path names=Array global=true
+                  type_vars:
+                    TypeOf
+                      NumberLiteral value="1" kind=i32
+                      NumberLiteral value="2" kind=i32
+              args:
+                NumberLiteral value="2" kind=i32
+        Assign
+          target:
+            Var name="__temp_9"
+          value:
+            Call name="to_unsafe"
+              obj:
+                Var name="__temp_8"
+        Call name="[]="
+          obj:
+            Var name="__temp_9"
+          args:
+            NumberLiteral value="0" kind=i32
+            NumberLiteral value="1" kind=i32
+        Call name="[]="
+          obj:
+            Var name="__temp_9"
+          args:
+            NumberLiteral value="1" kind=i32
+            NumberLiteral value="2" kind=i32
+        Var name="__temp_8"
+  Assign
+    target:
+      Var name="__temp_7"
+    value:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_10"
+          value:
+            Call name="new"
+              obj:
+                Generic
+                  name:
+                    Path names=Hash global=true
+                  type_vars:
+                    TypeOf
+                      NumberLiteral value="3" kind=i32
+                    TypeOf
+                      NumberLiteral value="4" kind=i32
+        Call name="[]="
+          obj:
+            Var name="__temp_10"
+          args:
+            NumberLiteral value="3" kind=i32
+            NumberLiteral value="4" kind=i32
+        Var name="__temp_10"
+  Assign
+    target:
+      Var name="f"
+    value:
+      Var name="__temp_6"
+  Assign
+    target:
+      Var name="g"
+    value:
+      Var name="__temp_7"
+  Assign
+    target:
+      Var name="__temp_11"
+    value:
+      Call name="+"
+        obj:
+          Var name="a"
+        args:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="__temp_12"
+    value:
+      Var name="c"
+  Assign
+    target:
+      Var name="h"
+    value:
+      Var name="__temp_11"
+  Assign
+    target:
+      Var name="i"
+    value:
+      Var name="__temp_12"

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In main.iyi:28:30
+
+ 28 | buffer = uninitialized UInt8[sizeof(Hold)]
+                                   ^
+Error: sizeof(Hold) measured 8 here

@@ -1,0 +1,9 @@
+In import_syntax.iyi:2:1
+
+ 2 | import geo/c::{shout}
+     ^
+Error: while importing "geo/c"
+
+
+In geo/c.iyi:6:1
+Error: expecting 'end' to close the def that began at line 3, not the end of the file

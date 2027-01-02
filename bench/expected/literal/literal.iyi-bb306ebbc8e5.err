@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In literal.iyi:3:8
+
+ 3 | puts x == 1
+            ^
+Error: `==` of UInt32 and Int32 is in `std/int`: `import std/int`

@@ -1,0 +1,26 @@
+In macro_method_class.iyi:6:3
+
+ 6 | m [1]
+     ^
+Error: expanding macro
+
+
+In macro_method_class.iyi:2:8
+
+ 2 | {{ x.map(&.foo) }}
+          ^--
+Error: undefined macro method 'NumberLiteral#foo'
+
+
+In macro_method_class.iyi:2:14
+
+ 2 | {{ x.map(&.foo) }}
+                ^--
+Error: undefined macro method 'NumberLiteral#foo'
+
+
+In macro_method_class.iyi:6:6
+
+ 6 | m [1]
+        ^
+Error: undefined macro method 'NumberLiteral#foo'

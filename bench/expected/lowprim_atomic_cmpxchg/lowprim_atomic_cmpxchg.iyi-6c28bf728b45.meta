@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_atomic_cmpxchg.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_atomic_cmpxchg.iyi-6c28bf728b45.0"
+  ],
+  [
+   "@TMP0@/lowprim_atomic_cmpxchg.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_atomic_cmpxchg.iyi-6c28bf728b45.1"
+  ]
+ ]
+}

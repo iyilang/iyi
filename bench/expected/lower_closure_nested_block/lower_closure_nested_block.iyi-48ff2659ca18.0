@@ -1,0 +1,100 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"->" = type { ptr, ptr }
+%closure_1 = type { i32 }
+%closure_2 = type { i32, ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %reader = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call %"->" @"*make_nested:Proc(Int32)"() #3
+  store %"->" %0, ptr %reader, align 8
+  %1 = load %"->", ptr %reader, align 8
+  %2 = extractvalue %"->" %1, 0
+  %3 = extractvalue %"->" %1, 1
+  %4 = icmp eq ptr %3, null
+  br i1 %4, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  %5 = call i32 %2()
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %6 = call i32 %2(ptr %3)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  %7 = phi i32 [ %5, %ctx_is_null ], [ %6, %ctx_is_not_null ]
+  %8 = sub i32 %7, 35
+  call void @exit(i32 %8)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"->" @"*make_nested:Proc(Int32)"() #1 {
+alloca:
+  %value = alloca i32, align 4
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%closure_1, ptr null, i32 1) to i64))
+  %outer = getelementptr inbounds %closure_1, ptr %1, i32 0, i32 0
+  store i32 30, ptr %outer, align 4
+  store i32 5, ptr %value, align 4
+  %2 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%closure_2, ptr null, i32 1) to i64))
+  %inner = getelementptr inbounds %closure_2, ptr %2, i32 0, i32 0
+  %parent = getelementptr inbounds %closure_2, ptr %2, i32 0, i32 1
+  store ptr %1, ptr %parent, align 8
+  %3 = load i32, ptr %value, align 4
+  store i32 %3, ptr %inner, align 4
+  %4 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc(Int32)^bench/fixtures/lower_closure_nested_block.iyi:13", ptr %4, align 8
+  %5 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr %2, ptr %5, align 8
+  %6 = load %"->", ptr %0, align 8
+  ret %"->" %6
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"~procProc(Int32)^bench/fixtures/lower_closure_nested_block.iyi:13"(ptr %0) #1 {
+entry:
+  %inner = getelementptr inbounds %closure_2, ptr %0, i32 0, i32 0
+  %parent_ptr = getelementptr inbounds %closure_2, ptr %0, i32 0, i32 1
+  %parent = load ptr, ptr %parent_ptr, align 8
+  %outer = getelementptr inbounds %closure_1, ptr %parent, i32 0, i32 0
+  %1 = load i32, ptr %outer, align 4
+  %2 = load i32, ptr %inner, align 4
+  %3 = add i32 %1, %2
+  ret i32 %3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

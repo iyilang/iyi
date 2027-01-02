@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In free_name_nil.iyi:5:16
+
+ 5 | puts pair(nil, 1)
+                    ^
+Error: expected argument #2 to 'pair' to be Nil, not Int32
+
+Overloads are:
+ - pair(a : T, b : T) forall T

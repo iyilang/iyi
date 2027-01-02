@@ -1,0 +1,49 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_cell_written.iyi",
+   "share_elements_no_block.iyi-a045b2535058.0"
+  ],
+  [
+   "@TMP0@/boundary/new_made_initializer.iyi",
+   "share_elements_no_block.iyi-a045b2535058.1"
+  ],
+  [
+   "@TMP0@/boundary/plain_box_stays.native-boundary-compiler",
+   "share_elements_no_block.iyi-a045b2535058.2.gz"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.native-boundary-compiler",
+   "share_elements_no_block.iyi-a045b2535058.3.gz"
+  ],
+  [
+   "@TMP0@/boundary/share_crossing_unknown.hosted.txt",
+   "share_elements_no_block.iyi-a045b2535058.4"
+  ],
+  [
+   "@TMP0@/boundary/share_elements_no_block.hosted.txt",
+   "share_elements_no_block.iyi-a045b2535058.5"
+  ],
+  [
+   "@TMP0@/boundary/share_no_block.hosted.txt",
+   "share_elements_no_block.iyi-a045b2535058.6"
+  ],
+  [
+   "@TMP0@/boundary/share_positional.hosted.txt",
+   "share_elements_no_block.iyi-a045b2535058.7"
+  ],
+  [
+   "@TMP0@/boundary/share_positional.iyi",
+   "share_elements_no_block.iyi-a045b2535058.8"
+  ],
+  [
+   "@TMP0@/boundary/share_unknown_argument.hosted.txt",
+   "share_elements_no_block.iyi-a045b2535058.9"
+  ],
+  [
+   "@TMP0@/boundary/share_unknown_argument.iyi",
+   "share_elements_no_block.iyi-a045b2535058.10"
+  ]
+ ]
+}

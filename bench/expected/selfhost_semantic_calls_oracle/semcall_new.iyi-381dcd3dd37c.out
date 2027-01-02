@@ -1,0 +1,8 @@
+Foo.new(1) => Foo.class::new(Int32) -> needs body typing [cover all]
+Foo.new("a") => Foo.class::new(String) -> needs body typing [cover all]
+Foo.new(true) => none
+Solo.new(1) => Solo.class::new(Int32) -> Solo [cover all]
+Solo.new(true) => Solo.class::new(Bool) -> needs body typing [cover all]
+Foo.new(1) => ok
+Baz.new(1) => ok
+Foo.new(1, 2) => error: wrong number of arguments for 'Foo.new' (given 2, expected 1)

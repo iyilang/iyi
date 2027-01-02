@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In new_generic_wrap.iyi:37:25
+
+ 37 | g.spawn(unit: :new) { w.v.size }
+                            ^
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread captures `w : Wrap(Array(Int32))`, which is not Share: Wrap(Array(Int32))'s field @v : Array(Int32) is not shareable: Array(Int32)'s field @size is assigned in `append` (SPEC.md III.4.4)

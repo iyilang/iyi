@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_recursive_named_mixed.o -o @TMP0@/lowcall_recursive_named_mixed  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

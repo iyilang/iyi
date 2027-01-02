@@ -1,0 +1,78 @@
+UInt32 891568578
+Int32 64
+String "98755ce7a0d431b5d7b8ec8e343ada3bcaa4f6c44ca468cffcbaa9c273634dd7"
+String "0cc175b9c0f1b6a831c399e269772661"
+String "0ca623e2855f2c75c842ad302fe820e41b4d197d"
+String "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+String "fb8e20fc2e4c3f248c60c39bd652f3c1347298bb977b8b4d5903b85055620603"
+String "03.14|ab   |   cd|"
+String "1.234500e+03 0.0001"
+3
+Nil nil
+String "+3  4 %"
+String "ab"
+String "3 x"
+String "1 b"
+String "1-b"
+String "ff FF 10 101 00000101"
+Array(Int32) [1, 2, 3]
+Int32 1
+Int32 1
+Int32 3
+Int32 0
+[1, 2]
+3
+Int32 0
+"x"
+Int32 0
+[1, 2]
+Array(Int32) [1, 2]
+{"a" => 1}
+Hash(String, Int32) {"a" => 1}
+1bNil nil
+1
+b
+
+Nil nil
+Int32 5
+Int32 1
+Array(String) ["WARN app"]
+Int32 1
+Array(String) ["hi"]
+Array(String) ["lazy"]
+Std::Log::Severity DEBUG
+Hash(String, String) {"id" => "7"}
+6613Nil nil
+String "line1\nline2\n\nend"
+(UInt8 | Nil) 108
+String "lin"
+(String | Nil) "line1\n"
+(String | Nil) "line2\n"
+(String | Nil) "line1"
+(String | Nil) "line1\n"
+Int32 16
+String "a1c"
+String "x\n3"
+String "Usage: x\nSep\n  -h, --help  Help"
+String "-n"
+String "bob"
+String "-z"
+Array(String) ["x"]
+Array(String) ["a", "b"]
+String "Usage: x\n  -v  Talk"
+Bool true
+(String | Nil) "key"
+(String | Nil) "key = 12"
+Bool true
+Bool false
+Int32 3
+String "key "
+String " = 12; rest"
+String "ey"
+(String | Nil) "key"
+(String | Nil) "k"
+(String | Nil) "key"
+(String | Nil) "key"
+(String | Nil) "key ="
+(Int32 | Nil) 3
+(Int32 | Nil) 4

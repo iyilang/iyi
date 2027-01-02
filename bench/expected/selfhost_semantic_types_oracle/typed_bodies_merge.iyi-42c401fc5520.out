@@ -1,0 +1,7 @@
+merge(Union(Int32, String), Nil) => (Int32 | String | Nil)
+merge(Nil, Union(Int32, String)) => (Int32 | String | Nil)
+merge(Union(Int32, String), Int32) => (Int32 | String)
+merge(Union(Int32, Union(String, Bool)), Nil) => (Bool | Int32 | String | Nil)
+merge(Union(Int32, Nil), Nil) => (Int32 | Nil)
+lookup(program, Union(Animal)) => Animal
+lookup(program, Union(Animal, Dog)) => Animal+

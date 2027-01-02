@@ -1,0 +1,25 @@
+Expressions: Box(Int32 | String)
+  ClassDef: Nil
+    name: Box
+  TypeDeclaration: Int32
+  Assign: Box(Int32 | String)
+    target:
+      Var: Box(Int32 | String)
+        name: b
+    value:
+      Call: Box(Int32 | String)
+        name: new
+        obj:
+          Path: Box(T).class
+            names: [Box]
+        args:
+          Var: (Int32 | String)
+            name: c
+  Assign: String
+    target:
+      Var: String
+        name: c
+    value:
+      StringLiteral: String
+        value: "s"
+  TypeDeclaration: Box(Int32 | String)

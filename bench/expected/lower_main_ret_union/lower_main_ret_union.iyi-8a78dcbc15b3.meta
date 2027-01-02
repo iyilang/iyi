@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_main_ret_union.cross.x86_64-pc-windows-msvc.ll",
+   "lower_main_ret_union.iyi-8a78dcbc15b3.0"
+  ],
+  [
+   "@TMP0@/lower_main_ret_union.cross.x86_64-pc-windows-msvc.o",
+   "lower_main_ret_union.iyi-8a78dcbc15b3.1"
+  ]
+ ]
+}

@@ -1,0 +1,53 @@
+Expressions keyword=none
+  Def name="keeps"
+    block_arg:
+      Arg name="block"
+    body:
+      Call name="call"
+        obj:
+          Var name="block"
+  Def name="drops"
+    body:
+      Yield
+  Def name="keeps_inside_a_block"
+    block_arg:
+      Arg name="block"
+    body:
+      Call name="times"
+        obj:
+          NumberLiteral value="3" kind=i32
+        block:
+          Block args=[] splat=none:
+            Call name="call"
+              obj:
+                Var name="block"
+  Def name="keeps_restricted"
+    block_arg:
+      Arg name="block"
+        restriction:
+          ProcNotation
+            inputs:
+              Path names=Int32 global=false
+            output:
+              Path names=Int32 global=false
+    body:
+      Call name="call"
+        obj:
+          Var name="block"
+        args:
+          NumberLiteral value="1" kind=i32
+  Def name="yields_restricted"
+    block_arg:
+      Arg name="block"
+        restriction:
+          ProcNotation
+            inputs:
+              Path names=Int32 global=false
+            output:
+              Path names=Int32 global=false
+    body:
+      Yield
+        NumberLiteral value="1" kind=i32
+  Def name="calls_another_block"
+    body:
+      Call name="block"

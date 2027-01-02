@@ -1,0 +1,8 @@
+Slice[1, 2, 3]
+Slice[7, 7]
+Slice[0, 2]
+true
+false
+Std::Slice::Slice(Int32)
+Std::Slice::Slice(Int32)
+true

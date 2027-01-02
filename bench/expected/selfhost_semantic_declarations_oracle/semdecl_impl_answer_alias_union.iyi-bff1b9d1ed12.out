@@ -1,0 +1,32 @@
+Type: Go (trait)
+  visibility: public
+  abstract: false
+  Def: go
+    visibility: public
+    abstract: true
+    args: [x : I]
+    return_type: Int32
+  Def: un
+    visibility: public
+    abstract: true
+    args: [x : Int32 | String]
+    return_type: Int32
+Type: I (alias)
+  visibility: public
+  abstract: false
+  aliased_type: Int32
+Type: Y (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Go, Struct]
+  Def: go
+    visibility: public
+    abstract: false
+    args: [x : Int32]
+    return_type: Int32
+  Def: un
+    visibility: public
+    abstract: false
+    args: [x : String | Int32]
+    return_type: Int32

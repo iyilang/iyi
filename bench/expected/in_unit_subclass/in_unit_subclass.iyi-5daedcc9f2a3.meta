@@ -1,0 +1,29 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/mutex_module_state_copied.native-boundary-compiler",
+   "in_unit_subclass.iyi-5daedcc9f2a3.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/new_early_constant.hosted",
+   "in_unit_subclass.iyi-5daedcc9f2a3.1"
+  ],
+  [
+   "@TMP0@/boundary/new_early_constant.hosted.txt",
+   "in_unit_subclass.iyi-5daedcc9f2a3.2"
+  ],
+  [
+   "@TMP0@/boundary/new_late_constant.hosted",
+   "in_unit_subclass.iyi-5daedcc9f2a3.3"
+  ],
+  [
+   "@TMP0@/boundary/new_late_constant.hosted.txt",
+   "in_unit_subclass.iyi-5daedcc9f2a3.4"
+  ],
+  [
+   "@TMP0@/boundary/unit_of_subclass.iyi",
+   "in_unit_subclass.iyi-5daedcc9f2a3.5"
+  ]
+ ],
+ "program": "@TMP0@/boundary/in_unit_subclass.hosted"
+}

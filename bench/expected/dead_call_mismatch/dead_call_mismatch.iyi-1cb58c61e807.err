@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In dead_call_mismatch.iyi:9:14
+
+ 9 | def size : Int32
+                ^----
+Error: method Mark#size must return Int32 but it is returning String
+
+String is not in the declared type

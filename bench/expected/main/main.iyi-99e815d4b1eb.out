@@ -1,0 +1,13 @@
+@REPO@/bench/fixtures/magic_names/main.iyi
+@REPO@/bench/fixtures/magic_names
+@REPO@/bench/fixtures/magic_names/main.iyi
+@REPO@/bench/fixtures/magic_names/main.iyi
+@REPO@/bench/fixtures/magic_names
+@REPO@/bench/fixtures/magic_names/sub/required.iyi
+@REPO@/bench/fixtures/magic_names/sub
+@REPO@/bench/fixtures/magic_names/sub/required.iyi
+.//magic_names/lib/where/names.iyi
+.//magic_names/lib/where
+.//magic_names/lib/where/names.iyi
+.//magic_names/lib/where/inner.iyi
+.//magic_names/lib/where

@@ -1,0 +1,8 @@
+[] of ::NoReturn
+[A]
+[A, B, Holder]
+[B]
+[A, B, Holder, C, C]
+5
+[A, B, Holder, C, C, E]
+[A, B, Holder, C, C, E]

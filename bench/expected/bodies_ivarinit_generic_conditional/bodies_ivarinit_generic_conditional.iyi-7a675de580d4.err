@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_ivarinit_generic_conditional.iyi:12:17
+
+ 12 | puts Box(Int32).new(1, true).value
+                      ^--
+Error: instance variable '@value' of Box(Int32) must be Int32, not Nil

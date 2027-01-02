@@ -1,0 +1,13 @@
+/a Nil 200
+/b Int32 200
+/c String 404
+/d Nil 201
+/e Array(Int32) 201
+Float64
+/f nil Bool 2
+/g 2 Nil v1
+Nil/p
+Int32/q
+String/r
+Nil/s7
+Bool/t7

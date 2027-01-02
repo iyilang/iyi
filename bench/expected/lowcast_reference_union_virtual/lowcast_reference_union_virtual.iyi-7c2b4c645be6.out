@@ -1,0 +1,1 @@
+cc @TMP0@/lowcast_reference_union_virtual.o -o @TMP0@/lowcast_reference_union_virtual  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

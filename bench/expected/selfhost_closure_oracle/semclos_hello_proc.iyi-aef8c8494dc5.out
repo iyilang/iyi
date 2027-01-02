@@ -1,0 +1,5 @@
+10:1 Def in top#captured_entry(UInt64) closure=0 self=0 vars=value:UInt64 mut=
+11:3 Proc in top#captured_entry(UInt64) closure=1 self=- vars= mut=
+1:1 Def in top#helper(UInt64) closure=0 self=0 vars= mut=
+6:1 Def in top#helper_entry() closure=0 self=0 vars= mut=
+7:3 Proc in top#helper_entry() closure=0 self=- vars= mut=

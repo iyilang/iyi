@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowconst_enum_sibling.cross.x86_64-pc-windows-msvc.ll",
+   "lowconst_enum_sibling.iyi-8123b83dc33d.0"
+  ],
+  [
+   "@TMP0@/lowconst_enum_sibling.cross.x86_64-pc-windows-msvc.o",
+   "lowconst_enum_sibling.iyi-8123b83dc33d.1"
+  ]
+ ]
+}

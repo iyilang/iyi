@@ -1,0 +1,47 @@
+Array(Int32)
+Array(String)
+true
+false
+false
+4
+8
+{5, "a"}
+{"s", 1}
+6
+s!
+7
+s?
+Array(Int32)
+Array(Int32)
+below Array(String)
+true
+Array(Int32)
+Array(Array(Int32))
+Array(Int32)
+Array(String)
+Array(Int32) true
+Array(String) false
+Array(Int32)
+Array(String)
+Array(Int32)
+Array(Symbol)
+Array(String)
+Array(Array(Int32))
+Array(Symbol)
+Array(Int32)
+Array(Symbol)
+Array(Array(Int32))
+Array(Array(Symbol))
+Array(Symbol)
+Array(Array(Array(Symbol)))
+Symbol
+Array(String)
+Array(Array(String))
+Array(Array(Array(String)))
+Array(Bool)
+Bool
+Int32
+Int32
+String
+Array(Array(Int32))
+Array(String)

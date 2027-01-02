@@ -1,0 +1,1 @@
+cc @TMP0@/hosted/asm_yield.o -o @TMP0@/hosted/asm_yield  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

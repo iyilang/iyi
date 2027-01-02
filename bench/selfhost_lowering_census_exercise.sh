@@ -12,7 +12,7 @@ export IYI_PATH="$REPO_NATIVE/src"
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 trap 'rm -rf "$WORK"' EXIT
-"$REPO/bin/iyi" build -o "$WORK_NATIVE/stage1$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+"$REPO/bench/lib/hosted" build -o "$WORK_NATIVE/stage1$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
 if [ "$HOST_OS" = darwin ]; then
   codesign -v --strict "$WORK/stage1$EXE" || exit 1
 else

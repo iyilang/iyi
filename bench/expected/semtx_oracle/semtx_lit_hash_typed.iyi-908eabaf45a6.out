@@ -1,0 +1,27 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      HashLiteral
+  Assign
+    target:
+      Var name="b"
+    value:
+      HashLiteral
+        entry:
+          key:
+            NumberLiteral value="1" kind=i32
+          value:
+            Call name="x"
+  Assign
+    target:
+      Var name="c"
+    value:
+      HashLiteral
+        entry:
+          key:
+            StringLiteral value="k"
+          value:
+            ArrayLiteral
+              NumberLiteral value="1" kind=i32

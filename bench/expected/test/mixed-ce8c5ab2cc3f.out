@@ -1,0 +1,28 @@
+@TMP0@/tests/mixed/b_fail_test.iyi: fail
+  before
+  ok - good
+  iyi: panic: assert_eq failed: one is two
+    expected: 1
+      actual: 2
+    at @TMP0@/tests/mixed/b_fail_test.iyi:6
+  FAIL - bad
+  ok - later
+  3 named tests: 2 passed, 1 failed
+@TMP0@/tests/mixed/c_plain_test.iyi: fail
+  out one
+  err two
+  
+  crlf line
+  out three
+  no newline
+@TMP0@/tests/mixed/d_nobuild_test.iyi: does not build
+  Showing last frame. Use --error-trace for full trace.
+  
+  In mixed/d_nobuild_test.iyi:1:1
+  
+   1 | this_name_is_not_defined
+       ^-----------------------
+  Error: undefined local variable or method 'this_name_is_not_defined' for top-level
+@TMP0@/tests/mixed/f_segv_test.iyi: fail
+  the program died of a memory fault. Outside a module marked `@[Unsafe]`, an iyi program cannot reach memory it does not own: this program marks none of its own; on a target without iyi's runtime it can also be the stack running out. If neither, it is a bug in iyi's own runtime or std, and ours to fix: https://github.com/iyilang/iyi/issues
+3 passed, 4 failed — a failing test prints above

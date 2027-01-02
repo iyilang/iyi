@@ -1,0 +1,92 @@
+Expressions keyword=none
+  MacroIf
+    cond:
+      Call name="flag?"
+        args:
+          SymbolLiteral value="linux"
+    then:
+      MacroLiteral value="\n  a = 1\n"
+    else:
+      MacroIf
+        cond:
+          Call name="flag?"
+            args:
+              SymbolLiteral value="darwin"
+        then:
+          MacroLiteral value="\n  a = 2\n"
+        else:
+          MacroLiteral value="\n  a = 3\n"
+  MacroIf
+    cond:
+      Call name="flag?"
+        args:
+          SymbolLiteral value="win32"
+    then:
+      Nop
+    else:
+      MacroLiteral value="\n  b = 4\n"
+  MacroFor vars=[x, i]
+    exp:
+      ArrayLiteral
+        NumberLiteral value="10" kind=i32
+        NumberLiteral value="20" kind=i32
+    body:
+      Expressions keyword=none
+        MacroLiteral value="\n  c_"
+        MacroExpression output=true
+          Var name="i"
+        MacroLiteral value=" = "
+        MacroExpression output=true
+          Var name="x"
+        MacroLiteral value="\n"
+  MacroIf
+    cond:
+      BoolLiteral value=true
+    then:
+      MacroLiteral value="\n  d = 5\n"
+    else:
+      Nop
+  MacroVerbatim
+    exp:
+      Expressions keyword=none
+        MacroLiteral value="\n  def unexpanded\n    "
+        MacroExpression output=true
+          Var name="not_expanded"
+        MacroLiteral value="\n  "
+        MacroLiteral value="end\n"
+  MacroExpression output=false
+    Assign
+      target:
+        Var name="ints"
+      value:
+        ArrayLiteral
+          StringLiteral value="Int8"
+          StringLiteral value="Int16"
+          StringLiteral value="Int32"
+  ClassDef struct=false abstract=false
+    name:
+      Path names=MacroHost global=false
+    body:
+      MacroFor vars=[name]
+        exp:
+          Var name="ints"
+        body:
+          Expressions keyword=none
+            MacroLiteral value="\n    def test_"
+            MacroExpression output=true
+              Call name="id"
+                obj:
+                  Var name="name"
+            MacroLiteral value="\n      "
+            MacroExpression output=true
+              Var name="name"
+            MacroLiteral value="\n    "
+            MacroLiteral value="end\n  "
+  Macro name="with_escaped"
+    args:
+      Arg name="args"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  "
+        MacroLiteral value="{% "
+        MacroLiteral value="raise \"disabled\" %}\n"

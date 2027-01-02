@@ -1,0 +1,1 @@
+cc @TMP0@/lower_main_ret_tuple20.o -o @TMP0@/lower_main_ret_tuple20  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

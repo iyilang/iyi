@@ -1,0 +1,4 @@
+iyi: panic: in a callback
+  at @REPO@/bench/fixtures/backtrace/bt_callback.iyi:11
+0   compare at @REPO@/bench/fixtures/backtrace/bt_callback.iyi:11:3
+1   -> at @REPO@/bench/fixtures/backtrace/bt_callback.iyi:17:76

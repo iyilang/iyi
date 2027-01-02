@@ -1,0 +1,12 @@
+In class_var_type.iyi:12:18
+
+ 12 | Holder(Int8).new.keep("a", true)
+                       ^---
+Error: instantiating 'Holder(Int8)#keep(String, Bool)'
+
+
+In class_var_type.iyi:9:17
+
+ 9 | @@b = given.upcase
+                 ^-----
+Error: class variable '@@b' of Holder(T) must be Int32, not String

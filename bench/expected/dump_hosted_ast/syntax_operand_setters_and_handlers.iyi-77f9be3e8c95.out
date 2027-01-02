@@ -1,0 +1,117 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      If ternary=true
+        cond:
+          Call name="c"
+            obj:
+              Call name="b"
+        then:
+          Call name="d="
+            obj:
+              Call name="b"
+            args:
+              NumberLiteral value="1" kind=i32
+        else:
+          Call name="e="
+            obj:
+              Call name="b"
+            args:
+              NumberLiteral value="2" kind=i32
+  And
+    left:
+      Var name="a"
+    right:
+      Call name="c="
+        obj:
+          Call name="b"
+        args:
+          NumberLiteral value="3" kind=i32
+  Call name="f="
+    obj:
+      Call name="b"
+    args:
+      Call name="g"
+        obj:
+          Expressions keyword=paren
+            NumberLiteral value="1" kind=i32
+  Call name="h="
+    obj:
+      Call name="b"
+    args:
+      Splat
+        Var name="a"
+  Call name="i?="
+    obj:
+      Call name="b"
+    args:
+      Call name="j="
+        obj:
+          Call name="b"
+        args:
+          NumberLiteral value="4" kind=i32
+  Assign
+    target:
+      Var name="x"
+    value:
+      ExceptionHandler implicit=false suffix=true
+        body:
+          Call name="foo"
+        rescues:
+          Rescue name=nil
+            body:
+              NilLiteral
+  Call name="bar"
+    args:
+      Expressions keyword=paren
+        ExceptionHandler implicit=false suffix=true
+          body:
+            Call name="foo"
+          rescues:
+            Rescue name=nil
+              body:
+                NumberLiteral value="1" kind=i32
+  ExceptionHandler implicit=false suffix=true
+    body:
+      Call name="baz"
+    ensure:
+      NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="s"
+    value:
+      Call name="&-"
+        obj:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="t"
+    value:
+      Call name="&+"
+        obj:
+          Var name="a"
+  Call name="[]"
+    obj:
+      Var name="a"
+    args:
+      NumberLiteral value="0" kind=i32
+  Call name="c"
+    obj:
+      Call name="[]"
+        obj:
+          Var name="a"
+        args:
+          Call name="+"
+            obj:
+              Call name="b"
+            args:
+              NumberLiteral value="1" kind=i32
+          NumberLiteral value="2" kind=i32
+  Call name="[]="
+    obj:
+      Var name="a"
+    args:
+      NumberLiteral value="0" kind=i32
+      NumberLiteral value="1" kind=i32

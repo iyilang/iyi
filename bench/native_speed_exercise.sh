@@ -60,7 +60,7 @@ mkdir -p "$LOGDIR" || exit 1
 HELPER="$REPO/bench/lib/native_speed.py"
 FIX="$REPO/bench/fixtures/native_speed"
 CEILING="$REPO/bench/native_speed.ceiling"
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 STAGE1="$WORK/iyi-stage1"
 SOURCE="$REPO/src/compiler/stage1.iyi"
 TOOL_SOURCE="$REPO/src/compiler/tools/compile_native.iyi"

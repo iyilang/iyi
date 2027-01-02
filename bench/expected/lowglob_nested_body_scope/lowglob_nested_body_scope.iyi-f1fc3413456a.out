@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_nested_body_scope.o -o @TMP0@/lowglob_nested_body_scope  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

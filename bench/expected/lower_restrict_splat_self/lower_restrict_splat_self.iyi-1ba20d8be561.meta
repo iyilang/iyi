@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_restrict_splat_self.cross.x86_64-pc-windows-msvc.ll",
+   "lower_restrict_splat_self.iyi-1ba20d8be561.0"
+  ],
+  [
+   "@TMP0@/lower_restrict_splat_self.cross.x86_64-pc-windows-msvc.o",
+   "lower_restrict_splat_self.iyi-1ba20d8be561.1"
+  ]
+ ]
+}

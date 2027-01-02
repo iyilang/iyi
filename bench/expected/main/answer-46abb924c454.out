@@ -1,0 +1,44 @@
+bye
+nil
+1
+bye
+(String | Nil)
+nil
+1
+bye
+(String | Nil)
+nil
+nil
+(String | Nil)
+nil
+(String | Nil)
+nil
+2
+(String | Nil)
+"m"
+(String | Nil)
+"m"
+"deep"
+2
+3
+nil
+"written"
+"w"
+"deep"
+2
+3
+nil
+1
+nil
+"deep"
+2
+3
+nil
+2.5
+"w"
+nil
+3
+"in"
+2.5
+3
+"in"

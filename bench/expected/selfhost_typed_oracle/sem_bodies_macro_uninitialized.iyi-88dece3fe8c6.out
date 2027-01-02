@@ -1,0 +1,5 @@
+3:1 ClassDef Nil
+4:3 Def Nil
+15:1 Call Int32
+15:1 Call MacroUninitializedLocal
+15:1 Path MacroUninitializedLocal.class

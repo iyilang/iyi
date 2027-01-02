@@ -1,0 +1,38 @@
+(Int64 | Symbol)
+(Int64 | Symbol)
+Array(Float64 | Symbol)
+Array(Float64 | Symbol)
+(String | Symbol)
+(String | Symbol)
+sym
+Char
+Int32
+Int32
+(Symbol | UInt8)
+UInt8
+(Int64 | Symbol)
+(Int64 | Symbol)
+(Array(Int32) | Bool)
+(Symbol | Nil)
+Int32
+(Symbol | Nil)
+(Int64 | Symbol)
+(Int64 | Symbol)
+Array(Float64 | Symbol)
+(String | Symbol)
+(String | Symbol)
+sym
+Char
+Int32
+Int32
+(Symbol | UInt8)
+UInt8
+(Int64 | Symbol)
+(Int64 | Symbol)
+(Array(Int32) | Bool)
+(Array(Int32) | Bool)
+(Symbol | Nil)
+Int32
+(Symbol | Nil)
+(Int64 | Symbol)
+(Int64 | Symbol)

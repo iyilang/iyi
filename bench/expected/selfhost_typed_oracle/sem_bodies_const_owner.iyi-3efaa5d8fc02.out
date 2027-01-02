@@ -1,0 +1,16 @@
+1:1 ImportDecl Nil
+1:1 UsingDecl Nil
+3:1 ClassDef Nil
+4:3 Expressions Nil
+4:3 ClassDef Nil
+5:5 Def Nil
+10:3 Assign Nil
+10:3 Path ConstMaker::Inner
+10:11 Call ConstMaker::Inner
+10:11 Path ConstMaker::Inner.class
+13:1 ClassDef Nil
+14:3 Def Nil
+19:1 Call Int32
+19:1 Path ConstConsumer.class
+20:1 Call Int32
+20:1 Path BodiesConstOwnerLib::ForeignMaker::Inner

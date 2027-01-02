@@ -1,0 +1,48 @@
+
+# Cases of the Share boundary (hosted cleanup_transformer.cr check_share_boundary), one program each, split at the
+# `#=== name: expectation` lines by bench/selfhost_spawn_share_exercise.sh with this section in front of each:
+#   builds                  hosted compiles the case, and so must the native compiler
+#   port refuses <words>    hosted compiles the case, which races, and the native compiler refuses it with these words
+#   refuses <words>         hosted refuses the case with a message holding <words>, and the native compiler must refuse
+#                           it with a message holding the same words
+# A case opening with `@[Unsafe(...)]` and/or `module name` lines has them above the common section, as the program's
+# first statements.
+import std/mutex::{Mutex}
+import std/unit::{Unit}
+import std/parallel
+
+class Box
+  property n : Int32
+  def initialize(@n : Int32)
+  end
+end
+
+class Frozen
+  getter n : Int32
+  def initialize(@n : Int32)
+  end
+end
+
+class Wrap(T)
+  getter v : T
+  def initialize(@v : T)
+  end
+end
+
+LIMIT = 10
+ITEMS = [1, 2, 3]
+
+def run(v : R) : Nil forall R
+  group do |g|
+    g.spawn(unit: :new) do
+      failure = [] of Int32
+      if v.is_a?(String)
+        failure << v.size
+      end
+      nil
+    end
+    nil
+  end
+end
+run(3)
+

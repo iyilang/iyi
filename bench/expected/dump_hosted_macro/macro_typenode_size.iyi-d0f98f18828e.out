@@ -1,0 +1,3 @@
+site 0 MacroIf 2:3 text="\n    TWO = 1\n  "
+site 1 MacroIf 5:3 text="\n    THREE = 1\n  "
+output text="  \n    TWO = 1\n  \n  \n    THREE = 1\n  \n"

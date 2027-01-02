@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_malloc_program_fallback.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_malloc_program_fallback.iyi-c3482ae0c378.0"
+  ],
+  [
+   "@TMP0@/lowprim_malloc_program_fallback.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_malloc_program_fallback.iyi-c3482ae0c378.1"
+  ]
+ ]
+}

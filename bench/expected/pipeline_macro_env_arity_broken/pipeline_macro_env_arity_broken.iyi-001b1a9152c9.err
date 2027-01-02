@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_env_arity_broken.iyi:3:9
+
+ 3 | puts({{ env("IYI_NO_SUCH_VARIABLE_SET", "fallback") }})
+             ^--
+Error: wrong number of arguments for macro '::env' (given 2, expected 1)

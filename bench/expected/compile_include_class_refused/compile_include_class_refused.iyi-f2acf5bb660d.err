@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_include_class_refused.iyi:6:11
+
+ 6 | include Base
+             ^---
+Error: Base is not a module, it's a class

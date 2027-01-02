@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_return_virtual.iyi:9:40
+
+ 9 | def bodies_virtual_pick(flag : Bool) : BodiesVirtualBase
+                                            ^----------------
+Error: method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)
+
+BodiesVirtualChild and String are not in the declared type

@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/spill_rotate-15a6323a.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "spill_rotate/spill_rotate.iyi--o-f49ca40631c2" "$@"

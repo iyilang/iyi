@@ -1,0 +1,13 @@
+holds Int32
+none
+none
+holds
+none
+cell
+none
+cell
+any
+one
+of Char
+of Bool
+bare (Tag(Bool) | Tag(Char) | Tag(Int32))

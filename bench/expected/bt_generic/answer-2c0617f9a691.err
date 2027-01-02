@@ -1,0 +1,8 @@
+iyi: panic: box
+  at @REPO@/bench/fixtures/backtrace/bt_generic.iyi:15
+0   check at @REPO@/bench/fixtures/backtrace/bt_generic.iyi:15:5
+1   get at @REPO@/bench/fixtures/backtrace/bt_generic.iyi:10:5
+2   __iyi_main at @REPO@/bench/fixtures/backtrace/bt_generic.iyi:19:6
+3   __iyi_program at @REPO@/src/iyi/prelude.iyi:12520:3
+4   __iyi_enter at @REPO@/src/iyi/prelude.iyi:12505:3
+5   main at @REPO@/src/iyi/prelude.iyi:13689:3

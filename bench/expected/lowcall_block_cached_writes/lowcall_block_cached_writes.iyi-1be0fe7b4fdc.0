@@ -1,0 +1,1572 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Int32 | Nil)" = type { i32, [1 x i64] }
+%Entry = type { i32, i32, ptr }
+%Nil = type {}
+%Left = type { i32 }
+%Right = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Left:type_id" = internal constant i32 6
+@"Entry:type_id" = internal constant i32 9
+@"Right:type_id" = internal constant i32 7
+@"Nil:type_id" = internal constant i32 0
+@"Int32:type_id" = internal constant i32 15
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %picked = alloca i32, align 4
+  %name = alloca i32, align 4
+  %pick = alloca ptr, align 8
+  %item = alloca ptr, align 8
+  %item11 = alloca ptr, align 8
+  %item27 = alloca ptr, align 8
+  %0 = alloca %"(Int32 | Nil)", align 8
+  %1 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i32 0, ptr %picked, align 4
+  store i32 1, ptr %name, align 4
+  store ptr null, ptr %pick, align 8
+  %2 = call ptr @"*Left^Reference::new:Left"()
+  %3 = call ptr @"*Entry::new<Int32, Left>:Entry"(i32 1, ptr %2)
+  store ptr %3, ptr %item, align 8
+  %4 = load ptr, ptr %item, align 8
+  %5 = getelementptr inbounds %Entry, ptr %4, i32 0, i32 1
+  %6 = load i32, ptr %5, align 4
+  %7 = load i32, ptr %name, align 4
+  %8 = icmp eq i32 %6, %7
+  br i1 %8, label %then, label %else
+
+then:                                             ; preds = %entry
+  %9 = load ptr, ptr %item, align 8
+  %10 = getelementptr inbounds %Entry, ptr %9, i32 0, i32 2
+  %11 = load ptr, ptr %10, align 8
+  store ptr %11, ptr %pick, align 8
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %12 = call ptr @"*Entry::new<Int32, Nil>:Entry"(i32 2, %Nil zeroinitializer)
+  store ptr %12, ptr %item, align 8
+  %13 = load ptr, ptr %item, align 8
+  %14 = getelementptr inbounds %Entry, ptr %13, i32 0, i32 1
+  %15 = load i32, ptr %14, align 4
+  %16 = load i32, ptr %name, align 4
+  %17 = icmp eq i32 %15, %16
+  br i1 %17, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  %18 = load ptr, ptr %item, align 8
+  %19 = getelementptr inbounds %Entry, ptr %18, i32 0, i32 2
+  %20 = load ptr, ptr %19, align 8
+  store ptr %20, ptr %pick, align 8
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %21 = call ptr @"*Right^Reference::new:Right"()
+  %22 = call ptr @"*Entry::new<Int32, Right>:Entry"(i32 3, ptr %21)
+  store ptr %22, ptr %item, align 8
+  %23 = load ptr, ptr %item, align 8
+  %24 = getelementptr inbounds %Entry, ptr %23, i32 0, i32 1
+  %25 = load i32, ptr %24, align 4
+  %26 = load i32, ptr %name, align 4
+  %27 = icmp eq i32 %25, %26
+  br i1 %27, label %then4, label %else5
+
+then4:                                            ; preds = %exit3
+  %28 = load ptr, ptr %item, align 8
+  %29 = getelementptr inbounds %Entry, ptr %28, i32 0, i32 2
+  %30 = load ptr, ptr %29, align 8
+  store ptr %30, ptr %pick, align 8
+  br label %exit6
+
+else5:                                            ; preds = %exit3
+  br label %exit6
+
+exit6:                                            ; preds = %else5, %then4
+  %31 = phi ptr [ %30, %then4 ], [ null, %else5 ]
+  %32 = load ptr, ptr %pick, align 8
+  %33 = icmp eq ptr %32, null
+  br i1 %33, label %nil, label %not_nil
+
+then7:                                            ; preds = %exit9
+  br label %exit10
+
+else8:                                            ; preds = %exit9
+  %34 = load i32, ptr %picked, align 4
+  %35 = add i32 %34, 1
+  store i32 %35, ptr %picked, align 4
+  br label %exit10
+
+nil:                                              ; preds = %exit6
+  %36 = load i32, ptr @"Nil:type_id", align 4
+  br label %exit9
+
+not_nil:                                          ; preds = %exit6
+  %37 = load i32, ptr %32, align 4
+  br label %exit9
+
+exit9:                                            ; preds = %not_nil, %nil
+  %38 = phi i32 [ %36, %nil ], [ %37, %not_nil ]
+  %39 = load i32, ptr @"Nil:type_id", align 4
+  %40 = icmp eq i32 %39, %38
+  br i1 %40, label %then7, label %else8
+
+exit10:                                           ; preds = %else8, %then7
+  store i32 2, ptr %name, align 4
+  store ptr null, ptr %pick, align 8
+  %41 = call ptr @"*Left^Reference::new:Left"()
+  %42 = call ptr @"*Entry::new<Int32, Left>:Entry"(i32 1, ptr %41)
+  store ptr %42, ptr %item11, align 8
+  %43 = load ptr, ptr %item11, align 8
+  %44 = getelementptr inbounds %Entry, ptr %43, i32 0, i32 1
+  %45 = load i32, ptr %44, align 4
+  %46 = load i32, ptr %name, align 4
+  %47 = icmp eq i32 %45, %46
+  br i1 %47, label %then12, label %else13
+
+then12:                                           ; preds = %exit10
+  %48 = load ptr, ptr %item11, align 8
+  %49 = getelementptr inbounds %Entry, ptr %48, i32 0, i32 2
+  %50 = load ptr, ptr %49, align 8
+  store ptr %50, ptr %pick, align 8
+  br label %exit14
+
+else13:                                           ; preds = %exit10
+  br label %exit14
+
+exit14:                                           ; preds = %else13, %then12
+  %51 = call ptr @"*Entry::new<Int32, Nil>:Entry"(i32 2, %Nil zeroinitializer)
+  store ptr %51, ptr %item11, align 8
+  %52 = load ptr, ptr %item11, align 8
+  %53 = getelementptr inbounds %Entry, ptr %52, i32 0, i32 1
+  %54 = load i32, ptr %53, align 4
+  %55 = load i32, ptr %name, align 4
+  %56 = icmp eq i32 %54, %55
+  br i1 %56, label %then15, label %else16
+
+then15:                                           ; preds = %exit14
+  %57 = load ptr, ptr %item11, align 8
+  %58 = getelementptr inbounds %Entry, ptr %57, i32 0, i32 2
+  %59 = load ptr, ptr %58, align 8
+  store ptr %59, ptr %pick, align 8
+  br label %exit17
+
+else16:                                           ; preds = %exit14
+  br label %exit17
+
+exit17:                                           ; preds = %else16, %then15
+  %60 = call ptr @"*Right^Reference::new:Right"()
+  %61 = call ptr @"*Entry::new<Int32, Right>:Entry"(i32 3, ptr %60)
+  store ptr %61, ptr %item11, align 8
+  %62 = load ptr, ptr %item11, align 8
+  %63 = getelementptr inbounds %Entry, ptr %62, i32 0, i32 1
+  %64 = load i32, ptr %63, align 4
+  %65 = load i32, ptr %name, align 4
+  %66 = icmp eq i32 %64, %65
+  br i1 %66, label %then18, label %else19
+
+then18:                                           ; preds = %exit17
+  %67 = load ptr, ptr %item11, align 8
+  %68 = getelementptr inbounds %Entry, ptr %67, i32 0, i32 2
+  %69 = load ptr, ptr %68, align 8
+  store ptr %69, ptr %pick, align 8
+  br label %exit20
+
+else19:                                           ; preds = %exit17
+  br label %exit20
+
+exit20:                                           ; preds = %else19, %then18
+  %70 = phi ptr [ %69, %then18 ], [ null, %else19 ]
+  %71 = load ptr, ptr %pick, align 8
+  %72 = icmp eq ptr %71, null
+  br i1 %72, label %nil23, label %not_nil24
+
+then21:                                           ; preds = %exit25
+  br label %exit26
+
+else22:                                           ; preds = %exit25
+  %73 = load i32, ptr %picked, align 4
+  %74 = add i32 %73, 1
+  store i32 %74, ptr %picked, align 4
+  br label %exit26
+
+nil23:                                            ; preds = %exit20
+  %75 = load i32, ptr @"Nil:type_id", align 4
+  br label %exit25
+
+not_nil24:                                        ; preds = %exit20
+  %76 = load i32, ptr %71, align 4
+  br label %exit25
+
+exit25:                                           ; preds = %not_nil24, %nil23
+  %77 = phi i32 [ %75, %nil23 ], [ %76, %not_nil24 ]
+  %78 = load i32, ptr @"Nil:type_id", align 4
+  %79 = icmp eq i32 %78, %77
+  br i1 %79, label %then21, label %else22
+
+exit26:                                           ; preds = %else22, %then21
+  store i32 3, ptr %name, align 4
+  store ptr null, ptr %pick, align 8
+  %80 = call ptr @"*Left^Reference::new:Left"()
+  %81 = call ptr @"*Entry::new<Int32, Left>:Entry"(i32 1, ptr %80)
+  store ptr %81, ptr %item27, align 8
+  %82 = load ptr, ptr %item27, align 8
+  %83 = getelementptr inbounds %Entry, ptr %82, i32 0, i32 1
+  %84 = load i32, ptr %83, align 4
+  %85 = load i32, ptr %name, align 4
+  %86 = icmp eq i32 %84, %85
+  br i1 %86, label %then28, label %else29
+
+then28:                                           ; preds = %exit26
+  %87 = load ptr, ptr %item27, align 8
+  %88 = getelementptr inbounds %Entry, ptr %87, i32 0, i32 2
+  %89 = load ptr, ptr %88, align 8
+  store ptr %89, ptr %pick, align 8
+  br label %exit30
+
+else29:                                           ; preds = %exit26
+  br label %exit30
+
+exit30:                                           ; preds = %else29, %then28
+  %90 = call ptr @"*Entry::new<Int32, Nil>:Entry"(i32 2, %Nil zeroinitializer)
+  store ptr %90, ptr %item27, align 8
+  %91 = load ptr, ptr %item27, align 8
+  %92 = getelementptr inbounds %Entry, ptr %91, i32 0, i32 1
+  %93 = load i32, ptr %92, align 4
+  %94 = load i32, ptr %name, align 4
+  %95 = icmp eq i32 %93, %94
+  br i1 %95, label %then31, label %else32
+
+then31:                                           ; preds = %exit30
+  %96 = load ptr, ptr %item27, align 8
+  %97 = getelementptr inbounds %Entry, ptr %96, i32 0, i32 2
+  %98 = load ptr, ptr %97, align 8
+  store ptr %98, ptr %pick, align 8
+  br label %exit33
+
+else32:                                           ; preds = %exit30
+  br label %exit33
+
+exit33:                                           ; preds = %else32, %then31
+  %99 = call ptr @"*Right^Reference::new:Right"()
+  %100 = call ptr @"*Entry::new<Int32, Right>:Entry"(i32 3, ptr %99)
+  store ptr %100, ptr %item27, align 8
+  %101 = load ptr, ptr %item27, align 8
+  %102 = getelementptr inbounds %Entry, ptr %101, i32 0, i32 1
+  %103 = load i32, ptr %102, align 4
+  %104 = load i32, ptr %name, align 4
+  %105 = icmp eq i32 %103, %104
+  br i1 %105, label %then34, label %else35
+
+then34:                                           ; preds = %exit33
+  %106 = load ptr, ptr %item27, align 8
+  %107 = getelementptr inbounds %Entry, ptr %106, i32 0, i32 2
+  %108 = load ptr, ptr %107, align 8
+  store ptr %108, ptr %pick, align 8
+  br label %exit36
+
+else35:                                           ; preds = %exit33
+  br label %exit36
+
+exit36:                                           ; preds = %else35, %then34
+  %109 = phi ptr [ %108, %then34 ], [ null, %else35 ]
+  %110 = load ptr, ptr %pick, align 8
+  %111 = icmp eq ptr %110, null
+  br i1 %111, label %nil39, label %not_nil40
+
+then37:                                           ; preds = %exit41
+  %112 = load i32, ptr @"Nil:type_id", align 4
+  %113 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 0
+  store i32 %112, ptr %113, align 4
+  %114 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %114, align 8
+  %115 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %115, align 4
+  br label %exit42
+
+else38:                                           ; preds = %exit41
+  %116 = load i32, ptr %picked, align 4
+  %117 = add i32 %116, 1
+  store i32 %117, ptr %picked, align 4
+  %118 = load i32, ptr @"Int32:type_id", align 4
+  %119 = getelementptr inbounds %"(Int32 | Nil)", ptr %1, i32 0, i32 0
+  store i32 %118, ptr %119, align 4
+  %120 = getelementptr inbounds %"(Int32 | Nil)", ptr %1, i32 0, i32 1
+  store i32 %117, ptr %120, align 4
+  %121 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %121, align 4
+  %122 = getelementptr inbounds i8, ptr %1, i64 12
+  store i32 0, ptr %122, align 4
+  br label %exit42
+
+nil39:                                            ; preds = %exit36
+  %123 = load i32, ptr @"Nil:type_id", align 4
+  br label %exit41
+
+not_nil40:                                        ; preds = %exit36
+  %124 = load i32, ptr %110, align 4
+  br label %exit41
+
+exit41:                                           ; preds = %not_nil40, %nil39
+  %125 = phi i32 [ %123, %nil39 ], [ %124, %not_nil40 ]
+  %126 = load i32, ptr @"Nil:type_id", align 4
+  %127 = icmp eq i32 %126, %125
+  br i1 %127, label %then37, label %else38
+
+exit42:                                           ; preds = %else38, %then37
+  %128 = phi ptr [ %0, %then37 ], [ %1, %else38 ]
+  %129 = call i32 @"*resolved:Int32"() #4
+  %130 = icmp eq i32 %129, 8
+  br i1 %130, label %then43, label %else44
+
+then43:                                           ; preds = %exit42
+  br label %exit45
+
+else44:                                           ; preds = %exit42
+  call void @exit(i32 1)
+  unreachable
+
+exit45:                                           ; preds = %then43
+  %131 = call i32 @"*looped:Int32"() #4
+  %132 = icmp eq i32 %131, 8
+  br i1 %132, label %then46, label %else47
+
+then46:                                           ; preds = %exit45
+  br label %exit48
+
+else47:                                           ; preds = %exit45
+  call void @exit(i32 2)
+  unreachable
+
+exit48:                                           ; preds = %then46
+  %133 = call i32 @"*nested:Int32"() #4
+  %134 = icmp eq i32 %133, 8
+  br i1 %134, label %then49, label %else50
+
+then49:                                           ; preds = %exit48
+  br label %exit51
+
+else50:                                           ; preds = %exit48
+  call void @exit(i32 3)
+  unreachable
+
+exit51:                                           ; preds = %then49
+  %135 = call i32 @"*untouched:Int32"() #4
+  %136 = icmp eq i32 %135, 3
+  br i1 %136, label %then52, label %else53
+
+then52:                                           ; preds = %exit51
+  br label %exit54
+
+else53:                                           ; preds = %exit51
+  call void @exit(i32 4)
+  unreachable
+
+exit54:                                           ; preds = %then52
+  %137 = load i32, ptr %picked, align 4
+  %138 = icmp eq i32 %137, 2
+  br i1 %138, label %then55, label %else56
+
+then55:                                           ; preds = %exit54
+  br label %exit57
+
+else56:                                           ; preds = %exit54
+  call void @exit(i32 5)
+  unreachable
+
+exit57:                                           ; preds = %then55
+  %139 = call i32 @"*shadowed:Int32"() #4
+  call void @exit(i32 %139)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Left^Reference::new:Left"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Left, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Left, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Left, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Left:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Entry::new<Int32, Left>:Entry"(i32 %name, ptr %value) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Entry, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Entry, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Entry, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Entry:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call ptr @"*Entry#initialize<Int32, Left>:Left"(ptr %3, i32 %name, ptr %value)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Entry#initialize<Int32, Left>:Left"(ptr %self, i32 %name, ptr %value) #1 {
+entry:
+  %0 = getelementptr inbounds %Entry, ptr %self, i32 0, i32 1
+  store i32 %name, ptr %0, align 4
+  %1 = getelementptr inbounds %Entry, ptr %self, i32 0, i32 2
+  store ptr %value, ptr %1, align 8
+  ret ptr %value
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Entry::new<Int32, Nil>:Entry"(i32 %name, %Nil %value) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Entry, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Entry, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Entry, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Entry:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  call void @"*Entry#initialize<Int32, Nil>:Nil"(ptr %3, i32 %name, %Nil zeroinitializer)
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*Entry#initialize<Int32, Nil>:Nil"(ptr %self, i32 %name, %Nil %value) #1 {
+entry:
+  %0 = getelementptr inbounds %Entry, ptr %self, i32 0, i32 1
+  store i32 %name, ptr %0, align 4
+  %1 = getelementptr inbounds %Entry, ptr %self, i32 0, i32 2
+  store ptr null, ptr %1, align 8
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Right^Reference::new:Right"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Right, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Right, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Right, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Right:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Entry::new<Int32, Right>:Entry"(i32 %name, ptr %value) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Entry, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Entry, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Entry, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Entry:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call ptr @"*Entry#initialize<Int32, Right>:Right"(ptr %3, i32 %name, ptr %value)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Entry#initialize<Int32, Right>:Right"(ptr %self, i32 %name, ptr %value) #1 {
+entry:
+  %0 = getelementptr inbounds %Entry, ptr %self, i32 0, i32 1
+  store i32 %name, ptr %0, align 4
+  %1 = getelementptr inbounds %Entry, ptr %self, i32 0, i32 2
+  store ptr %value, ptr %1, align 8
+  ret ptr %value
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*resolved:Int32"() #1 {
+alloca:
+  %total = alloca i32, align 4
+  %name = alloca i32, align 4
+  %answer = alloca ptr, align 8
+  %item = alloca ptr, align 8
+  %item14 = alloca ptr, align 8
+  %item35 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 0, ptr %total, align 4
+  store i32 1, ptr %name, align 4
+  store ptr null, ptr %answer, align 8
+  %0 = call ptr @"*Left^Reference::new:Left"()
+  %1 = call ptr @"*Entry::new<Int32, Left>:Entry"(i32 1, ptr %0)
+  store ptr %1, ptr %item, align 8
+  %2 = load ptr, ptr %item, align 8
+  %3 = getelementptr inbounds %Entry, ptr %2, i32 0, i32 1
+  %4 = load i32, ptr %3, align 4
+  %5 = load i32, ptr %name, align 4
+  %6 = icmp eq i32 %4, %5
+  br i1 %6, label %then, label %else
+
+then:                                             ; preds = %entry
+  %7 = load ptr, ptr %item, align 8
+  %8 = getelementptr inbounds %Entry, ptr %7, i32 0, i32 2
+  %9 = load ptr, ptr %8, align 8
+  store ptr %9, ptr %answer, align 8
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %10 = call ptr @"*Entry::new<Int32, Nil>:Entry"(i32 2, %Nil zeroinitializer)
+  store ptr %10, ptr %item, align 8
+  %11 = load ptr, ptr %item, align 8
+  %12 = getelementptr inbounds %Entry, ptr %11, i32 0, i32 1
+  %13 = load i32, ptr %12, align 4
+  %14 = load i32, ptr %name, align 4
+  %15 = icmp eq i32 %13, %14
+  br i1 %15, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  %16 = load ptr, ptr %item, align 8
+  %17 = getelementptr inbounds %Entry, ptr %16, i32 0, i32 2
+  %18 = load ptr, ptr %17, align 8
+  store ptr %18, ptr %answer, align 8
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %19 = call ptr @"*Right^Reference::new:Right"()
+  %20 = call ptr @"*Entry::new<Int32, Right>:Entry"(i32 3, ptr %19)
+  store ptr %20, ptr %item, align 8
+  %21 = load ptr, ptr %item, align 8
+  %22 = getelementptr inbounds %Entry, ptr %21, i32 0, i32 1
+  %23 = load i32, ptr %22, align 4
+  %24 = load i32, ptr %name, align 4
+  %25 = icmp eq i32 %23, %24
+  br i1 %25, label %then4, label %else5
+
+then4:                                            ; preds = %exit3
+  %26 = load ptr, ptr %item, align 8
+  %27 = getelementptr inbounds %Entry, ptr %26, i32 0, i32 2
+  %28 = load ptr, ptr %27, align 8
+  store ptr %28, ptr %answer, align 8
+  br label %exit6
+
+else5:                                            ; preds = %exit3
+  br label %exit6
+
+exit6:                                            ; preds = %else5, %then4
+  %29 = phi ptr [ %28, %then4 ], [ null, %else5 ]
+  %30 = load i32, ptr %total, align 4
+  %31 = load ptr, ptr %answer, align 8
+  %32 = icmp eq ptr %31, null
+  br i1 %32, label %nil, label %not_nil
+
+then7:                                            ; preds = %exit9
+  br label %exit10
+
+else8:                                            ; preds = %exit9
+  %33 = load ptr, ptr %answer, align 8
+  %34 = load i32, ptr %33, align 4
+  %35 = load i32, ptr @"Right:type_id", align 4
+  %36 = icmp eq i32 %35, %34
+  br i1 %36, label %current_def, label %next_def
+
+nil:                                              ; preds = %exit6
+  %37 = load i32, ptr @"Nil:type_id", align 4
+  br label %exit9
+
+not_nil:                                          ; preds = %exit6
+  %38 = load i32, ptr %31, align 4
+  br label %exit9
+
+exit9:                                            ; preds = %not_nil, %nil
+  %39 = phi i32 [ %37, %nil ], [ %38, %not_nil ]
+  %40 = load i32, ptr @"Nil:type_id", align 4
+  %41 = icmp eq i32 %40, %39
+  br i1 %41, label %then7, label %else8
+
+exit10:                                           ; preds = %exit11, %then7
+  %42 = phi i32 [ 0, %then7 ], [ %53, %exit11 ]
+  %43 = add i32 %30, %42
+  store i32 %43, ptr %total, align 4
+  store i32 2, ptr %name, align 4
+  store ptr null, ptr %answer, align 8
+  %44 = call ptr @"*Left^Reference::new:Left"()
+  %45 = call ptr @"*Entry::new<Int32, Left>:Entry"(i32 1, ptr %44)
+  store ptr %45, ptr %item14, align 8
+  %46 = load ptr, ptr %item14, align 8
+  %47 = getelementptr inbounds %Entry, ptr %46, i32 0, i32 1
+  %48 = load i32, ptr %47, align 4
+  %49 = load i32, ptr %name, align 4
+  %50 = icmp eq i32 %48, %49
+  br i1 %50, label %then15, label %else16
+
+current_def:                                      ; preds = %else8
+  br label %exit11
+
+next_def:                                         ; preds = %else8
+  %51 = load i32, ptr @"Left:type_id", align 4
+  %52 = icmp eq i32 %51, %34
+  br i1 %52, label %current_def12, label %next_def13
+
+exit11:                                           ; preds = %current_def12, %current_def
+  %53 = phi i32 [ 5, %current_def ], [ 3, %current_def12 ]
+  br label %exit10
+
+current_def12:                                    ; preds = %next_def
+  br label %exit11
+
+next_def13:                                       ; preds = %next_def
+  unreachable
+
+then15:                                           ; preds = %exit10
+  %54 = load ptr, ptr %item14, align 8
+  %55 = getelementptr inbounds %Entry, ptr %54, i32 0, i32 2
+  %56 = load ptr, ptr %55, align 8
+  store ptr %56, ptr %answer, align 8
+  br label %exit17
+
+else16:                                           ; preds = %exit10
+  br label %exit17
+
+exit17:                                           ; preds = %else16, %then15
+  %57 = call ptr @"*Entry::new<Int32, Nil>:Entry"(i32 2, %Nil zeroinitializer)
+  store ptr %57, ptr %item14, align 8
+  %58 = load ptr, ptr %item14, align 8
+  %59 = getelementptr inbounds %Entry, ptr %58, i32 0, i32 1
+  %60 = load i32, ptr %59, align 4
+  %61 = load i32, ptr %name, align 4
+  %62 = icmp eq i32 %60, %61
+  br i1 %62, label %then18, label %else19
+
+then18:                                           ; preds = %exit17
+  %63 = load ptr, ptr %item14, align 8
+  %64 = getelementptr inbounds %Entry, ptr %63, i32 0, i32 2
+  %65 = load ptr, ptr %64, align 8
+  store ptr %65, ptr %answer, align 8
+  br label %exit20
+
+else19:                                           ; preds = %exit17
+  br label %exit20
+
+exit20:                                           ; preds = %else19, %then18
+  %66 = call ptr @"*Right^Reference::new:Right"()
+  %67 = call ptr @"*Entry::new<Int32, Right>:Entry"(i32 3, ptr %66)
+  store ptr %67, ptr %item14, align 8
+  %68 = load ptr, ptr %item14, align 8
+  %69 = getelementptr inbounds %Entry, ptr %68, i32 0, i32 1
+  %70 = load i32, ptr %69, align 4
+  %71 = load i32, ptr %name, align 4
+  %72 = icmp eq i32 %70, %71
+  br i1 %72, label %then21, label %else22
+
+then21:                                           ; preds = %exit20
+  %73 = load ptr, ptr %item14, align 8
+  %74 = getelementptr inbounds %Entry, ptr %73, i32 0, i32 2
+  %75 = load ptr, ptr %74, align 8
+  store ptr %75, ptr %answer, align 8
+  br label %exit23
+
+else22:                                           ; preds = %exit20
+  br label %exit23
+
+exit23:                                           ; preds = %else22, %then21
+  %76 = phi ptr [ %75, %then21 ], [ null, %else22 ]
+  %77 = load i32, ptr %total, align 4
+  %78 = load ptr, ptr %answer, align 8
+  %79 = icmp eq ptr %78, null
+  br i1 %79, label %nil26, label %not_nil27
+
+then24:                                           ; preds = %exit28
+  br label %exit29
+
+else25:                                           ; preds = %exit28
+  %80 = load ptr, ptr %answer, align 8
+  %81 = load i32, ptr %80, align 4
+  %82 = load i32, ptr @"Right:type_id", align 4
+  %83 = icmp eq i32 %82, %81
+  br i1 %83, label %current_def30, label %next_def31
+
+nil26:                                            ; preds = %exit23
+  %84 = load i32, ptr @"Nil:type_id", align 4
+  br label %exit28
+
+not_nil27:                                        ; preds = %exit23
+  %85 = load i32, ptr %78, align 4
+  br label %exit28
+
+exit28:                                           ; preds = %not_nil27, %nil26
+  %86 = phi i32 [ %84, %nil26 ], [ %85, %not_nil27 ]
+  %87 = load i32, ptr @"Nil:type_id", align 4
+  %88 = icmp eq i32 %87, %86
+  br i1 %88, label %then24, label %else25
+
+exit29:                                           ; preds = %exit32, %then24
+  %89 = phi i32 [ 0, %then24 ], [ %100, %exit32 ]
+  %90 = add i32 %77, %89
+  store i32 %90, ptr %total, align 4
+  store i32 3, ptr %name, align 4
+  store ptr null, ptr %answer, align 8
+  %91 = call ptr @"*Left^Reference::new:Left"()
+  %92 = call ptr @"*Entry::new<Int32, Left>:Entry"(i32 1, ptr %91)
+  store ptr %92, ptr %item35, align 8
+  %93 = load ptr, ptr %item35, align 8
+  %94 = getelementptr inbounds %Entry, ptr %93, i32 0, i32 1
+  %95 = load i32, ptr %94, align 4
+  %96 = load i32, ptr %name, align 4
+  %97 = icmp eq i32 %95, %96
+  br i1 %97, label %then36, label %else37
+
+current_def30:                                    ; preds = %else25
+  br label %exit32
+
+next_def31:                                       ; preds = %else25
+  %98 = load i32, ptr @"Left:type_id", align 4
+  %99 = icmp eq i32 %98, %81
+  br i1 %99, label %current_def33, label %next_def34
+
+exit32:                                           ; preds = %current_def33, %current_def30
+  %100 = phi i32 [ 5, %current_def30 ], [ 3, %current_def33 ]
+  br label %exit29
+
+current_def33:                                    ; preds = %next_def31
+  br label %exit32
+
+next_def34:                                       ; preds = %next_def31
+  unreachable
+
+then36:                                           ; preds = %exit29
+  %101 = load ptr, ptr %item35, align 8
+  %102 = getelementptr inbounds %Entry, ptr %101, i32 0, i32 2
+  %103 = load ptr, ptr %102, align 8
+  store ptr %103, ptr %answer, align 8
+  br label %exit38
+
+else37:                                           ; preds = %exit29
+  br label %exit38
+
+exit38:                                           ; preds = %else37, %then36
+  %104 = call ptr @"*Entry::new<Int32, Nil>:Entry"(i32 2, %Nil zeroinitializer)
+  store ptr %104, ptr %item35, align 8
+  %105 = load ptr, ptr %item35, align 8
+  %106 = getelementptr inbounds %Entry, ptr %105, i32 0, i32 1
+  %107 = load i32, ptr %106, align 4
+  %108 = load i32, ptr %name, align 4
+  %109 = icmp eq i32 %107, %108
+  br i1 %109, label %then39, label %else40
+
+then39:                                           ; preds = %exit38
+  %110 = load ptr, ptr %item35, align 8
+  %111 = getelementptr inbounds %Entry, ptr %110, i32 0, i32 2
+  %112 = load ptr, ptr %111, align 8
+  store ptr %112, ptr %answer, align 8
+  br label %exit41
+
+else40:                                           ; preds = %exit38
+  br label %exit41
+
+exit41:                                           ; preds = %else40, %then39
+  %113 = call ptr @"*Right^Reference::new:Right"()
+  %114 = call ptr @"*Entry::new<Int32, Right>:Entry"(i32 3, ptr %113)
+  store ptr %114, ptr %item35, align 8
+  %115 = load ptr, ptr %item35, align 8
+  %116 = getelementptr inbounds %Entry, ptr %115, i32 0, i32 1
+  %117 = load i32, ptr %116, align 4
+  %118 = load i32, ptr %name, align 4
+  %119 = icmp eq i32 %117, %118
+  br i1 %119, label %then42, label %else43
+
+then42:                                           ; preds = %exit41
+  %120 = load ptr, ptr %item35, align 8
+  %121 = getelementptr inbounds %Entry, ptr %120, i32 0, i32 2
+  %122 = load ptr, ptr %121, align 8
+  store ptr %122, ptr %answer, align 8
+  br label %exit44
+
+else43:                                           ; preds = %exit41
+  br label %exit44
+
+exit44:                                           ; preds = %else43, %then42
+  %123 = phi ptr [ %122, %then42 ], [ null, %else43 ]
+  %124 = load i32, ptr %total, align 4
+  %125 = load ptr, ptr %answer, align 8
+  %126 = icmp eq ptr %125, null
+  br i1 %126, label %nil47, label %not_nil48
+
+then45:                                           ; preds = %exit49
+  br label %exit50
+
+else46:                                           ; preds = %exit49
+  %127 = load ptr, ptr %answer, align 8
+  %128 = load i32, ptr %127, align 4
+  %129 = load i32, ptr @"Right:type_id", align 4
+  %130 = icmp eq i32 %129, %128
+  br i1 %130, label %current_def51, label %next_def52
+
+nil47:                                            ; preds = %exit44
+  %131 = load i32, ptr @"Nil:type_id", align 4
+  br label %exit49
+
+not_nil48:                                        ; preds = %exit44
+  %132 = load i32, ptr %125, align 4
+  br label %exit49
+
+exit49:                                           ; preds = %not_nil48, %nil47
+  %133 = phi i32 [ %131, %nil47 ], [ %132, %not_nil48 ]
+  %134 = load i32, ptr @"Nil:type_id", align 4
+  %135 = icmp eq i32 %134, %133
+  br i1 %135, label %then45, label %else46
+
+exit50:                                           ; preds = %exit53, %then45
+  %136 = phi i32 [ 0, %then45 ], [ %141, %exit53 ]
+  %137 = add i32 %124, %136
+  store i32 %137, ptr %total, align 4
+  %138 = load i32, ptr %total, align 4
+  ret i32 %138
+
+current_def51:                                    ; preds = %else46
+  br label %exit53
+
+next_def52:                                       ; preds = %else46
+  %139 = load i32, ptr @"Left:type_id", align 4
+  %140 = icmp eq i32 %139, %128
+  br i1 %140, label %current_def54, label %next_def55
+
+exit53:                                           ; preds = %current_def54, %current_def51
+  %141 = phi i32 [ 5, %current_def51 ], [ 3, %current_def54 ]
+  br label %exit50
+
+current_def54:                                    ; preds = %next_def52
+  br label %exit53
+
+next_def55:                                       ; preds = %next_def52
+  unreachable
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*looped:Int32"() #1 {
+alloca:
+  %total = alloca i32, align 4
+  %round = alloca i32, align 4
+  %found = alloca ptr, align 8
+  %count = alloca i32, align 4
+  %index = alloca i32, align 4
+  %item = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 0, ptr %total, align 4
+  store i32 3, ptr %count, align 4
+  store i32 0, ptr %index, align 4
+  br label %while
+
+while:                                            ; preds = %exit10, %entry
+  %0 = load i32, ptr %index, align 4
+  %1 = load i32, ptr %count, align 4
+  %2 = icmp slt i32 %0, %1
+  br i1 %2, label %body, label %fail
+
+body:                                             ; preds = %while
+  %3 = load i32, ptr %index, align 4
+  store i32 %3, ptr %round, align 4
+  store ptr null, ptr %found, align 8
+  %4 = call ptr @"*Left^Reference::new:Left"()
+  %5 = call ptr @"*Entry::new<Int32, Left>:Entry"(i32 1, ptr %4)
+  store ptr %5, ptr %item, align 8
+  %6 = load ptr, ptr %item, align 8
+  %7 = getelementptr inbounds %Entry, ptr %6, i32 0, i32 1
+  %8 = load i32, ptr %7, align 4
+  %9 = load i32, ptr %round, align 4
+  %10 = add i32 %9, 1
+  %11 = icmp eq i32 %8, %10
+  br i1 %11, label %then, label %else
+
+fail:                                             ; preds = %while
+  %12 = load i32, ptr %total, align 4
+  ret i32 %12
+
+then:                                             ; preds = %body
+  %13 = load ptr, ptr %item, align 8
+  %14 = getelementptr inbounds %Entry, ptr %13, i32 0, i32 2
+  %15 = load ptr, ptr %14, align 8
+  store ptr %15, ptr %found, align 8
+  br label %exit
+
+else:                                             ; preds = %body
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %16 = call ptr @"*Entry::new<Int32, Nil>:Entry"(i32 2, %Nil zeroinitializer)
+  store ptr %16, ptr %item, align 8
+  %17 = load ptr, ptr %item, align 8
+  %18 = getelementptr inbounds %Entry, ptr %17, i32 0, i32 1
+  %19 = load i32, ptr %18, align 4
+  %20 = load i32, ptr %round, align 4
+  %21 = add i32 %20, 1
+  %22 = icmp eq i32 %19, %21
+  br i1 %22, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  %23 = load ptr, ptr %item, align 8
+  %24 = getelementptr inbounds %Entry, ptr %23, i32 0, i32 2
+  %25 = load ptr, ptr %24, align 8
+  store ptr %25, ptr %found, align 8
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %26 = call ptr @"*Right^Reference::new:Right"()
+  %27 = call ptr @"*Entry::new<Int32, Right>:Entry"(i32 3, ptr %26)
+  store ptr %27, ptr %item, align 8
+  %28 = load ptr, ptr %item, align 8
+  %29 = getelementptr inbounds %Entry, ptr %28, i32 0, i32 1
+  %30 = load i32, ptr %29, align 4
+  %31 = load i32, ptr %round, align 4
+  %32 = add i32 %31, 1
+  %33 = icmp eq i32 %30, %32
+  br i1 %33, label %then4, label %else5
+
+then4:                                            ; preds = %exit3
+  %34 = load ptr, ptr %item, align 8
+  %35 = getelementptr inbounds %Entry, ptr %34, i32 0, i32 2
+  %36 = load ptr, ptr %35, align 8
+  store ptr %36, ptr %found, align 8
+  br label %exit6
+
+else5:                                            ; preds = %exit3
+  br label %exit6
+
+exit6:                                            ; preds = %else5, %then4
+  %37 = phi ptr [ %36, %then4 ], [ null, %else5 ]
+  %38 = load i32, ptr %total, align 4
+  %39 = load ptr, ptr %found, align 8
+  %40 = icmp eq ptr %39, null
+  br i1 %40, label %nil, label %not_nil
+
+then7:                                            ; preds = %exit9
+  br label %exit10
+
+else8:                                            ; preds = %exit9
+  %41 = load ptr, ptr %found, align 8
+  %42 = load i32, ptr %41, align 4
+  %43 = load i32, ptr @"Right:type_id", align 4
+  %44 = icmp eq i32 %43, %42
+  br i1 %44, label %current_def, label %next_def
+
+nil:                                              ; preds = %exit6
+  %45 = load i32, ptr @"Nil:type_id", align 4
+  br label %exit9
+
+not_nil:                                          ; preds = %exit6
+  %46 = load i32, ptr %39, align 4
+  br label %exit9
+
+exit9:                                            ; preds = %not_nil, %nil
+  %47 = phi i32 [ %45, %nil ], [ %46, %not_nil ]
+  %48 = load i32, ptr @"Nil:type_id", align 4
+  %49 = icmp eq i32 %48, %47
+  br i1 %49, label %then7, label %else8
+
+exit10:                                           ; preds = %exit11, %then7
+  %50 = phi i32 [ 0, %then7 ], [ %56, %exit11 ]
+  %51 = add i32 %38, %50
+  store i32 %51, ptr %total, align 4
+  %52 = load i32, ptr %index, align 4
+  %53 = add i32 %52, 1
+  store i32 %53, ptr %index, align 4
+  br label %while
+
+current_def:                                      ; preds = %else8
+  br label %exit11
+
+next_def:                                         ; preds = %else8
+  %54 = load i32, ptr @"Left:type_id", align 4
+  %55 = icmp eq i32 %54, %42
+  br i1 %55, label %current_def12, label %next_def13
+
+exit11:                                           ; preds = %current_def12, %current_def
+  %56 = phi i32 [ 5, %current_def ], [ 3, %current_def12 ]
+  br label %exit10
+
+current_def12:                                    ; preds = %next_def
+  br label %exit11
+
+next_def13:                                       ; preds = %next_def
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*nested:Int32"() #1 {
+alloca:
+  %total = alloca i32, align 4
+  %outer = alloca i32, align 4
+  %count = alloca i32, align 4
+  %index = alloca i32, align 4
+  %round = alloca i32, align 4
+  %found = alloca ptr, align 8
+  %count1 = alloca i32, align 4
+  %index2 = alloca i32, align 4
+  %item = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 0, ptr %total, align 4
+  store i32 1, ptr %count, align 4
+  store i32 0, ptr %index, align 4
+  br label %while
+
+while:                                            ; preds = %fail5, %entry
+  %0 = load i32, ptr %index, align 4
+  %1 = load i32, ptr %count, align 4
+  %2 = icmp slt i32 %0, %1
+  br i1 %2, label %body, label %fail
+
+body:                                             ; preds = %while
+  %3 = load i32, ptr %index, align 4
+  store i32 %3, ptr %outer, align 4
+  store i32 3, ptr %count1, align 4
+  store i32 0, ptr %index2, align 4
+  br label %while3
+
+fail:                                             ; preds = %while
+  %4 = load i32, ptr %total, align 4
+  ret i32 %4
+
+while3:                                           ; preds = %exit15, %body
+  %5 = load i32, ptr %index2, align 4
+  %6 = load i32, ptr %count1, align 4
+  %7 = icmp slt i32 %5, %6
+  br i1 %7, label %body4, label %fail5
+
+body4:                                            ; preds = %while3
+  %8 = load i32, ptr %index2, align 4
+  store i32 %8, ptr %round, align 4
+  store ptr null, ptr %found, align 8
+  %9 = call ptr @"*Left^Reference::new:Left"()
+  %10 = call ptr @"*Entry::new<Int32, Left>:Entry"(i32 1, ptr %9)
+  store ptr %10, ptr %item, align 8
+  %11 = load ptr, ptr %item, align 8
+  %12 = getelementptr inbounds %Entry, ptr %11, i32 0, i32 1
+  %13 = load i32, ptr %12, align 4
+  %14 = load i32, ptr %round, align 4
+  %15 = load i32, ptr %outer, align 4
+  %16 = add i32 %14, %15
+  %17 = add i32 %16, 1
+  %18 = icmp eq i32 %13, %17
+  br i1 %18, label %then, label %else
+
+fail5:                                            ; preds = %while3
+  %19 = load i32, ptr %index, align 4
+  %20 = add i32 %19, 1
+  store i32 %20, ptr %index, align 4
+  br label %while
+
+then:                                             ; preds = %body4
+  %21 = load ptr, ptr %item, align 8
+  %22 = getelementptr inbounds %Entry, ptr %21, i32 0, i32 2
+  %23 = load ptr, ptr %22, align 8
+  store ptr %23, ptr %found, align 8
+  br label %exit
+
+else:                                             ; preds = %body4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %24 = call ptr @"*Entry::new<Int32, Nil>:Entry"(i32 2, %Nil zeroinitializer)
+  store ptr %24, ptr %item, align 8
+  %25 = load ptr, ptr %item, align 8
+  %26 = getelementptr inbounds %Entry, ptr %25, i32 0, i32 1
+  %27 = load i32, ptr %26, align 4
+  %28 = load i32, ptr %round, align 4
+  %29 = load i32, ptr %outer, align 4
+  %30 = add i32 %28, %29
+  %31 = add i32 %30, 1
+  %32 = icmp eq i32 %27, %31
+  br i1 %32, label %then6, label %else7
+
+then6:                                            ; preds = %exit
+  %33 = load ptr, ptr %item, align 8
+  %34 = getelementptr inbounds %Entry, ptr %33, i32 0, i32 2
+  %35 = load ptr, ptr %34, align 8
+  store ptr %35, ptr %found, align 8
+  br label %exit8
+
+else7:                                            ; preds = %exit
+  br label %exit8
+
+exit8:                                            ; preds = %else7, %then6
+  %36 = call ptr @"*Right^Reference::new:Right"()
+  %37 = call ptr @"*Entry::new<Int32, Right>:Entry"(i32 3, ptr %36)
+  store ptr %37, ptr %item, align 8
+  %38 = load ptr, ptr %item, align 8
+  %39 = getelementptr inbounds %Entry, ptr %38, i32 0, i32 1
+  %40 = load i32, ptr %39, align 4
+  %41 = load i32, ptr %round, align 4
+  %42 = load i32, ptr %outer, align 4
+  %43 = add i32 %41, %42
+  %44 = add i32 %43, 1
+  %45 = icmp eq i32 %40, %44
+  br i1 %45, label %then9, label %else10
+
+then9:                                            ; preds = %exit8
+  %46 = load ptr, ptr %item, align 8
+  %47 = getelementptr inbounds %Entry, ptr %46, i32 0, i32 2
+  %48 = load ptr, ptr %47, align 8
+  store ptr %48, ptr %found, align 8
+  br label %exit11
+
+else10:                                           ; preds = %exit8
+  br label %exit11
+
+exit11:                                           ; preds = %else10, %then9
+  %49 = phi ptr [ %48, %then9 ], [ null, %else10 ]
+  %50 = load i32, ptr %total, align 4
+  %51 = load ptr, ptr %found, align 8
+  %52 = icmp eq ptr %51, null
+  br i1 %52, label %nil, label %not_nil
+
+then12:                                           ; preds = %exit14
+  br label %exit15
+
+else13:                                           ; preds = %exit14
+  %53 = load ptr, ptr %found, align 8
+  %54 = load i32, ptr %53, align 4
+  %55 = load i32, ptr @"Right:type_id", align 4
+  %56 = icmp eq i32 %55, %54
+  br i1 %56, label %current_def, label %next_def
+
+nil:                                              ; preds = %exit11
+  %57 = load i32, ptr @"Nil:type_id", align 4
+  br label %exit14
+
+not_nil:                                          ; preds = %exit11
+  %58 = load i32, ptr %51, align 4
+  br label %exit14
+
+exit14:                                           ; preds = %not_nil, %nil
+  %59 = phi i32 [ %57, %nil ], [ %58, %not_nil ]
+  %60 = load i32, ptr @"Nil:type_id", align 4
+  %61 = icmp eq i32 %60, %59
+  br i1 %61, label %then12, label %else13
+
+exit15:                                           ; preds = %exit16, %then12
+  %62 = phi i32 [ 0, %then12 ], [ %68, %exit16 ]
+  %63 = add i32 %50, %62
+  store i32 %63, ptr %total, align 4
+  %64 = load i32, ptr %index2, align 4
+  %65 = add i32 %64, 1
+  store i32 %65, ptr %index2, align 4
+  br label %while3
+
+current_def:                                      ; preds = %else13
+  br label %exit16
+
+next_def:                                         ; preds = %else13
+  %66 = load i32, ptr @"Left:type_id", align 4
+  %67 = icmp eq i32 %66, %54
+  br i1 %67, label %current_def17, label %next_def18
+
+exit16:                                           ; preds = %current_def17, %current_def
+  %68 = phi i32 [ 5, %current_def ], [ 3, %current_def17 ]
+  br label %exit15
+
+current_def17:                                    ; preds = %next_def
+  br label %exit16
+
+next_def18:                                       ; preds = %next_def
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*untouched:Int32"() #1 {
+alloca:
+  %misses = alloca i32, align 4
+  %name = alloca i32, align 4
+  %seen = alloca ptr, align 8
+  %never = alloca i32, align 4
+  %count = alloca i32, align 4
+  %index = alloca i32, align 4
+  %never1 = alloca i32, align 4
+  %count2 = alloca i32, align 4
+  %index3 = alloca i32, align 4
+  %never10 = alloca i32, align 4
+  %count11 = alloca i32, align 4
+  %index12 = alloca i32, align 4
+  %0 = alloca %"(Int32 | Nil)", align 8
+  %1 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 0, ptr %misses, align 4
+  store i32 1, ptr %name, align 4
+  store ptr null, ptr %seen, align 8
+  store i32 0, ptr %count, align 4
+  store i32 0, ptr %index, align 4
+  br label %while
+
+while:                                            ; preds = %body, %entry
+  %2 = load i32, ptr %index, align 4
+  %3 = load i32, ptr %count, align 4
+  %4 = icmp slt i32 %2, %3
+  br i1 %4, label %body, label %fail
+
+body:                                             ; preds = %while
+  %5 = load i32, ptr %index, align 4
+  store i32 %5, ptr %never, align 4
+  %6 = call ptr @"*Left^Reference::new:Left"()
+  store ptr %6, ptr %seen, align 8
+  %7 = load i32, ptr %index, align 4
+  %8 = add i32 %7, 1
+  store i32 %8, ptr %index, align 4
+  br label %while
+
+fail:                                             ; preds = %while
+  %9 = load ptr, ptr %seen, align 8
+  %10 = icmp eq ptr %9, null
+  %11 = load i32, ptr @"Nil:type_id", align 4
+  %12 = load i32, ptr @"Left:type_id", align 4
+  %13 = select i1 %10, i32 %11, i32 %12
+  %14 = load i32, ptr @"Nil:type_id", align 4
+  %15 = icmp eq i32 %14, %13
+  br i1 %15, label %then, label %else
+
+then:                                             ; preds = %fail
+  %16 = load i32, ptr %misses, align 4
+  %17 = add i32 %16, 1
+  store i32 %17, ptr %misses, align 4
+  br label %exit
+
+else:                                             ; preds = %fail
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  store i32 2, ptr %name, align 4
+  store ptr null, ptr %seen, align 8
+  store i32 0, ptr %count2, align 4
+  store i32 0, ptr %index3, align 4
+  br label %while4
+
+while4:                                           ; preds = %body5, %exit
+  %18 = load i32, ptr %index3, align 4
+  %19 = load i32, ptr %count2, align 4
+  %20 = icmp slt i32 %18, %19
+  br i1 %20, label %body5, label %fail6
+
+body5:                                            ; preds = %while4
+  %21 = load i32, ptr %index3, align 4
+  store i32 %21, ptr %never1, align 4
+  %22 = call ptr @"*Left^Reference::new:Left"()
+  store ptr %22, ptr %seen, align 8
+  %23 = load i32, ptr %index3, align 4
+  %24 = add i32 %23, 1
+  store i32 %24, ptr %index3, align 4
+  br label %while4
+
+fail6:                                            ; preds = %while4
+  %25 = load ptr, ptr %seen, align 8
+  %26 = icmp eq ptr %25, null
+  %27 = load i32, ptr @"Nil:type_id", align 4
+  %28 = load i32, ptr @"Left:type_id", align 4
+  %29 = select i1 %26, i32 %27, i32 %28
+  %30 = load i32, ptr @"Nil:type_id", align 4
+  %31 = icmp eq i32 %30, %29
+  br i1 %31, label %then7, label %else8
+
+then7:                                            ; preds = %fail6
+  %32 = load i32, ptr %misses, align 4
+  %33 = add i32 %32, 1
+  store i32 %33, ptr %misses, align 4
+  br label %exit9
+
+else8:                                            ; preds = %fail6
+  br label %exit9
+
+exit9:                                            ; preds = %else8, %then7
+  store i32 3, ptr %name, align 4
+  store ptr null, ptr %seen, align 8
+  store i32 0, ptr %count11, align 4
+  store i32 0, ptr %index12, align 4
+  br label %while13
+
+while13:                                          ; preds = %body14, %exit9
+  %34 = load i32, ptr %index12, align 4
+  %35 = load i32, ptr %count11, align 4
+  %36 = icmp slt i32 %34, %35
+  br i1 %36, label %body14, label %fail15
+
+body14:                                           ; preds = %while13
+  %37 = load i32, ptr %index12, align 4
+  store i32 %37, ptr %never10, align 4
+  %38 = call ptr @"*Left^Reference::new:Left"()
+  store ptr %38, ptr %seen, align 8
+  %39 = load i32, ptr %index12, align 4
+  %40 = add i32 %39, 1
+  store i32 %40, ptr %index12, align 4
+  br label %while13
+
+fail15:                                           ; preds = %while13
+  %41 = load ptr, ptr %seen, align 8
+  %42 = icmp eq ptr %41, null
+  %43 = load i32, ptr @"Nil:type_id", align 4
+  %44 = load i32, ptr @"Left:type_id", align 4
+  %45 = select i1 %42, i32 %43, i32 %44
+  %46 = load i32, ptr @"Nil:type_id", align 4
+  %47 = icmp eq i32 %46, %45
+  br i1 %47, label %then16, label %else17
+
+then16:                                           ; preds = %fail15
+  %48 = load i32, ptr %misses, align 4
+  %49 = add i32 %48, 1
+  store i32 %49, ptr %misses, align 4
+  %50 = load i32, ptr @"Int32:type_id", align 4
+  %51 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 0
+  store i32 %50, ptr %51, align 4
+  %52 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 1
+  store i32 %49, ptr %52, align 4
+  %53 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %53, align 4
+  %54 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %54, align 4
+  br label %exit18
+
+else17:                                           ; preds = %fail15
+  %55 = load i32, ptr @"Nil:type_id", align 4
+  %56 = getelementptr inbounds %"(Int32 | Nil)", ptr %1, i32 0, i32 0
+  store i32 %55, ptr %56, align 4
+  %57 = getelementptr inbounds %"(Int32 | Nil)", ptr %1, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %57, align 8
+  %58 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %58, align 4
+  br label %exit18
+
+exit18:                                           ; preds = %else17, %then16
+  %59 = phi ptr [ %0, %then16 ], [ %1, %else17 ]
+  %60 = load i32, ptr %misses, align 4
+  ret i32 %60
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*shadowed:Int32"() #1 {
+alloca:
+  %name = alloca i32, align 4
+  %label = alloca i1, align 1
+  %label1 = alloca i32, align 4
+  %count = alloca i32, align 4
+  %index = alloca i32, align 4
+  %label5 = alloca i32, align 4
+  %count6 = alloca i32, align 4
+  %index7 = alloca i32, align 4
+  %label17 = alloca i32, align 4
+  %count18 = alloca i32, align 4
+  %index19 = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 1, ptr %name, align 4
+  %0 = load i32, ptr %name, align 4
+  %1 = icmp eq i32 %0, 1
+  store i1 %1, ptr %label, align 1
+  store i32 1, ptr %count, align 4
+  store i32 0, ptr %index, align 4
+  br label %while
+
+while:                                            ; preds = %body, %entry
+  %2 = load i32, ptr %index, align 4
+  %3 = load i32, ptr %count, align 4
+  %4 = icmp slt i32 %2, %3
+  br i1 %4, label %body, label %fail
+
+body:                                             ; preds = %while
+  %5 = load i32, ptr %index, align 4
+  store i32 %5, ptr %label1, align 4
+  %6 = load i32, ptr %label1, align 4
+  %7 = add i32 %6, 1
+  store i32 %7, ptr %label1, align 4
+  %8 = load i32, ptr %index, align 4
+  %9 = add i32 %8, 1
+  store i32 %9, ptr %index, align 4
+  br label %while
+
+fail:                                             ; preds = %while
+  %10 = load i1, ptr %label, align 1
+  br i1 %10, label %then, label %else
+
+then:                                             ; preds = %fail
+  %11 = load i32, ptr %name, align 4
+  %12 = icmp eq i32 %11, 1
+  br i1 %12, label %then2, label %else3
+
+else:                                             ; preds = %fail
+  br label %exit4
+
+then2:                                            ; preds = %then
+  br label %exit
+
+else3:                                            ; preds = %then
+  call void @exit(i32 40)
+  unreachable
+
+exit:                                             ; preds = %then2
+  br label %exit4
+
+exit4:                                            ; preds = %else, %exit
+  store i32 2, ptr %name, align 4
+  %13 = load i32, ptr %name, align 4
+  %14 = icmp eq i32 %13, 1
+  store i1 %14, ptr %label, align 1
+  store i32 1, ptr %count6, align 4
+  store i32 0, ptr %index7, align 4
+  br label %while8
+
+while8:                                           ; preds = %body9, %exit4
+  %15 = load i32, ptr %index7, align 4
+  %16 = load i32, ptr %count6, align 4
+  %17 = icmp slt i32 %15, %16
+  br i1 %17, label %body9, label %fail10
+
+body9:                                            ; preds = %while8
+  %18 = load i32, ptr %index7, align 4
+  store i32 %18, ptr %label5, align 4
+  %19 = load i32, ptr %label5, align 4
+  %20 = add i32 %19, 1
+  store i32 %20, ptr %label5, align 4
+  %21 = load i32, ptr %index7, align 4
+  %22 = add i32 %21, 1
+  store i32 %22, ptr %index7, align 4
+  br label %while8
+
+fail10:                                           ; preds = %while8
+  %23 = load i1, ptr %label, align 1
+  br i1 %23, label %then11, label %else12
+
+then11:                                           ; preds = %fail10
+  %24 = load i32, ptr %name, align 4
+  %25 = icmp eq i32 %24, 1
+  br i1 %25, label %then13, label %else14
+
+else12:                                           ; preds = %fail10
+  br label %exit16
+
+then13:                                           ; preds = %then11
+  br label %exit15
+
+else14:                                           ; preds = %then11
+  call void @exit(i32 40)
+  unreachable
+
+exit15:                                           ; preds = %then13
+  br label %exit16
+
+exit16:                                           ; preds = %else12, %exit15
+  store i32 3, ptr %name, align 4
+  %26 = load i32, ptr %name, align 4
+  %27 = icmp eq i32 %26, 1
+  store i1 %27, ptr %label, align 1
+  store i32 1, ptr %count18, align 4
+  store i32 0, ptr %index19, align 4
+  br label %while20
+
+while20:                                          ; preds = %body21, %exit16
+  %28 = load i32, ptr %index19, align 4
+  %29 = load i32, ptr %count18, align 4
+  %30 = icmp slt i32 %28, %29
+  br i1 %30, label %body21, label %fail22
+
+body21:                                           ; preds = %while20
+  %31 = load i32, ptr %index19, align 4
+  store i32 %31, ptr %label17, align 4
+  %32 = load i32, ptr %label17, align 4
+  %33 = add i32 %32, 1
+  store i32 %33, ptr %label17, align 4
+  %34 = load i32, ptr %index19, align 4
+  %35 = add i32 %34, 1
+  store i32 %35, ptr %index19, align 4
+  br label %while20
+
+fail22:                                           ; preds = %while20
+  %36 = load i1, ptr %label, align 1
+  br i1 %36, label %then23, label %else24
+
+then23:                                           ; preds = %fail22
+  %37 = load i32, ptr %name, align 4
+  %38 = icmp eq i32 %37, 1
+  br i1 %38, label %then25, label %else26
+
+else24:                                           ; preds = %fail22
+  br label %exit28
+
+then25:                                           ; preds = %then23
+  br label %exit27
+
+else26:                                           ; preds = %then23
+  call void @exit(i32 40)
+  unreachable
+
+exit27:                                           ; preds = %then25
+  br label %exit28
+
+exit28:                                           ; preds = %else24, %exit27
+  ret i32 0
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

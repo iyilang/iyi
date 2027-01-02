@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_generic_handwritten_make.o -o @TMP0@/lowcall_generic_handwritten_make  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

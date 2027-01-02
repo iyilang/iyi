@@ -1,0 +1,42 @@
+In lost_pass_once.iyi:6:1
+
+ 6 | def go(n : Int32) : Int32
+     ^-
+Error: instantiating 'go(Int32)'
+
+
+In lost_pass_once.iyi:7:3
+
+ 7 | down(n)
+     ^---
+Error: instantiating 'down(Int32)'
+
+
+In lost_pass_once.iyi:12:3
+
+ 12 | outer(n)
+      ^----
+Error: instantiating 'outer(Int32)'
+
+
+In lost_pass_once.iyi:3:3
+
+ 3 | wrong(n)
+     ^----
+Error: instantiating 'wrong(Int32)'
+
+
+In lost_pass_once.iyi:18:24
+
+ 18 | def wrong(n : Int32) : Int32
+                             ^----
+Error: method ::wrong must return Int32 but it is returning String
+
+String is not in the declared type
+
+String trace:
+
+  lost_pass_once.iyi:19
+
+      "seven"
+

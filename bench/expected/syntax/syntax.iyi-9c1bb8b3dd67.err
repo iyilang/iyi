@@ -1,0 +1,5 @@
+In syntax.iyi:2:7
+
+ 2 | x = = 2
+         ^
+Error: unexpected token: "="

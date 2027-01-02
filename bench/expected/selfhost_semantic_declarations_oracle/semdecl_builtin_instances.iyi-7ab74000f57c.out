@@ -1,0 +1,25 @@
+Def: container_arg
+  visibility: public
+  abstract: false
+  args: [a : Array(Int32), h : Hash(Int32, Int32)]
+  return_type: Nil
+Def: pointer_arg
+  visibility: public
+  abstract: false
+  args: [p : Pointer(Pointer(UInt8)), q : Pointer(Int32)]
+  return_type: Nil
+Def: proc_arg
+  visibility: public
+  abstract: false
+  args: [f : Proc(Int32, Int32)]
+  return_type: Nil
+Def: range_arg
+  visibility: public
+  abstract: false
+  args: [r : Range(Int32, Int32), s : Slice(Int32)]
+  return_type: Nil
+Def: tuple_arg
+  visibility: public
+  abstract: false
+  args: [t : Tuple(Int32, String)]
+  return_type: Nil

@@ -1,0 +1,40 @@
+In lost_pass_missing.iyi:5:1
+
+ 5 | def go(names : Array(String)) : Int32
+     ^-
+Error: instantiating 'go(Array(String))'
+
+
+In lost_pass_missing.iyi:9:3
+
+ 9 | outer(names, y)
+     ^----
+Error: instantiating 'outer(Array(String), (Int32 | String))'
+
+
+In lost_pass_missing.iyi:2:3
+
+ 2 | halves(names)
+     ^-----
+Error: instantiating 'halves(Array(String))'
+
+
+In lost_pass_missing.iyi:13:9
+
+ 13 | names.splitted { |name| name.size > 2 }.size
+            ^-------
+Error: undefined method 'splitted' for Array(String)
+
+iyi's prelude has no `splitted` on Array(String): it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc Array` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, "The library a program has").
+
+Array(String) trace:
+
+  lost_pass_missing.iyi:13
+
+      names.splitted { |name| name.size > 2 }.size
+
+
+  lost_pass_missing.iyi:12
+
+    def halves(names : Array(String)) : Int32
+

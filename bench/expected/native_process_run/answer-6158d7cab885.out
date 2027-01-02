@@ -1,0 +1,6 @@
+streams stdout=262144 stderr=262144 exit=7
+input echoed=262144
+missing not_found=true
+inherited exit=3 captured=0
+cancel ended=true
+native-process-ok

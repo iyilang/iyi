@@ -1,0 +1,8 @@
+20:1 show(A)|21:3 StringLiteral String
+16:1 show((A | B))|17:3 StringLiteral String
+24:1 pick(Bool)|25:3 If (A | B)
+24:1 pick(Bool)|25:3 Var Bool
+24:1 pick(Bool)|25:10 Call A
+24:1 pick(Bool)|25:10 Path A.class
+24:1 pick(Bool)|25:18 Call B
+24:1 pick(Bool)|25:18 Path B.class

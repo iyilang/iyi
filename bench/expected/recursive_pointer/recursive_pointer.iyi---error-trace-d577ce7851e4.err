@@ -1,0 +1,5 @@
+In recursive_pointer.iyi:2:5
+
+ 2 | x = pointerof(x)
+         ^
+Error: recursive pointerof expansion: Pointer(Int32), Pointer(Int32 | Pointer(Int32)), ...

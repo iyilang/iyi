@@ -1,0 +1,155 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(Int32 | String)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"main:type_id" = internal constant i32 78
+@"Int32:type_id" = internal constant i32 11
+@"'value'" = private constant { i32, i32, i32, [6 x i8] } { i32 1, i32 5, i32 5, [6 x i8] c"value\00" }
+@"String:type_id" = internal constant i32 1
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %0 = alloca %"(Int32 | String)", align 8
+  %1 = alloca %"(Int32 | String)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %2 = load i32, ptr @"main:type_id", align 4
+  %3 = load i32, ptr @"main:type_id", align 4
+  %4 = call %"(Int32 | String)" @.2A.choose.3C.Bool.3E..3A..28.Int32.20..7C..20.String.29.(i1 true) #2
+  store %"(Int32 | String)" %4, ptr %0, align 8
+  %5 = getelementptr inbounds %"(Int32 | String)", ptr %0, i32 0, i32 0
+  %6 = load i32, ptr %5, align 4
+  %7 = load i32, ptr @"Int32:type_id", align 4
+  %8 = icmp eq i32 %7, %6
+  %9 = and i1 true, %8
+  br i1 %9, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  %10 = getelementptr inbounds %"(Int32 | String)", ptr %0, i32 0, i32 1
+  %11 = load i32, ptr %10, align 4
+  %12 = call i32 @.2A.consume.3C.Int32.3E..3A.Int32(i32 %11) #2
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %13 = load i32, ptr @"String:type_id", align 4
+  %14 = icmp eq i32 %13, %6
+  %15 = and i1 true, %14
+  br i1 %15, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def1, %current_def
+  %16 = phi i32 [ %12, %current_def ], [ 7, %current_def1 ]
+  %17 = load i32, ptr @"main:type_id", align 4
+  %18 = load i32, ptr @"main:type_id", align 4
+  %19 = call %"(Int32 | String)" @.2A.choose.3C.Bool.3E..3A..28.Int32.20..7C..20.String.29.(i1 false) #2
+  store %"(Int32 | String)" %19, ptr %1, align 8
+  %20 = getelementptr inbounds %"(Int32 | String)", ptr %1, i32 0, i32 0
+  %21 = load i32, ptr %20, align 4
+  %22 = load i32, ptr @"Int32:type_id", align 4
+  %23 = icmp eq i32 %22, %21
+  %24 = and i1 true, %23
+  br i1 %24, label %current_def3, label %next_def4
+
+current_def1:                                     ; preds = %next_def
+  %25 = getelementptr inbounds %"(Int32 | String)", ptr %0, i32 0, i32 1
+  %26 = load ptr, ptr %25, align 8
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  unreachable
+
+current_def3:                                     ; preds = %exit
+  %27 = getelementptr inbounds %"(Int32 | String)", ptr %1, i32 0, i32 1
+  %28 = load i32, ptr %27, align 4
+  %29 = call i32 @.2A.consume.3C.Int32.3E..3A.Int32(i32 %28) #2
+  br label %exit5
+
+next_def4:                                        ; preds = %exit
+  %30 = load i32, ptr @"String:type_id", align 4
+  %31 = icmp eq i32 %30, %21
+  %32 = and i1 true, %31
+  br i1 %32, label %current_def6, label %next_def7
+
+exit5:                                            ; preds = %current_def6, %current_def3
+  %33 = phi i32 [ %29, %current_def3 ], [ 7, %current_def6 ]
+  %34 = add i32 %16, %33
+  call void @exit(i32 %34)
+  unreachable
+
+current_def6:                                     ; preds = %next_def4
+  %35 = getelementptr inbounds %"(Int32 | String)", ptr %1, i32 0, i32 1
+  %36 = load ptr, ptr %35, align 8
+  br label %exit5
+
+next_def7:                                        ; preds = %next_def4
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal %"(Int32 | String)" @.2A.choose.3C.Bool.3E..3A..28.Int32.20..7C..20.String.29.(i1 %flag) #0 {
+alloca:
+  %0 = alloca %"(Int32 | String)", align 8
+  %1 = alloca %"(Int32 | String)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = load i32, ptr @"Int32:type_id", align 4
+  %3 = getelementptr inbounds %"(Int32 | String)", ptr %0, i32 0, i32 0
+  store i32 %2, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Int32 | String)", ptr %0, i32 0, i32 1
+  store i32 42, ptr %4, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %6, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %7 = load i32, ptr @"String:type_id", align 4
+  %8 = getelementptr inbounds %"(Int32 | String)", ptr %1, i32 0, i32 0
+  store i32 %7, ptr %8, align 4
+  %9 = getelementptr inbounds %"(Int32 | String)", ptr %1, i32 0, i32 1
+  store ptr @"'value'", ptr %9, align 8
+  %10 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %10, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %11 = phi ptr [ %0, %then ], [ %1, %else ]
+  %12 = load %"(Int32 | String)", ptr %11, align 8
+  ret %"(Int32 | String)" %12
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.consume.3C.Int32.3E..3A.Int32(i32 %value) #0 {
+entry:
+  ret i32 %value
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

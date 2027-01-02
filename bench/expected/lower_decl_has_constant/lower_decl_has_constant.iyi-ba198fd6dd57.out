@@ -1,0 +1,1 @@
+cc @TMP0@/lower_decl_has_constant.o -o @TMP0@/lower_decl_has_constant  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

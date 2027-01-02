@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_r3_method/other.iyi:1:5
+
+ 1 | def answer : Int32
+         ^-----
+Error: <Program>#answer is bench/fixtures/pipeline_r3_method.iyi's method, and this replaces it (@TMP0@/repolink/bench/fixtures/pipeline_r3_method.iyi:4). A `.iyi` file may add a method to a type it did not declare — `def blank?` on `::String` is an addition — and may not redefine one it has: the definition that goes is one other code calls, so every program built with it gets this one instead. Give it a name bench/fixtures/pipeline_r3_method.iyi does not use: bench/fixtures/pipeline_r3_method.iyi's own code calls the one it wrote (SPEC.md R-3)

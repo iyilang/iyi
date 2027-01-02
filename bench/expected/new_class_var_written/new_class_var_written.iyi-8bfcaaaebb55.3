@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In new_class_var_written.iyi:44:29
+
+ 44 | g.spawn(unit: :new) { @@c }
+                            ^
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread names the class variable `@@c`, which is written after its initializer (in `bump`), so every thread that reaches it shares one mutable cell: a data race (SPEC.md III.4.5). Keep the value in an `Atomic`, or behind a `Mutex` (std/mutex)

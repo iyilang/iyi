@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In import_in_body_type.iyi:5:6
+
+ 5 | puts Tool.new.is_a?(Reference)
+          ^---
+Error: undefined constant Tool
+
+`Tool` is exported by `parts/tools`, and this file has not brought it into scope. Import it by name, `import parts/tools::{Tool}`, or write it as `Parts::Tools::Tool` (SPEC.md R-2b)

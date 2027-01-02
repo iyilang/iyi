@@ -1,0 +1,151 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"Tuple(NumberBox, RefBox)" = type { %NumberBox, ptr }
+%NumberBox = type { i32 }
+%RefBox = type { i32, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"RefBox:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %__temp_1 = alloca %"Tuple(NumberBox, RefBox)", align 8
+  %a = alloca %NumberBox, align 8
+  %__temp_2 = alloca %"Tuple(NumberBox, RefBox)", align 8
+  %b = alloca ptr, align 8
+  %0 = alloca %"Tuple(NumberBox, RefBox)", align 8
+  %1 = alloca %"Tuple(NumberBox, RefBox)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %2 = call %"Tuple(NumberBox, RefBox)" @.2A.boxes.3A.Tuple.28.NumberBox.2C..20.RefBox.29.() #3
+  store %"Tuple(NumberBox, RefBox)" %2, ptr %0, align 8
+  %3 = load %"Tuple(NumberBox, RefBox)", ptr %0, align 8
+  store %"Tuple(NumberBox, RefBox)" %3, ptr %__temp_1, align 8
+  %4 = getelementptr inbounds i8, ptr %__temp_1, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %__temp_1, i32 0, i32 0
+  %6 = load %NumberBox, ptr %5, align 4
+  store %NumberBox %6, ptr %a, align 4
+  %7 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %__temp_1, i32 0, i32 1
+  %8 = load ptr, ptr %7, align 8
+  %9 = call %"Tuple(NumberBox, RefBox)" @.2A.boxes.3A.Tuple.28.NumberBox.2C..20.RefBox.29.() #3
+  store %"Tuple(NumberBox, RefBox)" %9, ptr %1, align 8
+  %10 = load %"Tuple(NumberBox, RefBox)", ptr %1, align 8
+  store %"Tuple(NumberBox, RefBox)" %10, ptr %__temp_2, align 8
+  %11 = getelementptr inbounds i8, ptr %__temp_2, i64 4
+  store i32 0, ptr %11, align 4
+  %12 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %__temp_2, i32 0, i32 0
+  %13 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %__temp_2, i32 0, i32 1
+  %14 = load ptr, ptr %13, align 8
+  store ptr %14, ptr %b, align 8
+  %15 = getelementptr inbounds %NumberBox, ptr %a, i32 0, i32 0
+  %16 = load i32, ptr %15, align 4
+  %17 = load ptr, ptr %b, align 8
+  %18 = getelementptr inbounds %RefBox, ptr %17, i32 0, i32 1
+  %19 = load i32, ptr %18, align 4
+  %20 = add i32 %16, %19
+  call void @exit(i32 %20)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal %"Tuple(NumberBox, RefBox)" @.2A.boxes.3A.Tuple.28.NumberBox.2C..20.RefBox.29.() #0 {
+alloca:
+  %0 = alloca %"Tuple(NumberBox, RefBox)", align 8
+  %1 = alloca %NumberBox, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %2 = call %NumberBox @.2A.NumberBox.3A..3A.new.3C.Int32.3E..3A.NumberBox(i32 7)
+  store %NumberBox %2, ptr %1, align 4
+  %3 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %0, i32 0, i32 0
+  %4 = load %NumberBox, ptr %1, align 4
+  store %NumberBox %4, ptr %3, align 4
+  %5 = call ptr @.2A.RefBox.3A..3A.new.3C.Int32.3E..3A.RefBox(i32 9)
+  %6 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %0, i32 0, i32 1
+  store ptr %5, ptr %6, align 8
+  %7 = load %"Tuple(NumberBox, RefBox)", ptr %0, align 8
+  ret %"Tuple(NumberBox, RefBox)" %7
+}
+
+; Function Attrs: uwtable
+define internal %NumberBox @.2A.NumberBox.3A..3A.new.3C.Int32.3E..3A.NumberBox(i32 %value) #0 {
+alloca:
+  %_ = alloca %NumberBox, align 8
+  %0 = alloca %NumberBox, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%NumberBox, ptr null, i32 1) to i64), i1 false)
+  %1 = load %NumberBox, ptr %0, align 4
+  store %NumberBox %1, ptr %_, align 4
+  %2 = call i32 @.2A.NumberBox.23.initialize.3C.Int32.3E..3A.Int32(ptr %_, i32 %value)
+  %3 = load %NumberBox, ptr %_, align 4
+  ret %NumberBox %3
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i32 @.2A.NumberBox.23.initialize.3C.Int32.3E..3A.Int32(ptr %self, i32 %value) #0 {
+entry:
+  %0 = getelementptr inbounds %NumberBox, ptr %self, i32 0, i32 0
+  store i32 %value, ptr %0, align 4
+  ret i32 %value
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.RefBox.3A..3A.new.3C.Int32.3E..3A.RefBox(i32 %value) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%RefBox, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%RefBox, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %RefBox, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"RefBox:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call i32 @.2A.RefBox.23.initialize.3C.Int32.3E..3A.Int32(ptr %3, i32 %value)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable
+define internal i32 @.2A.RefBox.23.initialize.3C.Int32.3E..3A.Int32(ptr %self, i32 %value) #0 {
+entry:
+  %0 = getelementptr inbounds %RefBox, ptr %self, i32 0, i32 1
+  store i32 %value, ptr %0, align 4
+  ret i32 %value
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

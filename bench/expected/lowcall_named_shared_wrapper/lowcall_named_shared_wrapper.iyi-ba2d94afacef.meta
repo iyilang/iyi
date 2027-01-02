@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_named_shared_wrapper.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_named_shared_wrapper.iyi-ba2d94afacef.0"
+  ],
+  [
+   "@TMP0@/lowcall_named_shared_wrapper.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_named_shared_wrapper.iyi-ba2d94afacef.1"
+  ]
+ ]
+}

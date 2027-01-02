@@ -1,0 +1,17 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/lock_box_capture.iyi",
+   "thread_proc_argument.iyi-0e55a91e146b.0"
+  ],
+  [
+   "@TMP0@/boundary/thread_forwarded.hosted.txt",
+   "thread_proc_argument.iyi-0e55a91e146b.1"
+  ],
+  [
+   "@TMP0@/boundary/thread_self_ivar.hosted.txt",
+   "thread_proc_argument.iyi-0e55a91e146b.2"
+  ]
+ ]
+}

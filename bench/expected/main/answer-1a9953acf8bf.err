@@ -1,0 +1,14 @@
+iyi: panic: can't execute `x.size` at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:24:20: `x.size` has no type
+  at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:24
+iyi: panic: can't execute `x.size` at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:25:30: `x.size` has no type
+  at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:25
+iyi: panic: can't execute `x.size` at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:26:43: `x.size` has no type
+  at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:26
+iyi: panic: can't execute `x.size` at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:27:42: `x.size` has no type
+  at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:27
+iyi: panic: can't execute `x.size` at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:29:9: `x.size` has no type
+  at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:29
+iyi: panic: can't execute `x.size` at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:31:30: `x.size` has no type
+  at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:31
+iyi: panic: can't execute `x.size` at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:32:38: `x.size` has no type
+  at @REPO@/bench/fixtures/compile_untyped_reached/main.iyi:32

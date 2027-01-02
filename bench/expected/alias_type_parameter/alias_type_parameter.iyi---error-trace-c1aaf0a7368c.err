@@ -1,0 +1,5 @@
+In alias_type_parameter.iyi:3:20
+
+ 3 | alias Same = Box(T)
+                      ^
+Error: undefined constant T

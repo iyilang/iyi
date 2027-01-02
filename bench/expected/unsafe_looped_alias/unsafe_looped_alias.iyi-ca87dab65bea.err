@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In unsafe_looped_alias.iyi:4:10
+
+ 4 | def kept(x : Ring) : Int32
+              ^
+Error: `x` is a `(Array(Ring) | Pointer(Int32))`, raw memory the compiler does not check, and `unsafe_looped_alias.iyi` is not marked unsafe (2 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

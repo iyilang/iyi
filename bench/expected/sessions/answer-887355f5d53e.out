@@ -1,0 +1,19 @@
+three arrivals:
+  ada since tick 1
+  linus since tick 2
+  grace since tick 3
+  (3 signed in)
+linus left, had been in since tick 2
+  ada since tick 1
+  grace since tick 3
+  (2 signed in)
+nobody named bob: true
+linus is back:
+  ada since tick 1
+  grace since tick 3
+  linus since tick 4
+  (3 signed in)
+  ada since tick 1
+  grace since tick 3
+  linus since tick 4
+  (3 signed in)

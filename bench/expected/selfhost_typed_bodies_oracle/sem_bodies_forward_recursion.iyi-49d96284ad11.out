@@ -1,0 +1,54 @@
+18:1 forward_entry()|19:3 Expressions (Int32 | Nil)
+18:1 forward_entry()|19:3 Call Nil
+18:1 forward_entry()|19:16 NumberLiteral Int32
+18:1 forward_entry()|19:19 BoolLiteral Bool
+18:1 forward_entry()|19:26 Var Proc(Bool, Nil)
+18:1 forward_entry()|19:26 Block Nil
+18:1 forward_entry()|19:26 Var Bool
+18:1 forward_entry()|19:26 Var Bool
+18:1 forward_entry()|20:3 Call Nil
+18:1 forward_entry()|20:16 StringLiteral String
+18:1 forward_entry()|20:21 BoolLiteral Bool
+18:1 forward_entry()|20:28 Var Proc(Bool, Nil)
+18:1 forward_entry()|20:28 Block Nil
+18:1 forward_entry()|20:28 Var Bool
+18:1 forward_entry()|20:28 Var Bool
+18:1 forward_entry()|21:3 Call (Int32 | Nil)
+18:1 forward_entry()|21:17 BoolLiteral Bool
+18:1 forward_entry()|21:24 Var Proc(Bool, Nil)
+18:1 forward_entry()|21:24 Block Nil
+18:1 forward_entry()|21:24 Var Bool
+18:1 forward_entry()|21:24 Var Bool
+2:1 forward_walk(Int32,Bool)|3:3 Expressions Nil
+2:1 forward_walk(Int32,Bool)|3:3 If Nil
+2:1 forward_walk(Int32,Bool)|3:6 Var Bool
+2:1 forward_walk(Int32,Bool)|4:5 Call Nil
+2:1 forward_walk(Int32,Bool)|4:18 Var Int32
+2:1 forward_walk(Int32,Bool)|4:25 BoolLiteral Bool
+2:1 forward_walk(Int32,Bool)|4:33 Var Proc(Bool, Nil)
+2:1 forward_walk(Int32,Bool)|4:33 Block Nil
+2:1 forward_walk(Int32,Bool)|4:33 Var Bool
+2:1 forward_walk(Int32,Bool)|4:33 Var Bool
+2:1 forward_walk(Int32,Bool)|6:3 NilLiteral Nil
+2:1 forward_walk(String,Bool)|3:3 Expressions Nil
+2:1 forward_walk(String,Bool)|3:3 If Nil
+2:1 forward_walk(String,Bool)|3:6 Var Bool
+2:1 forward_walk(String,Bool)|4:5 Call Nil
+2:1 forward_walk(String,Bool)|4:18 Var String
+2:1 forward_walk(String,Bool)|4:25 BoolLiteral Bool
+2:1 forward_walk(String,Bool)|4:33 Var Proc(Bool, Nil)
+2:1 forward_walk(String,Bool)|4:33 Block Nil
+2:1 forward_walk(String,Bool)|4:33 Var Bool
+2:1 forward_walk(String,Bool)|4:33 Var Bool
+2:1 forward_walk(String,Bool)|6:3 NilLiteral Nil
+10:1 forward_depth(Bool)|11:3 If (Int32 | Nil)
+10:1 forward_depth(Bool)|11:6 Var Bool
+10:1 forward_depth(Bool)|12:5 Or Int32
+10:1 forward_depth(Bool)|12:5 Call (Int32 | Nil)
+10:1 forward_depth(Bool)|12:19 BoolLiteral Bool
+10:1 forward_depth(Bool)|12:27 Var Proc(Bool, Nil)
+10:1 forward_depth(Bool)|12:27 Block Nil
+10:1 forward_depth(Bool)|12:27 Var Bool
+10:1 forward_depth(Bool)|12:27 Var Bool
+10:1 forward_depth(Bool)|12:37 NumberLiteral Int32
+10:1 forward_depth(Bool)|14:5 NilLiteral Nil

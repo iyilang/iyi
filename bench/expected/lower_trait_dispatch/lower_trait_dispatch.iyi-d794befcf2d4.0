@@ -1,0 +1,391 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%User = type { i32, i32 }
+%"(IyiDefTypeWitness_Greet | Robot | User)" = type { i32, [1 x i64] }
+%Robot = type { i32 }
+%Holder = type { i32, %"(IyiDefTypeWitness_Greet | Robot | User)" }
+%"(Robot | User)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"User:type_id" = internal constant i32 34
+@"IyiDefTypeWitness_Greet:type_id" = internal constant i32 36
+@"Robot:type_id" = internal constant i32 35
+@"Holder:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %0 = alloca %User, align 8
+  %1 = alloca %"(IyiDefTypeWitness_Greet | Robot | User)", align 8
+  %2 = alloca %Robot, align 8
+  %3 = alloca %"(IyiDefTypeWitness_Greet | Robot | User)", align 8
+  %4 = alloca %User, align 8
+  %5 = alloca %Robot, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %6 = call %User @"*User::new<Int32, Int32>:User"(i32 1, i32 2) #4
+  store %User %6, ptr %0, align 4
+  %7 = load i32, ptr @"User:type_id", align 4
+  %8 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %1, i32 0, i32 0
+  store i32 %7, ptr %8, align 4
+  %9 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %1, i32 0, i32 1
+  %10 = load %User, ptr %0, align 4
+  store %User %10, ptr %9, align 4
+  %11 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %11, align 4
+  %12 = load %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %1, align 8
+  %13 = call i32 @"*describe<Greet>:Int32"(%"(IyiDefTypeWitness_Greet | Robot | User)" %12) #4
+  %14 = call %Robot @"*Robot::new<Int32>:Robot"(i32 9) #4
+  store %Robot %14, ptr %2, align 4
+  %15 = load i32, ptr @"Robot:type_id", align 4
+  %16 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %3, i32 0, i32 0
+  store i32 %15, ptr %16, align 4
+  %17 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %3, i32 0, i32 1
+  %18 = load %Robot, ptr %2, align 4
+  store %Robot %18, ptr %17, align 4
+  %19 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %19, align 4
+  %20 = getelementptr inbounds i8, ptr %3, i64 12
+  store i32 0, ptr %20, align 4
+  %21 = load %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %3, align 8
+  %22 = call i32 @"*describe<Greet>:Int32"(%"(IyiDefTypeWitness_Greet | Robot | User)" %21) #4
+  %23 = add i32 %13, %22
+  %24 = call %User @"*User::new<Int32, Int32>:User"(i32 3, i32 4) #4
+  store %User %24, ptr %4, align 4
+  %25 = load %User, ptr %4, align 4
+  %26 = call ptr @"*Holder::new<User>:Holder"(%User %25) #4
+  %27 = getelementptr inbounds %Holder, ptr %26, i32 0, i32 1
+  %28 = load %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %27, align 8
+  %29 = call i32 @"*describe<Greet>:Int32"(%"(IyiDefTypeWitness_Greet | Robot | User)" %28) #4
+  %30 = add i32 %23, %29
+  %31 = call %Robot @"*Robot::new<Int32>:Robot"(i32 5) #4
+  store %Robot %31, ptr %5, align 4
+  %32 = load %Robot, ptr %5, align 4
+  %33 = call ptr @"*Holder::new<Robot>:Holder"(%Robot %32) #4
+  %34 = getelementptr inbounds %Holder, ptr %33, i32 0, i32 1
+  %35 = load %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %34, align 8
+  %36 = call i32 @"*describe<Greet>:Int32"(%"(IyiDefTypeWitness_Greet | Robot | User)" %35) #4
+  %37 = add i32 %30, %36
+  %38 = call i32 @"*either<Bool>:Int32"(i1 true) #4
+  %39 = add i32 %37, %38
+  %40 = call i32 @"*either<Bool>:Int32"(i1 false) #4
+  %41 = add i32 %39, %40
+  call void @exit(i32 %41)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %User @"*User::new<Int32, Int32>:User"(i32 %a, i32 %b) #1 {
+alloca:
+  %_ = alloca %User, align 8
+  %0 = alloca %User, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%User, ptr null, i32 1) to i64), i1 false)
+  %1 = load %User, ptr %0, align 4
+  store %User %1, ptr %_, align 4
+  %2 = call i32 @"*User#initialize<Int32, Int32>:Int32"(ptr %_, i32 %a, i32 %b)
+  %3 = load %User, ptr %_, align 4
+  ret %User %3
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*User#initialize<Int32, Int32>:Int32"(ptr %self, i32 %a, i32 %b) #1 {
+entry:
+  %0 = getelementptr inbounds %User, ptr %self, i32 0, i32 0
+  store i32 %a, ptr %0, align 4
+  %1 = getelementptr inbounds %User, ptr %self, i32 0, i32 1
+  store i32 %b, ptr %1, align 4
+  ret i32 %b
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*describe<Greet>:Int32"(%"(IyiDefTypeWitness_Greet | Robot | User)" %item) #1 {
+alloca:
+  %item1 = alloca %"(IyiDefTypeWitness_Greet | Robot | User)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"(IyiDefTypeWitness_Greet | Robot | User)" %item, ptr %item1, align 8
+  %0 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %item1, i32 0, i32 0
+  %1 = load i32, ptr %0, align 4
+  %2 = load i32, ptr @"IyiDefTypeWitness_Greet:type_id", align 4
+  %3 = icmp eq i32 %2, %1
+  br i1 %3, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  %4 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %item1, i32 0, i32 1
+  %5 = call i32 @"*IyiDefTypeWitness_Greet#greet:Int32"(ptr %4)
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %6 = load i32, ptr @"Robot:type_id", align 4
+  %7 = icmp eq i32 %6, %1
+  br i1 %7, label %current_def2, label %next_def3
+
+exit:                                             ; preds = %current_def4, %current_def2, %current_def
+  %8 = phi i32 [ %5, %current_def ], [ %10, %current_def2 ], [ %14, %current_def4 ]
+  ret i32 %8
+
+current_def2:                                     ; preds = %next_def
+  %9 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %item1, i32 0, i32 1
+  %10 = call i32 @"*Robot#greet:Int32"(ptr %9)
+  br label %exit
+
+next_def3:                                        ; preds = %next_def
+  %11 = load i32, ptr @"User:type_id", align 4
+  %12 = icmp eq i32 %11, %1
+  br i1 %12, label %current_def4, label %next_def5
+
+current_def4:                                     ; preds = %next_def3
+  %13 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %item1, i32 0, i32 1
+  %14 = call i32 @"*User#greet:Int32"(ptr %13)
+  br label %exit
+
+next_def5:                                        ; preds = %next_def3
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*IyiDefTypeWitness_Greet#greet:Int32"(ptr %self) #1 {
+alloca:
+  %__iyi_dt_w = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr %__iyi_dt_w, align 4
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Robot#greet:Int32"(ptr %self) #1 {
+entry:
+  %0 = getelementptr inbounds %Robot, ptr %self, i32 0, i32 0
+  %1 = load i32, ptr %0, align 4
+  %2 = mul i32 %1, 2
+  ret i32 %2
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*User#greet:Int32"(ptr %self) #1 {
+entry:
+  %0 = getelementptr inbounds %User, ptr %self, i32 0, i32 0
+  %1 = load i32, ptr %0, align 4
+  %2 = getelementptr inbounds %User, ptr %self, i32 0, i32 1
+  %3 = load i32, ptr %2, align 4
+  %4 = add i32 %1, %3
+  ret i32 %4
+}
+
+; Function Attrs: uwtable(sync)
+define internal %Robot @"*Robot::new<Int32>:Robot"(i32 %id) #1 {
+alloca:
+  %_ = alloca %Robot, align 8
+  %0 = alloca %Robot, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Robot, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Robot, ptr %0, align 4
+  store %Robot %1, ptr %_, align 4
+  %2 = call i32 @"*Robot#initialize<Int32>:Int32"(ptr %_, i32 %id)
+  %3 = load %Robot, ptr %_, align 4
+  ret %Robot %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Robot#initialize<Int32>:Int32"(ptr %self, i32 %id) #1 {
+entry:
+  %0 = getelementptr inbounds %Robot, ptr %self, i32 0, i32 0
+  store i32 %id, ptr %0, align 4
+  ret i32 %id
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Holder::new<User>:Holder"(%User %item) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  %item1 = alloca %User, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %User %item, ptr %item1, align 4
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Holder, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Holder, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Holder, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Holder:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load %User, ptr %item1, align 4
+  %5 = call %User @"*Holder#initialize<User>:User"(ptr %3, %User %4)
+  %6 = load ptr, ptr %_, align 8
+  ret ptr %6
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable(sync)
+define internal %User @"*Holder#initialize<User>:User"(ptr %self, %User %item) #1 {
+alloca:
+  %item1 = alloca %User, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %User %item, ptr %item1, align 4
+  %0 = getelementptr inbounds %Holder, ptr %self, i32 0, i32 1
+  %1 = load i32, ptr @"User:type_id", align 4
+  %2 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %0, i32 0, i32 0
+  store i32 %1, ptr %2, align 4
+  %3 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %0, i32 0, i32 1
+  %4 = load %User, ptr %item1, align 4
+  store %User %4, ptr %3, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %5, align 4
+  %6 = load %User, ptr %item1, align 4
+  ret %User %6
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Holder::new<Robot>:Holder"(%Robot %item) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  %item1 = alloca %Robot, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %Robot %item, ptr %item1, align 4
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Holder, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Holder, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Holder, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Holder:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load %Robot, ptr %item1, align 4
+  %5 = call %Robot @"*Holder#initialize<Robot>:Robot"(ptr %3, %Robot %4)
+  %6 = load ptr, ptr %_, align 8
+  ret ptr %6
+}
+
+; Function Attrs: uwtable(sync)
+define internal %Robot @"*Holder#initialize<Robot>:Robot"(ptr %self, %Robot %item) #1 {
+alloca:
+  %item1 = alloca %Robot, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %Robot %item, ptr %item1, align 4
+  %0 = getelementptr inbounds %Holder, ptr %self, i32 0, i32 1
+  %1 = load i32, ptr @"Robot:type_id", align 4
+  %2 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %0, i32 0, i32 0
+  store i32 %1, ptr %2, align 4
+  %3 = getelementptr inbounds %"(IyiDefTypeWitness_Greet | Robot | User)", ptr %0, i32 0, i32 1
+  %4 = load %Robot, ptr %item1, align 4
+  store %Robot %4, ptr %3, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %6, align 4
+  %7 = load %Robot, ptr %item1, align 4
+  ret %Robot %7
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*either<Bool>:Int32"(i1 %flag) #1 {
+alloca:
+  %0 = alloca %User, align 8
+  %1 = alloca %"(Robot | User)", align 8
+  %2 = alloca %Robot, align 8
+  %3 = alloca %"(Robot | User)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = call %User @"*User::new<Int32, Int32>:User"(i32 5, i32 6)
+  store %User %4, ptr %0, align 4
+  %5 = load i32, ptr @"User:type_id", align 4
+  %6 = getelementptr inbounds %"(Robot | User)", ptr %1, i32 0, i32 0
+  store i32 %5, ptr %6, align 4
+  %7 = getelementptr inbounds %"(Robot | User)", ptr %1, i32 0, i32 1
+  %8 = load %User, ptr %0, align 4
+  store %User %8, ptr %7, align 4
+  %9 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %9, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %10 = call %Robot @"*Robot::new<Int32>:Robot"(i32 1)
+  store %Robot %10, ptr %2, align 4
+  %11 = load i32, ptr @"Robot:type_id", align 4
+  %12 = getelementptr inbounds %"(Robot | User)", ptr %3, i32 0, i32 0
+  store i32 %11, ptr %12, align 4
+  %13 = getelementptr inbounds %"(Robot | User)", ptr %3, i32 0, i32 1
+  %14 = load %Robot, ptr %2, align 4
+  store %Robot %14, ptr %13, align 4
+  %15 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %15, align 4
+  %16 = getelementptr inbounds i8, ptr %3, i64 12
+  store i32 0, ptr %16, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %17 = phi ptr [ %1, %then ], [ %3, %else ]
+  %18 = getelementptr inbounds %"(Robot | User)", ptr %17, i32 0, i32 0
+  %19 = load i32, ptr %18, align 4
+  %20 = load i32, ptr @"Robot:type_id", align 4
+  %21 = icmp eq i32 %20, %19
+  br i1 %21, label %current_def, label %next_def
+
+current_def:                                      ; preds = %exit
+  %22 = getelementptr inbounds %"(Robot | User)", ptr %17, i32 0, i32 1
+  %23 = call i32 @"*Robot#greet:Int32"(ptr %22)
+  br label %exit1
+
+next_def:                                         ; preds = %exit
+  %24 = load i32, ptr @"User:type_id", align 4
+  %25 = icmp eq i32 %24, %19
+  br i1 %25, label %current_def2, label %next_def3
+
+exit1:                                            ; preds = %current_def2, %current_def
+  %26 = phi i32 [ %23, %current_def ], [ %28, %current_def2 ]
+  ret i32 %26
+
+current_def2:                                     ; preds = %next_def
+  %27 = getelementptr inbounds %"(Robot | User)", ptr %17, i32 0, i32 1
+  %28 = call i32 @"*User#greet:Int32"(ptr %27)
+  br label %exit1
+
+next_def3:                                        ; preds = %next_def
+  unreachable
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

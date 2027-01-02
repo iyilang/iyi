@@ -1,0 +1,69 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="x"
+    value:
+      StringInterpolation
+        StringLiteral value="a"
+        StringLiteral value="b"
+        Call name="y"
+  Assign
+    target:
+      Var name="v"
+    value:
+      StringInterpolation
+        Call name="y"
+        StringLiteral value="a"
+        StringLiteral value="b"
+        Call name="w"
+  Assign
+    target:
+      Var name="p"
+    value:
+      StringInterpolation
+        Call name="y"
+        StringLiteral value="a"
+        StringLiteral value="b"
+  Assign
+    target:
+      Var name="q"
+    value:
+      StringInterpolation
+        StringLiteral value=""
+        Call name="y"
+        StringLiteral value="a"
+        StringLiteral value=""
+        Call name="w"
+  Assign
+    target:
+      Var name="o"
+    value:
+      StringInterpolation
+        Call name="y"
+        StringLiteral value="a"
+        StringLiteral value="b"
+        StringLiteral value="c"
+        Call name="w"
+  Assign
+    target:
+      Var name="s"
+    value:
+      StringInterpolation
+        RangeLiteral exclusive=false
+          from:
+            NumberLiteral value="1" kind=i32
+          to:
+            NumberLiteral value="2" kind=i32
+        StringLiteral value="a"
+        StringLiteral value="b"
+        StringLiteral value="r"
+        RangeLiteral exclusive=true
+          from:
+            NumberLiteral value="3" kind=i32
+          to:
+            NumberLiteral value="4" kind=i32
+  Assign
+    target:
+      Var name="t"
+    value:
+      StringLiteral value="a"

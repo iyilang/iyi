@@ -1,0 +1,46 @@
+Type: Box (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  Ivar: Box#@value
+    type: T
+  Ivar: Box#@size
+    type: Int32
+  IvarOrder: [@value, @size]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: size
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@ints
+    type: Box(Int32)
+  Ivar: Holder#@strs
+    type: Box(String)
+  IvarOrder: [@ints, @strs]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [ints : Box(Int32), strs : Box(String)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [ints : Box(Int32), strs : Box(String)]
+    return_type: nil

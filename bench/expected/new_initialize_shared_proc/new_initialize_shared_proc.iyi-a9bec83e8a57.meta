@@ -1,0 +1,29 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_constant_between.iyi",
+   "new_initialize_shared_proc.iyi-a9bec83e8a57.0"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_child.hosted",
+   "new_initialize_shared_proc.iyi-a9bec83e8a57.1"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_child.hosted.txt",
+   "new_initialize_shared_proc.iyi-a9bec83e8a57.2"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_child_handed_on.hosted",
+   "new_initialize_shared_proc.iyi-a9bec83e8a57.3"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_child_handed_on.hosted.txt",
+   "new_initialize_shared_proc.iyi-a9bec83e8a57.4"
+  ],
+  [
+   "@TMP0@/boundary/shared_proc_public_method.native-boundary-compiler",
+   "new_initialize_shared_proc.iyi-a9bec83e8a57.5.gz"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_initialize_shared_proc.hosted"
+}

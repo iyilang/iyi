@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_empty_body.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_empty_body.iyi-77084a490aa9.0"
+  ],
+  [
+   "@TMP0@/lowcall_empty_body.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_empty_body.iyi-77084a490aa9.1"
+  ]
+ ]
+}

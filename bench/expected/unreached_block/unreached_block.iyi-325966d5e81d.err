@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In shop/unreached_block.iyi:4:16
+
+ 4 | def each(& : Tool -> Int32) : Int32
+                  ^---
+Error: `Parts::Tools` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)

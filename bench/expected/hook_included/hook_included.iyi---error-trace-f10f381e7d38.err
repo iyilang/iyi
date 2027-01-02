@@ -1,0 +1,27 @@
+In hook_included.iyi:13:14
+
+ 13 | puts Saw.new.title
+                   ^----
+Error: instantiating 'Saw#title()'
+
+
+In hook_included.iyi:10:3
+
+ 10 | include Named
+      ^
+Error: expanding macro
+
+
+There was a problem expanding macro 'included'
+
+Called macro defined in hook_included.iyi:2:3
+
+ 2 | macro included
+
+Which expanded to:
+
+   1 |     def title : String
+ > 2 |       hammer
+   3 |     end
+   4 |   
+Error: undefined local variable or method 'hammer' for Saw

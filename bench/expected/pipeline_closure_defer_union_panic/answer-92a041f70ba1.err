@@ -1,0 +1,2 @@
+iyi: panic: boom
+  at @REPO@/bench/fixtures/pipeline_closure_defer_union_panic.iyi:27

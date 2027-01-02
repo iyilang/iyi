@@ -1,0 +1,8 @@
+Type: Mine (alias)
+  visibility: public
+  abstract: false
+  aliased_type: Lib::Array(Int32)
+Type: MineHash (alias)
+  visibility: public
+  abstract: false
+  aliased_type: Lib::Hash(String, Int32)

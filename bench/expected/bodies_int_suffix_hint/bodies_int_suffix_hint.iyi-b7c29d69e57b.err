@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_int_suffix_hint.iyi:3:12
+
+ 3 | puts 9_u32 | rounds
+                ^
+Error: `UInt32 | Int32`: integer operands of different types; convert one: `9_u32 | rounds.to_u32`, or `9_i32 | rounds`, or drop the suffix: `9 | rounds`
+
+iyi does not choose a type for mixed integer arithmetic (SPEC.md, "0.1.0", item 3)

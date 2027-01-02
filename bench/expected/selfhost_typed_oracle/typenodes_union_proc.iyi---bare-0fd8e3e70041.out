@@ -1,0 +1,15 @@
+1:1 ClassDef Nil
+4:1 Assign Box(Int32 | String).class
+4:1 Var Box(Int32 | String).class
+4:5 Generic Box(Int32 | String).class
+4:5 Path Box(T).class
+4:9 Union (Int32 | String)
+4:9 Path Int32
+4:17 Path String
+5:1 Assign Pointer(Proc(Int32, Int32)).class
+5:1 Var Pointer(Proc(Int32, Int32)).class
+5:5 Generic Pointer(Proc(Int32, Int32)).class
+5:5 Path Pointer(T).class
+5:13 ProcNotation Proc(Int32, Int32)
+5:13 Path Int32
+5:22 Path Int32

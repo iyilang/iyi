@@ -1,0 +1,20 @@
+Def: named_choose
+  visibility: public
+  abstract: false
+  args: [, value : NamedValue]
+  return_type: nil
+Def: named_choose
+  visibility: public
+  abstract: false
+  args: [, value : NamedSpecific]
+  return_type: nil
+Type: NamedSpecific (class)
+  visibility: public
+  abstract: false
+  superclass: NamedValue
+  parents: [NamedValue]
+Type: NamedValue (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]

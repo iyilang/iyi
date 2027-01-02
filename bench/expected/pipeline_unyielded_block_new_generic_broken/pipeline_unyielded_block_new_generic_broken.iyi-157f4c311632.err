@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unyielded_block_new_generic_broken.iyi:8:14
+
+ 8 | Holds(Int32).new
+                  ^--
+Error: 'Holds(Int32).new' is expected to be invoked with a block, but no block was given

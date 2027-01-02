@@ -1,0 +1,1 @@
+cc @TMP0@/census-macho.o -o @TMP0@/census-macho  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

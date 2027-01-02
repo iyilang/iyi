@@ -1,0 +1,1 @@
+cl.exe /nologo @TMP0@/lower_ivar_struct.cross.x86_64-pc-windows-msvc.o @TMP1@/lower_ivar_struct.cross.x86_64-pc-windows-msvc.o /link /Brepro /INCREMENTAL:NO /STACK:0x800000 /LIBPATH:@REPO@/.build/../lib/iyi msvcrt.lib

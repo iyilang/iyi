@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_regex_literal_unimported.iyi:2:6
+
+ 2 | puts /a/.match?("a")
+          ^
+Error: a regex literal is `Regex.compile` from `std/regex`, iyi's own engine, and nothing in this program imports it: `import std/regex::{Regex}`

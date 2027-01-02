@@ -1,0 +1,27 @@
+Expressions: Nil
+  ClassDef: Nil
+    name: Delegating
+  ClassDef: Nil
+    name: Parent
+  ClassDef: Nil
+    name: Child
+  ClassDef: Nil
+    name: Redefined
+  ClassDef: Nil
+    name: Nilable
+  ClassDef: Nil
+    name: ExplicitNil
+  ClassDef: Nil
+    name: SelfPassed
+  ClassDef: Nil
+    name: Registry
+  ClassDef: Nil
+    name: Defaulted
+  ClassDef: Nil
+    name: String
+  ClassDef: Nil
+    name: SinkOfSelf
+  ClassDef: Nil
+    name: SelfThenParam
+  ClassDef: Nil
+    name: SelfStoredThenParam

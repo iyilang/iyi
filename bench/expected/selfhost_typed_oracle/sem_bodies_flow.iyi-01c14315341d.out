@@ -1,0 +1,36 @@
+1:1 Assign Bool
+1:1 Var Bool
+1:5 BoolLiteral Bool
+2:1 Assign Bool
+2:1 Var Bool
+2:5 Not Bool
+2:6 Var Bool
+3:1 While Nil
+3:7 BoolLiteral Bool
+4:3 Break NoReturn
+6:1 Assign Bool
+6:1 Var Bool
+6:5 Not Bool
+6:6 Var Bool
+7:1 If (Bool | Nil)
+7:8 Var Bool
+8:3 Assign Bool
+8:3 Var Bool
+8:7 BoolLiteral Bool
+10:1 While Nil
+10:7 Not Bool
+10:7 Var Bool
+11:3 Break NoReturn
+13:1 While Nil
+13:7 Var Bool
+14:3 Next NoReturn
+16:1 Assign Tuple(Int32, String)
+16:1 Var Tuple(Int32, String)
+16:5 TupleLiteral Tuple(Int32, String)
+16:6 NumberLiteral Int32
+16:9 StringLiteral String
+17:1 Assign NamedTuple(name: Int32, other: String)
+17:1 Var NamedTuple(name: Int32, other: String)
+17:5 NamedTupleLiteral NamedTuple(name: Int32, other: String)
+17:12 NumberLiteral Int32
+17:22 StringLiteral String

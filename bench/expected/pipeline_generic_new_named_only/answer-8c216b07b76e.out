@@ -1,0 +1,9 @@
+box:1:7
+named:1:s
+x:3:2.5
+box:1:sym
+Box(Int64)
+Box(String)
+1,one
+one,1
+Pair(Char, Float64)

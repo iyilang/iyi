@@ -1,0 +1,2 @@
+error 2:15 message="wrong number of arguments for macro 'StringLiteral#chomp' (given 1, expected 0)"
+output text="  "

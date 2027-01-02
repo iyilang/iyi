@@ -1,0 +1,6 @@
+2:3 pick:flag(Int32,Bool)|3:5 Expressions Int32
+2:3 pick:flag(Int32,Bool)|2:18 Assign Tuple(Int32)
+2:3 pick:flag(Int32,Bool)|2:18 Var Tuple(Int32)
+2:3 pick:flag(Int32,Bool)|2:18 TupleLiteral Tuple(Int32)
+2:3 pick:flag(Int32,Bool)|2:3 Var Int32
+2:3 pick:flag(Int32,Bool)|3:5 NumberLiteral Int32

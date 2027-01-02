@@ -899,12 +899,6 @@ the sections above:
   which stands at the pointer; and `Crystal::IYI_UNSAFE_MODULES`, the
   program's own `@[Unsafe]` modules, which the fault handler names.
 
-`bench/native_whole_program_exercise.sh` holds the program build on every
-host with two small IR modules (`windows_main.ir`: the smallest program's
-image and entry, a library outside the floor, another Windows triple;
-`windows_unlisted_import.ir`: an unlisted import) and six mutations that
-read the image or the refusal, and on Windows with a `@windows-x86_64` row
-per program and two more mutations that run hello.
 `bench/selfhost_samples_exercise.sh`, `bench/selfhost_stage_one_exercise.sh`
 and `bench/lib/selfhost_pipeline.sh` hold stage one and the typed
 pipeline there, with `@windows-x86_64` rows of their own. Stage one refuses
@@ -1234,22 +1228,6 @@ Whole programs, on a Linux x86_64 host. Each gate keeps what it holds for
 darwin; the rows of this target are `<file>@linux-x86_64` in the same floor
 file, read and written by that host alone:
 
-- `bench/native_whole_program_exercise.sh`: every sample, every
-  `native_whole` fixture and the parser, from the hosted compiler's IR through
-  the import and `iyi-compile-native --target`, each a static ELF that runs
-  equal to the hosted executable; the parser and the parser exercise agree
-  with their hosted twins over the source corpus; a program that calls
-  `getppid` (outside the C subset), and one that calls `pthread_create`
-  itself, each link libc from their imported IR and print as the hosted
-  build does; an aarch64 Linux module is refused for this target by its
-  target, on every host; no host tool runs for a program that calls nothing
-  beyond the C subset. The floor's own check is tried on copies each run (a
-  lowered row, a program below its row, a missing row). Six mutations: the
-  runtime compiled under its own target lines, the entry `main` in place of
-  `_start`, a named library left off the libc link, a program's own
-  `pthread_create` in its IR taken for the runtime's, the linker's symbols not
-  declared for asm templates, and any Linux module taken for an x86_64 Linux
-  program.
 - `bench/lib/selfhost_pipeline.sh`, step 3b: the typed pipeline's 370
   fixtures, hello and parse built for the target. With the C subset, 314
   fixtures and hello run equal; one fixture stops at the link, which names

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_type_arg_object_plain.iyi:2:17
+
+ 2 | x = [] of Array(Number)
+                     ^-----
+Error: can't use Number as generic type argument yet, use a more specific type

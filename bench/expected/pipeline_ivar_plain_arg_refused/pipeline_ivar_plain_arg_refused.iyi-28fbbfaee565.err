@@ -1,0 +1,15 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_ivar_plain_arg_refused.iyi:4:5
+
+ 4 | @v = u
+     ^-
+Error: can't infer the type of instance variable '@v' of K
+
+Could you add a type annotation like this
+
+    class K
+      @v : Type
+    end
+
+replacing `Type` with the expected type of `@v`?

@@ -1,0 +1,20 @@
+Type: ReceiverOrder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: add
+    visibility: public
+    abstract: false
+    args: [value : Int32]
+    return_type: Int32
+  Def: check
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+  Def: value
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32

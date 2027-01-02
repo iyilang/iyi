@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/hello-wasm32-wasi.ll",
+   "hello.iyi-1114c731c89b.0.gz"
+  ],
+  [
+   "@TMP0@/hello-wasm32-wasi.wasm",
+   "hello.iyi-1114c731c89b.1.gz"
+  ]
+ ]
+}

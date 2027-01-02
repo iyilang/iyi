@@ -1,0 +1,1 @@
+cc @TMP0@/lowproc_indirect_literal.o -o @TMP0@/lowproc_indirect_literal  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,261 @@
+Expressions keyword=none
+  Def name="+"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="-"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="*"
+    args:
+      Arg name="multiplier"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="/"
+    args:
+      Arg name="divisor"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="//"
+    args:
+      Arg name="divisor"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="%"
+    args:
+      Arg name="modulus"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="&"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="|"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="^"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="~"
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="<<"
+    args:
+      Arg name="value"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name=">>"
+    args:
+      Arg name="value"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="=="
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Path names=Bool global=false
+    body:
+      BoolLiteral value=true
+  Def name="==="
+    args:
+      Arg name="other"
+    return_type:
+      Path names=Bool global=false
+    body:
+      BoolLiteral value=true
+  Def name="<=>"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Path names=Int32 global=false
+    body:
+      NumberLiteral value="0" kind=i32
+  Def name="<"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Path names=Bool global=false
+    body:
+      BoolLiteral value=false
+  Def name="<="
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Path names=Bool global=false
+    body:
+      BoolLiteral value=true
+  Def name=">"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Path names=Bool global=false
+    body:
+      BoolLiteral value=false
+  Def name=">="
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Path names=Bool global=false
+    body:
+      BoolLiteral value=true
+  Def name="[]"
+    args:
+      Arg name="index"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=String global=false
+    body:
+      StringLiteral value=""
+  Def name="[]?"
+    args:
+      Arg name="index"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Union parens=false
+        types:
+          Path names=String global=false
+          Path names=Nil global=true
+    body:
+      NilLiteral
+  Def name="[]="
+    args:
+      Arg name="index"
+        restriction:
+          Path names=Int32 global=false
+      Arg name="value"
+        restriction:
+          Path names=String global=false
+    return_type:
+      Path names=String global=false
+    body:
+      Var name="value"
+  Def name="&+"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="&-"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="&*"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="&**"
+    args:
+      Arg name="other"
+        restriction:
+          Self
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="**"
+    args:
+      Arg name="other"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Self
+    body:
+      Var name="self"
+  Def name="=~"
+    args:
+      Arg name="pattern"
+    return_type:
+      Union parens=false
+        types:
+          Path names=Int32 global=false
+          Path names=Nil global=true
+    body:
+      NilLiteral
+  Def name="!~"
+    args:
+      Arg name="pattern"
+    return_type:
+      Path names=Bool global=false
+    body:
+      BoolLiteral value=true

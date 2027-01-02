@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_bare_class_method_self_allocate_refused.iyi:4:14
+
+ 4 | b = self.allocate
+              ^-------
+Error: can't create instance of generic class Box(T) without specifying its type vars

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_block_nested_local_writes.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_block_nested_local_writes.iyi-65c407ed7f88.0.gz"
+  ],
+  [
+   "@TMP0@/lowcall_block_nested_local_writes.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_block_nested_local_writes.iyi-65c407ed7f88.1"
+  ]
+ ]
+}

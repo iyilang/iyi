@@ -41,7 +41,7 @@ fail() { echo "FAIL: $*"; failed=1; }
 
 DRV="$WORK/ahead$EXE"
 build_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path bench/selfhost_parse_ahead_exercise.iyi)" >"$1.log" 2>&1
+  ./bench/lib/hosted build -o "$(native_path "$1")" "$(native_path bench/selfhost_parse_ahead_exercise.iyi)" >"$1.log" 2>&1
 }
 
 # read_ahead DRV THREADS FILE...: the driver's output in $WORK/run.out; the status is 0 when it exited 0.

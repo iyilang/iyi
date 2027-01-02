@@ -29,7 +29,7 @@ FIX=bench/fixtures/native_copy_fill
 DRV="$WORK/native_cg$EXE"
 
 build_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path src/compiler/tools/native_cg.iyi)" >"$WORK/build.$(basename "$1").log" 2>&1
+  ./bench/lib/hosted build -o "$(native_path "$1")" "$(native_path src/compiler/tools/native_cg.iyi)" >"$WORK/build.$(basename "$1").log" 2>&1
 }
 
 # Exit 1 is an observed timeout, 2 is an execution setup failure. A signal or
@@ -337,7 +337,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     fail "native runtime did not build"
   fi
   for reference in operations cycle benchmark; do
-    if ! ./bin/iyi build -o "$(native_path "$WORK/$reference.hosted$EXE")" "$(native_path "$FIX/$reference.iyi")" >"$WORK/$reference.hosted.log" 2>&1; then
+    if ! ./bench/lib/hosted build -o "$(native_path "$WORK/$reference.hosted$EXE")" "$(native_path "$FIX/$reference.iyi")" >"$WORK/$reference.hosted.log" 2>&1; then
       cat "$WORK/$reference.hosted.log"
       fail "$reference: hosted twin did not build"
       continue
@@ -363,7 +363,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     [ "$parity_ok" -eq 0 ] || echo "parity: $key (clean=0,1)"
   done
   # R6: a zeroed object reads back zero, against the hosted twin of the zeroing fixture.
-  if ! ./bin/iyi build -o "$(native_path "$WORK/zeroing.hosted$EXE")" "$(native_path "$FIX/zeroing.iyi")" >"$WORK/zeroing.hosted.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$WORK/zeroing.hosted$EXE")" "$(native_path "$FIX/zeroing.iyi")" >"$WORK/zeroing.hosted.log" 2>&1; then
     cat "$WORK/zeroing.hosted.log"
     fail "zeroing: hosted twin did not build"
   elif ! bounded_run "$WORK/zeroing.hosted$EXE" "$WORK/expected.zeroing"; then

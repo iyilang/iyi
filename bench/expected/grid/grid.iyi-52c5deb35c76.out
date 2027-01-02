@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/grid.o -o @TMP0@/corpus/grid  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

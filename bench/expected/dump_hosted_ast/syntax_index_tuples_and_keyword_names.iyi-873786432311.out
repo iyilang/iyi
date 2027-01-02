@@ -1,0 +1,104 @@
+Expressions keyword=none
+  Def name="lookup"
+    args:
+      Arg name="h"
+      Arg name="obj_name"
+      Arg name="name"
+    body:
+      Expressions keyword=none
+        If ternary=false
+          cond:
+            Assign
+              target:
+                Var name="rt"
+              value:
+                Call name="[]?"
+                  obj:
+                    Var name="h"
+                  args:
+                    TupleLiteral
+                      Var name="obj_name"
+                      Var name="name"
+          then:
+            Var name="rt"
+          else:
+            Nop
+        Call name="[]"
+          obj:
+            Var name="h"
+          args:
+            TupleLiteral
+              NumberLiteral value="1" kind=i32
+              NumberLiteral value="2" kind=i32
+        Assign
+          target:
+            Var name="f"
+          value:
+            Call name="[]"
+              obj:
+                Var name="h"
+              args:
+                TupleLiteral
+                  NumberLiteral value="1" kind=i32
+                  NumberLiteral value="2" kind=i32
+                NumberLiteral value="3" kind=i32
+        Assign
+          target:
+            Var name="e"
+          value:
+            ArrayLiteral
+              TupleLiteral
+                NumberLiteral value="1" kind=i32
+                NumberLiteral value="2" kind=i32
+  ClassDef struct=false abstract=false
+    name:
+      Path names=ExceptionHandlerLike global=false
+    body:
+      Expressions keyword=none
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="body"
+              declared_type:
+                Path names=Int32 global=false
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="ensure"
+              declared_type:
+                Union parens=false
+                  types:
+                    Path names=Int32 global=false
+                    Path names=Nil global=true
+        Call name="getter"
+          args:
+            TypeDeclaration
+              var:
+                Var name="rescue"
+              declared_type:
+                Path names=Int32 global=false
+        Call name="setter"
+          args:
+            TypeDeclaration
+              var:
+                Var name="else"
+              declared_type:
+                Path names=Int32 global=false
+        Def name="initialize"
+          args:
+            Arg name="ensure"
+              restriction:
+                Union parens=false
+                  types:
+                    Path names=Int32 global=false
+                    Path names=Nil global=true
+              default_value:
+                NilLiteral
+          body:
+            Assign
+              target:
+                InstanceVar name="@ensure"
+              value:
+                Var name="ensure"

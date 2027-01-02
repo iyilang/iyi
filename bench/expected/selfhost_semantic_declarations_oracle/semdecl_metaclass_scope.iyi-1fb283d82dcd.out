@@ -1,0 +1,14 @@
+Type: Lock (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: self.acquire
+    visibility: public
+    abstract: false
+    args: [word : Int32]
+    return_type: Nil
+  Type: Lock::HELD (constant)
+    visibility: public
+    abstract: false
+    const_value: 1

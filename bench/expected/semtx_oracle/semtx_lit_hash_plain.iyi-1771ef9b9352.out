@@ -1,0 +1,41 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      HashLiteral
+        entry:
+          key:
+            NumberLiteral value="1" kind=i32
+          value:
+            NumberLiteral value="2" kind=i32
+        entry:
+          key:
+            StringLiteral value="k"
+          value:
+            Call name="x"
+  Assign
+    target:
+      Var name="b"
+    value:
+      HashLiteral
+        entry:
+          key:
+            Call name="x"
+          value:
+            Call name="y"
+  Assign
+    target:
+      Var name="c"
+    value:
+      HashLiteral
+        entry:
+          key:
+            InstanceVar name="@i"
+          value:
+            ClassVar name="@@c"
+        entry:
+          key:
+            SymbolLiteral value="s"
+          value:
+            NilLiteral

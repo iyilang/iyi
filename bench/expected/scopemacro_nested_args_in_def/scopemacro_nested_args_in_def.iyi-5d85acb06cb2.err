@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/scopemacro_nested_args_in_def.iyi:10:7
+
+ 10 | mk(1)
+      ^-
+Error: undefined method 'mk' for Mod::Kl

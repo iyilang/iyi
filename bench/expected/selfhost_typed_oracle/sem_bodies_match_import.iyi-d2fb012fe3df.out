@@ -1,0 +1,6 @@
+1:1 ImportDecl Nil
+1:1 UsingDecl Nil
+3:1 Call Int32
+3:1 Path MatchImportUser::Matcher.class
+3:16 Call MatchImportEnum::MatchKind
+3:16 Path MatchImportUser::Matcher.class

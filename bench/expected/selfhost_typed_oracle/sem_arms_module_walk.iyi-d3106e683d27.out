@@ -1,0 +1,17 @@
+1:1 ModuleDef Nil
+2:3 Def Nil
+7:1 ModuleDef Nil
+8:3 Def Nil
+13:1 ClassDef Nil
+14:3 Def Nil
+19:1 ClassDef Nil
+20:3 Expressions Nil
+20:3 Include Nil
+21:3 Include Nil
+24:1 Def Nil
+28:1 Call Nil
+28:6 Call String
+28:6 Call Child
+28:6 Path Child.class
+28:23 Call (Int32 | String)
+28:28 BoolLiteral Bool

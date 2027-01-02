@@ -1,0 +1,15 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_ivar_double_splat_refused.iyi:5:5
+
+ 5 | @opts = opts
+     ^----
+Error: can't infer the type of instance variable '@opts' of K
+
+Could you add a type annotation like this
+
+    class K
+      @opts : Type
+    end
+
+replacing `Type` with the expected type of `@opts`?

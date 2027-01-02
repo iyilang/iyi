@@ -1,0 +1,80 @@
+Expressions: Nil
+  Def: Nil
+    name: run
+  TypeDeclaration: Float64
+  Assign: Float64
+    target:
+      Var: Float64
+        name: c
+    value:
+      NumberLiteral: Float64
+        value: 2_f64
+  TypeDeclaration: Float64
+  TypeDeclaration: Int64
+  Assign: Int64
+    target:
+      Var: Int64
+        name: e
+    value:
+      NumberLiteral: Int64
+        value: 5_i64
+  TypeDeclaration: Nil
+  Assign: Int32
+    target:
+      Var: Int32
+        name: d
+    value:
+      NumberLiteral: Int32
+        value: 7
+  TypeDeclaration: Float64
+  Call: Float64
+    name: run
+    block:
+      Block: Float64
+        body:
+          Assign: Float64
+            target:
+              Var: Float64
+                name: f
+            value:
+              NumberLiteral: Float64
+                value: 3_f64
+    target_def: run: Float64
+    target_body:
+      Yield: Float64
+  Assign: Nil
+    target:
+      Var: Nil
+        name: x
+    value:
+      NilLiteral: Nil
+        value: nil
+  While: Nil
+    cond:
+      BoolLiteral: Bool
+        value: true
+    body:
+      Expressions: Nil
+        TypeDeclaration: Nil
+        Assign: Int32
+          target:
+            Var: Int32
+              name: item
+          value:
+            NumberLiteral: Int32
+              value: 13
+        Assign: Int32
+          target:
+            Var: Int32
+              name: x
+          value:
+            Var: Int32
+              name: item
+        If: Nil
+          cond:
+            Var: Int32
+              name: x
+          then:
+            Break: NoReturn
+          else:
+            Nop: Nil

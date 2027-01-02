@@ -1,0 +1,64 @@
+Type: Pair (struct)
+  visibility: public
+  abstract: false
+  type_vars: [A, B]
+  superclass: Struct
+  Ivar: Pair#@first
+    type: A
+  Ivar: Pair#@second
+    type: B
+  IvarOrder: [@first, @second]
+  parents: [Show, Struct]
+  Def: both
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Tuple(A, B)
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: A
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [first : A, second : B]
+    return_type: nil
+  Def: label
+    visibility: public
+    abstract: false
+    args: [value : A]
+    return_type: String
+  Def: label
+    visibility: public
+    abstract: false
+    args: [value : B]
+    return_type: String
+  Def: new
+    visibility: public
+    abstract: false
+    args: [first : A, second : B]
+    return_type: nil
+  Def: second
+    visibility: public
+    abstract: false
+    args: []
+    return_type: B
+  Def: show
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+  Def: swap
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Pair(B, A)
+Type: Show (trait)
+  visibility: public
+  abstract: false
+  Def: show
+    visibility: public
+    abstract: true
+    args: []
+    return_type: String

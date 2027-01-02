@@ -1,0 +1,132 @@
+{
+  "module": "kemal/dsl",
+  "doc": "Kemal's DSL, ported from `kemal/src/kemal/dsl.cr`.\n\nThe original's first line is the whole problem: \"Kemal DSL is defined here\nand it's baked into global scope.\" `require \"kemal\"` injects `get`, `post`\nand `before_all` into the importing program's namespace — the same action at\na distance as an open class, and also Kemal's entire identity. Making users\nwrite `kemal.get \"/\" do ... end` would be safe and would kill the framework.\n\n`import X::{...}` moves the decision to the consumer: the library exports\nnames, and the program says which ones it wants unqualified. See\n`webapp.iyi`.",
+  "interface_hash": "0d4e5bcc5002b0c72a2679bdc30416be",
+  "functions": [
+    {
+      "name": "after_all",
+      "parameters": [
+        "path : String = \"*\""
+      ],
+      "block": "&block : (Context -> B)",
+      "returns": "Nil",
+      "free_variables": [
+        "B"
+      ],
+      "rendered": "def after_all(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+    },
+    {
+      "name": "app",
+      "parameters": [],
+      "returns": "Router",
+      "rendered": "def app : Router"
+    },
+    {
+      "name": "before_all",
+      "parameters": [
+        "path : String = \"*\""
+      ],
+      "block": "&block : (Context -> B)",
+      "returns": "Nil",
+      "free_variables": [
+        "B"
+      ],
+      "rendered": "def before_all(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+    },
+    {
+      "name": "delete",
+      "parameters": [
+        "path : String"
+      ],
+      "block": "&block : (Context -> B)",
+      "returns": "Nil",
+      "free_variables": [
+        "B"
+      ],
+      "rendered": "def delete(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+    },
+    {
+      "name": "get",
+      "parameters": [
+        "path : String"
+      ],
+      "block": "&block : (Context -> B)",
+      "returns": "Nil",
+      "free_variables": [
+        "B"
+      ],
+      "rendered": "def get(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+    },
+    {
+      "name": "head",
+      "parameters": [
+        "path : String"
+      ],
+      "block": "&block : (Context -> B)",
+      "returns": "Nil",
+      "free_variables": [
+        "B"
+      ],
+      "rendered": "def head(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+    },
+    {
+      "name": "mount",
+      "parameters": [
+        "path : String",
+        "router : Router"
+      ],
+      "returns": "Nil",
+      "rendered": "def mount(path : String, router : Router) : Nil"
+    },
+    {
+      "name": "options",
+      "parameters": [
+        "path : String"
+      ],
+      "block": "&block : (Context -> B)",
+      "returns": "Nil",
+      "free_variables": [
+        "B"
+      ],
+      "rendered": "def options(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+    },
+    {
+      "name": "patch",
+      "parameters": [
+        "path : String"
+      ],
+      "block": "&block : (Context -> B)",
+      "returns": "Nil",
+      "free_variables": [
+        "B"
+      ],
+      "rendered": "def patch(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+    },
+    {
+      "name": "post",
+      "parameters": [
+        "path : String"
+      ],
+      "block": "&block : (Context -> B)",
+      "returns": "Nil",
+      "free_variables": [
+        "B"
+      ],
+      "rendered": "def post(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+    },
+    {
+      "name": "put",
+      "parameters": [
+        "path : String"
+      ],
+      "block": "&block : (Context -> B)",
+      "returns": "Nil",
+      "free_variables": [
+        "B"
+      ],
+      "rendered": "def put(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+    }
+  ],
+  "types": [],
+  "impls": []
+}

@@ -1,0 +1,325 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Node = type { i32 }
+%"(Bool | Node)" = type { i32, [1 x i64] }
+%Nil = type {}
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Node:type_id" = internal constant i32 6
+@"Bool:type_id" = internal constant i32 24
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %site = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.Node.5E.Reference.3A..3A.new.3A.Node() #3
+  store ptr %0, ptr %site, align 8
+  %1 = load ptr, ptr %site, align 8
+  %2 = call i32 @.2A.and_kept.3C.Node.3E..3A.Int32(ptr %1) #3
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.3E..3A.Nil(i32 1, i32 %2, i32 3) #3
+  %3 = load ptr, ptr %site, align 8
+  %4 = call i32 @.2A.and_dropped.3C.Node.3E..3A.Int32(ptr %3) #3
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.3E..3A.Nil(i32 2, i32 %4, i32 2) #3
+  %5 = load ptr, ptr %site, align 8
+  %6 = call i32 @.2A.or_kept.3C.Node.3E..3A.Int32(ptr %5) #3
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.3E..3A.Nil(i32 3, i32 %6, i32 1) #3
+  %7 = load ptr, ptr %site, align 8
+  %8 = call i32 @.2A.or_right.3C.Node.3E..3A.Int32(ptr %7) #3
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.3E..3A.Nil(i32 4, i32 %8, i32 3) #3
+  %9 = load ptr, ptr %site, align 8
+  %10 = call i32 @.2A.nil_or.3C.Node.3E..3A.Int32(ptr %9) #3
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.3E..3A.Nil(i32 5, i32 %10, i32 1) #3
+  %11 = load ptr, ptr %site, align 8
+  %12 = call i32 @.2A.nil_and.3C.Node.3E..3A.Int32(ptr %11) #3
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.3E..3A.Nil(i32 6, i32 %12, i32 2) #3
+  %13 = call i32 @.2A.nil_or_number.3A.Int32() #3
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.3E..3A.Nil(i32 7, i32 %13, i32 7) #3
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Node.5E.Reference.3A..3A.new.3A.Node() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Node, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Node, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Node, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Node:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i32 @.2A.and_kept.3C.Node.3E..3A.Int32(ptr %site) #0 {
+alloca:
+  %held = alloca %"(Bool | Node)", align 8
+  %0 = alloca %"(Bool | Node)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"Node:type_id", align 4
+  %2 = getelementptr inbounds %"(Bool | Node)", ptr %0, i32 0, i32 0
+  store i32 %1, ptr %2, align 4
+  %3 = getelementptr inbounds %"(Bool | Node)", ptr %0, i32 0, i32 1
+  store ptr %site, ptr %3, align 8
+  %4 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = load %"(Bool | Node)", ptr %0, align 8
+  store %"(Bool | Node)" %5, ptr %held, align 8
+  %6 = getelementptr inbounds i8, ptr %held, i64 4
+  store i32 0, ptr %6, align 4
+  %7 = load %"(Bool | Node)", ptr %held, align 8
+  %8 = call i32 @.2A.truthy.3C..28.Bool.20..7C..20.Node.29..3E..3A.Int32(%"(Bool | Node)" %7)
+  ret i32 %8
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.truthy.3C..28.Bool.20..7C..20.Node.29..3E..3A.Int32(%"(Bool | Node)" %value) #0 {
+alloca:
+  %value1 = alloca %"(Bool | Node)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"(Bool | Node)" %value, ptr %value1, align 8
+  %0 = getelementptr inbounds %"(Bool | Node)", ptr %value1, i32 0, i32 0
+  %1 = load i32, ptr %0, align 4
+  %2 = load i32, ptr @"Bool:type_id", align 4
+  %3 = icmp eq i32 %2, %1
+  br i1 %3, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = getelementptr inbounds %"(Bool | Node)", ptr %value1, i32 0, i32 1
+  %5 = load i8, ptr %4, align 1
+  %6 = trunc i8 %5 to i1
+  br i1 %6, label %then2, label %else3
+
+else:                                             ; preds = %entry
+  br label %exit4
+
+then2:                                            ; preds = %then
+  br label %exit
+
+else3:                                            ; preds = %then
+  br label %exit
+
+exit:                                             ; preds = %else3, %then2
+  %7 = phi i32 [ 1, %then2 ], [ 2, %else3 ]
+  br label %exit4
+
+exit4:                                            ; preds = %else, %exit
+  %8 = phi i32 [ %7, %exit ], [ 3, %else ]
+  ret i32 %8
+}
+
+; Function Attrs: uwtable
+define internal void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.3E..3A.Nil(i32 %code, i32 %got, i32 %want) #0 {
+entry:
+  %0 = icmp eq i32 %got, %want
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  call void @exit(i32 %code)
+  unreachable
+
+exit:                                             ; preds = %then
+  ret void
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+; Function Attrs: uwtable
+define internal i32 @.2A.and_dropped.3C.Node.3E..3A.Int32(ptr %site) #0 {
+alloca:
+  %held = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i1 false, ptr %held, align 1
+  %0 = load i1, ptr %held, align 1
+  %1 = call i32 @.2A.truthy.3C.Bool.3E..3A.Int32(i1 %0)
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.truthy.3C.Bool.3E..3A.Int32(i1 %value) #0 {
+entry:
+  br i1 %value, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %0 = phi i32 [ 1, %then ], [ 2, %else ]
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.or_kept.3C.Node.3E..3A.Int32(ptr %site) #0 {
+alloca:
+  %held = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i1 true, ptr %held, align 1
+  %0 = load i1, ptr %held, align 1
+  %1 = call i32 @.2A.truthy.3C.Bool.3E..3A.Int32(i1 %0)
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.or_right.3C.Node.3E..3A.Int32(ptr %site) #0 {
+alloca:
+  %held = alloca %"(Bool | Node)", align 8
+  %0 = alloca %"(Bool | Node)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"Node:type_id", align 4
+  %2 = getelementptr inbounds %"(Bool | Node)", ptr %0, i32 0, i32 0
+  store i32 %1, ptr %2, align 4
+  %3 = getelementptr inbounds %"(Bool | Node)", ptr %0, i32 0, i32 1
+  store ptr %site, ptr %3, align 8
+  %4 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = load %"(Bool | Node)", ptr %0, align 8
+  store %"(Bool | Node)" %5, ptr %held, align 8
+  %6 = getelementptr inbounds i8, ptr %held, i64 4
+  store i32 0, ptr %6, align 4
+  %7 = load %"(Bool | Node)", ptr %held, align 8
+  %8 = call i32 @.2A.truthy.3C..28.Bool.20..7C..20.Node.29..3E..3A.Int32(%"(Bool | Node)" %7)
+  ret i32 %8
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.nil_or.3C.Node.3E..3A.Int32(ptr %site) #0 {
+alloca:
+  %gone = alloca %Nil, align 8
+  %held = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load %Nil, ptr %gone, align 1
+  store ptr %site, ptr %held, align 8
+  %1 = load ptr, ptr %held, align 8
+  %2 = call i32 @.2A.seen.3C.Node.3E..3A.Int32(ptr %1)
+  ret i32 %2
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.seen.3C.Node.3E..3A.Int32(ptr %node) #0 {
+entry:
+  br i1 true, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %0 = phi i32 [ 1, %then ], [ 2, %else ]
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.nil_and.3C.Node.3E..3A.Int32(ptr %site) #0 {
+alloca:
+  %gone = alloca %Nil, align 8
+  %held = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load %Nil, ptr %gone, align 1
+  %1 = load %Nil, ptr %gone, align 1
+  store ptr null, ptr %held, align 8
+  %2 = load ptr, ptr %held, align 8
+  %3 = call i32 @.2A.seen.3C..28.Node.20..7C..20.Nil.29..3E..3A.Int32(ptr %2)
+  ret i32 %3
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.seen.3C..28.Node.20..7C..20.Nil.29..3E..3A.Int32(ptr %node) #0 {
+entry:
+  %0 = icmp ne ptr %node, null
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %1 = phi i32 [ 1, %then ], [ 2, %else ]
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.nil_or_number.3A.Int32() #0 {
+alloca:
+  %gone = alloca %Nil, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load %Nil, ptr %gone, align 1
+  %1 = call i32 @.2A.number.3C.Int32.3E..3A.Int32(i32 7)
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.number.3C.Int32.3E..3A.Int32(i32 %value) #0 {
+entry:
+  br i1 true, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %0 = phi i32 [ %value, %then ], [ -1, %else ]
+  ret i32 %0
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

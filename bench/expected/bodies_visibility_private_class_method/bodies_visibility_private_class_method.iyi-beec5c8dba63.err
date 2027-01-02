@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_private_class_method.iyi:8:21
+
+ 8 | puts VisClassSecret.sec
+                         ^--
+Error: private method 'sec' called for VisClassSecret.class

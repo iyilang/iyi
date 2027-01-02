@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_initialize_by_another.hosted",
+   "new_initialize_kept_block.iyi-9b5b7e1764da.0"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_by_another.hosted.txt",
+   "new_initialize_kept_block.iyi-9b5b7e1764da.1"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_self_left.iyi",
+   "new_initialize_kept_block.iyi-9b5b7e1764da.2"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_whole.iyi",
+   "new_initialize_kept_block.iyi-9b5b7e1764da.3"
+  ],
+  [
+   "@TMP0@/boundary/new_module_frozen.native-boundary-compiler",
+   "new_initialize_kept_block.iyi-9b5b7e1764da.4.gz"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_initialize_kept_block.hosted"
+}

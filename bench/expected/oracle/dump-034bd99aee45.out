@@ -1,0 +1,31 @@
+module        synthetic/macros
+source        
+compiler      
+target        
+flags         (none)
+initialiser   none
+imports       (none)
+library       iyi's prelude
+extend self   true
+exports
+  pub struct Owner
+    macro field(value)
+    macro plain
+reaches       (not recorded)
+macros
+  pub macro documented(value)
+  pub macro plain
+  macro hidden
+mono bodies   (none)
+layouts       (none)
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

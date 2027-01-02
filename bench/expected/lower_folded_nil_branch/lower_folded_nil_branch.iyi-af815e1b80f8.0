@@ -1,0 +1,176 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Nil = type {}
+%Leaf = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Leaf:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %__temp_3 = alloca i1, align 1
+  %__temp_2 = alloca i1, align 1
+  %__temp_1 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.Leaf.5E.Reference.3A..3A.new.3A.Leaf() #3
+  %1 = call i32 @.2A.pick.3C.Leaf.2C..20.Nil.3E..3A.Int32(ptr %0, %Nil zeroinitializer) #3
+  %2 = icmp eq i32 %1, 2
+  store i1 %2, ptr %__temp_3, align 1
+  br i1 %2, label %then5, label %else6
+
+then:                                             ; preds = %exit8
+  call void @exit(i32 42)
+  unreachable
+
+else:                                             ; preds = %exit8
+  call void @exit(i32 1)
+  unreachable
+
+then1:                                            ; preds = %exit7
+  %3 = call ptr @.2A.Leaf.5E.Reference.3A..3A.new.3A.Leaf() #3
+  %4 = call i32 @.2A.pick_nil.3C.Leaf.2C..20.Int32.3E..3A.Int32(ptr %3, i32 3) #3
+  %5 = icmp eq i32 %4, 1
+  br label %exit8
+
+else2:                                            ; preds = %exit7
+  %6 = load i1, ptr %__temp_1, align 1
+  br label %exit8
+
+then3:                                            ; preds = %exit
+  %7 = call ptr @.2A.Leaf.5E.Reference.3A..3A.new.3A.Leaf() #3
+  %8 = call i32 @.2A.pick_nil.3C.Leaf.2C..20.Nil.3E..3A.Int32(ptr %7, %Nil zeroinitializer) #3
+  %9 = icmp eq i32 %8, 2
+  br label %exit7
+
+else4:                                            ; preds = %exit
+  %10 = load i1, ptr %__temp_2, align 1
+  br label %exit7
+
+then5:                                            ; preds = %entry
+  %11 = call ptr @.2A.Leaf.5E.Reference.3A..3A.new.3A.Leaf() #3
+  %12 = call i32 @.2A.pick.3C.Leaf.2C..20.Int32.3E..3A.Int32(ptr %11, i32 3) #3
+  %13 = icmp eq i32 %12, 1
+  br label %exit
+
+else6:                                            ; preds = %entry
+  %14 = load i1, ptr %__temp_3, align 1
+  br label %exit
+
+exit:                                             ; preds = %else6, %then5
+  %15 = phi i1 [ %13, %then5 ], [ %14, %else6 ]
+  store i1 %15, ptr %__temp_2, align 1
+  br i1 %15, label %then3, label %else4
+
+exit7:                                            ; preds = %else4, %then3
+  %16 = phi i1 [ %9, %then3 ], [ %10, %else4 ]
+  store i1 %16, ptr %__temp_1, align 1
+  br i1 %16, label %then1, label %else2
+
+exit8:                                            ; preds = %else2, %then1
+  %17 = phi i1 [ %5, %then1 ], [ %6, %else2 ]
+  br i1 %17, label %then, label %else
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Leaf.5E.Reference.3A..3A.new.3A.Leaf() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Leaf, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Leaf:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i32 @.2A.pick.3C.Leaf.2C..20.Nil.3E..3A.Int32(ptr %site, %Nil %f) #0 {
+entry:
+  %0 = call i32 @.2A.record.3C..28.Leaf.20..7C..20.Nil.29..3E..3A.Int32(ptr null)
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.record.3C..28.Leaf.20..7C..20.Nil.29..3E..3A.Int32(ptr %n) #0 {
+entry:
+  %0 = icmp ne ptr %n, null
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %1 = phi i32 [ 1, %then ], [ 2, %else ]
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.pick.3C.Leaf.2C..20.Int32.3E..3A.Int32(ptr %site, i32 %f) #0 {
+entry:
+  br i1 true, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %0 = phi ptr [ %site, %then ], [ null, %else ]
+  %1 = call i32 @.2A.record.3C..28.Leaf.20..7C..20.Nil.29..3E..3A.Int32(ptr %0)
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.pick_nil.3C.Leaf.2C..20.Nil.3E..3A.Int32(ptr %site, %Nil %f) #0 {
+entry:
+  %0 = call i32 @.2A.record.3C..28.Leaf.20..7C..20.Nil.29..3E..3A.Int32(ptr null)
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.pick_nil.3C.Leaf.2C..20.Int32.3E..3A.Int32(ptr %site, i32 %f) #0 {
+entry:
+  %0 = call i32 @.2A.record.3C..28.Leaf.20..7C..20.Nil.29..3E..3A.Int32(ptr %site)
+  ret i32 %0
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

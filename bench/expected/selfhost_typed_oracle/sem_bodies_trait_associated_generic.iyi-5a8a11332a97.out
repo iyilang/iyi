@@ -1,0 +1,16 @@
+1:1 TraitDef Nil
+2:3 Expressions Nil
+2:3 AssocTypeDecl Nil
+4:3 Def Nil
+9:1 ClassDef Nil
+10:3 Expressions Nil
+10:3 Def Nil
+13:3 Def Nil
+18:1 ImplDef Nil
+19:3 AssocTypeDecl Nil
+22:1 Call Int32
+22:1 Call Holder(Int32)
+22:1 Generic Holder(Int32).class
+22:1 Path Holder(T).class
+22:8 Path Int32
+22:19 NumberLiteral Int32

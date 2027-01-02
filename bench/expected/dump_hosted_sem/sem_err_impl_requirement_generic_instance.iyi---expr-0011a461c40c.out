@@ -1,0 +1,1 @@
+ERROR: impl Add for Box(T) does not answer Add#add(other : self): Box(T)#add(other : Box(Int32)) takes other parameters, so a call through Add has no method to run. Write the method with the requirement's parameters; where it says `self`, Box(T) will do

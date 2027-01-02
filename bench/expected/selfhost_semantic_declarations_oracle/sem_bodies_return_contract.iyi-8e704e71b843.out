@@ -1,0 +1,64 @@
+Def: rc_aliased
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: ContractInt
+Def: rc_checked
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Int32 | ContractBad
+Def: rc_discard
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: Nil
+Def: rc_halt
+  visibility: public
+  abstract: false
+  args: [code : Int32]
+  return_type: Nil
+Def: rc_narrow
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Int32 | Nil
+Def: rc_restricted
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Proc(Int32, Nil)
+Def: rc_walk
+  visibility: public
+  abstract: false
+  args: [n : Int32]
+  return_type: Int32 | Nil
+Def: rc_widened
+  visibility: public
+  abstract: false
+  args: []
+  return_type: ContractInt | Bool
+Type: ContractBad (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Error, Struct]
+  Def: message
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+Type: ContractInt (alias)
+  visibility: public
+  abstract: false
+  aliased_type: (Int32 | Nil)
+Type: LibC (lib)
+  visibility: public
+  abstract: false
+  Def: exit
+    visibility: public
+    real_name: exit
+    varargs: false
+    abstract: false
+    args: [status]
+    return_type: NoReturn

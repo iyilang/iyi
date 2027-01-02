@@ -1,0 +1,8 @@
+In expected_class.iyi:4:9
+
+ 4 | made_by(1)
+             ^
+Error: expected argument #1 to 'made_by' to be Class, not Int32
+
+Overloads are:
+ - made_by(x : Class)

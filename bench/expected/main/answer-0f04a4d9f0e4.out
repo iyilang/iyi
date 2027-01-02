@@ -1,0 +1,11 @@
+5000000000
+Two
+4
+Int8
+LibBase::Handle
+StaticArray(UInt8, 4)
+Pointer(LibBase::Head)
+Proc(Int64, Pointer(LibBase::Inner), Int32)
+56
+48
+64

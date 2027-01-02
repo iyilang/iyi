@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/wait_lowcross_defer_yieldheld.cross.x86_64-pc-windows-msvc.ll",
+   "wait_lowcross_defer_yieldheld.iyi-2b20933ce45c.0"
+  ],
+  [
+   "@TMP0@/wait_lowcross_defer_yieldheld.cross.x86_64-pc-windows-msvc.o",
+   "wait_lowcross_defer_yieldheld.iyi-2b20933ce45c.1"
+  ]
+ ]
+}

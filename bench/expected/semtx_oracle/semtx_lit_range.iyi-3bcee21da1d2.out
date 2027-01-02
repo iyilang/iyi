@@ -1,0 +1,50 @@
+Expressions keyword=none
+  RangeLiteral exclusive=false
+    from:
+      NumberLiteral value="1" kind=i32
+    to:
+      NumberLiteral value="3" kind=i32
+  RangeLiteral exclusive=true
+    from:
+      NumberLiteral value="1" kind=i32
+    to:
+      NumberLiteral value="3" kind=i32
+  RangeLiteral exclusive=false
+    from:
+      Call name="x"
+    to:
+      Call name="y"
+  RangeLiteral exclusive=false
+    from:
+      Expressions keyword=paren
+        RangeLiteral exclusive=false
+          from:
+            NumberLiteral value="1" kind=i32
+          to:
+            NumberLiteral value="2" kind=i32
+    to:
+      NumberLiteral value="3" kind=i32
+  ArrayLiteral
+    NumberLiteral value="1" kind=i32
+    RangeLiteral exclusive=false
+      from:
+        NumberLiteral value="2" kind=i32
+      to:
+        NumberLiteral value="3" kind=i32
+  RangeLiteral exclusive=false
+    from:
+      StringLiteral value="a"
+    to:
+      StringLiteral value="b"
+  Call name="foo"
+    args:
+      RangeLiteral exclusive=true
+        from:
+          NumberLiteral value="1" kind=i32
+        to:
+          Call name="n"
+      RangeLiteral exclusive=false
+        from:
+          NumberLiteral value="2" kind=i32
+        to:
+          Call name="m"

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_effect_shared_write_refused.iyi:2:10
+
+ 2 | @[Effect(:shared_write)]
+              ^
+Error: unknown or disallowed effect kind :shared_write

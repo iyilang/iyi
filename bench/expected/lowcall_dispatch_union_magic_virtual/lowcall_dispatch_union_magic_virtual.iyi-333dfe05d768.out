@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_dispatch_union_magic_virtual.o -o @TMP0@/lowcall_dispatch_union_magic_virtual  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

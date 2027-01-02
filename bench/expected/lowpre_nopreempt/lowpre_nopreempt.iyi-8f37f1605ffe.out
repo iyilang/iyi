@@ -1,0 +1,1 @@
+cc @TMP0@/pre-x86_64-unknown-linux-gnu/lowpre_nopreempt.o -o @TMP0@/pre-x86_64-unknown-linux-gnu/lowpre_nopreempt  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

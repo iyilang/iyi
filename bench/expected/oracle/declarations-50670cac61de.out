@@ -1,0 +1,24 @@
+module synthetic/macros
+
+extend self
+
+# First line.
+# Second line.
+pub macro documented(value)
+  {{ value }}
+end
+
+pub macro plain
+end
+
+macro hidden
+end
+
+pub struct Owner
+  # A type macro.
+  macro field(value)
+    {{ value }}
+  end
+  macro plain
+  end
+end

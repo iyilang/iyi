@@ -1,0 +1,12 @@
+In derive_macro_method.iyi:9:3
+
+ 9 | derive asks
+     ^---
+Error: expanding macro
+
+
+In parts/derives.iyi:6:20
+
+ 6 | {{ declaration.nosuch }}
+                    ^-----
+Error: undefined macro method 'NamedTupleLiteral#nosuch'

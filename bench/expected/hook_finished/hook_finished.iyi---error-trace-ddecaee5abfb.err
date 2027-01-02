@@ -1,0 +1,17 @@
+In hook_finished.iyi:1:1
+
+ 1 | macro finished
+     ^
+Error: expanding macro
+
+
+There was a problem expanding macro 'finished'
+
+Called macro defined in hook_finished.iyi:1:1
+
+ 1 | macro finished
+
+Which expanded to:
+
+ > 1 | hammer
+Error: undefined local variable or method 'hammer' for top-level

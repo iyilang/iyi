@@ -1,0 +1,55 @@
+Def name="sum_each"
+  args:
+    Arg name="values"
+      restriction:
+        Generic
+          name:
+            Path names=Array global=false
+          type_vars:
+            Path names=Int32 global=false
+    Arg name="total"
+      restriction:
+        Path names=Int32 global=false
+  return_type:
+    Path names=Int32 global=false
+  body:
+    Expressions keyword=none
+      Call name="each"
+        obj:
+          Var name="values"
+        block:
+          Block args=[value] splat=none:
+            Assign
+              target:
+                Var name="total"
+              value:
+                Call name="+"
+                  obj:
+                    Var name="total"
+                  args:
+                    Var name="value"
+      Call name="each"
+        obj:
+          Var name="values"
+        block:
+          Block args=[value] splat=none:
+            Assign
+              target:
+                Var name="total"
+              value:
+                Call name="+"
+                  obj:
+                    Var name="total"
+                  args:
+                    Call name="*"
+                      obj:
+                        Var name="value"
+                      args:
+                        NumberLiteral value="2" kind=i32
+      Call name="each"
+        obj:
+          Var name="values"
+        block:
+          Block args=[value] splat=none:
+            Nop
+      Var name="total"

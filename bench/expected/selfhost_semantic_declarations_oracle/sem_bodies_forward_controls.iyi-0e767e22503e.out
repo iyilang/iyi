@@ -1,0 +1,20 @@
+Def: control_forward
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Nil
+Def: control_keep
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Nil
+Def: control_mixed
+  visibility: public
+  abstract: false
+  args: [flag : Bool, value : Bool = false]
+  return_type: Nil
+Def: control_yield
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Nil

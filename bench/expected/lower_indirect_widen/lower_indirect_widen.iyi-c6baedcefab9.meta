@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_indirect_widen_win64.ll",
+   "lower_indirect_widen.iyi-c6baedcefab9.0"
+  ],
+  [
+   "@TMP0@/lower_indirect_widen_win64.o",
+   "lower_indirect_widen.iyi-c6baedcefab9.1"
+  ]
+ ]
+}

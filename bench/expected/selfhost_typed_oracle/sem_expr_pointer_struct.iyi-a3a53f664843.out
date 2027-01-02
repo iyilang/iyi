@@ -1,0 +1,10 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+7:1 ClassDef Nil
+8:3 Expressions Nil
+8:3 TypeDeclaration Nil
+10:3 Def Nil
+13:3 Def Nil
+18:1 Assign Int32
+18:1 Var Int32
+18:5 NumberLiteral Int32

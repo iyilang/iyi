@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/pre-x86_64-unknown-linux-gnu/lowpre_nopreempt.ll",
+   "lowpre_nopreempt.iyi-8f37f1605ffe.0"
+  ],
+  [
+   "@TMP0@/pre-x86_64-unknown-linux-gnu/lowpre_nopreempt.o",
+   "lowpre_nopreempt.iyi-8f37f1605ffe.1"
+  ]
+ ]
+}

@@ -1,0 +1,130 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"->" = type { ptr, ptr }
+%closure_1 = type { i32 }
+%closure_2 = type { i32, ptr }
+%closure_3 = type { i32, ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %first = alloca %"->", align 8
+  %second = alloca %"->", align 8
+  %0 = alloca %"->", align 8
+  %1 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %2 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%closure_1, ptr null, i32 1) to i64))
+  %base = getelementptr inbounds %closure_1, ptr %2, i32 0, i32 0
+  store i32 3, ptr %base, align 4
+  %3 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%closure_2, ptr null, i32 1) to i64))
+  %n = getelementptr inbounds %closure_2, ptr %3, i32 0, i32 0
+  %parent = getelementptr inbounds %closure_2, ptr %3, i32 0, i32 1
+  store ptr %2, ptr %parent, align 8
+  store i32 1, ptr %n, align 4
+  %4 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc(Int32)^bench/fixtures/lowcall_yield_closure.iyi:16", ptr %4, align 8
+  %5 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr %3, ptr %5, align 8
+  %6 = load %"->", ptr %0, align 8
+  store %"->" %6, ptr %first, align 8
+  %7 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%closure_3, ptr null, i32 1) to i64))
+  %n1 = getelementptr inbounds %closure_3, ptr %7, i32 0, i32 0
+  %parent2 = getelementptr inbounds %closure_3, ptr %7, i32 0, i32 1
+  store ptr %2, ptr %parent2, align 8
+  store i32 2, ptr %n1, align 4
+  %8 = getelementptr inbounds %"->", ptr %1, i32 0, i32 0
+  store ptr @"~proc2Proc(Int32)^bench/fixtures/lowcall_yield_closure.iyi:16", ptr %8, align 8
+  %9 = getelementptr inbounds %"->", ptr %1, i32 0, i32 1
+  store ptr %7, ptr %9, align 8
+  %10 = load %"->", ptr %1, align 8
+  store %"->" %10, ptr %second, align 8
+  %11 = load %"->", ptr %first, align 8
+  %12 = extractvalue %"->" %11, 0
+  %13 = extractvalue %"->" %11, 1
+  %14 = icmp eq ptr %13, null
+  br i1 %14, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  %15 = call i32 %12()
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %16 = call i32 %12(ptr %13)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  %17 = phi i32 [ %15, %ctx_is_null ], [ %16, %ctx_is_not_null ]
+  %18 = mul i32 %17, 10
+  %19 = load %"->", ptr %second, align 8
+  %20 = extractvalue %"->" %19, 0
+  %21 = extractvalue %"->" %19, 1
+  %22 = icmp eq ptr %21, null
+  br i1 %22, label %ctx_is_null3, label %ctx_is_not_null4
+
+ctx_is_null3:                                     ; preds = %exit
+  %23 = call i32 %20()
+  br label %exit5
+
+ctx_is_not_null4:                                 ; preds = %exit
+  %24 = call i32 %20(ptr %21)
+  br label %exit5
+
+exit5:                                            ; preds = %ctx_is_not_null4, %ctx_is_null3
+  %25 = phi i32 [ %23, %ctx_is_null3 ], [ %24, %ctx_is_not_null4 ]
+  %26 = add i32 %18, %25
+  call void @exit(i32 %26)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"~procProc(Int32)^bench/fixtures/lowcall_yield_closure.iyi:16"(ptr %0) #1 {
+entry:
+  %n = getelementptr inbounds %closure_2, ptr %0, i32 0, i32 0
+  %parent_ptr = getelementptr inbounds %closure_2, ptr %0, i32 0, i32 1
+  %parent = load ptr, ptr %parent_ptr, align 8
+  %base = getelementptr inbounds %closure_1, ptr %parent, i32 0, i32 0
+  %1 = load i32, ptr %n, align 4
+  %2 = load i32, ptr %base, align 4
+  %3 = add i32 %1, %2
+  ret i32 %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"~proc2Proc(Int32)^bench/fixtures/lowcall_yield_closure.iyi:16"(ptr %0) #1 {
+entry:
+  %n = getelementptr inbounds %closure_3, ptr %0, i32 0, i32 0
+  %parent_ptr = getelementptr inbounds %closure_3, ptr %0, i32 0, i32 1
+  %parent = load ptr, ptr %parent_ptr, align 8
+  %base = getelementptr inbounds %closure_1, ptr %parent, i32 0, i32 0
+  %1 = load i32, ptr %n, align 4
+  %2 = load i32, ptr %base, align 4
+  %3 = add i32 %1, %2
+  ret i32 %3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }

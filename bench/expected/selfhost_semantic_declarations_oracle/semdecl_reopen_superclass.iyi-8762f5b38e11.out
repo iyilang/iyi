@@ -1,0 +1,15 @@
+Type: ReopenBase (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: ReopenChild (class)
+  visibility: public
+  abstract: false
+  superclass: ReopenBase
+  parents: [ReopenBase]
+  Def: reopened
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32

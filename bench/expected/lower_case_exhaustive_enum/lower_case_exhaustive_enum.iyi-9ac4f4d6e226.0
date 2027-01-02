@@ -1,0 +1,100 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"'Unhandled case: enu...'" = private constant { i32, i32, i32, [59 x i8] } { i32 1, i32 58, i32 58, [59 x i8] c"Unhandled case: enum value outside of defined enum members\00" }
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.number.3C.Kind.3E..3A.Int32(i32 0) #3
+  %1 = call i32 @.2A.number.3C.Kind.3E..3A.Int32(i32 1) #3
+  %2 = add i32 %0, %1
+  call void @exit(i32 %2)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.number.3C.Kind.3E..3A.Int32(i32 %kind) #0 {
+alloca:
+  %__temp_1 = alloca i32, align 4
+  %it = alloca i32, align 4
+  %__temp_2 = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call i1 @.2A.Kind.23..3D..3D..3D..3C.Kind.3E..3A.Bool(i32 0, i32 %kind)
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  store i32 %kind, ptr %__temp_1, align 4
+  %1 = load i32, ptr %__temp_1, align 4
+  store i32 %1, ptr %it, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %2 = call i1 @.2A.Kind.23..3D..3D..3D..3C.Kind.3E..3A.Bool(i32 1, i32 %kind)
+  br i1 %2, label %then1, label %else2
+
+exit:                                             ; preds = %exit3, %then
+  %3 = phi i32 [ 1, %then ], [ %5, %exit3 ]
+  ret i32 %3
+
+then1:                                            ; preds = %else
+  store i32 %kind, ptr %__temp_2, align 4
+  %4 = load i32, ptr %__temp_2, align 4
+  store i32 %4, ptr %it, align 4
+  br label %exit3
+
+else2:                                            ; preds = %else
+  call void @.2A.raise.3C.String.3E..3A.NoReturn(ptr @"'Unhandled case: enu...'")
+  unreachable
+
+exit3:                                            ; preds = %then1
+  %5 = phi i32 [ 2, %then1 ]
+  br label %exit
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Kind.23..3D..3D..3D..3C.Kind.3E..3A.Bool(i32 %self, i32 %other) #0 {
+entry:
+  %0 = call i1 @.2A.Kind.23..3D..3D..3C.Kind.3E..3A.Bool(i32 %self, i32 %other)
+  ret i1 %0
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Kind.23..3D..3D..3C.Kind.3E..3A.Bool(i32 %self, i32 %other) #0 {
+entry:
+  %0 = icmp eq i32 %self, %other
+  ret i1 %0
+}
+
+; Function Attrs: noreturn uwtable
+define internal void @.2A.raise.3C.String.3E..3A.NoReturn(ptr %message) #1 {
+entry:
+  call void @exit(i32 9)
+  unreachable
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn uwtable }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

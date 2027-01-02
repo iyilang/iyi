@@ -1,0 +1,1 @@
+cc @TMP0@/nested_loops.o -o @TMP0@/nested_loops  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

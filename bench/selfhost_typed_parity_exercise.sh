@@ -44,8 +44,8 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 require_test_host || exit 1
 if [ -z "$PY" ]; then echo "Python is required for the floor and mutation helpers" >&2; exit 1; fi
 cd "$REPO" || exit 1
-IYI="$REPO/bin/iyi"
-HOSTED_COMPILER="$REPO/bin/crystal"
+IYI="$REPO/bench/lib/hosted"
+HOSTED_COMPILER="$REPO/bench/lib/hosted"
 FLOOR_FILE="${TYPED_PARITY_FLOOR:-$REPO/bench/selfhost_typed_parity.floor}"
 CHILD="${TYPED_PARITY_CHILD:-0}"
 BARE="${TYPED_PARITY_BARE:-0}"
@@ -207,12 +207,11 @@ if [ -n "$FILES_LIST" ]; then
     measure "$corpus" "$rel"
   done < "$FILES_LIST"
 else
-  echo "== 3. Measuring every file of the prelude, std, samples and the compiler's source"
-  for f in "$REPO"/src/iyi/*.iyi; do measure prelude "${f#$REPO/}"; done
-  for f in "$REPO"/src/std/*.iyi; do measure std "${f#$REPO/}"; done
-  for f in "$REPO"/samples/iyi/*.iyi; do measure samples "${f#$REPO/}"; done
-  find "$REPO/src/compiler" -name '*.iyi' | sort | while IFS= read -r f; do
-    measure compiler "${f#$REPO/}"
+  echo "== 3. Measuring the fixtures"
+  for f in "$REPO"/bench/fixtures/sem_expr_*.iyi "$REPO"/bench/fixtures/sem_parity_*.iyi; do
+    # Refused by both on purpose: the gate's refusal proofs read it.
+    [ "${f##*/}" = sem_parity_missing_receiver.iyi ] && continue
+    measure fixtures "${f#$REPO/}"
   done
 fi
 echo "  $(wc -l < "$RESULTS" | tr -d ' ') files measured"

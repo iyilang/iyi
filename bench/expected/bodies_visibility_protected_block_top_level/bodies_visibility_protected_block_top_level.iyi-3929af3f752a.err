@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_protected_block_top_level.iyi:14:41
+
+ 14 | VisBlockHeld.new.each_self { |x| t += x.p }
+                                              ^
+Error: protected method 'p' called for VisBlockHeld

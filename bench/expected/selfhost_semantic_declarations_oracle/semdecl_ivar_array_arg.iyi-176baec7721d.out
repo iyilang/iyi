@@ -1,0 +1,23 @@
+Type: CompileResult (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: CompileResult#@resolved_modules
+    type: Array(ModuleInfo)
+  IvarOrder: [@resolved_modules]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [resolved_modules : Array(ModuleInfo)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [resolved_modules : Array(ModuleInfo)]
+    return_type: nil
+Type: ModuleInfo (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]

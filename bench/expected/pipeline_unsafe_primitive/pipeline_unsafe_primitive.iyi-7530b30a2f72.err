@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_primitive.iyi:3:3
+
+ 3 | @[Primitive(:binary)]
+     ^
+Error: @[Primitive] makes `probe_plus` the compiler's own code, which nothing checks, and `bench/fixtures/pipeline_unsafe_primitive.iyi` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

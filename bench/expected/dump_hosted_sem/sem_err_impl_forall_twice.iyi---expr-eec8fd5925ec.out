@@ -1,0 +1,1 @@
+ERROR: type parameter T is bound twice; each of Pair(A, B)'s parameters needs its own

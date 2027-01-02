@@ -1,0 +1,71 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+7:1 ClassDef Nil
+8:3 Def Nil
+13:1 ClassDef Nil
+14:3 Expressions Nil
+14:3 Def Nil
+18:3 Def Nil
+27:1 Def Nil
+37:1 Def Nil
+49:1 Def Nil
+59:1 Assign (Cat | Dog | Nil)
+59:1 Var (Cat | Dog | Nil)
+59:5 Call (Cat | Dog | Nil)
+59:14 BoolLiteral Bool
+59:20 BoolLiteral Bool
+60:1 Assign Int32
+60:1 Var Int32
+60:5 If Int32
+60:8 IsA Bool
+60:8 Var (Cat | Dog | Nil)
+60:16 Path Dog
+61:7 Call Int32
+61:7 Var Dog
+62:5 If Int32
+62:11 IsA Bool
+62:11 Var (Cat | Nil)
+62:19 Path Cat
+63:7 Call Int32
+63:7 Var Cat
+65:7 NumberLiteral Int32
+67:1 Assign Int32
+67:1 Var Int32
+67:5 Call Int32
+67:15 Call (Cat | Dog | Nil)
+67:24 BoolLiteral Bool
+67:31 BoolLiteral Bool
+68:1 Assign Int32
+68:1 Var Int32
+68:5 Call Int32
+68:16 Call ChainNode
+68:16 Path ChainNode.class
+69:1 Assign (ChainNode | Nil)
+69:1 Var (ChainNode | Nil)
+69:7 Call (ChainNode | Nil)
+69:7 Call ChainNode
+69:7 Path ChainNode.class
+69:25 BoolLiteral Bool
+70:1 Assign Bool
+70:1 Var Bool
+70:8 BoolLiteral Bool
+71:1 While Nil
+71:7 IsA Bool
+71:7 Var (ChainNode | Nil)
+71:17 Path ChainNode
+72:3 Expressions Bool
+72:3 Assign Int32
+72:3 Var Int32
+72:7 Call Int32
+72:7 Var ChainNode
+73:3 Assign (ChainNode | Nil)
+73:3 Var (ChainNode | Nil)
+73:9 Call (ChainNode | Nil)
+73:9 Var ChainNode
+73:17 Var Bool
+74:3 Assign Bool
+74:3 Var Bool
+74:10 BoolLiteral Bool
+76:1 Assign Nil
+76:1 Var Nil
+76:5 Var Nil

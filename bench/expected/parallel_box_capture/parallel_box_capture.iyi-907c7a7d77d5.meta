@@ -1,0 +1,13 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/parallel_box_element.hosted.txt",
+   "parallel_box_capture.iyi-907c7a7d77d5.0"
+  ],
+  [
+   "@TMP0@/boundary/parallel_forwarded_box.iyi",
+   "parallel_box_capture.iyi-907c7a7d77d5.1"
+  ]
+ ]
+}

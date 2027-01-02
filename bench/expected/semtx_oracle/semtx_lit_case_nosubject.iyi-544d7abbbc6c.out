@@ -1,0 +1,18 @@
+Case exhaustive=false
+  whens:
+    When
+      conds:
+        Call name=">"
+          obj:
+            Call name="x"
+          args:
+            NumberLiteral value="1" kind=i32
+      body:
+        Call name="a"
+    When
+      conds:
+        Call name="y"
+      body:
+        Call name="b"
+  else:
+    Call name="c"

@@ -1,0 +1,91 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.code.3C.Bool.3E..3A.Int32(i1 true) #2
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.code.3C.Bool.3E..3A.Int32(i1 %b) #0 {
+alloca:
+  %__temp_1 = alloca i1, align 1
+  %it = alloca i1, align 1
+  %__temp_2 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call i1 @.2A.Bool.23..3D..3D..3D..3C.Bool.3E..3A.Bool(i1 true, i1 %b)
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  store i1 %b, ptr %__temp_1, align 1
+  %1 = load i1, ptr %__temp_1, align 1
+  store i1 %1, ptr %it, align 1
+  br label %exit
+
+else:                                             ; preds = %entry
+  %2 = call i1 @.2A.Bool.23..3D..3D..3D..3C.Bool.3E..3A.Bool(i1 false, i1 %b)
+  br i1 %2, label %then1, label %else2
+
+exit:                                             ; preds = %exit3, %then
+  %3 = phi i32 [ 7, %then ], [ %5, %exit3 ]
+  ret i32 %3
+
+then1:                                            ; preds = %else
+  store i1 %b, ptr %__temp_2, align 1
+  %4 = load i1, ptr %__temp_2, align 1
+  store i1 %4, ptr %it, align 1
+  br label %exit3
+
+else2:                                            ; preds = %else
+  unreachable
+
+exit3:                                            ; preds = %then1
+  %5 = phi i32 [ 3, %then1 ]
+  br label %exit
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Bool.23..3D..3D..3D..3C.Bool.3E..3A.Bool(i1 %self, i1 %other) #0 {
+entry:
+  br i1 %other, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %0 = xor i1 %self, true
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %1 = phi i1 [ %self, %then ], [ %0, %else ]
+  ret i1 %1
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

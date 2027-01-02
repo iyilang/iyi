@@ -1,0 +1,18 @@
+(Int64 | Nil) (Int32 | Int64) Array(Int64 | Nil)
+Int64
+pair
+low
+other
+Int64, String
+Tuple(String | Nil, Int8)
+Tuple(Lower | Nil, Int8)
+Hash(Int8, Int32 | Nil) Proc(Int8, (Int32 | Nil)) NamedTuple(a: Int8, b: Int32 | Nil)
+(Hidden | Nil) (Hidden | Int32) Array(Hidden | Nil)
+Nil, Low
+Most(Int16) Deep(Int16, Int32) Plain Has(Int32) Has(Array(Int16)) Up(Int8) Most(Int8) Deep(Int8, Int32) Plain Has(Int32) Has(Array(Int8)) Reference Object
+4
+(Lower | Lowest) Lower, Lowest Array(Low) (Lower | Lowest)
+(Int8 | Low) Int8, Low Array(Int8 | Low) (Lower | Lowest)
+true
+false
+Int32, Low, String

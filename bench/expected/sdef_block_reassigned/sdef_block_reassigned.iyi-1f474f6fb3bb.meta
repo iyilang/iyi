@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_forwarded.hosted.txt",
+   "sdef_block_reassigned.iyi-1f474f6fb3bb.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_inner_box.iyi",
+   "sdef_block_reassigned.iyi-1f474f6fb3bb.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_trusted_block.hosted",
+   "sdef_block_reassigned.iyi-1f474f6fb3bb.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_trusted_block.hosted.txt",
+   "sdef_block_reassigned.iyi-1f474f6fb3bb.3"
+  ]
+ ]
+}

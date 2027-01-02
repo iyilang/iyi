@@ -1,0 +1,48 @@
+text
+Tuple(Int32 | String | Nil, Bool | Char)
+{1, true}
+Tuple(Int32 | String | Nil, Bool | Char)
+{1, true}
+(Proc(Int32, Int32) | Nil)
+true
+nil
+text
+Tuple(Int32 | String | Nil, Bool | Char)
+{1, true}
+Tuple(Int32 | String | Nil, Bool | Char)
+{"a", 'c'}
+(Proc(Int32, Int32) | Nil)
+false
+5
+text
+Tuple(Int32 | String | Nil, Bool | Char)
+{1, true}
+Tuple(Int32 | String | Nil, Bool | Char)
+{"a", 'c'}
+(Proc(Int32, Int32) | Nil)
+false
+int 7
+text
+true
+Tuple(Int32, Char)
+6
+c
+Tuple(Int32 | Int64, Char | String)
+{5, 'c'}
+{5, 'c'}
+text
+true
+Tuple(Int32, Char)
+6
+c
+Tuple(Int32 | Int64, Char | String)
+{6, "s"}
+{6, "s"}
+text
+true
+Tuple(Int32, Char)
+6
+c
+Tuple(Int32 | Int64, Char | String)
+{6, "s"}
+2

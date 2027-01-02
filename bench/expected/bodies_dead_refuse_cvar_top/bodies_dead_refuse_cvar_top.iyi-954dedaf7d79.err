@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_dead_refuse_cvar_top.iyi:8:5
+
+ 8 | @@x = 1
+     ^
+Error: can't use class variables at the top level

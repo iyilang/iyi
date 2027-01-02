@@ -1,0 +1,11 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Def Nil
+5:3 Def Nil
+17:1 Assign Int32
+17:1 Var Int32
+17:9 Call Int32
+17:9 Call MacroFactsPair
+17:9 Path MacroFactsPair.class
+17:28 NumberLiteral Int32
+17:31 NumberLiteral Int64

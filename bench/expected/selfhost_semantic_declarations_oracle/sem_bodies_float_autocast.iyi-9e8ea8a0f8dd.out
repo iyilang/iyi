@@ -1,0 +1,10 @@
+Def: half
+  visibility: public
+  abstract: false
+  args: [x : Float64]
+  return_type: Float64
+Def: narrow
+  visibility: public
+  abstract: false
+  args: [x : Float32]
+  return_type: Float32

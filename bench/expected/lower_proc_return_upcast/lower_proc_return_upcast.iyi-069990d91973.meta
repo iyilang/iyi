@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_proc_return_upcast.cross.x86_64-pc-windows-msvc.ll",
+   "lower_proc_return_upcast.iyi-069990d91973.0"
+  ],
+  [
+   "@TMP0@/lower_proc_return_upcast.cross.x86_64-pc-windows-msvc.o",
+   "lower_proc_return_upcast.iyi-069990d91973.1"
+  ]
+ ]
+}

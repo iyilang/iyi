@@ -1,0 +1,55 @@
+cell Cell(Int32) 1
+1
+true
+1 1
+1 1
+1
+1
+1
+1
+1
+1
+1
+2
+1
+cell (Cell(Char) | Cell(Int32)) c
+c
+true
+c 1
+1 c
+c
+c
+c
+c
+c
+c
+c
+2
+c
+cell (Cell(Char) | Cell(Int32)) 1
+cell (Cell(Char) | Cell(Int32)) 1
+1
+1 1
+1 1
+1
+1
+1
+1
+1
+1
+1
+2
+1
+cell (Cell(Char) | Cell(Int32)) c
+c
+c c
+c c
+c
+c
+c
+c
+c
+c
+c
+2
+c

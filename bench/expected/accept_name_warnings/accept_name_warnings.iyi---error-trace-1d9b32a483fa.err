@@ -1,0 +1,43 @@
+In accept_name_warnings.iyi:2:3
+
+ 2 | @X : Int32 = 1
+     ^
+Warning: uppercase instance variables are deprecated
+
+In accept_name_warnings.iyi:4:11
+
+ 4 | def sum(extra? : Int32) : Int32
+             ^
+Warning: invalid parameter name: extra?
+
+In accept_name_warnings.iyi:5:5
+
+ 5 | @X
+     ^
+Warning: uppercase instance variables are deprecated
+
+In accept_name_warnings.iyi:10:3
+
+ 10 | %Total = 1
+      ^
+Warning: macro fresh variables with constant names are deprecated
+
+In accept_name_warnings.iyi:11:5
+
+ 11 | %a{0} = 2
+        ^
+Warning: single-letter macro fresh variables with indices are deprecated
+
+In accept_name_warnings.iyi:12:8
+
+ 12 | puts %Total + %a{0}
+           ^
+Warning: macro fresh variables with constant names are deprecated
+
+In accept_name_warnings.iyi:12:19
+
+ 12 | puts %Total + %a{0}
+                      ^
+Warning: single-letter macro fresh variables with indices are deprecated
+
+A total of 7 warnings were found.

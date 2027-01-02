@@ -1,0 +1,30 @@
+Expressions: Bool
+  Assign: Int32
+    target:
+      Var: Int32
+        name: x
+    value:
+      NumberLiteral: Int32
+        value: 10
+  Assign: String
+    target:
+      Var: String
+        name: y
+    value:
+      StringLiteral: String
+        value: "abc"
+  Assign: Int32
+    target:
+      Var: Int32
+        name: z
+    value:
+      Var: Int32
+        name: x
+  TypeDeclaration: Bool
+  Assign: Bool
+    target:
+      Var: Bool
+        name: res
+    value:
+      Var: Bool
+        name: flag

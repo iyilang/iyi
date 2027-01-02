@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_declared_fun_locals.cross.x86_64-pc-windows-msvc.ll",
+   "lower_declared_fun_locals.iyi-2e59058a5fe6.0"
+  ],
+  [
+   "@TMP0@/lower_declared_fun_locals.cross.x86_64-pc-windows-msvc.o",
+   "lower_declared_fun_locals.iyi-2e59058a5fe6.1"
+  ]
+ ]
+}

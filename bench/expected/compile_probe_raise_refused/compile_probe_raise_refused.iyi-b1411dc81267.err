@@ -1,0 +1,51 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_raise_refused.iyi:18:15
+
+ 18 | x = 1.is_a?(Outer::Hidden)
+                  ^------------
+Error: private constant Outer::Hidden referenced
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_raise_refused.iyi:22:3
+
+ 22 | first_missing
+      ^------------
+Error: undefined local variable or method 'first_missing' for top-level
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_raise_refused.iyi:13:15
+
+ 13 | y = x.is_a?(Outer::Hidden)
+                  ^------------
+Error: private constant Outer::Hidden referenced
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_raise_refused.iyi:29:10
+
+ 29 | def a4 : Int64
+               ^----
+Error: method ::a4 must return Int64 but it is returning Int32
+
+Int32 is not in the declared type
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_raise_refused.iyi:35:14
+
+ 35 | x = ->(a : Outer::Buried) { 1 }
+                 ^------------
+Error: private constant Outer::Buried referenced
+
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_probe_raise_refused.iyi:39:3
+
+ 39 | second_missing
+      ^-------------
+Error: undefined local variable or method 'second_missing' for top-level
+
+6 errors, one per definition that does not type

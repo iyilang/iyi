@@ -1,0 +1,7 @@
+4
+2
+Array(Foo | Int32 | String | Nil)
+Array(Json)
+Hash(String, Json)
+[[1]]
+Int32

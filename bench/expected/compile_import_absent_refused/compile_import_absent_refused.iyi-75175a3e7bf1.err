@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_import_absent_refused.iyi:4:1
+
+ 4 | import compile_import_absent/z::{zf}
+     ^
+Error: CompileImportAbsent::Z has no `zf`: nothing by that name is declared in `compile_import_absent/z`, `pub` or not.
+
+Did you mean `xf`?

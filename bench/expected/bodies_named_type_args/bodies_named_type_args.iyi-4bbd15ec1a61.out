@@ -1,0 +1,20 @@
+7
+Hash(NamedTuple(a: Int32, b: String), Int32)
+[{a: 1, b: "s"}]
+Array(NamedTuple(b: String, a: Int32))
+{a: "s", n: nil, t: {1, 'c'}}
+NamedTuple(a: String, n: Nil, t: Tuple(Int32, Char))
+true
+false
+{a: 5}
+true
+Array(NamedTuple(v: Int32, w: Array(Int32)))
+Array(NamedTuple(v: String, w: Array(String)))
+Array(NamedTuple(x: Int32, y: Int32))
+Array(NamedTuple(inner: NamedTuple(deep: NamedTuple(x: Int32))))
+Array(NamedTuple("a b": Int32, if: String))
+NamedTuple("a b": Int32)
+Array(NamedTuple())
+NamedTuple(a: Int32)
+Hash(NamedTuple(a: Int32), Array(NamedTuple(b: Char)))
+16

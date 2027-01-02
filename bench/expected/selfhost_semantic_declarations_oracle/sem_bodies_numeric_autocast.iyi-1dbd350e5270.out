@@ -1,0 +1,5 @@
+Def: widen
+  visibility: public
+  abstract: false
+  args: [x : Int64]
+  return_type: Int64

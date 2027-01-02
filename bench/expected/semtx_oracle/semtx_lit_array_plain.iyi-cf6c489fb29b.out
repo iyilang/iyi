@@ -1,0 +1,34 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+        NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="b"
+    value:
+      ArrayLiteral
+        Call name="x"
+        Call name="y"
+  Assign
+    target:
+      Var name="c"
+    value:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        StringLiteral value="s"
+        NilLiteral
+        BoolLiteral value=true
+  Assign
+    target:
+      Var name="d"
+    value:
+      ArrayLiteral
+        Call name="x"
+        NumberLiteral value="2" kind=i32
+        InstanceVar name="@i"
+        ClassVar name="@@c"

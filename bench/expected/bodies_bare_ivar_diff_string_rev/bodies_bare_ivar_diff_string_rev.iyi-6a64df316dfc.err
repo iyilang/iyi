@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_bare_ivar_diff_string_rev.iyi:15:7
+
+ 15 | @b = b
+      ^-
+Error: instance variable '@b' of Holder must be String, not Box(Int32)

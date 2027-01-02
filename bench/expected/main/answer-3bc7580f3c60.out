@@ -1,0 +1,32 @@
+Array(Int32)
+block String s2
+loop (Int32 | String | Nil) s3
+loop (Int32 | String | Nil) s3
+loop (Int32 | String | Nil) s3
+condition (Int32 | String) s2
+condition (Int32 | String) 1
+literal String s2
+literal String s3
+outer (Int32 | String | Nil) 1
+outer (Int32 | String | Nil) s2
+outer (Int32 | String | Nil) s3
+-1
+0
+2
+4
+0
+4
+4
+sunk String f
+sunk String f
+2
+cleanup s2
+2
+cleanup s3
+2
+1
+3
+fed (Int32 | String | Nil) s2
+fed (Int32 | String | Nil) s2
+0
+215

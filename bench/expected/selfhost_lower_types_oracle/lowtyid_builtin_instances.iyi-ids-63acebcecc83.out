@@ -1,0 +1,20 @@
+== Tuple(Int32, String)
+type_id: 29
+type_range: 29 29
+metaclass_id: 77
+== Proc(Int32, Int32)
+type_id: 40
+type_range: 40 40
+metaclass_id: 86
+== Range(Int32, Int32)
+type_id: 34
+type_range: 34 34
+metaclass_id: 83
+== Slice(Int32)
+type_id: 36
+type_range: 36 36
+metaclass_id: 85
+== Pointer(Int32)
+type_id: 27
+type_range: 27 27
+metaclass_id: 75

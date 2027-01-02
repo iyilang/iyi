@@ -1,0 +1,5 @@
+site 0 MacroExpression 3:3 text="Tuple(Int32, Bool)"
+site 1 MacroExpression 3:9 text="2"
+site 2 MacroExpression 3:20 text="Int32"
+site 3 MacroExpression 3:29 text="nil"
+output text="  Tuple(Int32, Bool)|2|Int32|nil\n"

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/cg_nil_local.iyi:15:1
+
+ 15 | fun test_nil_first_local(flag : Int32, v : Int32) : Int32
+      ^
+Error: `fun test_nil_first_local` is a C function the compiler does not check, and `bench/fixtures/cg_nil_local.iyi` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

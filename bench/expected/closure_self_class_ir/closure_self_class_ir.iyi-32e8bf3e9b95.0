@@ -1,0 +1,164 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%Counter = type { i32, i32 }
+%"->" = type { ptr, ptr }
+%closure_1 = type { ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Counter:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @"*Counter::new<Int32>:Counter"(i32 7) #4
+  %1 = call i32 @"*Counter#total:Int32"(ptr %0) #4
+  %2 = sub i32 %1, 10
+  call void @exit(i32 %2)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define internal ptr @__crystal_malloc64(i64 %size) #1 {
+entry:
+  %0 = call ptr @malloc(i64 %size)
+  ret ptr %0
+}
+
+; Function Attrs: uwtable
+define internal ptr @__crystal_malloc_atomic64(i64 %size) #1 {
+entry:
+  %0 = call ptr @malloc(i64 %size)
+  ret ptr %0
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @"*Counter::new<Int32>:Counter"(i32 %count) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @__crystal_malloc_atomic64(i64 ptrtoint (ptr getelementptr (%Counter, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Counter, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Counter, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Counter:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call i32 @"*Counter#initialize<Int32>:Int32"(ptr %3, i32 %count)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable
+define internal i32 @"*Counter#initialize<Int32>:Int32"(ptr %self, i32 %count) #1 {
+entry:
+  %0 = getelementptr inbounds %Counter, ptr %self, i32 0, i32 1
+  store i32 %count, ptr %0, align 4
+  ret i32 %count
+}
+
+; Function Attrs: uwtable
+define internal i32 @"*Counter#total:Int32"(ptr %self) #1 {
+alloca:
+  %bound = alloca %"->", align 8
+  %plain = alloca %"->", align 8
+  %0 = alloca %"->", align 8
+  %1 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %2 = call ptr @__crystal_malloc64(i64 ptrtoint (ptr getelementptr (%closure_1, ptr null, i32 1) to i64))
+  %self1 = getelementptr inbounds %closure_1, ptr %2, i32 0, i32 0
+  store ptr %self, ptr %self1, align 8
+  %3 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc(Int32)^bench/fixtures/closure_self_class_ir.iyi:26", ptr %3, align 8
+  %4 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr %2, ptr %4, align 8
+  %5 = load %"->", ptr %0, align 8
+  store %"->" %5, ptr %bound, align 8
+  %6 = getelementptr inbounds %"->", ptr %1, i32 0, i32 0
+  store ptr @"~procProc(Int32)^bench/fixtures/closure_self_class_ir.iyi:27", ptr %6, align 8
+  %7 = getelementptr inbounds %"->", ptr %1, i32 0, i32 1
+  store ptr null, ptr %7, align 8
+  %8 = load %"->", ptr %1, align 8
+  store %"->" %8, ptr %plain, align 8
+  %9 = load %"->", ptr %bound, align 8
+  %10 = extractvalue %"->" %9, 0
+  %11 = extractvalue %"->" %9, 1
+  %12 = icmp eq ptr %11, null
+  br i1 %12, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  %13 = call i32 %10()
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %14 = call i32 %10(ptr %11)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  %15 = phi i32 [ %13, %ctx_is_null ], [ %14, %ctx_is_not_null ]
+  %16 = load %"->", ptr %plain, align 8
+  %17 = extractvalue %"->" %16, 0
+  %18 = extractvalue %"->" %16, 1
+  %19 = icmp eq ptr %18, null
+  br i1 %19, label %ctx_is_null2, label %ctx_is_not_null3
+
+ctx_is_null2:                                     ; preds = %exit
+  %20 = call i32 %17()
+  br label %exit4
+
+ctx_is_not_null3:                                 ; preds = %exit
+  %21 = call i32 %17(ptr %18)
+  br label %exit4
+
+exit4:                                            ; preds = %ctx_is_not_null3, %ctx_is_null2
+  %22 = phi i32 [ %20, %ctx_is_null2 ], [ %21, %ctx_is_not_null3 ]
+  %23 = add i32 %15, %22
+  ret i32 %23
+}
+
+; Function Attrs: uwtable
+define internal i32 @"~procProc(Int32)^bench/fixtures/closure_self_class_ir.iyi:26"(ptr %0) #1 {
+entry:
+  %self = getelementptr inbounds %closure_1, ptr %0, i32 0, i32 0
+  %1 = load ptr, ptr %self, align 8
+  %2 = getelementptr inbounds %Counter, ptr %1, i32 0, i32 1
+  %3 = load i32, ptr %2, align 4
+  ret i32 %3
+}
+
+; Function Attrs: uwtable
+define internal i32 @"~procProc(Int32)^bench/fixtures/closure_self_class_ir.iyi:27"() #1 {
+entry:
+  ret i32 3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+declare ptr @malloc(i64)
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

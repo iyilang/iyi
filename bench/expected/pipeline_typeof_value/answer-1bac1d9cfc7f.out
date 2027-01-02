@@ -1,0 +1,28 @@
+Int32
+(Int32 | String)
+(Int32 | Nil)
+Shape
+true
+false
+false
+true
+(Int32 | String)
+(Int32 | String)
+(Int32 | Nil)
+Class
+(Int32 | String)
+true
+true
+(Box(Int8) | Box(UInt8))
+true
+Nil
+Nil
+(Int32 | Shape)
+Array(Int32 | Shape)
+Shape
+true
+(Int32 | String | Nil)
+true
+Array(Box(Int32) | Nil)
+(Int8 | UInt8 | Nil)
+(Int8 | UInt8)

@@ -1,0 +1,2 @@
+error 3:30 message="undefined macro variable 'nosuch'"
+output text="  "

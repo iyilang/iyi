@@ -1,0 +1,16 @@
+Def: boot
+  visibility: public
+  abstract: false
+  args: []
+  return_type: nil
+Type: Ptr (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  parents: [Reference]
+  Def: copy_from
+    visibility: public
+    abstract: false
+    args: [source : Ptr(T), count : Int32]
+    return_type: Int32

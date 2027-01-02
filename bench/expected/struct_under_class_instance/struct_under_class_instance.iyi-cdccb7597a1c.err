@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In struct_under_class_instance.iyi:5:8
+
+ 5 | struct Held < Holder(Int32)
+            ^
+Error: can't make struct 'Held' inherit generic class 'Holder(Int32)'

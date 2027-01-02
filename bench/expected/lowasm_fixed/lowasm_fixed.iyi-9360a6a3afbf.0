@@ -1,0 +1,47 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*copy_fixed<Int32, Int32>:Int32"(i32 7, i32 0) #3
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*copy_fixed<Int32, Int32>:Int32"(i32 %n, i32 %a) #1 {
+alloca:
+  %result = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 0, ptr %result, align 4
+  %0 = call i32 asm sideeffect "mov $0, $1", "={x0},{x8},{x0},~{memory},~{x1}"(i32 %n, i32 %a)
+  store i32 %0, ptr %result, align 4
+  %1 = load i32, ptr %result, align 4
+  ret i32 %1
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

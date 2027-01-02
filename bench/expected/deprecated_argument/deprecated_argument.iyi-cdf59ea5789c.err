@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In deprecated_argument.iyi:1:14
+
+ 1 | @[Deprecated(42)]
+                  ^
+Error: first argument must be a String

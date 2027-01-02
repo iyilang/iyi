@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_return_super_generic_return.iyi:4:29
+
+ 4 | def label(early : Bool) : T
+                               ^
+Error: method BodiesSuperReturnBase(Int32)#label must return Int32 but it is returning String
+
+String is not in the declared type

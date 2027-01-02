@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_dsplat_forall_mismatch.iyi:7:6
+
+ 7 | puts f(1, a: 2).inspect
+          ^
+Error: no overload matches 'f' with types Int32, a: Int32
+
+Overloads are:
+ - f(x : T, **opts : **T) forall T

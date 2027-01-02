@@ -1,0 +1,2 @@
+iyi: panic: can't execute `puts(@[Tag("x")])` at @REPO@/bench/fixtures/pipeline_macro_ann_value.iyi:10:1: `@[Tag("x")]` has no type
+  at @REPO@/bench/fixtures/pipeline_macro_ann_value.iyi:10

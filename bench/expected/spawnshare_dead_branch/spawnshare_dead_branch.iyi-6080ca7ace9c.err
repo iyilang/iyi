@@ -1,0 +1,3 @@
+@REPO@/bench/fixtures/spawnshare_dead_branch.iyi:7:9: note: spawn runs in parallel, in a unit of its own: every capture is Share, and nothing it reaches is module state that is not (SPEC.md III.4.15)
+@REPO@/bench/fixtures/spawnshare_dead_branch.iyi:15:9: note: spawn runs in parallel, in a unit of its own: every capture is Share, and nothing it reaches is module state that is not (SPEC.md III.4.15)
+@REPO@/bench/fixtures/spawnshare_dead_branch.iyi:23:9: note: spawn runs in parallel, in a unit of its own: every capture is Share, and nothing it reaches is module state that is not (SPEC.md III.4.15)

@@ -1,0 +1,23 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+7:1 Def Nil
+15:1 Def Nil
+23:1 Assign (Boxed | Nil)
+23:1 Var (Boxed | Nil)
+23:5 Call (Boxed | Nil)
+23:11 BoolLiteral Bool
+24:1 Assign Int32
+24:1 Var Int32
+24:5 If Int32
+24:8 Var (Boxed | Nil)
+25:7 Call Int32
+25:7 Var Boxed
+27:7 NumberLiteral Int32
+29:1 Assign (Boxed | Nil)
+29:1 Var (Boxed | Nil)
+29:5 Var (Boxed | Nil)
+30:1 Assign Int32
+30:1 Var Int32
+30:5 Call Int32
+30:14 Call (Boxed | Nil)
+30:20 BoolLiteral Bool

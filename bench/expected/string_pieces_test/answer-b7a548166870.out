@@ -1,0 +1,5 @@
+ok - a character is found as its bytes, whatever stands around it
+ok - an interpolation holds its pieces, in their order, while the later ones are made
+ok - a builder writes an integer as its text
+ok - a part's text may write the builder it goes to
+4 named tests: 4 passed, 0 failed

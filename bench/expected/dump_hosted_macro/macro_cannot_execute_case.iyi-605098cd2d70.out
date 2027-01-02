@@ -1,0 +1,2 @@
+error 4:6 message="can't execute Case in a macro"
+output text="  "

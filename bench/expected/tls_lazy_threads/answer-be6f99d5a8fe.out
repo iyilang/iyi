@@ -1,0 +1,4 @@
+pre=42
+main: sub=43 early=42 late=44
+thread: sub=45 early=46 late=47
+end: sub=43 early=42 late=44

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In macro_sibling_in_folded_branch.iyi:40:7
+
+ 40 | bx.n
+      ^-
+Error: the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share: Box's field @n is given a setter `n=` (SPEC.md III.4.4)

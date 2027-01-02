@@ -1,0 +1,79 @@
+Expressions: (Int32 | String)
+  Def: Nil
+    name: yield_two
+  Def: Nil
+    name: repeat
+  Assign: Int32
+    target:
+      Var: Int32
+        name: acc
+    value:
+      NumberLiteral: Int32
+        value: 0
+  Call: Int32
+    name: repeat
+    args:
+      NumberLiteral: Int32
+        value: 5
+    block:
+      Block: Int32
+        block_args: [c: Int32]
+        body:
+          Assign: Int32
+            target:
+              Var: Int32
+                name: acc
+            value:
+              Var: Int32
+                name: c
+    target_def: repeat: Int32
+    target_body:
+      Yield: Int32
+        yield_exps:
+          Var: Int32
+            name: count
+  Assign: String
+    target:
+      Var: String
+        name: val
+    value:
+      StringLiteral: String
+        value: "initial"
+  Call: (Int32 | String)
+    name: yield_two
+    block:
+      Block: (Int32 | String)
+        block_args: [item: (Int32 | String)]
+        body:
+          Assign: (Int32 | String)
+            target:
+              Var: (Int32 | String)
+                name: val
+            value:
+              Var: (Int32 | String)
+                name: item
+    target_def: yield_two: (Int32 | String)
+    target_body:
+      Expressions: (Int32 | String)
+        Yield: (Int32 | String)
+          yield_exps:
+            NumberLiteral: Int32
+              value: 1
+        Yield: (Int32 | String)
+          yield_exps:
+            StringLiteral: String
+              value: "second"
+  Assign: Int32
+    target:
+      Var: Int32
+        name: final_acc
+    value:
+      Var: Int32
+        name: acc
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: final_val
+    value:
+      Var: (Int32 | String)
+        name: val

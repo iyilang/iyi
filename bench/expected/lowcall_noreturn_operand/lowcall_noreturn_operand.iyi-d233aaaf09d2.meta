@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_noreturn_operand.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_noreturn_operand.iyi-d233aaaf09d2.0"
+  ],
+  [
+   "@TMP0@/lowcall_noreturn_operand.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_noreturn_operand.iyi-d233aaaf09d2.1"
+  ]
+ ]
+}

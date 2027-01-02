@@ -52,8 +52,8 @@ if [ -z "$PY" ]; then echo "Python is required for the floor and mutation helper
 REPO_NATIVE="$(native_path "$REPO")"
 cd "$REPO" || exit 1
 export PWD="$REPO"
-IYI="$REPO/bin/iyi"
-HOSTED_COMPILER="$REPO/bin/crystal"
+IYI="$REPO/bench/lib/hosted"
+HOSTED_COMPILER="$REPO/bench/lib/hosted"
 FLOOR_FILE="${SEMDECL_FLOOR:-$REPO/bench/selfhost_semantic_declarations.floor}"
 RAISE="${SEMDECL_RAISE:-0}"
 FILES_LIST="${SEMDECL_FILES:-}"
@@ -445,11 +445,8 @@ if [ -n "$FILES_LIST" ]; then
     measure subset "$rel"
   done < "$FILES_LIST"
 else
-  echo "== 3. Measuring the port's source, the prelude, std and the samples"
-  find "$REPO/src/compiler" -name '*.iyi' | sort | while IFS= read -r f; do measure compiler "${f#$REPO/}"; done
-  for f in "$REPO"/src/iyi/*.iyi; do measure prelude "${f#$REPO/}"; done
-  for f in "$REPO"/src/std/*.iyi; do measure std "${f#$REPO/}"; done
-  for f in "$REPO"/samples/iyi/*.iyi; do measure samples "${f#$REPO/}"; done
+  echo "== 3. Measuring the fixtures"
+  for f in "$REPO"/bench/fixtures/semdecl_*.iyi "$REPO"/bench/fixtures/sem_[dilmn]*.iyi "$REPO"/bench/fixtures/sem_generic*.iyi "$REPO"/bench/fixtures/sem_traits*.iyi; do measure fixtures "${f#$REPO/}"; done
 fi
 echo "  $(wc -l < "$RESULTS" | tr -d ' ') files measured"
 

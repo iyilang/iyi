@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_local_suffix_if.iyi:2:6
+
+ 2 | puts b if b = 69
+          ^
+Error: undefined method 'b' for top-level
+
+If you declared 'b' in a suffix if, declare it in a regular if for this to work. If the variable was declared in a macro it's not visible outside it.

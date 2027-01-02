@@ -1,0 +1,53 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/thread_assigned_after.hosted.txt",
+   "thread_assigned_inside.iyi-45fc8efec4c3.0"
+  ],
+  [
+   "@TMP0@/boundary/thread_assigned_inside.hosted.txt",
+   "thread_assigned_inside.iyi-45fc8efec4c3.1"
+  ],
+  [
+   "@TMP0@/boundary/thread_const_array.hosted.txt",
+   "thread_assigned_inside.iyi-45fc8efec4c3.2"
+  ],
+  [
+   "@TMP0@/boundary/thread_const_array.iyi",
+   "thread_assigned_inside.iyi-45fc8efec4c3.3"
+  ],
+  [
+   "@TMP0@/boundary/thread_forwarded.iyi",
+   "thread_assigned_inside.iyi-45fc8efec4c3.4"
+  ],
+  [
+   "@TMP0@/boundary/thread_self_ivar.iyi",
+   "thread_assigned_inside.iyi-45fc8efec4c3.5"
+  ],
+  [
+   "@TMP0@/boundary/thread_share.hosted",
+   "thread_assigned_inside.iyi-45fc8efec4c3.6"
+  ],
+  [
+   "@TMP0@/boundary/thread_share.hosted.txt",
+   "thread_assigned_inside.iyi-45fc8efec4c3.7"
+  ],
+  [
+   "@TMP0@/boundary/thread_share.native-boundary-compiler",
+   "thread_assigned_inside.iyi-45fc8efec4c3.8.gz"
+  ],
+  [
+   "@TMP0@/boundary/unit_new_share.hosted",
+   "thread_assigned_inside.iyi-45fc8efec4c3.9"
+  ],
+  [
+   "@TMP0@/boundary/unit_new_share.hosted.txt",
+   "thread_assigned_inside.iyi-45fc8efec4c3.10"
+  ],
+  [
+   "@TMP0@/boundary/unit_new_share.native-boundary-compiler",
+   "thread_assigned_inside.iyi-45fc8efec4c3.11.gz"
+  ]
+ ]
+}

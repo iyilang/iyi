@@ -1,0 +1,5 @@
+  value 3
+  
+site 0 MacroExpression 2:9 text="3"
+site 1 MacroExpression 3:3 text=""
+output text="  value 3\n  \n  done\n"

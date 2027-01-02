@@ -1,0 +1,39 @@
+In undefined_method_nilable.iyi:6:11
+
+ 6 | puts name.upcase
+               ^-----
+Error: undefined method 'upcase' for Nil (compile-time type is (String | Nil))
+
+name can be nil here: narrow it first (`if name`) or give the nil an answer (`name || default`)
+
+Nil trace:
+
+  undefined_method_nilable.iyi:6
+
+    puts name.upcase
+
+
+  undefined_method_nilable.iyi:5
+
+    name = find(1)
+
+
+  undefined_method_nilable.iyi:5
+
+    name = find(1)
+           ^~~~
+
+  undefined_method_nilable.iyi:1
+
+    def find(n : Int32) : String?
+        ^~~~
+
+  undefined_method_nilable.iyi:2
+
+      n > 1 ? "a" : nil
+
+
+  undefined_method_nilable.iyi:2
+
+      n > 1 ? "a" : nil
+

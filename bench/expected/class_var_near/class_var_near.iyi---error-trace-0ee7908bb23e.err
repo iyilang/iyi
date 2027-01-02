@@ -1,0 +1,22 @@
+In class_var_near.iyi:3:3
+
+ 3 | def self.inc : Nil
+     ^--
+Error: instantiating 'A.inc()'
+
+
+In class_var_near.iyi:4:5
+
+ 4 | @@cuont += 1
+     ^
+Error: can't infer the type of class variable '@@cuont' of A
+
+Did you mean '@@count'?
+
+Could you add a type annotation like this
+
+    class A
+      @@cuont : Type
+    end
+
+replacing `Type` with the expected type of `@@cuont`?

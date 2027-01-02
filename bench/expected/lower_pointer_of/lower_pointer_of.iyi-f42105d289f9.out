@@ -1,0 +1,1 @@
+cc @TMP0@/lower_pointer_of.o -o @TMP0@/lower_pointer_of  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

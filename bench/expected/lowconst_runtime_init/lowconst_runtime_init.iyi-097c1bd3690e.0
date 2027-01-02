@@ -1,0 +1,165 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Item = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@BASE = internal global %Item zeroinitializer
+@"BASE:const_init" = internal global i1 false
+@SUM = internal constant ptr @"'sum'"
+@"SUM:const_init" = internal global i1 false
+@"'sum'" = private constant { i32, i32, i32, [4 x i8] } { i32 1, i32 3, i32 3, [4 x i8] c"sum\00" }
+@MUL = internal constant i1 true
+@"MUL:const_init" = internal global i1 false
+@NAME = internal constant ptr @"'nm'"
+@"NAME:const_init" = internal global i1 false
+@"'nm'" = private constant { i32, i32, i32, [3 x i8] } { i32 1, i32 2, i32 2, [3 x i8] c"nm\00" }
+@X = internal global i32 0
+@"X:const_init" = internal global i1 false
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @"~BASE:const_init"()
+  call void @"~SUM:const_init"()
+  call void @"~MUL:const_init"()
+  call void @"~NAME:const_init"()
+  call void @"~X:const_init"()
+  %0 = load ptr, ptr @SUM, align 8
+  %1 = load ptr, ptr @NAME, align 8
+  %2 = load i1, ptr @MUL, align 1
+  %3 = call i32 @"*eat<String, String, Bool>:Int32"(ptr %0, ptr %1, i1 %2) #5
+  %4 = load i32, ptr @X, align 4
+  %5 = add i32 %3, %4
+  call void @exit(i32 %5)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable(sync)
+define internal void @__crystal_raise_overflow() #1 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #2 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+define internal void @"~BASE:const_init"() #0 {
+alloca:
+  %0 = alloca %Item, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = call %Item @"*Item::new<Int32>:Item"(i32 4)
+  store %Item %1, ptr %0, align 4
+  %2 = load %Item, ptr %0, align 4
+  store %Item %2, ptr @BASE, align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal %Item @"*Item::new<Int32>:Item"(i32 %value) #2 {
+alloca:
+  %_ = alloca %Item, align 8
+  %0 = alloca %Item, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Item, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Item, ptr %0, align 4
+  store %Item %1, ptr %_, align 4
+  %2 = call i32 @"*Item#initialize<Int32>:Int32"(ptr %_, i32 %value)
+  %3 = load %Item, ptr %_, align 4
+  ret %Item %3
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #3
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Item#initialize<Int32>:Int32"(ptr %self, i32 %value) #2 {
+entry:
+  %0 = getelementptr inbounds %Item, ptr %self, i32 0, i32 0
+  store i32 %value, ptr %0, align 4
+  ret i32 %value
+}
+
+define internal void @"~SUM:const_init"() #0 {
+alloca:
+  %0 = alloca %Item, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = call %Item @"*Item::new<Int32>:Item"(i32 3)
+  store %Item %1, ptr %0, align 4
+  %2 = load %Item, ptr %0, align 4
+  ret void
+}
+
+define internal void @"~MUL:const_init"() #0 {
+alloca:
+  %0 = alloca %Item, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = call %Item @"*Item::new<Int32>:Item"(i32 3)
+  store %Item %1, ptr %0, align 4
+  %2 = load %Item, ptr %0, align 4
+  ret void
+}
+
+define internal void @"~NAME:const_init"() #0 {
+entry:
+  ret void
+}
+
+define internal void @"~X:const_init"() #0 {
+entry:
+  %0 = call i32 @"*Foo::fn<Int32>:Int32"(i32 1)
+  store i32 %0, ptr @X, align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Foo::fn<Int32>:Int32"(i32 %a) #2 {
+entry:
+  %0 = add i32 %a, 1
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*eat<String, String, Bool>:Int32"(ptr %a, ptr %b, i1 %d) #2 {
+entry:
+  br i1 %d, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %0 = phi i32 [ 7, %then ], [ 1, %else ]
+  ret i32 %0
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #4
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { noreturn uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #3 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #4 = { noreturn }
+attributes #5 = { noinline }

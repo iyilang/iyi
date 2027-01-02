@@ -1,0 +1,32 @@
+== EmptyTrait
+llvm_type: i1
+llvm_type(wants_size): i1
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: i1
+size: 1
+align: 1
+passed_by_value: false
+ivars: -
+layout: -
+c_type: i1
+c_return_type: i1
+embedded_c_type: i1
+intrinsic_return_type: i1
+passed_indirectly: false
+== ItemOrNil
+llvm_type: %"(PairItem | Nil)"
+llvm_type(wants_size): %"(PairItem | Nil).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(PairItem | Nil)"
+size: 16
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(PairItem | Nil)"
+intrinsic_return_type: %"(PairItem | Nil)"
+passed_indirectly: false

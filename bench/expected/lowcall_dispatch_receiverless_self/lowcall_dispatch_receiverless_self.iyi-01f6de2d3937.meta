@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_dispatch_receiverless_self.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_dispatch_receiverless_self.iyi-01f6de2d3937.0"
+  ],
+  [
+   "@TMP0@/lowcall_dispatch_receiverless_self.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_dispatch_receiverless_self.iyi-01f6de2d3937.1"
+  ]
+ ]
+}

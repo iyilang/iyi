@@ -1,0 +1,5 @@
+In plain_type_arguments.iyi:5:17
+
+ 5 | @rows : Array(Row(Int32))
+                   ^
+Error: Row is not a generic type, it's a class

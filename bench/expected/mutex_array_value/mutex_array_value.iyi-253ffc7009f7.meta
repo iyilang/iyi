@@ -1,0 +1,21 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/get_answer_int.hosted",
+   "mutex_array_value.iyi-253ffc7009f7.0"
+  ],
+  [
+   "@TMP0@/boundary/get_answer_int.hosted.txt",
+   "mutex_array_value.iyi-253ffc7009f7.1"
+  ],
+  [
+   "@TMP0@/boundary/lock_self_ivar.iyi",
+   "mutex_array_value.iyi-253ffc7009f7.2"
+  ],
+  [
+   "@TMP0@/boundary/mutex_new_array.hosted.txt",
+   "mutex_array_value.iyi-253ffc7009f7.3"
+  ]
+ ],
+ "program": "@TMP0@/boundary/mutex_array_value.hosted"
+}

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_union_object_ivar_refused.iyi:3:16
+
+ 3 | @x : Int32 | Object
+                  ^-----
+Error: can't use Object in unions yet, use a more specific type

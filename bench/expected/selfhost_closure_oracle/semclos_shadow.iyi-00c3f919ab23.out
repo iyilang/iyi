@@ -1,0 +1,4 @@
+1:1 Def in top#use(Proc(Int32, Int32)) closure=0 self=0 vars= mut=
+5:1 Def in top#outer(Int32) closure=0 self=0 vars=x:Int32 mut=
+6:7 Proc in top#outer(Int32) closure=1 self=- vars= mut=
+7:7 Proc in top#outer(Int32) closure=0 self=- vars= mut=

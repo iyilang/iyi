@@ -1,0 +1,15 @@
+Showing last frame. Use --error-trace for full trace.
+
+In ivar_value_missing.iyi:3:3
+
+ 3 | @step = first_step
+     ^----
+Error: can't infer the type of instance variable '@step' of Counter
+
+Could you add a type annotation like this
+
+    class Counter
+      @step : Type
+    end
+
+replacing `Type` with the expected type of `@step`?

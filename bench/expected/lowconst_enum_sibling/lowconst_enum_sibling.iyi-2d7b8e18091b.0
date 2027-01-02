@@ -1,0 +1,78 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*total<Int8, Int8, Int32, Int32, Int32>:Int32"(i8 -128, i8 -64, i32 5, i32 8, i32 9) #4
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable(sync)
+define internal void @__crystal_raise_overflow() #1 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #2 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*total<Int8, Int8, Int32, Int32, Int32>:Int32"(i8 %low, i8 %half, i32 %mix, i32 %wide, i32 %after) #2 {
+alloca:
+  %__temp_1 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = icmp eq i8 %low, -128
+  store i1 %0, ptr %__temp_1, align 1
+  br i1 %0, label %then1, label %else2
+
+then:                                             ; preds = %exit
+  %1 = mul i32 %wide, 2
+  %2 = add i32 %mix, %1
+  %3 = add i32 %2, %after
+  br label %exit3
+
+else:                                             ; preds = %exit
+  br label %exit3
+
+then1:                                            ; preds = %entry
+  %4 = icmp eq i8 %half, -64
+  br label %exit
+
+else2:                                            ; preds = %entry
+  %5 = load i1, ptr %__temp_1, align 1
+  br label %exit
+
+exit:                                             ; preds = %else2, %then1
+  %6 = phi i1 [ %4, %then1 ], [ %5, %else2 ]
+  br i1 %6, label %then, label %else
+
+exit3:                                            ; preds = %else, %then
+  %7 = phi i32 [ %3, %then ], [ 1, %else ]
+  ret i32 %7
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { noreturn uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

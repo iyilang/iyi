@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_ptr_diff.o -o @TMP0@/lowprim_ptr_diff  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

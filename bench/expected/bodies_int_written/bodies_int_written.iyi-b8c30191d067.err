@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_int_written.iyi:3:14
+
+ 3 | puts small + 0x1ff
+                  ^
+Error: 0x1ff doesn't fit in an UInt8, the type of the other operand of `+`

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In assoc_type_nested.iyi:14:10
+
+ 14 | type Nested = Int32
+           ^
+Error: an associated type can only be declared directly in a trait or an impl body

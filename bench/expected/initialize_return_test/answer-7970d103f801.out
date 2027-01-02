@@ -1,0 +1,2 @@
+ok - keeps a `return` in initialize once every field is assigned
+1 named tests: 1 passed, 0 failed

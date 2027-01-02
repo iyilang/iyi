@@ -1,0 +1,10 @@
+Def: join
+  visibility: public
+  abstract: false
+  args: [args : *T]
+  return_type: Int32
+Def: plain
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Int32

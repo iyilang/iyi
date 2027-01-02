@@ -1,0 +1,21 @@
+free Int32
+free String
+fallback
+{Int32, String}
+Int32
+Int32
+int
+union
+union
+order
+Int32
+Int32
+owner Int32
+int32
+string
+proc
+any
+other
+nil
+closed
+closed

@@ -1,0 +1,2 @@
+NamedTuple(a: Int32)
+{a: 1}

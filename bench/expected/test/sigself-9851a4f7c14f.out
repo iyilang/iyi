@@ -1,0 +1,7 @@
+sigself/term_test.iyi: fail
+  signalling
+  the program was killed by signal TERM (terminated abnormally)
+sigself/usr1_test.iyi: fail
+  signalling
+  the program was killed by signal USR1 (received and didn't handle signal USR1)
+0 passed, 2 failed — a failing test prints above

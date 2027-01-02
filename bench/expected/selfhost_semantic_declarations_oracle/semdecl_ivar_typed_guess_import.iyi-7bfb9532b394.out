@@ -1,0 +1,8 @@
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@items
+    type: Array(Inventory::Item)
+  IvarOrder: [@items]
+  parents: [Reference]

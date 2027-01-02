@@ -1,0 +1,6 @@
+iyi: panic: block 2 20
+  at @REPO@/bench/fixtures/backtrace/bt_blocks.iyi:12
+0   __iyi_main at @REPO@/bench/fixtures/backtrace/bt_blocks.iyi:12:5
+1   __iyi_program at @REPO@/src/iyi/prelude.iyi:12520:3
+2   __iyi_enter at @REPO@/src/iyi/prelude.iyi:12505:3
+3   main at @REPO@/src/iyi/prelude.iyi:13689:3

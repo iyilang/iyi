@@ -1,0 +1,89 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="lookup"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="path"
+              restriction:
+                Path names=Path global=false
+          body:
+            Expressions keyword=none
+              Assign
+                target:
+                  Var name="described"
+                value:
+                  Call name="derive_type?"
+                    args:
+                      Var name="path"
+                      Call name="scope"
+                      ArrayLiteral
+              Assign
+                target:
+                  Var name="a"
+                value:
+                  ArrayLiteral
+              Assign
+                target:
+                  Var name="b"
+                value:
+                  ArrayLiteral
+              Assign
+                target:
+                  Var name="c"
+                value:
+                  ArrayLiteral
+              Assign
+                target:
+                  Var name="d"
+                value:
+                  ArrayLiteral
+              Call name="take"
+                args:
+                  ArrayLiteral
+              Call name="take"
+                args:
+                  ArrayLiteral
+              Call name="take"
+                args:
+                  ArrayLiteral
+              Var name="described"
+  Assign
+    target:
+      Var name="plain"
+    value:
+      ProcLiteral
+        Def name="->"
+          body:
+            ArrayLiteral
+  Assign
+    target:
+      Var name="described"
+    value:
+      Call name="derive_type?"
+        args:
+          Call name="path"
+          Call name="scope"
+          ArrayLiteral
+  Assign
+    target:
+      Var name="e"
+    value:
+      ArrayLiteral
+  Assign
+    target:
+      Var name="f"
+    value:
+      ArrayLiteral
+  Assign
+    target:
+      Var name="g"
+    value:
+      ArrayLiteral
+  Call name="take"
+    args:
+      ArrayLiteral
+      ArrayLiteral
+      ArrayLiteral

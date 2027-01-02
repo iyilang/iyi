@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_return_metaclass_union.iyi:9:24
+
+ 9 | def bodies_meta_pick : BodiesMetaBase.class | Int32
+                            ^
+Error: method ::bodies_meta_pick must return (BodiesMetaBase.class | Int32) but it is returning String
+
+String is not in the declared type

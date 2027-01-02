@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/cg_nilable.iyi:13:1
+
+ 13 | fun test_nilable_class(flag : Int32, v : Int32) : Int32
+      ^
+Error: `fun test_nilable_class` is a C function the compiler does not check, and `bench/fixtures/cg_nilable.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

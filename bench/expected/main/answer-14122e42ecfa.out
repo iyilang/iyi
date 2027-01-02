@@ -1,0 +1,15 @@
+made 1
+made 50
+true
+1 4 9 four five 7
+50 102 156 four five 7
+nil
+1 4 9 four one 9
+50 102 156 four five 7
+nil
+50 102 156 four five 77
+1 4 9 four one 1
+50 102 156 four five 7
+1 4 9 four five 7
+77
+3

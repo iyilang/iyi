@@ -1,0 +1,5 @@
+User.make("iyi").greet() => User::greet() -> String [cover all]
+User.make("iyi").shout() => User::shout() -> String [cover all]
+Robot.make(42).greet() => Robot::greet() -> String [cover all]
+Holder.all().size() => Array(Greet)::size() -> Int32 [cover all]
+Holder.one().greet() => Robot::greet() -> String; User::greet() -> String [cover all]

@@ -1,0 +1,163 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Choice = type { i8 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Choice::Kind.class:type_id" = internal constant i32 80
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %0 = alloca %Choice, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call i8 @.2A.Choice.3A..3A.Kind.3A..3A.native.3A.Choice.3A..3A.Kind() #3
+  %2 = icmp eq i8 %1, 2
+  br i1 %2, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  call void @exit(i32 1)
+  unreachable
+
+exit:                                             ; preds = %then
+  %3 = call i8 @.2A.Choice.3A..3A.Kind.3A..3A.forward.3A.Choice.3A..3A.Kind() #3
+  %4 = icmp eq i8 %3, 2
+  br i1 %4, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  call void @exit(i32 2)
+  unreachable
+
+exit3:                                            ; preds = %then1
+  %5 = call %Choice @.2A.Choice.3A..3A.new.3A.Choice() #3
+  store %Choice %5, ptr %0, align 1
+  %6 = getelementptr inbounds %Choice, ptr %0, i32 0, i32 0
+  %7 = load i8, ptr %6, align 1
+  %8 = icmp eq i8 %7, 2
+  br i1 %8, label %then4, label %else5
+
+then4:                                            ; preds = %exit3
+  br label %exit6
+
+else5:                                            ; preds = %exit3
+  call void @exit(i32 3)
+  unreachable
+
+exit6:                                            ; preds = %then4
+  %9 = load i32, ptr @"Choice::Kind.class:type_id", align 4
+  %10 = call i8 @.2A.Choice.3A..3A.Kind.3A..3A.forward.3A.Choice.3A..3A.Kind() #3
+  %11 = icmp eq i8 %10, 2
+  br i1 %11, label %then7, label %else8
+
+then7:                                            ; preds = %exit6
+  br label %exit9
+
+else8:                                            ; preds = %exit6
+  call void @exit(i32 4)
+  unreachable
+
+exit9:                                            ; preds = %then7
+  %12 = call i32 @.2A.evaluated_kind.3A.Choice.3A..3A.Kind.2E.class() #3
+  %13 = call i8 @.2A.Choice.3A..3A.Kind.3A..3A.forward.3A.Choice.3A..3A.Kind() #3
+  %14 = icmp eq i8 %13, 2
+  br i1 %14, label %then10, label %else11
+
+then10:                                           ; preds = %exit9
+  br label %exit12
+
+else11:                                           ; preds = %exit9
+  call void @exit(i32 5)
+  unreachable
+
+exit12:                                           ; preds = %then10
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i8 @.2A.Choice.3A..3A.Kind.3A..3A.native.3A.Choice.3A..3A.Kind() #0 {
+entry:
+  ret i8 2
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+; Function Attrs: uwtable
+define internal i8 @.2A.Choice.3A..3A.Kind.3A..3A.forward.3A.Choice.3A..3A.Kind() #0 {
+entry:
+  %0 = call i8 @.2A.Choice.3A..3A.Kind.3A..3A.native.3A.Choice.3A..3A.Kind()
+  ret i8 %0
+}
+
+; Function Attrs: uwtable
+define internal %Choice @.2A.Choice.3A..3A.new.3A.Choice() #0 {
+alloca:
+  %_ = alloca %Choice, align 8
+  %0 = alloca %Choice, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Choice, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Choice, ptr %0, align 1
+  store %Choice %1, ptr %_, align 1
+  %2 = call i8 @.2A.Choice.23.initialize.3A.Choice.3A..3A.Kind(ptr %_)
+  %3 = load %Choice, ptr %_, align 1
+  ret %Choice %3
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable
+define internal i8 @.2A.Choice.23.initialize.3A.Choice.3A..3A.Kind(ptr %self) #0 {
+alloca:
+  %kind = alloca i8, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call i8 @.2A.Choice.3A..3A.Kind.3A..3A.native.3A.Choice.3A..3A.Kind()
+  store i8 %0, ptr %kind, align 1
+  %1 = load i8, ptr %kind, align 1
+  %2 = getelementptr inbounds %Choice, ptr %self, i32 0, i32 0
+  store i8 %1, ptr %2, align 1
+  ret i8 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.evaluated_kind.3A.Choice.3A..3A.Kind.2E.class() #0 {
+entry:
+  %0 = call i32 @putchar(i32 69)
+  %1 = load i32, ptr @"Choice::Kind.class:type_id", align 4
+  ret i32 %1
+}
+
+declare i32 @putchar(i32)
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noinline }

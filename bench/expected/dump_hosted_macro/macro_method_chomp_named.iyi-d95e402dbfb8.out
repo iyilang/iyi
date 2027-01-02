@@ -1,0 +1,2 @@
+error 2:15 message="no parameter named 'suffix'"
+output text="  "

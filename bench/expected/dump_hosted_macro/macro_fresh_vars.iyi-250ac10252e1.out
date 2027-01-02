@@ -1,0 +1,7 @@
+site 0 MacroVar 2:3 text="__temp_1"
+site 1 MacroExpression 2:11 text="x"
+site 2 MacroExpression 3:3 text="x"
+site 3 MacroExpression 3:11 text="y"
+site 4 MacroExpression 4:3 text="y"
+site 5 MacroVar 4:11 text="__temp_1"
+output text="  __temp_1 = x;\n  x = y;\n  y = __temp_1\n"

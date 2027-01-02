@@ -1,0 +1,134 @@
+Def name="gather_stats"
+  return_type:
+    Generic
+      name:
+        Path names=Tuple global=false
+      type_vars:
+        Path names=Int32 global=false
+        Path names=Int32 global=false
+  body:
+    Call name="group"
+      block:
+        Block args=[g] splat=none:
+          Expressions keyword=none
+            Assign
+              target:
+                Var name="__temp_1"
+              value:
+                Call name="spawn"
+                  obj:
+                    Var name="g"
+                  block:
+                    Block args=[] splat=none:
+                      NumberLiteral value="10" kind=i32
+            Assign
+              target:
+                Var name="t1"
+              value:
+                Var name="__temp_1"
+            Assign
+              target:
+                Var name="__temp_2"
+              value:
+                Call name="spawn"
+                  obj:
+                    Var name="g"
+                  block:
+                    Block args=[] splat=none:
+                      NumberLiteral value="20" kind=i32
+            Assign
+              target:
+                Var name="t2"
+              value:
+                Var name="__temp_2"
+            Call name="join"
+              obj:
+                Var name="g"
+            Assign
+              target:
+                Var name="__temp_3"
+              value:
+                Call name="value"
+                  obj:
+                    Var name="__temp_1"
+            Assign
+              target:
+                Var name="__temp_4"
+              value:
+                Call name="value"
+                  obj:
+                    Var name="__temp_2"
+            Assign
+              target:
+                Var name="__temp_5"
+              value:
+                Call name="first_failure"
+                  obj:
+                    Var name="g"
+            If ternary=false
+              cond:
+                And
+                  left:
+                    IsA
+                      obj:
+                        Var name="__temp_3"
+                      const:
+                        Path names=Error global=true
+                  right:
+                    Call name="=="
+                      obj:
+                        Call name="object_id"
+                          obj:
+                            Call name="fiber"
+                              obj:
+                                Var name="__temp_1"
+                      args:
+                        Var name="__temp_5"
+              then:
+                Var name="__temp_3"
+              else:
+                If ternary=false
+                  cond:
+                    And
+                      left:
+                        IsA
+                          obj:
+                            Var name="__temp_4"
+                          const:
+                            Path names=Error global=true
+                      right:
+                        Call name="=="
+                          obj:
+                            Call name="object_id"
+                              obj:
+                                Call name="fiber"
+                                  obj:
+                                    Var name="__temp_2"
+                          args:
+                            Var name="__temp_5"
+                  then:
+                    Var name="__temp_4"
+                  else:
+                    If ternary=false
+                      cond:
+                        IsA
+                          obj:
+                            Var name="__temp_3"
+                          const:
+                            Path names=Error global=true
+                      then:
+                        Var name="__temp_3"
+                      else:
+                        If ternary=false
+                          cond:
+                            IsA
+                              obj:
+                                Var name="__temp_4"
+                              const:
+                                Path names=Error global=true
+                          then:
+                            Var name="__temp_4"
+                          else:
+                            TupleLiteral
+                              Var name="__temp_3"
+                              Var name="__temp_4"

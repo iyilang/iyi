@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_same_struct_cast.cross.x86_64-pc-windows-msvc.ll",
+   "lower_same_struct_cast.iyi-dae546e3d97e.0"
+  ],
+  [
+   "@TMP0@/lower_same_struct_cast.cross.x86_64-pc-windows-msvc.o",
+   "lower_same_struct_cast.iyi-dae546e3d97e.1"
+  ]
+ ]
+}

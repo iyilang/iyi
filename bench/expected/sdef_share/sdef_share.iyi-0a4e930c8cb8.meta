@@ -1,0 +1,21 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/mutex_array_value.native-boundary-compiler",
+   "sdef_share.iyi-0a4e930c8cb8.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/sdef_assigned_inside.hosted.txt",
+   "sdef_share.iyi-0a4e930c8cb8.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_box.hosted.txt",
+   "sdef_share.iyi-0a4e930c8cb8.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_serial_two.iyi",
+   "sdef_share.iyi-0a4e930c8cb8.3"
+  ]
+ ],
+ "program": "@TMP0@/boundary/sdef_share.hosted"
+}

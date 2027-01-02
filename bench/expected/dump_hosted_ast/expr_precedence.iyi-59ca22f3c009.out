@@ -1,0 +1,274 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="b"
+    value:
+      NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="c"
+    value:
+      NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="d"
+    value:
+      NumberLiteral value="4" kind=i32
+  Assign
+    target:
+      Var name="e"
+    value:
+      NumberLiteral value="5" kind=i32
+  Assign
+    target:
+      Var name="p1"
+    value:
+      Call name="+"
+        obj:
+          Var name="a"
+        args:
+          Call name="*"
+            obj:
+              Var name="b"
+            args:
+              Var name="c"
+  Assign
+    target:
+      Var name="p2"
+    value:
+      Call name="+"
+        obj:
+          Call name="*"
+            obj:
+              Var name="a"
+            args:
+              Var name="b"
+        args:
+          Var name="c"
+  Assign
+    target:
+      Var name="p3"
+    value:
+      Call name="*"
+        obj:
+          Expressions keyword=paren
+            Call name="+"
+              obj:
+                Var name="a"
+              args:
+                Var name="b"
+        args:
+          Var name="c"
+  Assign
+    target:
+      Var name="p4"
+    value:
+      Call name="*"
+        obj:
+          Var name="a"
+        args:
+          Expressions keyword=paren
+            Call name="+"
+              obj:
+                Var name="b"
+              args:
+                Var name="c"
+  Assign
+    target:
+      Var name="p5"
+    value:
+      Call name="*"
+        obj:
+          Var name="a"
+        args:
+          Call name="**"
+            obj:
+              Var name="b"
+            args:
+              Var name="c"
+  Assign
+    target:
+      Var name="p6"
+    value:
+      Call name="*"
+        obj:
+          Call name="**"
+            obj:
+              Var name="a"
+            args:
+              Var name="b"
+        args:
+          Var name="c"
+  Assign
+    target:
+      Var name="p7"
+    value:
+      Call name="<"
+        obj:
+          Call name="+"
+            obj:
+              Var name="a"
+            args:
+              Var name="b"
+        args:
+          Call name="*"
+            obj:
+              Var name="c"
+            args:
+              Var name="d"
+  Assign
+    target:
+      Var name="p8"
+    value:
+      Call name="=="
+        obj:
+          Call name="*"
+            obj:
+              Var name="a"
+            args:
+              Var name="b"
+        args:
+          Call name="+"
+            obj:
+              Var name="c"
+            args:
+              Var name="d"
+  Assign
+    target:
+      Var name="p9"
+    value:
+      Or
+        left:
+          And
+            left:
+              Var name="a"
+            right:
+              Var name="b"
+        right:
+          And
+            left:
+              Var name="c"
+            right:
+              Var name="d"
+  Assign
+    target:
+      Var name="p10"
+    value:
+      Or
+        left:
+          Or
+            left:
+              Var name="a"
+            right:
+              And
+                left:
+                  Var name="b"
+                right:
+                  Var name="c"
+        right:
+          Var name="d"
+  Assign
+    target:
+      Var name="p11"
+    value:
+      And
+        left:
+          Expressions keyword=paren
+            Or
+              left:
+                Var name="a"
+              right:
+                Var name="b"
+        right:
+          Expressions keyword=paren
+            Or
+              left:
+                Var name="c"
+              right:
+                Var name="d"
+  Assign
+    target:
+      Var name="p12"
+    value:
+      RangeLiteral exclusive=false
+        from:
+          Call name="+"
+            obj:
+              Var name="a"
+            args:
+              NumberLiteral value="1" kind=i32
+        to:
+          Call name="*"
+            obj:
+              Var name="b"
+            args:
+              NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="p13"
+    value:
+      RangeLiteral exclusive=false
+        from:
+          Var name="a"
+        to:
+          Call name="+"
+            obj:
+              Var name="b"
+            args:
+              Var name="c"
+  Assign
+    target:
+      Var name="p14"
+    value:
+      If ternary=true
+        cond:
+          And
+            left:
+              Var name="a"
+            right:
+              Var name="b"
+        then:
+          Var name="c"
+        else:
+          Var name="d"
+  Assign
+    target:
+      Var name="p15"
+    value:
+      If ternary=true
+        cond:
+          Var name="a"
+        then:
+          And
+            left:
+              Var name="b"
+            right:
+              Var name="c"
+        else:
+          Or
+            left:
+              Var name="d"
+            right:
+              Var name="e"
+  Assign
+    target:
+      Var name="p16"
+    value:
+      If ternary=true
+        cond:
+          Var name="a"
+        then:
+          Var name="b"
+        else:
+          If ternary=true
+            cond:
+              Var name="c"
+            then:
+              Var name="d"
+            else:
+              Var name="e"

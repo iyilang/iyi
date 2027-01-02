@@ -1,0 +1,12 @@
+In multi_assign.iyi:1:15
+
+ 1 | left, right = 1
+                   ^-
+Error: undefined method '[]' for Int32
+
+Int32 trace:
+
+  multi_assign.iyi:1
+
+    left, right = 1
+

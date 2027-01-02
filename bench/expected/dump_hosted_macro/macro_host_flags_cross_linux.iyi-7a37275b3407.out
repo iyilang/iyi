@@ -1,0 +1,7 @@
+site 0 MacroIf 5:3 text=""
+site 1 MacroIf 6:3 text="target-linux"
+site 2 MacroIf 7:3 text=""
+site 3 MacroIf 8:3 text="host-linux"
+site 4 MacroIf 9:3 text=""
+site 5 MacroIf 10:3 text="host-x86_64"
+output text="  \n  target-linux\n  \n  host-linux\n  \n  host-x86_64\n"

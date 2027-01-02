@@ -1,0 +1,12 @@
+In uninitialized_bare.iyi:11:6
+
+ 11 | Hold.new
+           ^--
+Error: instantiating 'Hold.new()'
+
+
+In uninitialized_bare.iyi:8:5
+
+ 8 | @b = uninitialized Box
+     ^-
+Error: can't declare variable of generic non-instantiated type Box(T)

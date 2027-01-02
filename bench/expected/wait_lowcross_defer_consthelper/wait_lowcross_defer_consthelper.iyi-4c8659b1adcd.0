@@ -1,0 +1,134 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@LATE = internal global i32 0
+@"LATE:const_init" = internal global i1 false
+@"\01??_7type_info@@6B@" = external constant ptr
+@"\01??_R0PEAX@8" = global { ptr, ptr, [6 x i8] } { ptr @"\01??_7type_info@@6B@", ptr null, [6 x i8] c".PEAX\00" }
+@"Exception:type_id" = internal constant i32 5
+@"_CT??_R0PEAX@88" = global { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub (i64 ptrtoint (ptr @"\01??_R0PEAX@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }
+@__ImageBase = external constant i8
+@_CTA1PEAX = global { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }
+@_TI1PEAX = global { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub (i64 ptrtoint (ptr @_CTA1PEAX to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %r = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.work.3C.Int32.3E..3A.Int32(i32 1) #2
+  store i32 %0, ptr %r, align 4
+  call void @__crystal_once(ptr @"LATE:const_init", ptr @"~LATE:const_init")
+  %1 = load i32, ptr %r, align 4
+  call void @exit(i32 %1)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define internal void @__crystal_once(ptr %flag, ptr %initializer) #0 {
+entry:
+  ret void
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define i32 @early_reader() #0 {
+entry:
+  %0 = call i32 @.2A.helper.3A.Int32()
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.work.3C.Int32.3E..3A.Int32(i32 %x) #0 personality ptr @__CxxFrameHandler3 {
+alloca:
+  %0 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = call i32 @.2A.reads_dead.3A.Int32()
+  %2 = add i32 %1, %x
+  br label %exit
+
+rescue:                                           ; No predecessors!
+  %3 = catchswitch within none [label %catch_body] unwind to caller
+
+exit:                                             ; preds = %entry
+  %4 = phi i32 [ %2, %entry ]
+  %5 = call i32 @putchar(i32 100)
+  ret i32 %4
+
+catch_body:                                       ; preds = %rescue
+  %6 = catchpad within %3 [ptr @"\01??_R0PEAX@8", i32 0, ptr %0]
+  %7 = load ptr, ptr %0, align 8
+  %8 = load i32, ptr @"Exception:type_id", align 4
+  catchret from %6 to label %ensure_after_catch
+
+ensure_after_catch:                               ; preds = %catch_body
+  %9 = call i32 @putchar(i32 100)
+  call void @_CxxThrowException(ptr %0, ptr @_TI1PEAX)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.reads_dead.3A.Int32() #0 {
+entry:
+  %0 = call ptr @"~LATE:const_read"()
+  %1 = load i32, ptr %0, align 4
+  ret i32 %1
+}
+
+define internal ptr @"~LATE:const_read"() {
+entry:
+  call void @__crystal_once(ptr @"LATE:const_init", ptr @"~LATE:const_init")
+  ret ptr @LATE
+}
+
+define internal void @"~LATE:const_init"() {
+entry:
+  %0 = call i32 @.2A.make.3A.Int32()
+  store i32 %0, ptr @LATE, align 4
+  ret void
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.make.3A.Int32() #0 {
+entry:
+  %0 = call i32 @putchar(i32 65)
+  ret i32 %0
+}
+
+declare i32 @putchar(i32)
+
+declare void @_CxxThrowException(ptr, ptr)
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+; Function Attrs: uwtable
+define internal i32 @.2A.helper.3A.Int32() #0 {
+entry:
+  %0 = call ptr @"~LATE:const_read"()
+  %1 = load i32, ptr %0, align 4
+  ret i32 %1
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

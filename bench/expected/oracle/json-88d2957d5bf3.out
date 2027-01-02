@@ -1,0 +1,15 @@
+{
+  "module": "boot/config",
+  "doc": "The module `boot/registry` depends on. See `../init_order.iyi`.",
+  "interface_hash": "3df696ecb9c3d3aef6af34311ccf2450",
+  "functions": [
+    {
+      "name": "name",
+      "parameters": [],
+      "returns": "String",
+      "rendered": "def name : String"
+    }
+  ],
+  "types": [],
+  "impls": []
+}

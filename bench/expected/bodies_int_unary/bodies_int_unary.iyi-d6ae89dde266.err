@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_int_unary.iyi:3:10
+
+ 3 | puts x + -(1)
+              ^
+Error: `-(1)` is -1, which doesn't fit in an UInt32, the type of the other operand of `+`

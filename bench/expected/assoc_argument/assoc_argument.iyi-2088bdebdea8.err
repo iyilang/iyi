@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In assoc_argument.iyi:18:35
+
+ 18 | puts Row.new([1]).in_groups_of(2, nil)
+                                        ^
+Error: expected argument #2 to 'Shop::Rows::Row#in_groups_of' to be Int32, not Nil
+
+Overloads are:
+ - Std::Enumerable::Enumerable#in_groups_of(n : Int32, filler : Elem)

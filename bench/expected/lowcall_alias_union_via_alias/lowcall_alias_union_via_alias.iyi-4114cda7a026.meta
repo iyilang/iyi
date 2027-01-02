@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_alias_union_via_alias.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_alias_union_via_alias.iyi-4114cda7a026.0"
+  ],
+  [
+   "@TMP0@/lowcall_alias_union_via_alias.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_alias_union_via_alias.iyi-4114cda7a026.1"
+  ]
+ ]
+}

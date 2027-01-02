@@ -1,0 +1,24 @@
+Bool true
+Bool false
+Bool true
+Bool true
+Bool true
+Bool false
+Int32 3
+Int32 3
+Int32 1
+Bool false
+Bool false
+Array(String) ["b-3", "a-pear", "c-2"]
+Array(Int32) [6, 4, 8]
+Array(String) ["pear", "fig", "apple"]
+Hash(Int64, NamedTuple(name: String, n: Int32)) {1 => {name: "fig", n: 1}}
+Hash(Color, Float64) {Green => 2.5, Red => 1.25, Blue => -3.75}
+Hash(String, Int32 | Nil) {}
+Hash(String, Tuple(String, Int32)) {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}
+Hash(Char, Bool) {'c' => true, 'a' => false, 'b' => true}
+Hash(String, Array(Int32)) {"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}
+Int32 3
+Int32 3
+Array(Tuple(String, Hash(String, Int32))) [{"pear", {"pear" => 3, "fig" => 1, "apple" => 2}}, {"fig", {"pear" => 2}}, {"apple", {"pear" => 3, "fig" => 1, "apple" => 2}}]
+Array(Tuple(String, Int32)) [{"pear", 3}, {"fig", 1}, {"apple", 2}]

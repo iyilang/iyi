@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/scopemacro_nested_in_def.iyi:12:7
+
+ 12 | mk
+      ^-
+Error: undefined local variable or method 'mk' for Mod::Kl

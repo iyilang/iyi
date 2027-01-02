@@ -1,0 +1,19 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'emit_forward_guard'
+
+Code in bench/fixtures/seminl_reach/type_const_forward_escaped.iyi:15:1
+
+ 15 | emit_forward_guard
+      ^
+Called macro defined in bench/fixtures/seminl_reach/type_const_forward_escaped.iyi:1:1
+
+ 1 | macro emit_forward_guard
+
+Which expanded to:
+
+   4 |     PARTITION_BYTES = 2048_u64
+   5 | 
+ > 6 |     {% if REC_HEAP > TAKEN * 8 || (TAKEN + CLASSES) * 8 > PARTITION_BYTES %}
+                            ^----
+Error: undefined constant TAKEN

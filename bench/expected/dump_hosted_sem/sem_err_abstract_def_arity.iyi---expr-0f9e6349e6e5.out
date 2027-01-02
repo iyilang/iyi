@@ -1,0 +1,1 @@
+ERROR: abstract `def Shape#scale(by : Int32)` must be implemented by Square

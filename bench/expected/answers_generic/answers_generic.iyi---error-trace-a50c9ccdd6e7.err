@@ -1,0 +1,56 @@
+In answers_generic.iyi:10:11
+
+ 10 | puts Pair.twice(1)
+                ^----
+Error: instantiating 'Pair(T).twice(Int32)'
+
+
+In answers_generic.iyi:5:27
+
+ 5 | def self.twice(a : T) : Pair(T)
+                             ^
+Error: method Pair(T).twice must return Pair(Int32) but it is returning Nil
+
+Nil is not in the declared type
+
+Nil trace:
+
+  answers_generic.iyi:6
+
+        puts a
+        ^~~~
+
+  @REPO@/src/iyi/io.iyi:484
+
+    def puts(value) : Nil
+        ^~~~
+
+  @REPO@/src/iyi/io.iyi:485
+
+      stdout.puts(value)
+             ^~~~
+
+  @REPO@/src/iyi/io.iyi:367
+
+      def puts(value) : Nil
+          ^~~~
+
+  @REPO@/src/iyi/io.iyi:368
+
+        write_line(value.to_s)
+        ^~~~~~~~~~
+
+  @REPO@/src/iyi/io.iyi:343
+
+      def write_line(text : String = "") : Nil
+          ^~~~~~~~~~
+
+  @REPO@/src/iyi/io.iyi:344
+
+        write(@sync ? text + "\n" : text)
+
+
+  @REPO@/src/iyi/io.iyi:345
+
+        write("\n") unless @sync
+

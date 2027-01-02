@@ -1,0 +1,1 @@
+cc @TMP0@/tlsp/hosted.o -o @TMP0@/tlsp/hosted  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

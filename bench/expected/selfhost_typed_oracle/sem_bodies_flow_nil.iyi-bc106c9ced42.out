@@ -1,0 +1,48 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+7:1 Def Nil
+15:1 Def Nil
+23:1 Def Nil
+31:1 Def Nil
+39:1 Assign (Item | Nil)
+39:1 Var (Item | Nil)
+39:5 Call (Item | Nil)
+39:16 BoolLiteral Bool
+40:1 Assign Int32
+40:1 Var Int32
+40:5 If Int32
+40:8 IsA Bool
+40:8 Var (Item | Nil)
+41:7 NumberLiteral Int32
+43:7 Call Int32
+43:7 Var Item
+45:1 Assign Int32
+45:1 Var Int32
+45:5 If Int32
+45:12 Var (Item | Nil)
+48:3 Call Int32
+48:3 Var Item
+46:3 NumberLiteral Int32
+50:1 Assign Int32
+50:1 Var Int32
+50:5 If Int32
+50:8 Not Bool
+50:9 Var (Item | Nil)
+51:7 NumberLiteral Int32
+53:7 Call Int32
+53:7 Var Item
+55:1 Assign Int32
+55:1 Var Int32
+55:5 Call Int32
+55:15 Call (Item | Nil)
+55:26 BoolLiteral Bool
+56:1 Assign Int32
+56:1 Var Int32
+56:5 Call Int32
+56:18 Call (Item | Nil)
+56:29 BoolLiteral Bool
+57:1 Assign Int32
+57:1 Var Int32
+57:5 Call Int32
+57:15 Call (Item | Nil)
+57:26 BoolLiteral Bool

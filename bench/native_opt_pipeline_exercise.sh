@@ -60,7 +60,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-opt-pipeline.XXXXXX")" || exit 1
 WORK="$(cd "$WORK" && pwd -P)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 TOOL="$WORK/bin/iyi-compile-native"
 OPT="$WORK/bin/iyi-opt"
 STAGE1="$WORK/bin/iyi"

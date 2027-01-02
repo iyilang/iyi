@@ -1,0 +1,4 @@
+@REPO@/bench/fixtures/spawnshare_names.iyi:18:5: note: spawn runs in parallel, in a unit of its own: every capture is Share, and nothing it reaches is module state that is not (SPEC.md III.4.15)
+@REPO@/bench/fixtures/spawnshare_names.iyi:20:5: note: spawn stays in its spawner's unit (SPEC.md III.4.18): `unit: :same` keeps it there (SPEC.md III.4.16)
+@REPO@/bench/fixtures/spawnshare_names.iyi:22:5: note: spawn runs in a unit of its own: `unit: :new` asks for it, and every capture is Share (SPEC.md III.4.16)
+@REPO@/bench/fixtures/spawnshare_names.iyi:24:5: note: spawn runs in the Unit `counter`: `in:` asks for it, every capture is Share, and so is what it answers (SPEC.md III.4.18)

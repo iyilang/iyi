@@ -1,0 +1,9 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+8:1 Assign Int32
+8:1 Var Int32
+8:10 Call Int32
+8:10 Call MacroValueBox(Int32)
+8:10 Generic MacroValueBox(Int32).class
+8:10 Path MacroValueBox(T).class
+8:24 Path Int32

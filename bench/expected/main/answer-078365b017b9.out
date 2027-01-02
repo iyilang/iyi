@@ -1,0 +1,13 @@
+either Float64
+either Int32
+either Array(Int32)
+either Array(Float64)
+either String
+either Int32
+both Int32 Array(Int32) Int32
+both Int32 Int32 Int32
+any Array(Int32) String
+any Array(Int32) Array(Int32)
+either Bool
+either Char
+either (Int32 | String)

@@ -1,0 +1,122 @@
+module calc/ast
+
+extend self
+
+@[Share]
+pub class Binary
+  @op : ::Char
+  @left : (::Calc::Ast::Binary | ::Calc::Ast::Name | ::Calc::Ast::Number)
+  @right : (::Calc::Ast::Binary | ::Calc::Ast::Name | ::Calc::Ast::Number)
+  def initialize(op : Char, left : Number | Name | Binary, right : Number | Name | Binary)
+    @op = op
+    @left = left
+    @right = right
+  end
+  def left : Number | Name | Binary
+    @left
+  end
+  def op : Char
+    @op
+  end
+  def right : Number | Name | Binary
+    @right
+  end
+end
+
+@[Share]
+pub struct DividedByZero
+  def initialize
+  end
+end
+
+@[Share]
+pub struct Name
+  @name : ::String
+  def initialize(name : String)
+  end
+  def name : String
+    @name
+  end
+end
+
+# The one thing every node can do. A trait rather than a base class, because
+# there is nothing to inherit and R-3 has no opinion to break here.
+pub trait Node
+  abstract def evaluate(scope : Hash(String, Int32)) : Int32 | UnknownName | DividedByZero
+end
+
+@[Share]
+pub struct Number
+  @value : ::Int32
+  def initialize(value : Int32)
+  end
+  def value : Int32
+    @value
+  end
+end
+
+# What an evaluated program can go wrong with. Both are ordinary members of the
+# union an evaluation returns (SPEC.md III.1), so a caller either handles them
+# or propagates with `!`.
+@[Share]
+pub struct UnknownName
+  @name : ::String
+  def initialize(name : String)
+  end
+  def name : String
+    @name
+  end
+end
+
+impl ::Error for ::Calc::Ast::UnknownName
+  def message : String
+  end
+end
+
+impl ::Error for ::Calc::Ast::DividedByZero
+  def message : String
+  end
+end
+
+impl ::Calc::Ast::Node for ::Calc::Ast::Number
+  def evaluate(scope : Hash(String, Int32)) : Int32 | UnknownName | DividedByZero
+    value
+  end
+end
+
+impl ::Calc::Ast::Node for ::Calc::Ast::Name
+  def evaluate(scope : Hash(String, Int32)) : Int32 | UnknownName | DividedByZero
+    if scope.has_key?(name)
+    else
+      return UnknownName.new(name)
+    end
+    scope[name]
+  end
+end
+
+impl ::Calc::Ast::Node for ::Calc::Ast::Binary
+  def evaluate(scope : Hash(String, Int32)) : Int32 | UnknownName | DividedByZero
+    a = (__temp_15 = left.evaluate(scope)
+    if __temp_15.is_a?(::Error)
+      return __temp_15
+    end
+    __temp_15)
+    b = (__temp_16 = right.evaluate(scope)
+    if __temp_16.is_a?(::Error)
+      return __temp_16
+    end
+    __temp_16)
+    if op == '+'
+      a + b
+    elsif op == '-'
+      a - b
+    elsif op == '*'
+      a * b
+    else
+      if b == 0
+        return DividedByZero.new
+      end
+      a // b
+    end
+  end
+end

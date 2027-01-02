@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/macro_run_undefined.iyi:3:30
+
+ 3 | {{ run("./macro_run/emit", nosuch) }}
+                                ^-----
+Error: undefined macro variable 'nosuch'

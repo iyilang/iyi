@@ -1,0 +1,21 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/owning_receiverless_forwarded.iyi",
+   "subclass_owning_receiverless.iyi-ae43538ba624.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_serial_parenthesised.iyi",
+   "subclass_owning_receiverless.iyi-ae43538ba624.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_else.hosted.txt",
+   "subclass_owning_receiverless.iyi-ae43538ba624.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_own_local.hosted",
+   "subclass_owning_receiverless.iyi-ae43538ba624.3.gz"
+  ]
+ ],
+ "program": "@TMP0@/boundary/subclass_owning_receiverless.hosted"
+}

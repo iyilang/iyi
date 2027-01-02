@@ -1,0 +1,12 @@
+virtual(Base).name(1) => Derived+::name(Int32) -> String; Base+::name(Int32) -> String [cover all]
+virtual(Base).other(true) => Base+::other(Bool) -> Bool [cover all]
+virtual(Base).leafy(1) => none
+virtual(Derived).name(1) => Derived+::name(Int32) -> String [cover all]
+virtual(Base).other(false) => Base+::other(Bool) -> Bool [cover all]
+virtual(Derived).other(true) => Derived+::other(Bool) -> Bool [cover all]
+virtual(Leaf).name(1) => Leaf::name(Int32) -> String [cover all]
+virtual(Leaf).leafy(1) => Leaf::leafy(Int32) -> Int32 [cover all]
+virtual(Solo).solo(1) => Solo::solo(Int32) -> Int32 [cover all]
+virtual(Solo).name(1) => none
+make_base(1).name(1) => Base::name(Int32) -> String [cover all]
+make_derived(1).name(1) => Derived::name(Int32) -> String [cover all]

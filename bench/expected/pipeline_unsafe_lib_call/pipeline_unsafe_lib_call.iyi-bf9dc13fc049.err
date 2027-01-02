@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_lib_call.iyi:5:12
+
+ 5 | LibIyiMain.__iyi_main(0, Pointer(Pointer(UInt8)).new(0_u64))
+                ^---------
+Error: `__iyi_main` is a C function the compiler does not check, and `bench/fixtures/pipeline_unsafe_lib_call.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

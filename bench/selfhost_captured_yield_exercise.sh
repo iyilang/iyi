@@ -6,7 +6,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 require_test_host
 REPO_NATIVE="$(native_path "$REPO")"
 export IYI_PATH="$REPO_NATIVE/src"
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-captured-yield.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 WORK_NATIVE="$(native_path "$WORK")"

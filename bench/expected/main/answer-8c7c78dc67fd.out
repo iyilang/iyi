@@ -1,0 +1,7 @@
+counted (Int32 | String)
+broken (Bool | String)
+tried (Bool | Int32 | String)
+counted (Bool | Int32 | String)
+broken Bool
+tried (Bool | Int32)
+left (Int32 | String)

@@ -1,0 +1,16 @@
+== Red | Blue
+type_id: 82
+type_range: 82 82
+metaclass_id: -
+== Red | Blue
+type_id: 82
+type_range: 82 82
+metaclass_id: -
+== Red?
+type_id: 83
+type_range: 83 83
+metaclass_id: -
+== Int32 | Nil
+type_id: 84
+type_range: 84 84
+metaclass_id: -

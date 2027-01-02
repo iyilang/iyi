@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_alias_resolved_calls.cross.x86_64-pc-windows-msvc.ll",
+   "lower_alias_resolved_calls.iyi-062ad73a1d43.0"
+  ],
+  [
+   "@TMP0@/lower_alias_resolved_calls.cross.x86_64-pc-windows-msvc.o",
+   "lower_alias_resolved_calls.iyi-062ad73a1d43.1"
+  ]
+ ]
+}

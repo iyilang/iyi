@@ -1,0 +1,21 @@
+1
+2
+Proc(Int32, Nil)
+3
+12
+4
+Proc(Int32, Int32)
+Proc(Int32, Int32)
+5
+7
+8
+1 a
+6
+7
+2
+11
+3
+Int32
+Proc(Int32, Int32)
+b
+Proc(Array(Int32 | String), (Int32 | String))

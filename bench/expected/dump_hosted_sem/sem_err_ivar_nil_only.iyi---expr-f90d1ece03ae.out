@@ -1,0 +1,1 @@
+ERROR: instance variable @x of Point was inferred to be Nil, but Nil alone provides no information

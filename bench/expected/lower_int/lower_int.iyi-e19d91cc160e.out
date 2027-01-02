@@ -1,0 +1,1 @@
+cc @TMP0@/lower_int.o -o @TMP0@/lower_int  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

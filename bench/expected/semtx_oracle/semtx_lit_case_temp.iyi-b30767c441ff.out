@@ -1,0 +1,44 @@
+Expressions keyword=none
+  Case exhaustive=false
+    cond:
+      Call name="f"
+        args:
+          NumberLiteral value="1" kind=i32
+    whens:
+      When
+        conds:
+          NumberLiteral value="2" kind=i32
+        body:
+          Call name="a"
+    else:
+      Call name="b"
+  Case exhaustive=false
+    cond:
+      Assign
+        target:
+          Var name="y"
+        value:
+          Call name="z"
+    whens:
+      When
+        conds:
+          NumberLiteral value="3" kind=i32
+        body:
+          Call name="c"
+    else:
+      Call name="d"
+  Case exhaustive=false
+    cond:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+    whens:
+      When
+        conds:
+          ArrayLiteral
+            NumberLiteral value="1" kind=i32
+            NumberLiteral value="2" kind=i32
+        body:
+          Call name="e"
+    else:
+      Call name="f"

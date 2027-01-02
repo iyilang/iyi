@@ -1,0 +1,9 @@
+Unhandled exception: @TMP0@/count_room.iyimod is not a readable .iyimod: a section counts 2147483647 of something that takes 4 bytes or more each, and has 6 bytes left. It is damaged, or was written by something that is not this compiler; rebuild it with `--emit-iyimod` (Iyi::IyiMod::Error)
+  from ?? in 'read'
+  from @TMP1@:8:3 in '__crystal_main'
+  from src/crystal/main.cr:127:5 in 'main_user_code'
+  from src/crystal/main.cr:113:7 in 'main'
+  from src/crystal/system/unix/main.cr:9:3 in 'main'
+  from /lib/x86_64-linux-gnu/libc.so.6 in '??'
+  from /lib/x86_64-linux-gnu/libc.so.6 in '__libc_start_main'
+  from @TMP2@ in '_start'

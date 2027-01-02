@@ -1,0 +1,25 @@
+Def: copy_one
+  visibility: public
+  abstract: false
+  args: [value : VirtualCopy]
+  return_type: VirtualCopy
+Type: VirtualCopy (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: dup
+    visibility: public
+    abstract: false
+    args: []
+    return_type: self
+Type: VirtualCopyA (class)
+  visibility: public
+  abstract: false
+  superclass: VirtualCopy
+  parents: [VirtualCopy]
+Type: VirtualCopyB (class)
+  visibility: public
+  abstract: false
+  superclass: VirtualCopy
+  parents: [VirtualCopy]

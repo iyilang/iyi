@@ -1,0 +1,244 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"struct.LibNet::Buf" = type { i32, ptr }
+%"struct.LibNet::PollFd" = type { i64, i16, i16 }
+%"union.LibNet::Word" = type { [1 x i32] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %byte = alloca i8, align 1
+  %b = alloca %"struct.LibNet::Buf", align 8
+  %q = alloca %"struct.LibNet::PollFd", align 8
+  %__temp_3 = alloca %"union.LibNet::Word", align 8
+  %w = alloca %"union.LibNet::Word", align 8
+  %__temp_7 = alloca i1, align 1
+  %__temp_6 = alloca i1, align 1
+  %__temp_5 = alloca i1, align 1
+  %__temp_4 = alloca i1, align 1
+  %0 = alloca %"struct.LibNet::Buf", align 8
+  %1 = alloca %"struct.LibNet::PollFd", align 8
+  %2 = alloca %"union.LibNet::Word", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i8 3, ptr %byte, align 1
+  %3 = call %"struct.LibNet::Buf" @.2A.describe.3C.Int32.2C..20.Pointer.28.UInt8.29..3E..3A.struct.2E.LibNet.3A..3A.Buf(i32 6, ptr %byte) #4
+  store %"struct.LibNet::Buf" %3, ptr %0, align 8
+  %4 = load %"struct.LibNet::Buf", ptr %0, align 8
+  store %"struct.LibNet::Buf" %4, ptr %b, align 8
+  %5 = call %"struct.LibNet::PollFd" @.2A.poll.3C.UInt64.3E..3A.struct.2E.LibNet.3A..3A.PollFd(i64 5) #4
+  store %"struct.LibNet::PollFd" %5, ptr %1, align 8
+  %6 = load %"struct.LibNet::PollFd", ptr %1, align 8
+  store %"struct.LibNet::PollFd" %6, ptr %q, align 8
+  %7 = call %"union.LibNet::Word" @.2A.union.2E.LibNet.3A..3A.Word.3A..3A.new.3A.union.2E.LibNet.3A..3A.Word() #4
+  store %"union.LibNet::Word" %7, ptr %2, align 4
+  %8 = load %"union.LibNet::Word", ptr %2, align 4
+  store %"union.LibNet::Word" %8, ptr %__temp_3, align 4
+  %9 = getelementptr inbounds %"union.LibNet::Word", ptr %__temp_3, i32 0, i32 0
+  store float 1.500000e+00, ptr %9, align 4
+  %10 = getelementptr inbounds %"union.LibNet::Word", ptr %__temp_3, i32 0, i32 0
+  store i32 9, ptr %10, align 4
+  %11 = load %"union.LibNet::Word", ptr %__temp_3, align 4
+  store %"union.LibNet::Word" %11, ptr %w, align 4
+  %12 = getelementptr inbounds %"struct.LibNet::Buf", ptr %b, i32 0, i32 0
+  %13 = load i32, ptr %12, align 4
+  %14 = icmp eq i32 %13, 7
+  store i1 %14, ptr %__temp_7, align 1
+  br i1 %14, label %then7, label %else8
+
+then:                                             ; preds = %exit11
+  br label %exit12
+
+else:                                             ; preds = %exit11
+  br label %exit12
+
+then1:                                            ; preds = %exit10
+  %15 = getelementptr inbounds %"union.LibNet::Word", ptr %w, i32 0, i32 0
+  %16 = load i32, ptr %15, align 4
+  %17 = icmp eq i32 %16, 9
+  br label %exit11
+
+else2:                                            ; preds = %exit10
+  %18 = load i1, ptr %__temp_4, align 1
+  br label %exit11
+
+then3:                                            ; preds = %exit9
+  %19 = getelementptr inbounds %"struct.LibNet::PollFd", ptr %q, i32 0, i32 2
+  %20 = load i16, ptr %19, align 2
+  %21 = icmp eq i16 %20, 0
+  br label %exit10
+
+else4:                                            ; preds = %exit9
+  %22 = load i1, ptr %__temp_5, align 1
+  br label %exit10
+
+then5:                                            ; preds = %exit
+  %23 = getelementptr inbounds %"struct.LibNet::PollFd", ptr %q, i32 0, i32 1
+  %24 = load i16, ptr %23, align 2
+  %25 = icmp eq i16 %24, 256
+  br label %exit9
+
+else6:                                            ; preds = %exit
+  %26 = load i1, ptr %__temp_6, align 1
+  br label %exit9
+
+then7:                                            ; preds = %entry
+  %27 = getelementptr inbounds %"struct.LibNet::PollFd", ptr %q, i32 0, i32 0
+  %28 = load i64, ptr %27, align 8
+  %29 = icmp eq i64 %28, 5
+  br label %exit
+
+else8:                                            ; preds = %entry
+  %30 = load i1, ptr %__temp_7, align 1
+  br label %exit
+
+exit:                                             ; preds = %else8, %then7
+  %31 = phi i1 [ %29, %then7 ], [ %30, %else8 ]
+  store i1 %31, ptr %__temp_6, align 1
+  br i1 %31, label %then5, label %else6
+
+exit9:                                            ; preds = %else6, %then5
+  %32 = phi i1 [ %25, %then5 ], [ %26, %else6 ]
+  store i1 %32, ptr %__temp_5, align 1
+  br i1 %32, label %then3, label %else4
+
+exit10:                                           ; preds = %else4, %then3
+  %33 = phi i1 [ %21, %then3 ], [ %22, %else4 ]
+  store i1 %33, ptr %__temp_4, align 1
+  br i1 %33, label %then1, label %else2
+
+exit11:                                           ; preds = %else2, %then1
+  %34 = phi i1 [ %17, %then1 ], [ %18, %else2 ]
+  br i1 %34, label %then, label %else
+
+exit12:                                           ; preds = %else, %then
+  %35 = phi i32 [ 0, %then ], [ 1, %else ]
+  call void @exit(i32 %35)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable
+define internal void @__crystal_raise_overflow() #0 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal %"struct.LibNet::Buf" @.2A.describe.3C.Int32.2C..20.Pointer.28.UInt8.29..3E..3A.struct.2E.LibNet.3A..3A.Buf(i32 %len, ptr %buf) #1 {
+alloca:
+  %__temp_1 = alloca %"struct.LibNet::Buf", align 8
+  %0 = alloca %"struct.LibNet::Buf", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = call %"struct.LibNet::Buf" @.2A.struct.2E.LibNet.3A..3A.Buf.3A..3A.new.3A.struct.2E.LibNet.3A..3A.Buf()
+  store %"struct.LibNet::Buf" %1, ptr %0, align 8
+  %2 = load %"struct.LibNet::Buf", ptr %0, align 8
+  store %"struct.LibNet::Buf" %2, ptr %__temp_1, align 8
+  %3 = add i32 %len, 1
+  %4 = getelementptr inbounds %"struct.LibNet::Buf", ptr %__temp_1, i32 0, i32 0
+  store i32 %3, ptr %4, align 4
+  %5 = getelementptr inbounds %"struct.LibNet::Buf", ptr %__temp_1, i32 0, i32 1
+  store ptr %buf, ptr %5, align 8
+  %6 = load %"struct.LibNet::Buf", ptr %__temp_1, align 8
+  ret %"struct.LibNet::Buf" %6
+}
+
+; Function Attrs: uwtable
+define internal %"struct.LibNet::Buf" @.2A.struct.2E.LibNet.3A..3A.Buf.3A..3A.new.3A.struct.2E.LibNet.3A..3A.Buf() #1 {
+alloca:
+  %x = alloca %"struct.LibNet::Buf", align 8
+  %0 = alloca %"struct.LibNet::Buf", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%"struct.LibNet::Buf", ptr null, i32 1) to i64), i1 false)
+  %1 = load %"struct.LibNet::Buf", ptr %0, align 8
+  store %"struct.LibNet::Buf" %1, ptr %x, align 8
+  %2 = load %"struct.LibNet::Buf", ptr %x, align 8
+  ret %"struct.LibNet::Buf" %2
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable
+define internal %"struct.LibNet::PollFd" @.2A.poll.3C.UInt64.3E..3A.struct.2E.LibNet.3A..3A.PollFd(i64 %fd) #1 {
+alloca:
+  %__temp_2 = alloca %"struct.LibNet::PollFd", align 8
+  %0 = alloca %"struct.LibNet::PollFd", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = call %"struct.LibNet::PollFd" @.2A.struct.2E.LibNet.3A..3A.PollFd.3A..3A.new.3A.struct.2E.LibNet.3A..3A.PollFd()
+  store %"struct.LibNet::PollFd" %1, ptr %0, align 8
+  %2 = load %"struct.LibNet::PollFd", ptr %0, align 8
+  store %"struct.LibNet::PollFd" %2, ptr %__temp_2, align 8
+  %3 = getelementptr inbounds %"struct.LibNet::PollFd", ptr %__temp_2, i32 0, i32 2
+  store i16 0, ptr %3, align 2
+  %4 = getelementptr inbounds %"struct.LibNet::PollFd", ptr %__temp_2, i32 0, i32 0
+  store i64 %fd, ptr %4, align 8
+  %5 = getelementptr inbounds %"struct.LibNet::PollFd", ptr %__temp_2, i32 0, i32 1
+  store i16 256, ptr %5, align 2
+  %6 = load %"struct.LibNet::PollFd", ptr %__temp_2, align 8
+  ret %"struct.LibNet::PollFd" %6
+}
+
+; Function Attrs: uwtable
+define internal %"struct.LibNet::PollFd" @.2A.struct.2E.LibNet.3A..3A.PollFd.3A..3A.new.3A.struct.2E.LibNet.3A..3A.PollFd() #1 {
+alloca:
+  %x = alloca %"struct.LibNet::PollFd", align 8
+  %0 = alloca %"struct.LibNet::PollFd", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%"struct.LibNet::PollFd", ptr null, i32 1) to i64), i1 false)
+  %1 = load %"struct.LibNet::PollFd", ptr %0, align 8
+  store %"struct.LibNet::PollFd" %1, ptr %x, align 8
+  %2 = load %"struct.LibNet::PollFd", ptr %x, align 8
+  ret %"struct.LibNet::PollFd" %2
+}
+
+; Function Attrs: uwtable
+define internal %"union.LibNet::Word" @.2A.union.2E.LibNet.3A..3A.Word.3A..3A.new.3A.union.2E.LibNet.3A..3A.Word() #1 {
+alloca:
+  %x = alloca %"union.LibNet::Word", align 8
+  %0 = alloca %"union.LibNet::Word", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%"union.LibNet::Word", ptr null, i32 1) to i64), i1 false)
+  %1 = load %"union.LibNet::Word", ptr %0, align 4
+  store %"union.LibNet::Word" %1, ptr %x, align 4
+  %2 = load %"union.LibNet::Word", ptr %x, align 4
+  ret %"union.LibNet::Word" %2
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { noreturn uwtable }
+attributes #1 = { uwtable }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

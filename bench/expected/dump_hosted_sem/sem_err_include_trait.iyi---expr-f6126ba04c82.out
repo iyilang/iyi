@@ -1,0 +1,1 @@
+ERROR: can't include Tr, it's a trait. A type implements a trait by having an `impl Tr for C`, which is what lets the orphan rule check it — see SPEC.md R-3

@@ -1,0 +1,1 @@
+ERROR: this method must return (Int32 | Stop), which is the return type of the overridden method Source(T)#next(), or a subtype of it, not (Stop | String)

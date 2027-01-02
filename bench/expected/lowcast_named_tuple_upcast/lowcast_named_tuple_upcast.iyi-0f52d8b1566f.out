@@ -1,0 +1,1 @@
+cc @TMP0@/lowcast_named_tuple_upcast.o -o @TMP0@/lowcast_named_tuple_upcast  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

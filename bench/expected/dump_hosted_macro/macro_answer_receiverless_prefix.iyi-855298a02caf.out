@@ -1,0 +1,2 @@
+error 2:5 message="undefined macro method: 'ru'"
+output text="  "

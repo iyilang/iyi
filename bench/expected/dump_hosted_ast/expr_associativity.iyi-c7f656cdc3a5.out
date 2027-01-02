@@ -1,0 +1,80 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="r1"
+    value:
+      Call name="**"
+        obj:
+          NumberLiteral value="2" kind=i32
+        args:
+          Call name="**"
+            obj:
+              NumberLiteral value="3" kind=i32
+            args:
+              NumberLiteral value="4" kind=i32
+  Assign
+    target:
+      Var name="r2"
+    value:
+      Call name="-"
+        obj:
+          Call name="-"
+            obj:
+              NumberLiteral value="100" kind=i32
+            args:
+              NumberLiteral value="20" kind=i32
+        args:
+          NumberLiteral value="5" kind=i32
+  Assign
+    target:
+      Var name="r3"
+    value:
+      Call name="/"
+        obj:
+          Call name="/"
+            obj:
+              NumberLiteral value="100" kind=i32
+            args:
+              NumberLiteral value="5" kind=i32
+        args:
+          NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="x"
+    value:
+      Assign
+        target:
+          Var name="y"
+        value:
+          Assign
+            target:
+              Var name="z"
+            value:
+              NumberLiteral value="42" kind=i32
+  Assign
+    target:
+      Var name="cond1"
+    value:
+      BoolLiteral value=true
+  Assign
+    target:
+      Var name="cond2"
+    value:
+      BoolLiteral value=false
+  Assign
+    target:
+      Var name="r4"
+    value:
+      If ternary=true
+        cond:
+          Var name="cond1"
+        then:
+          NumberLiteral value="1" kind=i32
+        else:
+          If ternary=true
+            cond:
+              Var name="cond2"
+            then:
+              NumberLiteral value="2" kind=i32
+            else:
+              NumberLiteral value="3" kind=i32

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_yield_too_many_block_params_broken.iyi:7:10
+
+ 7 | puts one { |a, b| a }
+              ^
+Error: too many block parameters (given 2, expected maximum 1)

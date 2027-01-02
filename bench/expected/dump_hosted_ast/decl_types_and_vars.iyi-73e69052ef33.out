@@ -1,0 +1,115 @@
+Expressions keyword=none
+  TypeDeclaration
+    var:
+      InstanceVar name="@count"
+    declared_type:
+      Path names=Int32 global=false
+  TypeDeclaration
+    var:
+      InstanceVar name="@total"
+    declared_type:
+      Path names=Int32 global=false
+    value:
+      NumberLiteral value="100" kind=i32
+  TypeDeclaration
+    var:
+      ClassVar name="@@global_id"
+    declared_type:
+      Path names=String global=false
+  TypeDeclaration
+    var:
+      ClassVar name="@@shared_total"
+    declared_type:
+      Path names=Int32 global=false
+    value:
+      NumberLiteral value="500" kind=i32
+  TypeDeclaration
+    var:
+      Var name="x"
+    declared_type:
+      Path names=Int32 global=false
+  TypeDeclaration
+    var:
+      Var name="y"
+    declared_type:
+      Path names=String global=false
+    value:
+      StringLiteral value="initialized"
+  UninitializedVar
+    var:
+      Var name="uninit_buf"
+    declared_type:
+      Path names=String global=false
+  Assign
+    target:
+      Path names=MAX_LIMIT global=false
+    value:
+      NumberLiteral value="1000" kind=i32
+  TypeDeclaration
+    var:
+      Path names=BUFFER_SIZE global=false
+    declared_type:
+      Path names=Int32 global=false
+    value:
+      NumberLiteral value="4096" kind=i32
+  Alias
+    name:
+      Path names=IntList global=false
+    value:
+      Generic
+        name:
+          Path names=Array global=false
+        type_vars:
+          Path names=Int32 global=false
+  Alias
+    name:
+      Path names=Result global=false
+    value:
+      Union parens=false
+        types:
+          Path names=Int32 global=false
+          Path names=String global=false
+  Alias
+    name:
+      Path names=Callback global=false
+    value:
+      ProcNotation
+        inputs:
+          Path names=Int32 global=false
+          Path names=String global=false
+        output:
+          Path names=Bool global=false
+  Alias
+    name:
+      Path names=NilableString global=false
+    value:
+      Union parens=false
+        types:
+          Path names=String global=false
+          Path names=Nil global=true
+  Alias
+    name:
+      Path names=RawPtr global=false
+    value:
+      Generic
+        name:
+          Path names=Pointer global=true
+        type_vars:
+          Path names=UInt8 global=false
+  Alias
+    name:
+      Path names=Matrix global=false
+    value:
+      Generic
+        name:
+          Path names=StaticArray global=true
+        type_vars:
+          Path names=Int32 global=false
+          NumberLiteral value="16" kind=i32
+  Alias
+    name:
+      Path names=MetaType global=false
+    value:
+      Metaclass
+        name:
+          Path names=Int32 global=false

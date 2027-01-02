@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In thread_proc_argument.iyi:36:11
+
+ 36 | IyiThread.start(-> { x; nil }).join
+                ^----
+Error: `IyiThread.class#start` promises "the proc's captures are Share and it reaches no module state that is not Share or claimed", and its caller keeps that promise, and `thread_proc_argument.iyi` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

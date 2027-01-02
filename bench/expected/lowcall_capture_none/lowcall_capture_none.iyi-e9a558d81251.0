@@ -1,0 +1,101 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"->" = type { ptr, ptr }
+%Grp = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Grp:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %g = alloca ptr, align 8
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call ptr @.2A.Grp.5E.Reference.3A..3A.new.3A.Grp() #3
+  store ptr %1, ptr %g, align 8
+  %2 = load ptr, ptr %g, align 8
+  %3 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @.7E.procProc.28.Int32.29..5E.bench.2F.fixtures.2F.lowcall_capture_none.2E.iyi.3A.12, ptr %3, align 8
+  %4 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %4, align 8
+  %5 = load %"->", ptr %0, align 8
+  %6 = call i32 @.2A.Grp.23.spawn.3C..26.Proc.28.Int32.29..3E..3A.Int32(ptr %2, %"->" %5) #3
+  call void @exit(i32 %6)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Grp.5E.Reference.3A..3A.new.3A.Grp() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Grp, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Grp, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Grp, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Grp:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i32 @.7E.procProc.28.Int32.29..5E.bench.2F.fixtures.2F.lowcall_capture_none.2E.iyi.3A.12() #0 {
+entry:
+  ret i32 7
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Grp.23.spawn.3C..26.Proc.28.Int32.29..3E..3A.Int32(ptr %self, %"->" %block) #0 {
+entry:
+  %0 = extractvalue %"->" %block, 0
+  %1 = extractvalue %"->" %block, 1
+  %2 = icmp eq ptr %1, null
+  br i1 %2, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  %3 = call i32 %0()
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %4 = call i32 %0(ptr %1)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  %5 = phi i32 [ %3, %ctx_is_null ], [ %4, %ctx_is_not_null ]
+  ret i32 %5
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

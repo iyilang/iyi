@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unread_typed_block_free_broken.iyi:6:6
+
+ 6 | puts same(1) { |a| "s" }
+          ^---
+Error: expected block to return Int32, not String

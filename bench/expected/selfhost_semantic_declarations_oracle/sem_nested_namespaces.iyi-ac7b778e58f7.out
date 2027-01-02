@@ -1,0 +1,46 @@
+Type: Container (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: container_method
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Nil
+  Type: Container::InnerModule (module)
+    visibility: public
+    abstract: false
+    Type: Container::InnerModule::DeepClass (class)
+      visibility: public
+      abstract: false
+      superclass: Reference
+      parents: [Reference]
+      Def: deep
+        visibility: public
+        abstract: false
+        args: []
+        return_type: Bool
+Type: OuterModule (module)
+  visibility: public
+  abstract: false
+  Type: OuterModule::InnerClass (class)
+    visibility: public
+    abstract: false
+    superclass: Reference
+    parents: [Reference]
+    Def: inner_method
+      visibility: public
+      abstract: false
+      args: [x : Int32]
+      return_type: Int32
+  Type: OuterModule::InnerStruct (struct)
+    visibility: public
+    abstract: false
+    superclass: Struct
+    parents: [Struct]
+    Def: value
+      visibility: public
+      abstract: false
+      args: []
+      return_type: String

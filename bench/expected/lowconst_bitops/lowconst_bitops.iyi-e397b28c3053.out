@@ -1,0 +1,1 @@
+cc @TMP0@/lowconst_bitops.o -o @TMP0@/lowconst_bitops  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

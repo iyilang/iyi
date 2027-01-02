@@ -1,0 +1,6 @@
+2:3 select(String)|3:5 Var String
+8:3 select(Int32)|9:5 StringLiteral String
+24:1 pick(Bool)|25:3 If (Int32 | String)
+24:1 pick(Bool)|25:3 Var Bool
+24:1 pick(Bool)|25:10 NumberLiteral Int32
+24:1 pick(Bool)|25:14 StringLiteral String

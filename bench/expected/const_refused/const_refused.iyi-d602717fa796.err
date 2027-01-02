@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In const_refused.iyi:3:6
+
+ 3 | puts OQ
+          ^-
+Error: undefined constant OQ
+
+Did you mean 'OK'?

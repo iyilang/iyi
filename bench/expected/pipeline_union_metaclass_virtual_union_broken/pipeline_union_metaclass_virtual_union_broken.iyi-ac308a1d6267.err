@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_union_metaclass_virtual_union_broken.iyi:15:7
+
+ 15 | puts [x].size
+            ^
+Error: expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]=' to be ((Foo | Nil).class | Int32), not ((Foo | Nil).class | Int32)
+
+Overloads are:
+ - Pointer(T)#[]=(offset : Int32, value : T)

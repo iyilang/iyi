@@ -1,0 +1,4 @@
+1:1 each_nil()|2:3 Yield Int32
+1:1 each_nil()|2:9 NumberLiteral Int32
+1:1 each_nil()|2:3 Yield Bool
+1:1 each_nil()|2:9 NumberLiteral Int32

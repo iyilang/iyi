@@ -1,0 +1,122 @@
+Expressions keyword=none
+  EnumDef
+    name:
+      Path names=Color global=false
+    members:
+      Arg name="Red"
+      Arg name="Green"
+  Def name="name"
+    args:
+      Arg name="c"
+        restriction:
+          Path names=Color global=false
+    body:
+      Case exhaustive=true
+        cond:
+          Var name="c"
+        whens:
+          When
+            conds:
+              Call name="red?"
+                obj:
+                  ImplicitObj
+            body:
+              StringLiteral value="red"
+          When
+            conds:
+              Call name="green?"
+                obj:
+                  ImplicitObj
+            body:
+              StringLiteral value="green"
+  Def name="size"
+    args:
+      Arg name="text"
+        restriction:
+          Path names=String global=false
+    body:
+      Case exhaustive=false
+        cond:
+          Var name="text"
+        whens:
+          When
+            conds:
+              Call name="empty?"
+                obj:
+                  ImplicitObj
+            body:
+              NumberLiteral value="0" kind=i32
+          When
+            conds:
+              Call name="starts_with?"
+                obj:
+                  ImplicitObj
+                args:
+                  StringLiteral value="a"
+            body:
+              NumberLiteral value="1" kind=i32
+          When
+            conds:
+              IsA nil_check=false
+                obj:
+                  ImplicitObj
+                const:
+                  Path names=String global=false
+            body:
+              NumberLiteral value="2" kind=i32
+          When
+            conds:
+              RespondsTo name="size"
+                obj:
+                  ImplicitObj
+              IsA nil_check=true
+                obj:
+                  ImplicitObj
+                const:
+                  Path names=Nil global=true
+            body:
+              NumberLiteral value="3" kind=i32
+        else:
+          NumberLiteral value="4" kind=i32
+  Def name="pair"
+    args:
+      Arg name="a"
+        restriction:
+          Path names=Color global=false
+      Arg name="b"
+        restriction:
+          Path names=Bool global=false
+    body:
+      Case exhaustive=true
+        cond:
+          TupleLiteral
+            Var name="a"
+            Var name="b"
+        whens:
+          When
+            conds:
+              TupleLiteral
+                Call name="red?"
+                  obj:
+                    ImplicitObj
+                BoolLiteral value=true
+            body:
+              NumberLiteral value="1" kind=i32
+          When
+            conds:
+              TupleLiteral
+                Call name="red?"
+                  obj:
+                    ImplicitObj
+                BoolLiteral value=false
+            body:
+              NumberLiteral value="2" kind=i32
+          When
+            conds:
+              TupleLiteral
+                Call name="green?"
+                  obj:
+                    ImplicitObj
+                Underscore
+            body:
+              NumberLiteral value="3" kind=i32

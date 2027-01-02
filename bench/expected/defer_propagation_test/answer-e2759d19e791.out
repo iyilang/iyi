@@ -1,0 +1,2 @@
+ok - still propagates after the `defer` body has been parsed
+1 named tests: 1 passed, 0 failed

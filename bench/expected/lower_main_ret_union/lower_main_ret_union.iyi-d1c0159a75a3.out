@@ -1,0 +1,1 @@
+cc @TMP0@/lower_main_ret_union.o -o @TMP0@/lower_main_ret_union  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

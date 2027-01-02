@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/parallel_box_element.iyi",
+   "sdef_inner_box.iyi-2b0c6aa8285a.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_block_reassigned.hosted.txt",
+   "sdef_inner_box.iyi-2b0c6aa8285a.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_trusted_block.hosted",
+   "sdef_inner_box.iyi-2b0c6aa8285a.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_trusted_block.hosted.txt",
+   "sdef_inner_box.iyi-2b0c6aa8285a.3"
+  ]
+ ]
+}

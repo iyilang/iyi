@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_primitive_symbol_refused.iyi:4:13
+
+ 4 | @[Primitive("ReferenceStorageType")]
+                 ^
+Error: expected Primitive argument to be a symbol literal

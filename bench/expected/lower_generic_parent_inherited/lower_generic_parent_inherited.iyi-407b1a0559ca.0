@@ -1,0 +1,157 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%K = type { i32 }
+%G = type { i32 }
+%"Top(Int32)" = type { i32 }
+%Wide = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"K:type_id" = internal constant i32 9
+@"G:type_id" = internal constant i32 6
+@"Top(Int32).class:type_id" = internal constant i32 59
+@"Top(Int32):type_id" = internal constant i32 7
+@"Wide:type_id" = internal constant i32 11
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.K.3A..3A.new.3A.K() #3
+  %1 = call ptr @.2A.G.3A..3A.new.3A.G() #3
+  %2 = call ptr @.2A.G.3A..3A.new.3A.G() #3
+  %3 = call i32 @.2A.K.5E.P.28.T.29..3A..3A.make.3C.Int32.3E..3A.Int32(i32 3) #3
+  %4 = add i32 7, %3
+  %5 = call i32 @.2A.G.5E.P.28.T.29..3A..3A.make.3C.Int32.3E..3A.Int32(i32 4) #3
+  %6 = add i32 %4, %5
+  %7 = load i32, ptr @"Top(Int32).class:type_id", align 4
+  %8 = call ptr @.2A.Top.28.Int32.29..5E.Top.28.X.29..3A..3A.new.3A.Top.28.Int32.29.(i32 %7) #3
+  %9 = call i32 @.2A.Top.28.Int32.29..5E.Top.28.X.29..23.x.3C.Int32.3E..3A.Int32(ptr %8, i32 6) #3
+  %10 = add i32 %6, %9
+  %11 = load i32, ptr @"Top(Int32).class:type_id", align 4
+  %12 = call ptr @.2A.Top.28.Int32.29..5E.Top.28.X.29..3A..3A.new.3A.Top.28.Int32.29.(i32 %11) #3
+  %13 = add i32 %10, 1
+  %14 = call ptr @.2A.Wide.3A..3A.new.3A.Wide() #3
+  %15 = add i32 %13, 7
+  call void @exit(i32 %15)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.K.3A..3A.new.3A.K() #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%K, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%K, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %K, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"K:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.G.3A..3A.new.3A.G() #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%G, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%G, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %G, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"G:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.K.5E.P.28.T.29..3A..3A.make.3C.Int32.3E..3A.Int32(i32 %x) #0 {
+entry:
+  ret i32 %x
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.G.5E.P.28.T.29..3A..3A.make.3C.Int32.3E..3A.Int32(i32 %x) #0 {
+entry:
+  ret i32 %x
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Top.28.Int32.29..5E.Top.28.X.29..3A..3A.new.3A.Top.28.Int32.29.(i32 %self) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Top(Int32).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"Top(Int32)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"Top(Int32)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"Top(Int32)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Top(Int32):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Top.28.Int32.29..5E.Top.28.X.29..23.x.3C.Int32.3E..3A.Int32(ptr %self, i32 %v) #0 {
+entry:
+  %0 = add i32 %v, 0
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Wide.3A..3A.new.3A.Wide() #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Wide, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Wide, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Wide, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Wide:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

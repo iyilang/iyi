@@ -1,0 +1,21 @@
+In lost_pass_words.iyi:3:1
+
+ 3 | def first(go : Bool) : Int32 | String
+     ^----
+Error: instantiating 'first(Bool)'
+
+
+In lost_pass_words.iyi:6:5
+
+ 6 | second(false)
+     ^-----
+Error: instantiating 'second(Bool)'
+
+
+In lost_pass_words.iyi:11:25
+
+ 11 | def second(go : Bool) : Int32 | String
+                              ^
+Error: method ::second must return (Int32 | String) but it is returning (Int32 | String | Nil)
+
+Nil is not in the declared type

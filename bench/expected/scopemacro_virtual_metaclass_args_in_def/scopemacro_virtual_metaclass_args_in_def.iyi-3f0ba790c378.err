@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/scopemacro_virtual_metaclass_args_in_def.iyi:16:16
+
+ 16 | pick(true).own("a")
+                     ^
+Error: expected argument #1 to 'User.own' to be Int32, not String
+
+Overloads are:
+ - User.own(x : Int32)

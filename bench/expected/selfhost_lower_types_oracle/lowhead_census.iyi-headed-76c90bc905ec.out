@@ -1,0 +1,18 @@
+== UnionBase | OtherAlias
+headed: 0
+== Leaf?
+headed: 0
+== VirtBase
+headed: 1
+== VirtSub
+headed: 1
+== UnionBase
+headed: 1
+== UnionSub
+headed: 1
+== Other
+headed: 1
+== Leaf
+headed: 0
+== Plain
+headed: 0

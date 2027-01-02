@@ -1,0 +1,125 @@
+Expressions keyword=none
+  Call name="foo"
+  Call name="bar"
+  Call name="baz"
+    args:
+      NumberLiteral value="1" kind=i32
+      NumberLiteral value="2" kind=i32
+      NumberLiteral value="3" kind=i32
+  Call name="qux"
+    args:
+      NumberLiteral value="4" kind=i32
+      NumberLiteral value="5" kind=i32
+      NumberLiteral value="6" kind=i32
+  Call name="method"
+    obj:
+      Call name="obj"
+  Call name="method"
+    obj:
+      Call name="obj"
+    args:
+      NumberLiteral value="10" kind=i32
+  Call name="another"
+    obj:
+      Call name="method"
+        obj:
+          Call name="chain"
+            obj:
+              Call name="obj"
+        args:
+          NumberLiteral value="20" kind=i32
+  Call name="[]"
+    obj:
+      Call name="list"
+    args:
+      NumberLiteral value="0" kind=i32
+  Call name="[]"
+    obj:
+      Call name="matrix"
+    args:
+      NumberLiteral value="1" kind=i32
+      NumberLiteral value="2" kind=i32
+  Call name="[]="
+    obj:
+      Call name="list"
+    args:
+      NumberLiteral value="3" kind=i32
+      NumberLiteral value="40" kind=i32
+  Call name="[]="
+    obj:
+      Call name="matrix"
+    args:
+      NumberLiteral value="5" kind=i32
+      NumberLiteral value="6" kind=i32
+      NumberLiteral value="70" kind=i32
+  Call name="each"
+    block:
+      Block args=[item] splat=none:
+        Call name="+"
+          obj:
+            Var name="item"
+          args:
+            NumberLiteral value="1" kind=i32
+  Call name="each"
+    block:
+      Block args=[item] splat=none:
+        Call name="*"
+          obj:
+            Var name="item"
+          args:
+            NumberLiteral value="2" kind=i32
+  Call name="transform"
+    args:
+      NumberLiteral value="10" kind=i32
+      NumberLiteral value="20" kind=i32
+    block:
+      Block args=[a, b] splat=none:
+        Call name="+"
+          obj:
+            Var name="a"
+          args:
+            Var name="b"
+  Call name="run"
+    block:
+      Block args=[] splat=none:
+        Expressions keyword=none
+          Assign
+            target:
+              Var name="x"
+            value:
+              NumberLiteral value="100" kind=i32
+          Call name="*"
+            obj:
+              Var name="x"
+            args:
+              NumberLiteral value="2" kind=i32
+  Call name="compute"
+    named_args:
+      NamedArgument name="x":
+        NumberLiteral value="1" kind=i32
+      NamedArgument name="y":
+        NumberLiteral value="2" kind=i32
+  Call name="api_call"
+    named_args:
+      NamedArgument name="target":
+        StringLiteral value="test"
+      NamedArgument name="count":
+        NumberLiteral value="5" kind=i32
+      NamedArgument name="verbose":
+        BoolLiteral value=true
+  Call name="call_with_splats"
+    args:
+      Splat
+        Call name="args"
+  Call name="call_with_double_splat"
+    args:
+      DoubleSplat
+        Call name="options"
+  Call name="full_call"
+    args:
+      NumberLiteral value="1" kind=i32
+      NumberLiteral value="2" kind=i32
+      Splat
+        Call name="rest"
+      DoubleSplat
+        Call name="kwargs"

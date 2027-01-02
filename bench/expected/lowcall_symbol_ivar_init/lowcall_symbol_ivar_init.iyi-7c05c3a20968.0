@@ -1,0 +1,66 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%K = type { i32, i32 }
+
+@"'ivar_init'" = private constant { i32, i32, i32, [10 x i8] } { i32 1, i32 9, i32 9, [10 x i8] c"ivar_init\00" }
+@"'in_def'" = private constant { i32, i32, i32, [7 x i8] } { i32 1, i32 6, i32 6, [7 x i8] c"in_def\00" }
+@":symbol_table" = internal constant [2 x ptr] [ptr @"'ivar_init'", ptr @"'in_def'"]
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"K:type_id" = internal constant i32 6
+
+define internal i32 @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %e = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @"*K^Reference::new:K"() #3
+  %1 = getelementptr inbounds %K, ptr %0, i32 0, i32 1
+  %2 = load i32, ptr %1, align 4
+  store i32 %2, ptr %e, align 4
+  ret i32 %2
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  %0 = call i32 @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*K^Reference::new:K"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%K, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%K, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %K, ptr %0, i32 0, i32 1
+  store i32 0, ptr %1, align 4
+  %2 = getelementptr inbounds %K, ptr %0, i32 0, i32 0
+  %3 = load i32, ptr @"K:type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %0, ptr %x, align 8
+  %4 = load ptr, ptr %x, align 8
+  ret ptr %4
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noinline }

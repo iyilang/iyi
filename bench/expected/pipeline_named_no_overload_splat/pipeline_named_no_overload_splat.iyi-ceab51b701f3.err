@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_named_no_overload_splat.iyi:6:6
+
+ 6 | puts f(**nt)
+          ^
+Error: no overload matches 'f' with types , a: Int32, b: String
+
+Overloads are:
+ - f(**opts : Int32)

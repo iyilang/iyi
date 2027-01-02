@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_indirect_calls_win64.ll",
+   "lower_indirect_calls.iyi-dedc334ca0de.0"
+  ],
+  [
+   "@TMP0@/lower_indirect_calls_win64.o",
+   "lower_indirect_calls.iyi-dedc334ca0de.1"
+  ]
+ ]
+}

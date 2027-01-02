@@ -1,0 +1,86 @@
+Expressions keyword=none
+  NumberLiteral value="-128" kind=i8
+  Call name="-"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-128" kind=i8
+  Call name="-"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="127" kind=i8
+  Call name="-"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-127" kind=i8
+  Call name="-"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-2147483648" kind=i32
+  Call name="-"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-2147483648" kind=i64
+  Call name="-"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-170141183460469231731687303715884105728" kind=i128
+  Call name="-"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="170141183460469231731687303715884105727" kind=i128
+  Call name="~"
+    obj:
+      NumberLiteral value="1" kind=u8
+  Call name="~"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-1" kind=i32
+  Call name="~"
+    obj:
+      NumberLiteral value="0" kind=u8
+  Call name="~"
+    obj:
+      NumberLiteral value="255" kind=u8
+  Call name="~"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-128" kind=i8
+  Call name="~"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="127" kind=i8
+  Call name="~"
+    obj:
+      NumberLiteral value="1" kind=u16
+  Call name="~"
+    obj:
+      NumberLiteral value="1" kind=u64
+  Call name="~"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-1" kind=i128
+  Call name="+"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-170141183460469231731687303715884105728" kind=i128
+  NumberLiteral value="1" kind=i32
+  NumberLiteral value="2" kind=i32
+  Nop
+  BoolLiteral value=true
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=i32
+    args:
+      NumberLiteral value="2" kind=i32
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=i32
+    args:
+      NumberLiteral value="2" kind=i32
+      NumberLiteral value="3" kind=i32
+  Call name="-"
+    obj:
+      NumberLiteral value="1" kind=i32
+    args:
+      NumberLiteral value="2" kind=i32
+  NumberLiteral value="1.5" kind=f64

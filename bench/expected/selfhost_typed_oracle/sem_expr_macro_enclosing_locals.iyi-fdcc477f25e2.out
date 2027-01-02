@@ -1,0 +1,5 @@
+4:1 Def Nil
+16:1 Assign Int32
+16:1 Var Int32
+16:7 Call Int32
+16:24 BoolLiteral Bool

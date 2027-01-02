@@ -29,7 +29,7 @@ export IYI_PATH="$REPO_NATIVE/src"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/native-wasm.XXXXXX")
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
-IYI="${IYI:-$REPO/bin/iyi}"
+IYI="${IYI:-$REPO/bench/lib/hosted}"
 CG="$WORK/native_cg$EXE"
 FIX=bench/fixtures/native_wasm
 CG_FIX=bench/fixtures/native_cg

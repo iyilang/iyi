@@ -1,0 +1,3 @@
+b named (Node(String) | Nil) 0 Named(String)
+4 last (Node(Int32) | Nil) 0 Last
+3 (Node(Int32) | Nil) 1 Node(Int32)

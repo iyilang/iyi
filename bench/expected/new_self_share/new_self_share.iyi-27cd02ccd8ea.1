@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In new_forwarded_proc.iyi:37:24
+
+ 37 | g.spawn(unit: :new, &blk)
+                           ^--
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread is given a proc, `&blk`, and what a proc captured is not written in its type: give it the block itself, written here, so what it captures is checked (SPEC.md III.4.4)

@@ -1,0 +1,17 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'inherited'
+
+Code in bench/fixtures/pipeline_hook_effect_enum_broken.iyi:12:1
+
+ 12 | class Leaf < Base
+      ^
+Called macro defined in bench/fixtures/pipeline_hook_effect_enum_broken.iyi:4:3
+
+ 4 | macro inherited
+
+Which expanded to:
+
+ > 1 | @[Effect(:file_read)]
+       ^
+Error: @[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)

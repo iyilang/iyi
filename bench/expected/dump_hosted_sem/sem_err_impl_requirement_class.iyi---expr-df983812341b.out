@@ -1,0 +1,1 @@
+ERROR: impl Zero for N is missing a method required by the trait: self.zero

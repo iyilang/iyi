@@ -1,0 +1,222 @@
+Expressions keyword=none
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=i32
+    args:
+      NumberLiteral value="2" kind=i32
+  Call name="//"
+    obj:
+      NumberLiteral value="-7" kind=i32
+    args:
+      NumberLiteral value="2" kind=i32
+  Call name="%"
+    obj:
+      NumberLiteral value="-7" kind=i32
+    args:
+      NumberLiteral value="2" kind=i32
+  Call name="-"
+    obj:
+      NumberLiteral value="1" kind=i32
+    args:
+      Call name="*"
+        obj:
+          NumberLiteral value="2" kind=i32
+        args:
+          NumberLiteral value="3" kind=i32
+  Call name="*"
+    obj:
+      Expressions keyword=paren
+        Call name="+"
+          obj:
+            NumberLiteral value="1" kind=i32
+          args:
+            NumberLiteral value="2" kind=i32
+    args:
+      NumberLiteral value="3" kind=i32
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=i32
+    args:
+      Expressions keyword=paren
+        Call name="*"
+          obj:
+            NumberLiteral value="2" kind=i32
+          args:
+            NumberLiteral value="3" kind=i32
+  NumberLiteral value="-1" kind=i32
+  NumberLiteral value="+5" kind=i32
+  Call name="+"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-5" kind=i32
+  Call name="-"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="5" kind=i32
+  Call name="-"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="-5" kind=i32
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=i8
+    args:
+      NumberLiteral value="1" kind=u8
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=u8
+    args:
+      NumberLiteral value="1" kind=i8
+  Call name="+"
+    obj:
+      NumberLiteral value="200" kind=u8
+    args:
+      NumberLiteral value="1" kind=i8
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=i8
+    args:
+      NumberLiteral value="200" kind=u8
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=u8
+    args:
+      Call name="*"
+        obj:
+          NumberLiteral value="1" kind=i8
+        args:
+          NumberLiteral value="2" kind=u8
+  Call name="*"
+    obj:
+      NumberLiteral value="1" kind=i8
+    args:
+      NumberLiteral value="200" kind=u8
+  Call name="-"
+    obj:
+      NumberLiteral value="2" kind=i8
+    args:
+      NumberLiteral value="200" kind=u8
+  Call name="+"
+    obj:
+      NumberLiteral value="200" kind=u8
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=i64
+    args:
+      NumberLiteral value="1" kind=u64
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=u64
+    args:
+      NumberLiteral value="1" kind=i64
+  Call name="+"
+    obj:
+      NumberLiteral value="127" kind=i8
+    args:
+      NumberLiteral value="1" kind=i8
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=i8
+    args:
+      NumberLiteral value="127" kind=i8
+  Call name="*"
+    obj:
+      NumberLiteral value="-128" kind=i8
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="*"
+    obj:
+      NumberLiteral value="-128" kind=i8
+    args:
+      NumberLiteral value="1" kind=i8
+  Call name="-"
+    obj:
+      NumberLiteral value="1" kind=u8
+    args:
+      NumberLiteral value="2" kind=u8
+  Call name="-"
+    obj:
+      NumberLiteral value="0" kind=u8
+    args:
+      NumberLiteral value="1" kind=i8
+  Call name="&+"
+    obj:
+      NumberLiteral value="1" kind=i8
+    args:
+      NumberLiteral value="200" kind=u8
+  Call name="&+"
+    obj:
+      NumberLiteral value="200" kind=u8
+    args:
+      NumberLiteral value="100" kind=i8
+  Call name="&-"
+    obj:
+      NumberLiteral value="200" kind=u8
+    args:
+      NumberLiteral value="201" kind=u8
+  Call name="&+"
+    obj:
+      NumberLiteral value="127" kind=i8
+    args:
+      NumberLiteral value="1" kind=i8
+  Call name="&+"
+    obj:
+      NumberLiteral value="-1" kind=i8
+    args:
+      NumberLiteral value="127" kind=i8
+  Call name="&*"
+    obj:
+      NumberLiteral value="200" kind=u8
+    args:
+      NumberLiteral value="2" kind=u8
+  Call name="&*"
+    obj:
+      NumberLiteral value="-128" kind=i8
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="&"
+    obj:
+      NumberLiteral value="-1" kind=i8
+    args:
+      NumberLiteral value="255" kind=u8
+  Call name="|"
+    obj:
+      NumberLiteral value="-1" kind=i8
+    args:
+      NumberLiteral value="255" kind=u8
+  Call name="^"
+    obj:
+      NumberLiteral value="-1" kind=i8
+    args:
+      NumberLiteral value="255" kind=u8
+  Call name="&"
+    obj:
+      NumberLiteral value="200" kind=u8
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="&*"
+    obj:
+      NumberLiteral value="1" kind=i16
+    args:
+      NumberLiteral value="300" kind=i16
+  Call name="&-"
+    obj:
+      NumberLiteral value="-32768" kind=i16
+    args:
+      NumberLiteral value="1" kind=i16
+  Call name="+"
+    obj:
+      NumberLiteral value="1" kind=i8
+    args:
+      NumberLiteral value="4294967298" kind=i64
+  Call name="&+"
+    obj:
+      Call name="+"
+        obj:
+          NumberLiteral value="1" kind=i32
+        args:
+          NumberLiteral value="2" kind=i32
+    args:
+      NumberLiteral value="3" kind=i32

@@ -1,0 +1,2 @@
+error 2:60 message="can't compare 3 to \"a\""
+output text="  puts("

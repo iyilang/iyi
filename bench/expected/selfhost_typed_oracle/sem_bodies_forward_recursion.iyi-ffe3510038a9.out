@@ -1,0 +1,7 @@
+2:1 Def Nil
+10:1 Def Nil
+18:1 Def Nil
+24:1 Call (Int32 | Nil)
+24:15 Block Nil
+24:18 Var Bool
+24:21 NilLiteral Nil

@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In import_sibling.iyi:1:1
+
+ 1 | import shop/stok::{Item}
+     ^
+Error: can't find module 'shop/stok'. A module's path is its file's path, so this one is `shop/stok.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
+
+Did you mean `shop/stock`?

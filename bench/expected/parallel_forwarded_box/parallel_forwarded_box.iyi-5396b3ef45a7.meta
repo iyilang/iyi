@@ -1,0 +1,25 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/parallel_box_capture.hosted.txt",
+   "parallel_forwarded_box.iyi-5396b3ef45a7.0"
+  ],
+  [
+   "@TMP0@/boundary/parallel_box_element.hosted.txt",
+   "parallel_forwarded_box.iyi-5396b3ef45a7.1"
+  ],
+  [
+   "@TMP0@/boundary/parallel_int.hosted",
+   "parallel_forwarded_box.iyi-5396b3ef45a7.2"
+  ],
+  [
+   "@TMP0@/boundary/parallel_int.hosted.txt",
+   "parallel_forwarded_box.iyi-5396b3ef45a7.3"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.iyi",
+   "parallel_forwarded_box.iyi-5396b3ef45a7.4"
+  ]
+ ]
+}

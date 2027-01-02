@@ -1,0 +1,15 @@
+1:1 ClassDef Nil
+4:1 ClassDef Nil
+7:1 ClassDef Nil
+10:1 ClassDef Nil
+13:1 Def Nil
+20:1 Def Nil
+32:1 Call Bool
+32:13 Call BlockKindA
+32:13 Path BlockKindA.class
+33:1 Call Bool
+33:13 Call BlockKindB
+33:13 Path BlockKindB.class
+34:1 Call Bool
+34:13 Call BlockKindC
+34:13 Path BlockKindC.class

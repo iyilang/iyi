@@ -1,0 +1,12 @@
+In block_captured_yielded.iyi:10:5
+
+ 10 | 3.time
+        ^---
+Error: undefined method 'time' for Int32
+
+Int32 trace:
+
+  block_captured_yielded.iyi:10
+
+      3.time
+

@@ -1,0 +1,1 @@
+cc @TMP0@/lower_folded_shapes.o -o @TMP0@/lower_folded_shapes  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

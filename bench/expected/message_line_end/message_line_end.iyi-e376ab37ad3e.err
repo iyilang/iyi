@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In message_line_end.iyi:6:1
+
+ 6 | refusing
+     ^-------
+Error: first
+
+second

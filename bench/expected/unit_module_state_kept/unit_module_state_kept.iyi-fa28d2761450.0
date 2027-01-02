@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/boundary/mutex_module_state.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "mutex_module_state/mutex_module_state.iyi-7b6dce4a6e8b" "$@"

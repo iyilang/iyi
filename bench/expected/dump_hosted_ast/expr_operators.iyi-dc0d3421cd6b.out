@@ -1,0 +1,235 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="b"
+    value:
+      NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="c"
+    value:
+      NumberLiteral value="3" kind=i32
+  Call name="+"
+    obj:
+      Var name="a"
+  Call name="-"
+    obj:
+      Var name="b"
+  Not
+    BoolLiteral value=true
+  Not
+    BoolLiteral value=false
+  Call name="~"
+    obj:
+      Var name="c"
+  Call name="+"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="-"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="*"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="/"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="//"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="%"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="**"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="&+"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="&-"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="&*"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="&"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="|"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="^"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="<<"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name=">>"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="<"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="<="
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name=">"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name=">="
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="<=>"
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="=="
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="!="
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  Call name="==="
+    obj:
+      Var name="a"
+    args:
+      Var name="b"
+  And
+    left:
+      Var name="a"
+    right:
+      Var name="b"
+  Or
+    left:
+      Var name="a"
+    right:
+      Var name="b"
+  If ternary=true
+    cond:
+      Call name="<"
+        obj:
+          Var name="a"
+        args:
+          Var name="b"
+    then:
+      Var name="c"
+    else:
+      Var name="a"
+  OpAssign op="+"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="1" kind=i32
+  OpAssign op="-"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="2" kind=i32
+  OpAssign op="*"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="3" kind=i32
+  OpAssign op="/"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="4" kind=i32
+  OpAssign op="//"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="5" kind=i32
+  OpAssign op="%"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="6" kind=i32
+  OpAssign op="&"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="7" kind=i32
+  OpAssign op="|"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="8" kind=i32
+  OpAssign op="^"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="9" kind=i32
+  OpAssign op="<<"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="10" kind=i32
+  OpAssign op=">>"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="11" kind=i32
+  OpAssign op="**"
+    target:
+      Var name="a"
+    value:
+      NumberLiteral value="12" kind=i32
+  OpAssign op="||"
+    target:
+      Var name="a"
+    value:
+      Var name="b"
+  OpAssign op="&&"
+    target:
+      Var name="a"
+    value:
+      Var name="c"

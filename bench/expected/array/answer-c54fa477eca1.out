@@ -1,0 +1,163 @@
+Array(Int32 | String) [3, "pear"]
+Array(Tuple(String, Int32, Float64)) [{"apple", 2, -3.75}]
+Array(Char) ['c', 'a', 'b', 'c', 'a', 'b', 'c', 'a', 'b']
+Array(Array(Int32)) [[3, 1, 2], [3, 1], [2], [3, 1, 2], [3, 1], [2]]
+Array(Int64) [3, 1, 12, 3, 1, 12]
+Array(Tuple(Int32, Int32)) [{3, 3}, {1, 1}, {2, 2}, {3, 3}, {1, 1}]
+Array(NamedTuple(name: String, n: Int32)) [{name: "apple", n: 2}]
+Array(Tuple(String, Int32)) []
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3), Item(c, 3)]
+Array(Pt) [Pt, Pt, Pt, Pt]
+Bool false
+Bool false
+Array(Ver) [Ver, Ver]
+Array(Shape) [Ci, Sq]
+Array(Color) [Blue]
+Array(String) ["fig"]
+Tuple(Int32, Tuple(String, Bool)) {2, {"apple", true}}
+Array(Bool) [false]
+Array(Int32 | Nil) [3, nil]
+(Array(Bool) | Nil) [false]
+(NamedTuple(name: String, n: Int32) | Nil) {name: "apple", n: 2}
+(Array(Int32) | Nil) []
+(Array(Bool) | Nil) [false]
+Bool false
+Bool false
+Bool false
+Bool true
+Bool true
+Bool true
+Array(Tuple(Tuple(String, Int32), Tuple(String, Int32))) [{ {"pear", 3}, {"pear", 3} }, { {"pear", 3}, {"fig", 1} }, { {"pear", 3}, {"apple", 2} }, { {"fig", 1}, {"pear", 3} }, { {"fig", 1}, {"fig", 1} }, { {"fig", 1}, {"apple", 2} }, { {"apple", 2}, {"pear", 3} }, { {"apple", 2}, {"fig", 1} }, { {"apple", 2}, {"apple", 2} }]
+Array(Tuple(Float64 | Int32, String)) [{3, "pear"}, {3, "fig"}, {3, "apple"}, {2.5, "pear"}, {2.5, "fig"}, {2.5, "apple"}, {2, "pear"}, {2, "fig"}, {2, "apple"}]
+Array(Tuple(String, Int32, Float64)) []
+Array(String) []
+Array(Array(Int32)) [[3, 1, 2], [3, 1], [2]]
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3)]
+Array(NamedTuple(name: String, n: Int32)) [{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]
+Array(Int32 | String) [3, "pear", 2]
+Array(Float64) [2.5, 1.25, -3.75, 2.5, 1.25, -3.75]
+Array(Item | Nil) [Item(b, 2), nil, Item(a, 1), Item(b, 2), nil]
+Int32 2
+Int32 3
+Int32 1
+(Ver | Nil) Ver
+(Float64 | Int32 | Nil) 2
+Pt Pt
+(Array(Float64) | Nil) nil
+Array(Tuple(Int32, Tuple(String, Bool))) []
+Array(Tuple(String, Int32)) []
+Array(Pt) [Pt, Pt, Pt]
+Array(Int32 | Nil) [3, nil, 1]
+Nil nil ["shape4", "shape3", "shape9"]
+Nil nil ["3-2.5", "1-1.25", "2--3.75"]
+Nil nil ["pear", "fig", "apple"]
+(String | Nil) nil ["shape4-pear", "shape4-fig", "shape4-apple", "shape3-pear", "shape3-fig", "shape3-apple", "shape9-pear", "shape9-fig", "shape9-apple"]
+Nil nil ["b-pear", "b-fig", "b-apple", "a-pear", "a-fig", "a-apple", "c-pear", "c-fig", "c-apple"]
+Nil nil ["k", "k", "k", "k"]
+Nil nil ["3", "1", "2"]
+Nil nil ["0", "1", "2"]
+Nil nil ["b-0", "a-1", "c-2"]
+Bool false
+Bool false
+(Item | String | Nil) "early"
+(Tuple(String, Int32, Float64) | Nil) {"pear", 3, 2.5}
+(String | Nil) nil
+Float64 2.5
+Ver Ver
+Array(Symbol) [:b, :a, :c]
+Array(Int32) [3, 1]
+(NamedTuple(name: String, n: Int32) | Nil) {name: "pear", n: 3}
+(Pt | Nil) Pt
+Array(Int32) [3, 1, 2]
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3)]
+Bool true
+Bool true
+(Int32 | Nil) 0
+(Int32 | Nil) 1
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3), Item(b, 2)]
+Array(Item) [Item(b, 2), Item(a, 1), Item(a, 1), Item(c, 3)]
+String "[3, nil, 1]"
+String "[Item(b, 2), Item(a, 1), Item(c, 3)]"
+String "SqCiSq"
+String "3112"
+String "{\"pear\" => 3, \"fig\" => 1, \"apple\" => 2}c{\"pear\" => 2}"
+String "Item(b)bbItem(a)"
+Array(Color) [Green, Red, Blue]
+(Array(Float64) | String) "early"
+(Array(Float64 | Int32) | Nil) nil
+Array(Int32) [2]
+(Int32 | Nil) 1
+Array(Pt) [Pt, Pt, Pt]
+Array(Tuple(String, Int32)) [{"fig", 1}, {"apple", 2}]
+(Tuple(String, Int32, Float64) | Nil) {"apple", 2, -3.75}
+(String | Nil) "apple"
+Array(String) ["3", "pear", "2"]
+Array(String) ["Green", "Red", "Blue"]
+Array(String) ["3", "1", "2"]
+Char 'c'
+Tuple(Int32, Tuple(String, Bool)) {3, {"pear", true}}
+Bool true
+(Symbol | Nil) nil
+Ver Ver
+NamedTuple(name: String, n: Int32) {name: "apple", n: 2}
+Tuple(Int32, Int32) {2, 2}
+Color Blue
+(Bool | Nil) false
+(Color | Nil) Blue
+Array(Int32 | Nil) [3, nil, 1, 3]
+Array(Float64 | Int32) [3, 2.5, 2, 3, 2.5]
+Array(String) ["pear", "fig", "apple"]
+Float64 2.5
+Array(String) ["pear", "fig", "apple"]
+Array(Array(Int32)) [[3, 1], [2]]
+Array(Hash(String, Int32)) [{"pear" => 3, "fig" => 1, "apple" => 2}, {"pear" => 2}]
+Array(Tuple(Int32, Tuple(String, Bool))) [{1, {"fig", false}}, {2, {"apple", true}}]
+Array(Hash(String, Int32)) [{"pear" => 2}, {"pear" => 3, "fig" => 1, "apple" => 2}]
+Array(Ver) [Ver, Ver, Ver]
+Array(Item | Nil) [Item(b, 2), nil, Item(a, 1)]
+Array(Int32) [2, 3, 1]
+Array(Float64 | Int32) [2.5]
+Array(Tuple(String, Int32, Float64)) [{"pear", 3, 2.5}]
+Array(Tuple(String, Int32)) [{"pear", 3}]
+Hash(String, Int32) {"pear" => 3, "fig" => 1, "apple" => 2}
+Tuple(String, Int32, Float64) {"pear", 3, 2.5}
+(Symbol | Nil) :b
+(Tuple(String, Int32) | Nil) {"pear", 3}
+Int32 3
+Int32 3
+Array(Tuple(Int32, Int32)) [{2, 2}, {1, 1}, {3, 3}]
+Array(Pt) [Pt, Pt, Pt]
+Array(NamedTuple(name: String, n: Int32)) [{name: "apple", n: 2}, {name: "fig", n: 1}, {name: "pear", n: 3}]
+Array(Int64) [12, 3, 1]
+Array(Float64) [-3.75, 1.25, 2.5]
+Array(Int64) [1, 12, 3]
+Array(Char) ['b', 'a', 'c']
+Array(Array(Int32)) [[2], [3, 1], [3, 1, 2]]
+Array(Tuple(Int32, Tuple(String, Bool))) [{2, {"apple", true}}, {1, {"fig", false}}, {3, {"pear", true}}]
+Array(Item | Nil) [Item(b, 2), nil, Item(a, 1)]
+Array(Shape) [Ci, Sq, Sq]
+Array(Int32) [1, 2, 3]
+Float64 0.0
+Int32 3
+Int32 6
+String "[{\"pear\", 3}, {\"fig\", 1}, {\"apple\", 2}]"
+String "[3, nil, 1]"
+Set(Bool) Set{true, false}
+Set(NamedTuple(name: String, n: Int32)) Set{{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}}
+Array(Array(Int32)) [[3, 1, 2], [3, 1, 2]]
+Array(NamedTuple(name: String, n: Int32)) [{name: "fig", n: 1}, {name: "apple", n: 2}]
+Array(Hash(String, Int32)) [{"pear" => 2}]
+Array(Char) []
+Array(Tuple(String, Int32, Float64)) [{"fig", 1, 1.25}]
+Array(Int64) [3, 1, 12]
+(Array(Bool) | String) "early"
+Array(Tuple(Int32, Tuple(String, Bool))) [{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}]
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3)]
+Array(Int32 | Nil) [3, nil, 1]
+Array(String) ["pear", "pear", "fig", "apple"]
+Array(Int64) [3, 1, 12, 3, 1, 12]
+Nil nil ["3", "pear", "2"]
+Nil nil ["pear-pear", "fig-fig", "apple-apple"]
+Array(Tuple(Int32 | String, Int32 | String)) [{3, 3}, {"pear", "pear"}, {2, 2}]
+Array(Ver) [Ver, Ver, Ver]
+Array(Float64) [2.5, 1.25, -3.75]

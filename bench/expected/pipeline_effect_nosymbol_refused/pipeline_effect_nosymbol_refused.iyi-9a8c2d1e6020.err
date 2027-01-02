@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_effect_nosymbol_refused.iyi:2:10
+
+ 2 | @[Effect("clock")]
+              ^
+Error: expected first argument of @[Effect] to be a Symbol literal

@@ -1,0 +1,36 @@
+Range(Int32, Nil) 1..
+Int32 -1
+Int32 -3
+Float64 3.5
+Int32 41
+Int32 3000000
+Float64 8.0
+Int32 1024
+Float64 1.23
+Float64 7.0
+Float64 3.5
+Int32 7
+Int32 -7
+Bool true
+Int32 1
+Int32 5
+Int32 5
+Array(Int32) [7]
+Tuple(Int32, Int32) {3, 1}
+Int32 7
+Float64 5.0
+Int32 4
+Float64 3.0
+Int32 28
+Array(Int32) [4, 16, 36]
+24Nil nil
+Int32 3
+Bool true
+Float64 3.14
+Float64 0.47943
+Float64 1.414
+012Nil nil
+String "abcde"
+String "007"
+String "111"
+Bool false

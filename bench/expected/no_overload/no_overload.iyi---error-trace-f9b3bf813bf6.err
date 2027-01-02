@@ -1,0 +1,9 @@
+In no_overload.iyi:9:6
+
+ 9 | puts add(1, "b")
+          ^--
+Error: no overload matches 'add' with types Int32, String
+
+Overloads are:
+ - add(a : Int32, b : Int32)
+ - add(a : String, b : String)

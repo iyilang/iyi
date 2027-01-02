@@ -1,0 +1,12 @@
+In break_stray.iyi:1:1
+
+ 1 | def first(n : Int32) : Int32
+     ^----
+Error: instantiating 'first(Int32)'
+
+
+In break_stray.iyi:2:3
+
+ 2 | break if n > 1
+     ^
+Error: invalid break

@@ -1,0 +1,40 @@
+1 program
+2 one
+3 if
+4 suffix
+5 unless
+6 while
+7 while
+8 until
+9 case
+10 and
+11 or
+12 local 11
+13 written 12
+14 both 15
+15 typed 14
+16 late 15
+17 ternary
+18 begin
+19 block
+20 proc 19
+21 text
+22 array
+23 variable 22
+24 constant 23
+25 macro 24
+26 nested
+27 nested if
+28 last
+29 between
+30 again
+31 reopened
+32 struct
+33 struct's 32
+34 generic
+35 generic if
+36 module
+37 module if
+38 in a module
+39 in a module 38
+40 end

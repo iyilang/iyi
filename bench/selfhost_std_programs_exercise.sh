@@ -38,7 +38,7 @@ export IYI_PATH="$REPO_NATIVE/src"
 export IYI_CACHE_DIR="$WORK_NATIVE/cache"
 export LC_ALL=C
 cd "$REPO" || exit 1
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 # Native Python on Windows cannot execute the shell wrapper. The executable is
 # the same one bin/iyi selects, unless the caller names another compiler.
 if [ "$HOST_OS" = windows ] && [ -z "${IYI_COMPILER:-}" ]; then

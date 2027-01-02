@@ -1,0 +1,12 @@
+3
+Array((Leaf | Nil).class | Int32)
+1
+Array((Leaf | Pt).class)
+2
+Array(Foo.class)
+2
+Array(GL(Int32).class | GL(String).class)
+2
+Array(GM(Int32).class | WGM.class)
+2
+Array(Foo.class)

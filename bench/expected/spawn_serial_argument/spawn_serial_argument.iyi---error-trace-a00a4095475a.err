@@ -1,0 +1,5 @@
+In spawn_serial_argument.iyi:2:11
+
+ 2 | g.spawn(serial: true) { puts 1 }
+             ^-----------
+Error: `serial:` is gone: a spawn names its unit now. Write `g.spawn(unit: :same) { }`, which keeps the task in its spawner's unit whatever it captures; `g.spawn { }` lets the compiler place it (SPEC.md III.4.16, III.4.18)

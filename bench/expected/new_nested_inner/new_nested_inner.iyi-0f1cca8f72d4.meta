@@ -1,0 +1,33 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_block_local_box.iyi",
+   "new_nested_inner.iyi-0f1cca8f72d4.0"
+  ],
+  [
+   "@TMP0@/boundary/new_nested_inner_unit.hosted.txt",
+   "new_nested_inner.iyi-0f1cca8f72d4.1"
+  ],
+  [
+   "@TMP0@/boundary/new_nested_inner_unit.iyi",
+   "new_nested_inner.iyi-0f1cca8f72d4.2"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_class_object.hosted",
+   "new_nested_inner.iyi-0f1cca8f72d4.3"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_class_object.hosted.txt",
+   "new_nested_inner.iyi-0f1cca8f72d4.4"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_generic_made.hosted",
+   "new_nested_inner.iyi-0f1cca8f72d4.5"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_generic_made.hosted.txt",
+   "new_nested_inner.iyi-0f1cca8f72d4.6"
+  ]
+ ]
+}

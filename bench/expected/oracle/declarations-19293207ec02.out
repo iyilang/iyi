@@ -1,0 +1,52 @@
+module kemal/dsl
+
+import kemal/router
+
+import kemal/router::{Router, Context, IntoBody}
+
+extend self
+
+pub def after_all(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+  APP.after(path, &block)
+end
+
+pub def app : Router
+end
+
+pub def before_all(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+  APP.before(path, &block)
+end
+
+pub def delete(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  APP.delete(path, &block)
+end
+
+pub def get(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  APP.get(path, &block)
+end
+
+pub def head(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  APP.head(path, &block)
+end
+
+pub def mount(path : String, router : Router) : Nil
+end
+
+pub def options(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  APP.options(path, &block)
+end
+
+pub def patch(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  APP.patch(path, &block)
+end
+
+pub def post(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  APP.post(path, &block)
+end
+
+pub def put(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  APP.put(path, &block)
+end
+
+HTTP_METHODS = ["get", "post", "put", "patch", "delete", "options", "head"] of ::String
+APP = Router.new

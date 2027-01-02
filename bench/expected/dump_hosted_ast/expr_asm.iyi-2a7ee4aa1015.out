@@ -1,0 +1,68 @@
+Expressions keyword=none
+  Def name="spin_hint"
+    body:
+      MacroIf
+        cond:
+          Call name="flag?"
+            args:
+              SymbolLiteral value="x86_64"
+        then:
+          MacroLiteral value="\n    asm(\"pause\" :::: \"volatile\")\n  "
+        else:
+          MacroIf
+            cond:
+              Call name="flag?"
+                args:
+                  SymbolLiteral value="aarch64"
+            then:
+              MacroLiteral value="\n    asm(\"yield\" :::: \"volatile\")\n  "
+            else:
+              Nop
+  Def name="syscall3"
+    args:
+      Arg name="number"
+        restriction:
+          Path names=Int64 global=false
+      Arg name="a"
+        restriction:
+          Path names=Int64 global=false
+      Arg name="b"
+        restriction:
+          Path names=Int64 global=false
+      Arg name="c"
+        restriction:
+          Path names=Int64 global=false
+    return_type:
+      Path names=Int64 global=false
+    body:
+      Expressions keyword=none
+        UninitializedVar
+          var:
+            Var name="result"
+          declared_type:
+            Path names=Int64 global=false
+        MacroIf
+          cond:
+            Call name="flag?"
+              args:
+                SymbolLiteral value="x86_64"
+          then:
+            Expressions keyword=none
+              MacroLiteral value="\n    asm(\"syscall\" : \"="
+              MacroLiteral value="{rax}\"(result)\n                  : \""
+              MacroLiteral value="{rax}\"(number), \""
+              MacroLiteral value="{rdi}\"(a), \""
+              MacroLiteral value="{rsi}\"(b), \""
+              MacroLiteral value="{rdx}\"(c)\n                  : \"rcx\", \"r11\", \"memory\"\n                  : \"volatile\")\n  "
+          else:
+            Expressions keyword=none
+              MacroLiteral value="\n    asm(\"svc #0\" : \"="
+              MacroLiteral value="{x0}\"(result)\n                 : \""
+              MacroLiteral value="{x8}\"(number), \""
+              MacroLiteral value="{x0}\"(a), \""
+              MacroLiteral value="{x1}\"(b), \""
+              MacroLiteral value="{x2}\"(c)\n                 : \"memory\"\n                 : \"volatile\")\n  "
+        Var name="result"
+  Def name="fence"
+    body:
+      Asm text="mfence" volatile=true alignstack=false intel=false can_throw=false

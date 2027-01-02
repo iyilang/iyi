@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In break_stray.iyi:2:3
+
+ 2 | break if n > 1
+     ^
+Error: invalid break

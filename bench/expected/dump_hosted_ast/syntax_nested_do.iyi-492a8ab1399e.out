@@ -1,0 +1,93 @@
+Expressions keyword=none
+  Call name="outer"
+    args:
+      Call name="inner"
+        args:
+          NumberLiteral value="1" kind=i32
+        block:
+          Block args=[] splat=none:
+            NumberLiteral value="2" kind=i32
+  Call name="outer"
+    args:
+      Call name="inner"
+        args:
+          NumberLiteral value="1" kind=i32
+        named_args:
+          NamedArgument name="key":
+            NumberLiteral value="3" kind=i32
+        block:
+          Block args=[] splat=none:
+            NumberLiteral value="4" kind=i32
+  Call name="outer"
+    args:
+      Call name="inner"
+        args:
+          NumberLiteral value="1" kind=i32
+    block:
+      Block args=[] splat=none:
+        NumberLiteral value="5" kind=i32
+  Call name="outer"
+    args:
+      Call name="inner"
+    block:
+      Block args=[] splat=none:
+        NumberLiteral value="6" kind=i32
+  Call name="outer"
+    args:
+      Call name="inner"
+        obj:
+          Call name="receiver"
+        args:
+          NumberLiteral value="1" kind=i32
+    block:
+      Block args=[] splat=none:
+        NumberLiteral value="7" kind=i32
+  Call name="outer"
+    args:
+      Call name="first"
+        args:
+          Call name="inner"
+            args:
+              NumberLiteral value="1" kind=i32
+            block:
+              Block args=[] splat=none:
+                NumberLiteral value="8" kind=i32
+  Assign
+    target:
+      Var name="x"
+    value:
+      Call name="outer"
+        args:
+          Call name="inner"
+            args:
+              NumberLiteral value="1" kind=i32
+            block:
+              Block args=[a, b] splat=none:
+                Var name="a"
+  Call name="outer"
+    args:
+      Call name="inner"
+        block:
+          Block args=[] splat=none:
+            NumberLiteral value="9" kind=i32
+  Call name="outer"
+    args:
+      Call name="inner"
+        args:
+          NumberLiteral value="1" kind=i32
+        block:
+          Block args=[] splat=none:
+            NumberLiteral value="9" kind=i32
+  Assign
+    target:
+      Var name="count"
+    value:
+      NumberLiteral value="1" kind=i32
+  Call name="count"
+    block:
+      Block args=[] splat=none:
+        Var name="count"
+  Call name="count"
+    block:
+      Block args=[] splat=none:
+        Var name="count"

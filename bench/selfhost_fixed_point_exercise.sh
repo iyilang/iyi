@@ -168,7 +168,7 @@ else
 fi
 # The hosted compiler: bin/iyi, or on Windows the binary it runs (bench/lib/peak_working_set.ps1 starts an executable,
 # not a shell script).
-HOSTED="$REPO/bin/iyi"
+HOSTED="$REPO/bench/lib/hosted"
 [ "$HOST_OS" = windows ] && HOSTED="$REPO/.build/iyi.exe"
 [ -x "$HOSTED" ] || setup_fail "$HOSTED is not built (make iyi)"
 [ -f "$REPO/$ROOT" ] || setup_fail "$REPO/$ROOT is missing"

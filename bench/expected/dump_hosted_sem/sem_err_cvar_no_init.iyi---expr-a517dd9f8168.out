@@ -1,0 +1,1 @@
+ERROR: class variable '@@x' of Foo is not nilable (it's Int32) so it must have an initializer

@@ -1,0 +1,12 @@
+In macro_raise_def.iyi:2:6
+
+ 2 | {% raise "no such kind: #{kind}" %}
+        ^----
+Error: no such kind: :blue
+
+
+In macro_raise_def.iyi:5:1
+
+ 5 | def f : Nil
+     ^
+Error: no such kind: :blue

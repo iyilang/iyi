@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_return_bare.cross.x86_64-pc-windows-msvc.ll",
+   "lower_return_bare.iyi-32136e29e40c.0"
+  ],
+  [
+   "@TMP0@/lower_return_bare.cross.x86_64-pc-windows-msvc.o",
+   "lower_return_bare.iyi-32136e29e40c.1"
+  ]
+ ]
+}

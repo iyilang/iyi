@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In break_in_defer.iyi:3:9
+
+ 3 | defer break
+           ^
+Error: `break` can't leave a `defer`
+
+A `defer` runs while its scope is already being left — by a return, by `!`, by a panic — so its cleanup has no answer of its own to give and nowhere to jump to. Let it run to its end, and answer from the scope. See SPEC.md III.1.4.

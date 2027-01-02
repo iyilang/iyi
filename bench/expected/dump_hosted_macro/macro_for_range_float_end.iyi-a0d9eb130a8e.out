@@ -1,0 +1,7 @@
+site 0 MacroFor 0:0 text=" 1,  2, "
+site 1 MacroFor 0:0 text=" 1,  2, "
+site 2 MacroFor 0:0 text=" 1, "
+site 3 MacroFor 0:0 text=""
+site 4 MacroFor 0:0 text=" 1_u8,  2_u8, "
+site 5 MacroFor 0:0 text=" 'a', 0,  'b', 1,  'c', 2, "
+output text="  [ 1,  2, \n    1,  2, \n    1, \n   \n    1_u8,  2_u8, \n    'a', 0,  'b', 1,  'c', 2, ]\n"

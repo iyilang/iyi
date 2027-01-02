@@ -20,7 +20,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 require_test_host || exit 1
 . "$REPO/bench/floor_base.sh" || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
-BOOTSTRAP="$REPO/bin/iyi"
+BOOTSTRAP="$REPO/bench/lib/hosted"
 ENTRY="$REPO/src/compiler/stage1.iyi"
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1

@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_dispatch_visitor_self.o -o @TMP0@/lowcall_dispatch_visitor_self  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

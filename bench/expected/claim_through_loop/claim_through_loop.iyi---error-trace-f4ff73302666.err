@@ -1,0 +1,5 @@
+In claim_through_loop.iyi:3:3
+
+ 3 | @[SafeReach("only read")]
+     ^
+Error: @[SafeReach] on `@@rows` is refused: nothing proves every thread may reach it safely. `found << 1` in `Table.add` at claim_through_loop.iyi:12:11 writes it (`Array#<<` assigns `@size`, in `@size = @size + 1`), and it may run once a parallel task has started, behind no lock the compiler can name: the block `spawn_pooled` runs as a parallel task, at claim_through_loop.iyi:18:5, which calls `Table.add`. SafeReach is proven when the state's type is Share (a `Mutex`, an `Atomic`, a `List`, a value nothing writes), when every write - and every read once a parallel task may run - is behind one lock the compiler can name (a `Mutex#lock` on a constant or a class variable), or when every write comes before the first parallel task can start: in its initializer, at module init, or in top-level code before the first spawn (SPEC.md III.4.4)

@@ -1,0 +1,89 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i8 @.2A.multiply.3C.Int8.2C..20.UInt32.3E..3A.Int8(i8 -1, i32 129) #5
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable
+define internal void @__crystal_raise_overflow() #0 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i8 @.2A.multiply.3C.Int8.2C..20.UInt32.3E..3A.Int8(i8 %a, i32 %b) #1 {
+entry:
+  %0 = icmp slt i8 %a, 0
+  %1 = sub i8 0, %a
+  %2 = select i1 %0, i8 %1, i8 %a
+  %3 = zext i8 %2 to i32
+  %4 = call { i32, i1 } @llvm.umul.with.overflow.i32(i32 %3, i32 %b)
+  %5 = extractvalue { i32, i1 } %4, 0
+  %6 = extractvalue { i32, i1 } %4, 1
+  %7 = trunc i32 %5 to i8
+  %8 = zext i8 %7 to i32
+  %9 = icmp ne i32 %5, %8
+  %10 = or i1 %6, %9
+  %11 = call i1 @llvm.expect.i1(i1 %10, i1 false)
+  br i1 %11, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %12 = trunc i32 %5 to i8
+  %13 = zext i1 %0 to i8
+  %14 = add i8 127, %13
+  %15 = icmp ugt i8 %12, %14
+  %16 = call i1 @llvm.expect.i1(i1 %15, i1 false)
+  br i1 %16, label %overflow1, label %normal2
+
+overflow1:                                        ; preds = %normal
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal2:                                          ; preds = %normal
+  %17 = sub i8 0, %12
+  %18 = select i1 %0, i8 %17, i8 %12
+  ret i8 %18
+}
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32) #2
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(none)
+declare i1 @llvm.expect.i1(i1, i1) #3
+
+; Function Attrs: noreturn
+declare void @exit(i32) #4
+
+attributes #0 = { noreturn uwtable }
+attributes #1 = { uwtable }
+attributes #2 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #3 = { nocallback nofree nosync nounwind willreturn memory(none) }
+attributes #4 = { noreturn }
+attributes #5 = { noinline }

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/hosted-arm64.ll",
+   "low_gc_barrier.iyi-66fecece0b61.0.gz"
+  ],
+  [
+   "@TMP0@/hosted-arm64.o",
+   "low_gc_barrier.iyi-66fecece0b61.1.gz"
+  ]
+ ]
+}

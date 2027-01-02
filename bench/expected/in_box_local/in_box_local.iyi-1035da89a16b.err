@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In in_box_local.iyi:38:30
+
+ 38 | g.spawn(in: counter) { |n| b.n }
+                                 ^
+Error: the block spawn(in: counter) runs in another unit captures `b : Box`, which is not Share: Box's field @n is given a setter `n=` (SPEC.md III.4.4)

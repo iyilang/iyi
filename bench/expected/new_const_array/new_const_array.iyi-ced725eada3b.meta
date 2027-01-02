@@ -1,0 +1,25 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_assigned_after.iyi",
+   "new_const_array.iyi-ced725eada3b.0"
+  ],
+  [
+   "@TMP0@/boundary/new_assigned_in_group.iyi",
+   "new_const_array.iyi-ced725eada3b.1"
+  ],
+  [
+   "@TMP0@/boundary/new_const_share.iyi",
+   "new_const_array.iyi-ced725eada3b.2"
+  ],
+  [
+   "@TMP0@/boundary/new_generic_share.native-boundary-compiler",
+   "new_const_array.iyi-ced725eada3b.3.gz"
+  ],
+  [
+   "@TMP0@/boundary/new_share_local.native-boundary-compiler",
+   "new_const_array.iyi-ced725eada3b.4.gz"
+  ]
+ ]
+}

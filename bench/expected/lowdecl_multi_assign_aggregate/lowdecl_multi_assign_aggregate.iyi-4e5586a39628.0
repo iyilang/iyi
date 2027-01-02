@@ -1,0 +1,150 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"Tuple(NumberBox, RefBox)" = type { %NumberBox, ptr }
+%NumberBox = type { i32 }
+%RefBox = type { i32, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"RefBox:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %__temp_1 = alloca %"Tuple(NumberBox, RefBox)", align 8
+  %a = alloca %NumberBox, align 8
+  %__temp_2 = alloca %"Tuple(NumberBox, RefBox)", align 8
+  %b = alloca ptr, align 8
+  %0 = alloca %"Tuple(NumberBox, RefBox)", align 8
+  %1 = alloca %"Tuple(NumberBox, RefBox)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %2 = call %"Tuple(NumberBox, RefBox)" @"*boxes:Tuple(NumberBox, RefBox)"() #4
+  store %"Tuple(NumberBox, RefBox)" %2, ptr %0, align 8
+  %3 = load %"Tuple(NumberBox, RefBox)", ptr %0, align 8
+  store %"Tuple(NumberBox, RefBox)" %3, ptr %__temp_1, align 8
+  %4 = getelementptr inbounds i8, ptr %__temp_1, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %__temp_1, i32 0, i32 0
+  %6 = load %NumberBox, ptr %5, align 4
+  store %NumberBox %6, ptr %a, align 4
+  %7 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %__temp_1, i32 0, i32 1
+  %8 = load ptr, ptr %7, align 8
+  %9 = call %"Tuple(NumberBox, RefBox)" @"*boxes:Tuple(NumberBox, RefBox)"() #4
+  store %"Tuple(NumberBox, RefBox)" %9, ptr %1, align 8
+  %10 = load %"Tuple(NumberBox, RefBox)", ptr %1, align 8
+  store %"Tuple(NumberBox, RefBox)" %10, ptr %__temp_2, align 8
+  %11 = getelementptr inbounds i8, ptr %__temp_2, i64 4
+  store i32 0, ptr %11, align 4
+  %12 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %__temp_2, i32 0, i32 0
+  %13 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %__temp_2, i32 0, i32 1
+  %14 = load ptr, ptr %13, align 8
+  store ptr %14, ptr %b, align 8
+  %15 = getelementptr inbounds %NumberBox, ptr %a, i32 0, i32 0
+  %16 = load i32, ptr %15, align 4
+  %17 = load ptr, ptr %b, align 8
+  %18 = getelementptr inbounds %RefBox, ptr %17, i32 0, i32 1
+  %19 = load i32, ptr %18, align 4
+  %20 = add i32 %16, %19
+  call void @exit(i32 %20)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"Tuple(NumberBox, RefBox)" @"*boxes:Tuple(NumberBox, RefBox)"() #1 {
+alloca:
+  %0 = alloca %"Tuple(NumberBox, RefBox)", align 8
+  %1 = alloca %NumberBox, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %2 = call %NumberBox @"*NumberBox::new<Int32>:NumberBox"(i32 7)
+  store %NumberBox %2, ptr %1, align 4
+  %3 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %0, i32 0, i32 0
+  %4 = load %NumberBox, ptr %1, align 4
+  store %NumberBox %4, ptr %3, align 4
+  %5 = call ptr @"*RefBox::new<Int32>:RefBox"(i32 9)
+  %6 = getelementptr inbounds %"Tuple(NumberBox, RefBox)", ptr %0, i32 0, i32 1
+  store ptr %5, ptr %6, align 8
+  %7 = load %"Tuple(NumberBox, RefBox)", ptr %0, align 8
+  ret %"Tuple(NumberBox, RefBox)" %7
+}
+
+; Function Attrs: uwtable(sync)
+define internal %NumberBox @"*NumberBox::new<Int32>:NumberBox"(i32 %value) #1 {
+alloca:
+  %_ = alloca %NumberBox, align 8
+  %0 = alloca %NumberBox, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%NumberBox, ptr null, i32 1) to i64), i1 false)
+  %1 = load %NumberBox, ptr %0, align 4
+  store %NumberBox %1, ptr %_, align 4
+  %2 = call i32 @"*NumberBox#initialize<Int32>:Int32"(ptr %_, i32 %value)
+  %3 = load %NumberBox, ptr %_, align 4
+  ret %NumberBox %3
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*NumberBox#initialize<Int32>:Int32"(ptr %self, i32 %value) #1 {
+entry:
+  %0 = getelementptr inbounds %NumberBox, ptr %self, i32 0, i32 0
+  store i32 %value, ptr %0, align 4
+  ret i32 %value
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*RefBox::new<Int32>:RefBox"(i32 %value) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%RefBox, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%RefBox, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %RefBox, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"RefBox:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call i32 @"*RefBox#initialize<Int32>:Int32"(ptr %3, i32 %value)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*RefBox#initialize<Int32>:Int32"(ptr %self, i32 %value) #1 {
+entry:
+  %0 = getelementptr inbounds %RefBox, ptr %self, i32 0, i32 1
+  store i32 %value, ptr %0, align 4
+  ret i32 %value
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

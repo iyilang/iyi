@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_private_dispatch.iyi:18:18
+
+ 18 | puts vis_pick(1).foo
+                       ^--
+Error: private method 'foo' called for VisArmChild

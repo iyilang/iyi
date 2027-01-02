@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_dead_refuse_infer.iyi:27:16
+
+ 27 | a = [1, 2].map { |i| t.v + i }
+                 ^--
+Error: can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says

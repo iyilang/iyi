@@ -1,0 +1,3 @@
+match_holder.put(instance(MatchDog)) => MatchHolder(MatchAnimal)::put(MatchAnimal+) -> Nil [cover all]
+match_holder.put(instance(MatchCat)) => MatchHolder(MatchAnimal)::put(MatchAnimal+) -> Nil [cover all]
+match_holder.put(instance(Int32)) => none

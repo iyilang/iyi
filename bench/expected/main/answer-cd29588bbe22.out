@@ -1,0 +1,38 @@
+told 1
+told 2
+told 3
+true
+2
+false
+1
+4
+4
+4
+7
+7
+4
+[3, 7]
+xtrue
+1
+3
+3
+true
+1
+2
+3
+true
+1
+6
+6
+false
+true
+false
+1
+true
+Array(Bool)
+Hash(Int32, Bool)
+Nil
+Pointer(Int32)
+told [1]
+Array(Array(Int32))
+0

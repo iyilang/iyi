@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_reference_storage_virtual_refused.iyi:13:25
+
+ 13 | storage = uninitialized ReferenceStorage(Animal)
+                              ^
+Error: Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageVirtualRefused::Animal+ (T must be a reference type)

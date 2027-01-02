@@ -1,0 +1,15 @@
+Expressions: Int32
+  Macro: Nil
+  Def: Nil
+    name: status_code
+  Assign: Int32
+    target:
+      Var: Int32
+        name: res
+    value:
+      Call: Int32
+        name: status_code
+        target_def: status_code: Int32
+        target_body:
+          NumberLiteral: Int32
+            value: 200

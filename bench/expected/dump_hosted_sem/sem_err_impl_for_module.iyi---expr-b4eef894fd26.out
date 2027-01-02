@@ -1,0 +1,1 @@
+ERROR: can't implement Show for Helpers, it's a module. A trait is implemented for a type, and a module is not one: every type that includes Helpers would get Show with no impl of its own for R-3 to check, which is the `include` hole II.8 refuses — implement Show for each type instead (SPEC.md II.8)

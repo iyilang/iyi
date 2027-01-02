@@ -1,0 +1,1 @@
+cc @TMP0@/lowdecl_block_branch_storage.o -o @TMP0@/lowdecl_block_branch_storage  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

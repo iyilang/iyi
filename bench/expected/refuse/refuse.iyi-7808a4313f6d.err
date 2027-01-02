@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In refuse.iyi:1:1
+
+ 1 | import example.test/user/libz/deep
+     ^
+Error: no requirement covers 'example.test/user/libz/deep'. A dotted path is a package (SPEC.md III.7); the file that declares one is `iyi.mod`, at the root the entry's `module` header names or beside the entry, as `require example.test/user/libz/deep v1.2.3`, or the package the module is inside (`example.test/user/libz` or `example.test/user`) - `iyi mod tidy` finds which

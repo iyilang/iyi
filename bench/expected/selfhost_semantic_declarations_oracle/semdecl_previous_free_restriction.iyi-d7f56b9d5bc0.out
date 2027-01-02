@@ -1,0 +1,16 @@
+Type: OverrideOwner (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  parents: [Struct]
+  Def: select
+    visibility: public
+    abstract: false
+    args: [value : T, other : U]
+    return_type: T
+  Def: select
+    visibility: public
+    abstract: false
+    args: [value : T, other : U]
+    return_type: T

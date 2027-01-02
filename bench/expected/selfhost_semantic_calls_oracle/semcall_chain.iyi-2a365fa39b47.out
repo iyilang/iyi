@@ -1,0 +1,17 @@
+Foo.make(1).bar(1) => Foo::bar(Int32) -> String [cover all]
+Foo.make(1).bar("a") => Foo::bar(String) -> Int32 [cover all]
+Foo.make(1).bar(true) => none
+Foo.make(1).dflt(1) => Foo::dflt(Int32, String) -> Int32 [cover all]
+Foo.make(1).dflt(1, "b") => Foo::dflt(Int32, String) -> Int32 [cover all]
+Foo.make(1).dflt(1, "b", 2) => none
+Foo.make(1).dflt() => none
+Foo.make(1).qux(nil) => none
+Foo.make(1).nope(1) => none
+Bar.make2(1).bar(1) => Bar::bar(Int32) -> String [cover all]
+Bar.make2(1).qux(1) => Bar::qux(Int32) -> Nil [cover all]
+Bar.make2(1).qux("a") => Bar::qux(String) -> Nil [cover all]
+Bar.make2(1).qux() => none
+Bar.make2(1).bool(true) => Bar::bool(Bool) -> Bool [cover all]
+Bar.make2(1).dflt(1) => Bar::dflt(Int32, String) -> Int32 [cover all]
+Foo.make(nil).bar(1) => error: receiver is not resolvable
+Foo.nope(1).bar(1) => error: receiver is not resolvable

@@ -1,0 +1,4 @@
+Showing last frame. Use --error-trace for full trace.
+
+error in line 2
+Error: `read_file` at @REPO@/bench/fixtures/magic_names/refused_spoof.iyi (reported at macro_run_dep/app/x.iyi:2) cannot access "macro_run_dep/app/data.txt": compile-time paths must stay inside the macro's package or the standard library

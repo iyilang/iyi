@@ -1,0 +1,20 @@
+Shared Base Reference Object
+3
+[1, 2]
+0
+[Int32]
+[K, V]
+7
+NumberLiteral 5
+TypeNode Item
+NumberLiteral 5
+Path Item
+52
+52
+53
+53
+1
+-1
+1
+[Int32, Tuple(Char, Bool)]
+(Array(Int32) | Nil)

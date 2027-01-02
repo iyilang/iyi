@@ -1,0 +1,8 @@
+iyi: panic: in the library
+  at @REPO@/bench/fixtures/backtrace/bt_require_lib.iyi:7
+0   helper at @REPO@/bench/fixtures/backtrace/bt_require_lib.iyi:7:5
+1   run at @REPO@/bench/fixtures/backtrace/bt_require_lib.iyi:3:5
+2   __iyi_main at @REPO@/bench/fixtures/backtrace/bt_require.iyi:7:1
+3   __iyi_program at @REPO@/src/iyi/prelude.iyi:12520:3
+4   __iyi_enter at @REPO@/src/iyi/prelude.iyi:12505:3
+5   main at @REPO@/src/iyi/prelude.iyi:13689:3

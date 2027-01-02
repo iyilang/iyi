@@ -1,0 +1,69 @@
+Type: Ints (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: Ints#@value
+    type: Int32
+  IvarOrder: [@value]
+  parents: [Source(Int32), Struct]
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : Int32]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : Int32]
+    return_type: nil
+Type: Source (generic trait)
+  visibility: public
+  abstract: false
+  type_vars: [Elem]
+  assoc_types: [Elem]
+  Def: first
+    visibility: public
+    abstract: true
+    args: []
+    return_type: Elem
+  Def: paired
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Wrapped(self, U)
+  Def: wrapped
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Wrapped(self, Elem)
+Type: Wrapped (struct)
+  visibility: public
+  abstract: false
+  type_vars: [I, T]
+  superclass: Struct
+  Ivar: Wrapped#@inner
+    type: I
+  Ivar: Wrapped#@sample
+    type: T
+  IvarOrder: [@inner, @sample]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [inner : I, sample : T]
+    return_type: nil
+  Def: inner
+    visibility: public
+    abstract: false
+    args: []
+    return_type: I
+  Def: new
+    visibility: public
+    abstract: false
+    args: [inner : I, sample : T]
+    return_type: nil

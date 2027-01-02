@@ -1,0 +1,21 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/claim_name_only_read.native-boundary-compiler",
+   "new_module_frozen.iyi-08dbf62f8a48.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_again.iyi",
+   "new_module_frozen.iyi-08dbf62f8a48.1"
+  ],
+  [
+   "@TMP0@/boundary/new_module_field.hosted",
+   "new_module_frozen.iyi-08dbf62f8a48.2"
+  ],
+  [
+   "@TMP0@/boundary/new_module_field.hosted.txt",
+   "new_module_frozen.iyi-08dbf62f8a48.3"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_module_frozen.hosted"
+}

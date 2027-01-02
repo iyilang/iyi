@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In derive_macro_raise.iyi:3:8
+
+ 3 | struct Point
+            ^
+Error: refuses takes no struct

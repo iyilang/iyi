@@ -1,0 +1,28 @@
+Type: Map (trait)
+  visibility: public
+  abstract: false
+  Def: map
+    visibility: public
+    abstract: true
+    args: [x : U]
+    return_type: U
+Type: Y (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Map, Struct]
+  Def: map
+    visibility: public
+    abstract: false
+    args: [x : U]
+    return_type: U
+Type: Z (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Map, Struct]
+  Def: map
+    visibility: public
+    abstract: false
+    args: [x : V]
+    return_type: V

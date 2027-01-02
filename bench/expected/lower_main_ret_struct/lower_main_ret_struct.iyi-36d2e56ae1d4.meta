@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_main_ret_struct.cross.x86_64-pc-windows-msvc.ll",
+   "lower_main_ret_struct.iyi-36d2e56ae1d4.0"
+  ],
+  [
+   "@TMP0@/lower_main_ret_struct.cross.x86_64-pc-windows-msvc.o",
+   "lower_main_ret_struct.iyi-36d2e56ae1d4.1"
+  ]
+ ]
+}

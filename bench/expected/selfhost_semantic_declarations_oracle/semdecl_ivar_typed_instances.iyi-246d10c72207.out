@@ -1,0 +1,99 @@
+Type: Box (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  Ivar: Box#@value
+    type: T
+  Ivar: Box#@items
+    type: Array(T)
+  IvarOrder: [@value, @items]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@boxed
+    type: Box(Int32)
+  Ivar: Holder#@pair
+    type: Pair(String, Int64)
+  Ivar: Holder#@nest
+    type: Nest(UInt8)
+  IvarOrder: [@boxed, @pair, @nest]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [boxed : Box(Int32), pair : Pair(String, Int64), nest : Nest(UInt8)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [boxed : Box(Int32), pair : Pair(String, Int64), nest : Nest(UInt8)]
+    return_type: nil
+Type: Nest (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  Ivar: Nest#@inner
+    type: Array(T)
+  IvarOrder: [@inner]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [inner : Array(T)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [inner : Array(T)]
+    return_type: nil
+Type: Pair (class)
+  visibility: public
+  abstract: false
+  type_vars: [A, B]
+  superclass: Reference
+  Ivar: Pair#@first
+    type: A
+  Ivar: Pair#@second
+    type: (B | Nil)
+  IvarOrder: [@first, @second]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [first : A, second : B | ::Nil = nil]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [first : A, second : B | ::Nil = nil]
+    return_type: nil
+Type: Box(Int32) (instance)
+  Ivar: Box(Int32)#@value
+    type: Int32
+  Ivar: Box(Int32)#@items
+    type: Array(Int32)
+  IvarOrder: [@value, @items]
+Type: Nest(UInt8) (instance)
+  Ivar: Nest(UInt8)#@inner
+    type: Array(UInt8)
+  IvarOrder: [@inner]
+Type: Pair(String, Int64) (instance)
+  Ivar: Pair(String, Int64)#@first
+    type: String
+  Ivar: Pair(String, Int64)#@second
+    type: (Int64 | Nil)
+  IvarOrder: [@first, @second]

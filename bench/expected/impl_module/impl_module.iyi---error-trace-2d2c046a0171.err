@@ -1,0 +1,7 @@
+In impl_module.iyi:6:6
+
+ 6 | impl Enumerable for Row
+          ^---------
+Error: can't implement Enumerable(T), it's a generic module. Only a trait can be implemented
+
+`Enumerable` comes with `import std/enumerable::{Enumerable}`.

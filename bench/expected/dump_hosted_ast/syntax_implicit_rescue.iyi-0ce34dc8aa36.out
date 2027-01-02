@@ -1,0 +1,506 @@
+Expressions keyword=none
+  Def name="def_rescue_alone"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            body:
+              NumberLiteral value="2" kind=i32
+  Def name="def_rescue_typed"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            types:
+              Path names=ArgumentError global=false
+            body:
+              NumberLiteral value="2" kind=i32
+  Def name="def_rescue_variable"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name="error"
+            body:
+              Var name="error"
+  Def name="def_rescue_variable_typed"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name="error"
+            types:
+              Path names=ArgumentError global=false
+            body:
+              Var name="error"
+  Def name="def_rescue_several_types"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            types:
+              Path names=ArgumentError global=false
+              Path names=KeyError global=false
+            body:
+              NumberLiteral value="2" kind=i32
+  Def name="def_rescue_several_clauses"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            types:
+              Path names=ArgumentError global=false
+            body:
+              NumberLiteral value="2" kind=i32
+          Rescue name=nil
+            body:
+              NumberLiteral value="3" kind=i32
+  Def name="def_rescue_else"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            body:
+              NumberLiteral value="2" kind=i32
+        else:
+          NumberLiteral value="3" kind=i32
+  Def name="def_ensure_alone"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        ensure:
+          NumberLiteral value="4" kind=i32
+  Def name="def_rescue_else_ensure"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            body:
+              NumberLiteral value="2" kind=i32
+        else:
+          NumberLiteral value="3" kind=i32
+        ensure:
+          NumberLiteral value="4" kind=i32
+  FunDef name="fun_rescue_alone" real_name="fun_rescue_alone"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            body:
+              NumberLiteral value="2" kind=i32
+  FunDef name="fun_rescue_typed" real_name="fun_rescue_typed"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            types:
+              Path names=ArgumentError global=false
+            body:
+              NumberLiteral value="2" kind=i32
+  FunDef name="fun_rescue_variable" real_name="fun_rescue_variable"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name="error"
+            body:
+              Var name="error"
+  FunDef name="fun_rescue_variable_typed" real_name="fun_rescue_variable_typed"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name="error"
+            types:
+              Path names=ArgumentError global=false
+            body:
+              Var name="error"
+  FunDef name="fun_rescue_several_types" real_name="fun_rescue_several_types"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            types:
+              Path names=ArgumentError global=false
+              Path names=KeyError global=false
+            body:
+              NumberLiteral value="2" kind=i32
+  FunDef name="fun_rescue_several_clauses" real_name="fun_rescue_several_clauses"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            types:
+              Path names=ArgumentError global=false
+            body:
+              NumberLiteral value="2" kind=i32
+          Rescue name=nil
+            body:
+              NumberLiteral value="3" kind=i32
+  FunDef name="fun_rescue_else" real_name="fun_rescue_else"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            body:
+              NumberLiteral value="2" kind=i32
+        else:
+          NumberLiteral value="3" kind=i32
+  FunDef name="fun_ensure_alone" real_name="fun_ensure_alone"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        ensure:
+          NumberLiteral value="4" kind=i32
+  FunDef name="fun_rescue_else_ensure" real_name="fun_rescue_else_ensure"
+    body:
+      ExceptionHandler implicit=true suffix=false
+        body:
+          NumberLiteral value="1" kind=i32
+        rescues:
+          Rescue name=nil
+            body:
+              NumberLiteral value="2" kind=i32
+        else:
+          NumberLiteral value="3" kind=i32
+        ensure:
+          NumberLiteral value="4" kind=i32
+  Call name="each"
+    obj:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[item] splat=none:
+        ExceptionHandler implicit=true suffix=false
+          body:
+            Var name="item"
+          rescues:
+            Rescue name=nil
+              body:
+                NumberLiteral value="2" kind=i32
+  Call name="each"
+    obj:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[item] splat=none:
+        ExceptionHandler implicit=true suffix=false
+          body:
+            Var name="item"
+          rescues:
+            Rescue name=nil
+              types:
+                Path names=ArgumentError global=false
+              body:
+                NumberLiteral value="2" kind=i32
+  Call name="each"
+    obj:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[item] splat=none:
+        ExceptionHandler implicit=true suffix=false
+          body:
+            Var name="item"
+          rescues:
+            Rescue name="error"
+              body:
+                Var name="error"
+  Call name="each"
+    obj:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[item] splat=none:
+        ExceptionHandler implicit=true suffix=false
+          body:
+            Var name="item"
+          rescues:
+            Rescue name="error"
+              types:
+                Path names=ArgumentError global=false
+              body:
+                Var name="error"
+  Call name="each"
+    obj:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[item] splat=none:
+        ExceptionHandler implicit=true suffix=false
+          body:
+            Var name="item"
+          rescues:
+            Rescue name=nil
+              types:
+                Path names=ArgumentError global=false
+                Path names=KeyError global=false
+              body:
+                NumberLiteral value="2" kind=i32
+  Call name="each"
+    obj:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[item] splat=none:
+        ExceptionHandler implicit=true suffix=false
+          body:
+            Var name="item"
+          rescues:
+            Rescue name=nil
+              types:
+                Path names=ArgumentError global=false
+              body:
+                NumberLiteral value="2" kind=i32
+            Rescue name=nil
+              body:
+                NumberLiteral value="3" kind=i32
+  Call name="each"
+    obj:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[item] splat=none:
+        ExceptionHandler implicit=true suffix=false
+          body:
+            Var name="item"
+          rescues:
+            Rescue name=nil
+              body:
+                NumberLiteral value="2" kind=i32
+          else:
+            NumberLiteral value="3" kind=i32
+  Call name="each"
+    obj:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[item] splat=none:
+        ExceptionHandler implicit=true suffix=false
+          body:
+            Var name="item"
+          ensure:
+            NumberLiteral value="4" kind=i32
+  Call name="each"
+    obj:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[item] splat=none:
+        ExceptionHandler implicit=true suffix=false
+          body:
+            Var name="item"
+          rescues:
+            Rescue name=nil
+              body:
+                NumberLiteral value="2" kind=i32
+          else:
+            NumberLiteral value="3" kind=i32
+          ensure:
+            NumberLiteral value="4" kind=i32
+  Assign
+    target:
+      Var name="proc_rescue_alone"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="item"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            ExceptionHandler implicit=true suffix=false
+              body:
+                Var name="item"
+              rescues:
+                Rescue name=nil
+                  body:
+                    NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="proc_rescue_typed"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="item"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            ExceptionHandler implicit=true suffix=false
+              body:
+                Var name="item"
+              rescues:
+                Rescue name=nil
+                  types:
+                    Path names=ArgumentError global=false
+                  body:
+                    NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="proc_rescue_variable"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="item"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            ExceptionHandler implicit=true suffix=false
+              body:
+                Var name="item"
+              rescues:
+                Rescue name="error"
+                  body:
+                    Var name="error"
+  Assign
+    target:
+      Var name="proc_rescue_variable_typed"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="item"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            ExceptionHandler implicit=true suffix=false
+              body:
+                Var name="item"
+              rescues:
+                Rescue name="error"
+                  types:
+                    Path names=ArgumentError global=false
+                  body:
+                    Var name="error"
+  Assign
+    target:
+      Var name="proc_rescue_several_types"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="item"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            ExceptionHandler implicit=true suffix=false
+              body:
+                Var name="item"
+              rescues:
+                Rescue name=nil
+                  types:
+                    Path names=ArgumentError global=false
+                    Path names=KeyError global=false
+                  body:
+                    NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="proc_rescue_several_clauses"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="item"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            ExceptionHandler implicit=true suffix=false
+              body:
+                Var name="item"
+              rescues:
+                Rescue name=nil
+                  types:
+                    Path names=ArgumentError global=false
+                  body:
+                    NumberLiteral value="2" kind=i32
+                Rescue name=nil
+                  body:
+                    NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="proc_rescue_else"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="item"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            ExceptionHandler implicit=true suffix=false
+              body:
+                Var name="item"
+              rescues:
+                Rescue name=nil
+                  body:
+                    NumberLiteral value="2" kind=i32
+              else:
+                NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="proc_ensure_alone"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="item"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            ExceptionHandler implicit=true suffix=false
+              body:
+                Var name="item"
+              ensure:
+                NumberLiteral value="4" kind=i32
+  Assign
+    target:
+      Var name="proc_rescue_else_ensure"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="item"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            ExceptionHandler implicit=true suffix=false
+              body:
+                Var name="item"
+              rescues:
+                Rescue name=nil
+                  body:
+                    NumberLiteral value="2" kind=i32
+              else:
+                NumberLiteral value="3" kind=i32
+              ensure:
+                NumberLiteral value="4" kind=i32

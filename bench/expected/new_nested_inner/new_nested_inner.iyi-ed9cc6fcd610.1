@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In new_nested_inner_unit.iyi:38:27
+
+ 38 | g.spawn(unit: :new) { b.n }
+                            ^
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread captures `b : Box`, which is not Share: Box's field @n is given a setter `n=` (SPEC.md III.4.4)

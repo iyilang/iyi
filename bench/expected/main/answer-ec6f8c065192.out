@@ -1,0 +1,57 @@
+true
+true
+up
+true
+false
+false
+none
+true
+true
+false
+only
+true
+true
+false
+only
+kept 4
+kept 5
+kept Int32 6 1
+true
+kept Int32 7 3
+kept 8
+low 4 m
+low 5 m
+low Int32 6 2
+true
+low Int32 7 3
+low 8 m
+own [4, 4]
+own [5, 5]
+kept Int32 6 1
+true
+kept Int32 7 3
+own [8, 8]
+own [4, 4]
+own [5, 5]
+kept Int32 6 1
+true
+kept Int32 7 3
+own [8, 8]
+far [4]
+far [5]
+low Int32 6 2
+true
+low Int32 7 3
+far [8]
+low Int32 9 2
+own [9, 9]
+0
+0
+false
+4
+4
+true
+raw 3
+raw 3
+low 3 5
+low 3 5

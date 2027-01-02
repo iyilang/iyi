@@ -1,0 +1,9 @@
+Alias: AnyGreetable = (Person | Robot) (ReferenceUnionType)
+Trait: Greetable
+Alias: OptionalGreetable = (Person | Robot | Nil) (NilableReferenceUnionType)
+Class: Person (superclass: Reference)
+  virtual: Person
+  metaclass: Person.class
+Class: Robot (superclass: Reference)
+  virtual: Robot
+  metaclass: Robot.class

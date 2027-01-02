@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/visited.o -o @TMP0@/corpus/visited  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

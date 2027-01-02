@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_cvar_pointerof.o -o @TMP0@/lowglob_cvar_pointerof  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

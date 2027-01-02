@@ -1,0 +1,1 @@
+cc @TMP0@/lowdowncast_nilable_as.o -o @TMP0@/lowdowncast_nilable_as  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

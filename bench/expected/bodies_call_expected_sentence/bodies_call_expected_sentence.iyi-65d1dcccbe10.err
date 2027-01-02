@@ -1,0 +1,13 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_call_expected_sentence.iyi:24:20
+
+ 24 | puts sentence_take(1.5)
+                         ^
+Error: expected argument #1 to 'sentence_take' to be Array(SentenceTy), Int32, SentenceC or String, not Float64
+
+Overloads are:
+ - sentence_take(x : String)
+ - sentence_take(x : Int32)
+ - sentence_take(x : SentenceC)
+ - sentence_take(x : Array(SentenceTy))

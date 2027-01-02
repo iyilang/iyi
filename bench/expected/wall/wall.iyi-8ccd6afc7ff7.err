@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/mp_h/cache/mod/example.test/user/liba@v1.1.0/liba.iyi:3:1
+
+ 3 | import util::{who}
+     ^
+Error: `import util` names a module this file does not reach — it is in the program only because some other file imported it. Import it from this file, or have a module this file imports re-export it with `pub import util` (SPEC.md R-1, R-2b)

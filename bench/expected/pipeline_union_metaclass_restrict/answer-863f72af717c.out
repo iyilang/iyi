@@ -1,0 +1,18 @@
+Class: Class Class Class Class
+Object.class: Object.class Object.class Object.class Object.class
+Union.class: other other other other
+Value.class: other Value.class Value.class other
+Reference.class: other other other Reference.class
+Number.class: other other Number.class other
+Int32.class: other other other other
+(Int32 | String).class: (Int32 | String).class other other other
+T.class: T.class (Int32 | String) T.class (Int32 | Nil) T.class (Float64 | Int32) T.class (Bar | Foo)
+T: T Class T Class T Class T Class
+Object: Object Object Object Object
+Value: Value Value Value Value
+Class | Nil: Class | Nil Class | Nil Class | Nil Class | Nil
+alternatives: other other other other
+Union.class then Class: Class Class Class Class
+2
+(Int32 | String)
+true

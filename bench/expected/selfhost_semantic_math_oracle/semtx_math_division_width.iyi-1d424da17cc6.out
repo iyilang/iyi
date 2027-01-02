@@ -1,0 +1,4 @@
+3: value=0 kind=i8
+4: value=100 kind=i8
+5: value=0 kind=u8
+6: value=200 kind=u8

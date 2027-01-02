@@ -1,0 +1,12 @@
+In cast_in_closure.iyi:8:1
+
+ 8 | run(1)
+     ^--
+Error: instantiating 'run(Int32)'
+
+
+In cast_in_closure.iyi:3:15
+
+ 3 | kept = -> { held.as(Int32) }
+                 ^
+Error: can't cast (Float64 | String) to Int32

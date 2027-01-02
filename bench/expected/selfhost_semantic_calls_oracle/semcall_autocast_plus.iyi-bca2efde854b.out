@@ -1,0 +1,3 @@
+byte_ptr.+(1) => Pointer(UInt8)::+(Int64) -> Pointer(UInt8) [cover all]
+byte_ptr.+(instance(Int32)) => Pointer(UInt8)::+(Int64) -> Pointer(UInt8) [cover all]
+wide(1) => error: ambiguous call, implicit cast of 1 matches all of Int64, Int8

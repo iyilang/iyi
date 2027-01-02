@@ -1,0 +1,8 @@
+1:1 TraitDef Nil
+2:3 Def Nil
+5:1 ClassDef Nil
+8:1 ImplDef Nil
+9:3 Def Nil
+14:1 Def Nil
+18:1 Call String
+18:1 Call User

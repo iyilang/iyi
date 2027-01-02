@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_private_pos_alias.iyi:12:20
+
+ 12 | alias TcPosAlias = TcPos::Inn
+                         ^---------
+Error: private constant TcPos::Inn referenced

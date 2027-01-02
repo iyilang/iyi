@@ -1,0 +1,24 @@
+alias
+free
+alias
+alias
+(Int32 | String)
+Int32
+Int32
+none
+Array(Int32 | String)
+(Int32 | String)
+(Int32 | String)
+number
+none
+one
+one
+taken (Tame | Nil)
+taken (Tame | Nil)
+left
+taken
+number
+twig String
+twig Array(Twig)
+twig Array(Int32)
+twigs

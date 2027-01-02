@@ -1,0 +1,19 @@
+number
+false
+none
+animal
+true
+Ada
+dog
+true
+woof
+1
+animal
+2
+number
+3
+dog
+animal nothing dog
+dog
+(Animal | Int32)
+1

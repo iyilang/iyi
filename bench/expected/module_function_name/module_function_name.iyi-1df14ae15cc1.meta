@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/in_share_local.iyi",
+   "module_function_name.iyi-1df14ae15cc1.0"
+  ],
+  [
+   "@TMP0@/boundary/owning_module_helper.hosted",
+   "module_function_name.iyi-1df14ae15cc1.1"
+  ],
+  [
+   "@TMP0@/boundary/owning_module_helper.hosted.txt",
+   "module_function_name.iyi-1df14ae15cc1.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_operand_block.native-boundary-compiler",
+   "module_function_name.iyi-1df14ae15cc1.3.gz"
+  ]
+ ]
+}

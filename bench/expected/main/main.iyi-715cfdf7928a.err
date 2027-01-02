@@ -1,0 +1,13 @@
+In bench/fixtures/unsafe_modules/main.iyi:1:1
+
+ 1 | @[Unsafe("prints the list it is named in: selfhost_samples_exercise compares it with the hosted build's")]
+     ^----------------------------------------------------------------------------------------------------------
+Warning: `main` is marked @[Unsafe] and does nothing unsafe: remove the mark, so the compiler checks this module (SPEC.md III.13)
+
+In bench/fixtures/unsafe_modules/helper.iyi:1:1
+
+ 1 | @[Unsafe("a second marked module, which sorts before main")]
+     ^------------------------------------------------------------
+Warning: `helper` is marked @[Unsafe] and does nothing unsafe: remove the mark, so the compiler checks this module (SPEC.md III.13)
+
+A total of 2 warnings were found.

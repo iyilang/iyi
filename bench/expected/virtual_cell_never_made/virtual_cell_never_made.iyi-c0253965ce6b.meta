@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_class_var_array.hosted.txt",
+   "virtual_cell_never_made.iyi-c0253965ce6b.0"
+  ],
+  [
+   "@TMP0@/boundary/new_class_var_share.hosted",
+   "virtual_cell_never_made.iyi-c0253965ce6b.1"
+  ],
+  [
+   "@TMP0@/boundary/new_class_var_share.hosted.txt",
+   "virtual_cell_never_made.iyi-c0253965ce6b.2"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_made.iyi",
+   "virtual_cell_never_made.iyi-c0253965ce6b.3"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_subclass_made.iyi",
+   "virtual_cell_never_made.iyi-c0253965ce6b.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/virtual_cell_never_made.hosted"
+}

@@ -1,0 +1,185 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="lookup"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="path"
+              restriction:
+                Path names=Path global=false
+          body:
+            Expressions keyword=none
+              Assign
+                target:
+                  Var name="described"
+                value:
+                  Call name="derive_type?"
+                    args:
+                      Var name="path"
+                      Call name="scope"
+                      Call name="new"
+                        obj:
+                          Generic
+                            name:
+                              Path names=Array global=true
+                            type_vars:
+                              Path names=UInt64 global=false
+              Assign
+                target:
+                  Var name="a"
+                value:
+                  Call name="new"
+                    obj:
+                      Generic
+                        name:
+                          Path names=Array global=true
+                        type_vars:
+                          Path names=Int32 global=false
+              Assign
+                target:
+                  Var name="b"
+                value:
+                  Call name="new"
+                    obj:
+                      Generic
+                        name:
+                          Path names=Array global=true
+                        type_vars:
+                          Path names=String global=false
+              Assign
+                target:
+                  Var name="c"
+                value:
+                  Call name="new"
+                    obj:
+                      Generic
+                        name:
+                          Path names=Array global=true
+                        type_vars:
+                          Path names=Foo global=false
+              Assign
+                target:
+                  Var name="d"
+                value:
+                  Call name="new"
+                    obj:
+                      Generic
+                        name:
+                          Path names=Array global=true
+                        type_vars:
+                          Path names=UInt64 global=false
+              Call name="take"
+                args:
+                  Call name="new"
+                    obj:
+                      Generic
+                        name:
+                          Path names=Array global=true
+                        type_vars:
+                          Path names=Int32 global=false
+              Call name="take"
+                args:
+                  Call name="new"
+                    obj:
+                      Generic
+                        name:
+                          Path names=Array global=true
+                        type_vars:
+                          Path names=String global=false
+              Call name="take"
+                args:
+                  Call name="new"
+                    obj:
+                      Generic
+                        name:
+                          Path names=Array global=true
+                        type_vars:
+                          Path names=Foo global=false
+              Var name="described"
+  Assign
+    target:
+      Var name="plain"
+    value:
+      ProcLiteral
+        Def name="->"
+          body:
+            Call name="new"
+              obj:
+                Generic
+                  name:
+                    Path names=Array global=true
+                  type_vars:
+                    Path names=Int32 global=false
+  Assign
+    target:
+      Var name="described"
+    value:
+      Call name="derive_type?"
+        args:
+          Call name="path"
+          Call name="scope"
+          Call name="new"
+            obj:
+              Generic
+                name:
+                  Path names=Array global=true
+                type_vars:
+                  Path names=UInt64 global=false
+  Assign
+    target:
+      Var name="e"
+    value:
+      Call name="new"
+        obj:
+          Generic
+            name:
+              Path names=Array global=true
+            type_vars:
+              Path names=Int32 global=false
+  Assign
+    target:
+      Var name="f"
+    value:
+      Call name="new"
+        obj:
+          Generic
+            name:
+              Path names=Array global=true
+            type_vars:
+              Path names=String global=false
+  Assign
+    target:
+      Var name="g"
+    value:
+      Call name="new"
+        obj:
+          Generic
+            name:
+              Path names=Array global=true
+            type_vars:
+              Path names=Foo global=false
+  Call name="take"
+    args:
+      Call name="new"
+        obj:
+          Generic
+            name:
+              Path names=Array global=true
+            type_vars:
+              Path names=Int32 global=false
+      Call name="new"
+        obj:
+          Generic
+            name:
+              Path names=Array global=true
+            type_vars:
+              Path names=String global=false
+      Call name="new"
+        obj:
+          Generic
+            name:
+              Path names=Array global=true
+            type_vars:
+              Path names=Foo global=false

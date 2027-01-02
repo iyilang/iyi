@@ -1,0 +1,1 @@
+ERROR: abstract `def Sink#put(value : Int32 | String)` must be implemented by Ints

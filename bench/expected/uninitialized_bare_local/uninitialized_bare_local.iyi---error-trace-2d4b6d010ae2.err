@@ -1,0 +1,5 @@
+In uninitialized_bare_local.iyi:5:1
+
+ 5 | b = uninitialized Box
+     ^
+Error: can't declare variable of generic non-instantiated type Box(T)

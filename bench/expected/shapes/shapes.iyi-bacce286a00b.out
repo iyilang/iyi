@@ -1,0 +1,1 @@
+cc @TMP0@/shapes-x86_64-linux-gnu.o -o @TMP0@/shapes-x86_64-linux-gnu  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

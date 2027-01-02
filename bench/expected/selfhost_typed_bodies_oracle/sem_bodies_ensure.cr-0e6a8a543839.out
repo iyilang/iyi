@@ -1,0 +1,5 @@
+24:1 ensure_scope_probe()|25:3 Expressions String
+24:1 ensure_scope_probe()|25:3 Assign String
+24:1 ensure_scope_probe()|25:3 Var String
+24:1 ensure_scope_probe()|25:14 StringLiteral String
+24:1 ensure_scope_probe()|26:3 Var String

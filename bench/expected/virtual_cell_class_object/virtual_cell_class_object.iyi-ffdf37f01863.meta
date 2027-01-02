@@ -1,0 +1,37 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_nested_inner.iyi",
+   "virtual_cell_class_object.iyi-ffdf37f01863.0"
+  ],
+  [
+   "@TMP0@/boundary/new_nested_inner_unit.iyi",
+   "virtual_cell_class_object.iyi-ffdf37f01863.1"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_generic_made.iyi",
+   "virtual_cell_class_object.iyi-ffdf37f01863.2"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_made.hosted",
+   "virtual_cell_class_object.iyi-ffdf37f01863.3"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_made.hosted.txt",
+   "virtual_cell_class_object.iyi-ffdf37f01863.4"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_never_made.native-boundary-compiler",
+   "virtual_cell_class_object.iyi-ffdf37f01863.5.gz"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_subclass_made.hosted",
+   "virtual_cell_class_object.iyi-ffdf37f01863.6"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_subclass_made.hosted.txt",
+   "virtual_cell_class_object.iyi-ffdf37f01863.7"
+  ]
+ ],
+ "program": "@TMP0@/boundary/virtual_cell_class_object.hosted"
+}

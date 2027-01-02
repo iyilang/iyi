@@ -1,0 +1,15 @@
+Type: Platform (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: self.linux?
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Bool
+  Def: self.name
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String

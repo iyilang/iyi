@@ -1,0 +1,1 @@
+cc @TMP0@/meta_name_ir.o -o @TMP0@/meta_name_ir  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

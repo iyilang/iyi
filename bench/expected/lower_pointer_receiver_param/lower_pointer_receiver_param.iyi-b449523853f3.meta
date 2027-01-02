@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_pointer_receiver_param.cross.x86_64-pc-windows-msvc.ll",
+   "lower_pointer_receiver_param.iyi-b449523853f3.0"
+  ],
+  [
+   "@TMP0@/lower_pointer_receiver_param.cross.x86_64-pc-windows-msvc.o",
+   "lower_pointer_receiver_param.iyi-b449523853f3.1"
+  ]
+ ]
+}

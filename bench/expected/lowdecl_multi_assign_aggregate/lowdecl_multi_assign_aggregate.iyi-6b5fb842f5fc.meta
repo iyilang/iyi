@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowdecl_multi_assign_aggregate.cross.x86_64-pc-windows-msvc.ll",
+   "lowdecl_multi_assign_aggregate.iyi-6b5fb842f5fc.0"
+  ],
+  [
+   "@TMP0@/lowdecl_multi_assign_aggregate.cross.x86_64-pc-windows-msvc.o",
+   "lowdecl_multi_assign_aggregate.iyi-6b5fb842f5fc.1"
+  ]
+ ]
+}

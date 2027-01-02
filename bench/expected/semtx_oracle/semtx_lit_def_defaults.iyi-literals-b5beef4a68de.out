@@ -1,0 +1,105 @@
+Expressions keyword=none
+  Def name="with_default"
+    args:
+      Arg name="node"
+        restriction:
+          Path names=ASTNode global=false
+      Arg name="items"
+        restriction:
+          Generic
+            name:
+              Path names=Array global=false
+            type_vars:
+              Path names=ASTNode global=false
+        default_value:
+          Call name="new"
+            obj:
+              Generic
+                name:
+                  Path names=Array global=true
+                type_vars:
+                  Path names=ASTNode global=false
+      Arg name="pair"
+        default_value:
+          Call name="new"
+            obj:
+              Generic
+                name:
+                  Path names=Hash global=true
+                type_vars:
+                  Path names=String global=false
+                  Path names=Int32 global=false
+    return_type:
+      Path names=ASTNode global=false
+    body:
+      Var name="node"
+  Def name="with_named"
+    args:
+      Arg name="node"
+        restriction:
+          Path names=ASTNode global=false
+      Arg name="extra"
+        default_value:
+          Expressions keyword=none
+            Assign
+              target:
+                Var name="__temp_1"
+              value:
+                Call name="unsafe_build"
+                  obj:
+                    Generic
+                      name:
+                        Path names=Array global=true
+                      type_vars:
+                        Path names=Int32 global=false
+                  args:
+                    NumberLiteral value="2" kind=i32
+            Assign
+              target:
+                Var name="__temp_2"
+              value:
+                Call name="to_unsafe"
+                  obj:
+                    Var name="__temp_1"
+            Call name="[]="
+              obj:
+                Var name="__temp_2"
+              args:
+                NumberLiteral value="0" kind=i32
+                NumberLiteral value="1" kind=i32
+            Call name="[]="
+              obj:
+                Var name="__temp_2"
+              args:
+                NumberLiteral value="1" kind=i32
+                NumberLiteral value="2" kind=i32
+            Var name="__temp_1"
+      Arg name="flag"
+        default_value:
+          If ternary=false and=true or=false truthy=false falsey=false
+            cond:
+              Assign
+                target:
+                  Var name="__temp_3"
+                value:
+                  Call name=">"
+                    obj:
+                      Call name="size"
+                        obj:
+                          Var name="node"
+                    args:
+                      NumberLiteral value="0" kind=i32
+            then:
+              Call name="=="
+                obj:
+                  Call name="name"
+                    obj:
+                      Var name="node"
+                args:
+                  StringLiteral value="x"
+            else:
+              Var name="__temp_3"
+    return_type:
+      Path names=ASTNode global=false
+    body:
+      Var name="node"

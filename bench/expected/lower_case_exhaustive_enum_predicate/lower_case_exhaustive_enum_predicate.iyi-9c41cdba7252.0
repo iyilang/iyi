@@ -1,0 +1,201 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"'Unhandled case: enu...'" = private constant { i32, i32, i32, [59 x i8] } { i32 1, i32 58, i32 58, [59 x i8] c"Unhandled case: enum value outside of defined enum members\00" }
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.number.3C.Color.3E..3A.Int32(i32 0) #3
+  %1 = call i32 @.2A.number.3C.Color.3E..3A.Int32(i32 2) #3
+  %2 = add i32 %0, %1
+  %3 = call i32 @.2A.pair.3C.Color.2C..20.Color.3E..3A.Int32(i32 0, i32 1) #3
+  %4 = add i32 %2, %3
+  %5 = call i32 @.2A.pair.3C.Color.2C..20.Color.3E..3A.Int32(i32 1, i32 0) #3
+  %6 = add i32 %4, %5
+  call void @exit(i32 %6)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.number.3C.Color.3E..3A.Int32(i32 %color) #0 {
+alloca:
+  %__temp_1 = alloca i32, align 4
+  %it = alloca i32, align 4
+  %__temp_2 = alloca i32, align 4
+  %__temp_3 = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call i1 @.2A.Color.23.red.3F..3A.Bool(i32 %color)
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  store i32 %color, ptr %__temp_1, align 4
+  %1 = load i32, ptr %__temp_1, align 4
+  store i32 %1, ptr %it, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %2 = call i1 @.2A.Color.23.green.3F..3A.Bool(i32 %color)
+  br i1 %2, label %then1, label %else2
+
+exit:                                             ; preds = %exit3, %then
+  %3 = phi i32 [ 1, %then ], [ %6, %exit3 ]
+  ret i32 %3
+
+then1:                                            ; preds = %else
+  store i32 %color, ptr %__temp_2, align 4
+  %4 = load i32, ptr %__temp_2, align 4
+  store i32 %4, ptr %it, align 4
+  br label %exit3
+
+else2:                                            ; preds = %else
+  %5 = call i1 @.2A.Color.23.dark_blue.3F..3A.Bool(i32 %color)
+  br i1 %5, label %then4, label %else5
+
+exit3:                                            ; preds = %exit6, %then1
+  %6 = phi i32 [ 2, %then1 ], [ %8, %exit6 ]
+  br label %exit
+
+then4:                                            ; preds = %else2
+  store i32 %color, ptr %__temp_3, align 4
+  %7 = load i32, ptr %__temp_3, align 4
+  store i32 %7, ptr %it, align 4
+  br label %exit6
+
+else5:                                            ; preds = %else2
+  call void @.2A.raise.3C.String.3E..3A.NoReturn(ptr @"'Unhandled case: enu...'")
+  unreachable
+
+exit6:                                            ; preds = %then4
+  %8 = phi i32 [ 4, %then4 ]
+  br label %exit3
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Color.23.red.3F..3A.Bool(i32 %self) #0 {
+entry:
+  %0 = call i1 @.2A.Color.23..3D..3D..3C.Color.3E..3A.Bool(i32 %self, i32 0)
+  ret i1 %0
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Color.23..3D..3D..3C.Color.3E..3A.Bool(i32 %self, i32 %other) #0 {
+entry:
+  %0 = icmp eq i32 %self, %other
+  ret i1 %0
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Color.23.green.3F..3A.Bool(i32 %self) #0 {
+entry:
+  %0 = call i1 @.2A.Color.23..3D..3D..3C.Color.3E..3A.Bool(i32 %self, i32 1)
+  ret i1 %0
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Color.23.dark_blue.3F..3A.Bool(i32 %self) #0 {
+entry:
+  %0 = call i1 @.2A.Color.23..3D..3D..3C.Color.3E..3A.Bool(i32 %self, i32 2)
+  ret i1 %0
+}
+
+; Function Attrs: noreturn uwtable
+define internal void @.2A.raise.3C.String.3E..3A.NoReturn(ptr %message) #1 {
+entry:
+  call void @exit(i32 9)
+  unreachable
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+; Function Attrs: uwtable
+define internal i32 @.2A.pair.3C.Color.2C..20.Color.3E..3A.Int32(i32 %left, i32 %right) #0 {
+alloca:
+  %__temp_4 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call i1 @.2A.Color.23.red.3F..3A.Bool(i32 %left)
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = call i1 @.2A.Color.23.green.3F..3A.Bool(i32 %left)
+  store i1 %1, ptr %__temp_4, align 1
+  br i1 %1, label %then3, label %else4
+
+exit:                                             ; preds = %exit6, %then
+  %2 = phi i32 [ 8, %then ], [ %7, %exit6 ]
+  ret i32 %2
+
+then1:                                            ; preds = %exit5
+  br label %exit6
+
+else2:                                            ; preds = %exit5
+  %3 = call i1 @.2A.Color.23.green.3F..3A.Bool(i32 %left)
+  br i1 %3, label %then7, label %else8
+
+then3:                                            ; preds = %else
+  %4 = call i1 @.2A.Color.23.red.3F..3A.Bool(i32 %right)
+  br label %exit5
+
+else4:                                            ; preds = %else
+  %5 = load i1, ptr %__temp_4, align 1
+  br label %exit5
+
+exit5:                                            ; preds = %else4, %then3
+  %6 = phi i1 [ %4, %then3 ], [ %5, %else4 ]
+  br i1 %6, label %then1, label %else2
+
+exit6:                                            ; preds = %exit9, %then1
+  %7 = phi i32 [ 16, %then1 ], [ %9, %exit9 ]
+  br label %exit
+
+then7:                                            ; preds = %else2
+  br label %exit9
+
+else8:                                            ; preds = %else2
+  %8 = call i1 @.2A.Color.23.dark_blue.3F..3A.Bool(i32 %left)
+  br i1 %8, label %then10, label %else11
+
+exit9:                                            ; preds = %exit12, %then7
+  %9 = phi i32 [ 32, %then7 ], [ %10, %exit12 ]
+  br label %exit6
+
+then10:                                           ; preds = %else8
+  br label %exit12
+
+else11:                                           ; preds = %else8
+  call void @.2A.raise.3C.String.3E..3A.NoReturn(ptr @"'Unhandled case: enu...'")
+  unreachable
+
+exit12:                                           ; preds = %then10
+  %10 = phi i32 [ 64, %then10 ]
+  br label %exit9
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn uwtable }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

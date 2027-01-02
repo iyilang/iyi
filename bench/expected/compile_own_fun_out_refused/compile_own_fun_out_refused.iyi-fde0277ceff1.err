@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_own_fun_out_refused.iyi:9:16
+
+ 9 | puts own_split(out three)
+                    ^
+Error: out can only be used with lib funs

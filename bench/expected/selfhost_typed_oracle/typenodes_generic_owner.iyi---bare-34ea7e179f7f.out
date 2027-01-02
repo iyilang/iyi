@@ -1,0 +1,13 @@
+2:1 ClassDef Nil
+3:3 Def Nil
+9:1 ClassDef Nil
+10:3 Def Nil
+22:1 Assign Box(Int32)
+22:1 Var Box(Int32)
+22:5 Call Box(Int32)
+22:5 Generic Box(Int32).class
+22:5 Path Box(T).class
+22:9 Path Int32
+23:1 Call Tuple(Pointer(Int32), Bool | Int32, Proc(Int32, Bool), Tuple(Int32, Bool), StaticArray(Int32, 2), Pointer(Tuple(Int32, Bool)), Proc(Int32, Bool, Bool))
+23:1 Var Box(Int32)
+23:7 NumberLiteral Int32

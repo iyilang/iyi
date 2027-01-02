@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_annotation_hidden.iyi:6:3
+
+ 6 | @[PipelineMacroAnnotationPub::Tags::Hidden]
+       ^---------------------------------------
+Error: PipelineMacroAnnotationPub::Tags does not export PipelineMacroAnnotationPub::Tags::Hidden. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2

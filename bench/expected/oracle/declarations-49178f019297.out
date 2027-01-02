@@ -1,0 +1,54 @@
+module calc/lexer
+
+extend self
+
+pub def scan(source : String) : Array(Token) | BadCharacter
+end
+
+private def digit?(c : Char) : Bool
+end
+
+private def letter?(c : Char) : Bool
+end
+
+private def operator?(c : Char) : Bool
+end
+
+@[Share]
+pub struct BadCharacter
+  @at : ::Int32
+  @found : ::Char
+  def at : Int32
+    @at
+  end
+  def found : Char
+    @found
+  end
+  def initialize(at : Int32, found : Char)
+  end
+end
+
+# What the scanner produces. A token is its kind, the text it covers and where
+# it started, because an error that cannot say where is half an error.
+@[Share]
+pub struct Token
+  @kind : ::String
+  @text : ::String
+  @at : ::Int32
+  def at : Int32
+    @at
+  end
+  def initialize(kind : String, text : String, at : Int32)
+  end
+  def kind : String
+    @kind
+  end
+  def text : String
+    @text
+  end
+end
+
+impl ::Error for ::Calc::Lexer::BadCharacter
+  def message : String
+  end
+end

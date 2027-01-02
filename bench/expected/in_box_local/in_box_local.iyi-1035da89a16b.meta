@@ -1,0 +1,25 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/in_share_local.iyi",
+   "in_box_local.iyi-1035da89a16b.0"
+  ],
+  [
+   "@TMP0@/boundary/module_function_name.hosted.txt",
+   "in_box_local.iyi-1035da89a16b.1"
+  ],
+  [
+   "@TMP0@/boundary/owning_module_helper.hosted",
+   "in_box_local.iyi-1035da89a16b.2"
+  ],
+  [
+   "@TMP0@/boundary/owning_module_helper.hosted.txt",
+   "in_box_local.iyi-1035da89a16b.3"
+  ],
+  [
+   "@TMP0@/boundary/untyped_operand_block.native-boundary-compiler",
+   "in_box_local.iyi-1035da89a16b.4.gz"
+  ]
+ ]
+}

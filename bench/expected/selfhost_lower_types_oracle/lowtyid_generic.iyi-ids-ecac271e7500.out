@@ -1,0 +1,8 @@
+== Box(Int32)
+type_id: 6
+type_range: 6 6
+metaclass_id: 49
+== Box
+type_id: 7
+type_range: 6 7
+metaclass_id: 48

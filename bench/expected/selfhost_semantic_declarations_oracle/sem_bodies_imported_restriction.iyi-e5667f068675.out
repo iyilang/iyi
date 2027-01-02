@@ -1,0 +1,18 @@
+Type: SemBodiesImportedRestriction (module)
+  visibility: public
+  abstract: false
+  Type: SemBodiesImportedRestriction::Consumer (class)
+    visibility: private
+    abstract: false
+    superclass: Reference
+    parents: [Reference]
+    Def: getter_value
+      visibility: public
+      abstract: false
+      args: []
+      return_type: nil
+    Def: run
+      visibility: public
+      abstract: false
+      args: []
+      return_type: nil

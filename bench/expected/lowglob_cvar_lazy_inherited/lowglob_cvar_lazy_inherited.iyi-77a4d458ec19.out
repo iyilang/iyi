@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_cvar_lazy_inherited.o -o @TMP0@/lowglob_cvar_lazy_inherited  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

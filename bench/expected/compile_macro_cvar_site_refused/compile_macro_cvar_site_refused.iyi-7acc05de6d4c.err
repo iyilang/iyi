@@ -1,0 +1,26 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'macro_109630951463872'
+
+Code in bench/fixtures/compile_macro_cvar_site_refused.iyi:4:5
+
+ 4 | {% for n in [1] %}
+     ^
+Called macro defined in bench/fixtures/compile_macro_cvar_site_refused.iyi:4:5
+
+ 4 | {% for n in [1] %}
+
+Which expanded to:
+
+   1 | 
+ > 2 |       @@x = 1
+             ^
+Error: can't infer the type of class variable '@@x' of Holder
+
+Could you add a type annotation like this
+
+    class Holder
+      @@x : Type
+    end
+
+replacing `Type` with the expected type of `@@x`?

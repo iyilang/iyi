@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In spawn_in_loop.iyi:3:16
+
+ 3 | while line = lines.shift?
+                  ^----
+Error: undefined local variable or method 'lines' for top-level

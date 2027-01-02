@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_main_ret_nil.cross.x86_64-pc-windows-msvc.ll",
+   "lower_main_ret_nil.iyi-30b8772c47c0.0"
+  ],
+  [
+   "@TMP0@/lower_main_ret_nil.cross.x86_64-pc-windows-msvc.o",
+   "lower_main_ret_nil.iyi-30b8772c47c0.1"
+  ]
+ ]
+}

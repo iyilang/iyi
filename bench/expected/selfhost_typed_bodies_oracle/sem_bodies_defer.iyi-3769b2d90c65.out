@@ -1,0 +1,5 @@
+2:3 close()|3:5 NilLiteral Nil
+6:3 write()|7:5 NilLiteral Nil
+12:3 join(Bool)|13:5 NilLiteral Nil
+17:1 run_once()|18:3 Yield Int32
+17:1 run_once()|18:9 NumberLiteral Int32

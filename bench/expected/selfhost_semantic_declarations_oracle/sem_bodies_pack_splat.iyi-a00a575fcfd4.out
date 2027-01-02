@@ -1,0 +1,5 @@
+Def: collect
+  visibility: public
+  abstract: false
+  args: [values]
+  return_type: nil

@@ -1,0 +1,2 @@
+error 2:7 message="undefined macro method 'StringLiteral#ize'"
+output text="  "

@@ -1,0 +1,81 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%landing_pad = type { ptr, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*work:Int32"() #4
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @__crystal_personality(i32 %version, i32 %actions, i64 %exception_class, ptr %exception_object, ptr %context) #1 {
+entry:
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i64 @__crystal_get_exception(ptr %exception) #1 {
+entry:
+  ret i64 0
+}
+
+; Function Attrs: noreturn uwtable(sync)
+define internal void @__crystal_raise(ptr %exception) #2 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*work:Int32"() #1 personality ptr @__crystal_personality {
+entry:
+  br label %while
+
+while:                                            ; preds = %entry
+  %0 = call i32 @putchar(i32 100)
+  br label %exit
+
+rescue:                                           ; No predecessors!
+  %1 = landingpad %landing_pad
+          cleanup
+  %2 = extractvalue %landing_pad %1, 0
+  %3 = extractvalue %landing_pad %1, 1
+  %4 = call i64 @__crystal_get_exception(ptr %2)
+  %5 = inttoptr i64 %4 to ptr
+  %6 = call i32 @putchar(i32 100)
+  call void @__crystal_raise(ptr %2)
+  unreachable
+
+exit:                                             ; preds = %while
+  ret i32 7
+}
+
+declare i32 @putchar(i32)
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

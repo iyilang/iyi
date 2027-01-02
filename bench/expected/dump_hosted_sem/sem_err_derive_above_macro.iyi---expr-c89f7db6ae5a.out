@@ -1,0 +1,1 @@
+ERROR: `described` cannot read `field` because it is written below the derive, and a macro's declarations only exist once it has run. Move `derive` below `field`

@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In new_assigned_in_proc.iyi:36:14
+
+ 36 | later = -> { x = 3 }
+                   ^
+Error: `x` is assigned here, in a block or a proc that may run after the task was spawned, and the block spawn(unit: :new) runs in a unit of its own, on another thread (line 38) captures it, so the task and the code that spawned it share one mutable cell: a data race (SPEC.md III.4.4). Capture a local that is assigned once (a block's own locals are new on every call), or keep the value in an `Atomic`, or behind a `Mutex` (std/mutex)

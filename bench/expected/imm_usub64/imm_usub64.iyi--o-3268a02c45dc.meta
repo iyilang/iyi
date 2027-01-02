@@ -1,0 +1,13 @@
+{
+ "files": [
+  [
+   "@TMP0@/diff/exe/cold_cross-8d9a37c5.hosted",
+   "imm_usub64.iyi--o-3268a02c45dc.0"
+  ],
+  [
+   "@TMP0@/diff/exe/imm_uadd64-8b89a676.hosted",
+   "imm_usub64.iyi--o-3268a02c45dc.1"
+  ]
+ ],
+ "program": "@TMP0@/diff/exe/imm_usub64-bb988efb.hosted"
+}

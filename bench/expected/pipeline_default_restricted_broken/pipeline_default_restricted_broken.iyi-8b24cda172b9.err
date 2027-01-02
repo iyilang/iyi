@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_default_restricted_broken.iyi:3:17
+
+ 3 | def pick(a : T, b : T = nil) forall T
+                     ^
+Error: can't restrict Nil to T

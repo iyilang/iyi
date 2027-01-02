@@ -1,0 +1,12 @@
+In macro_raise_site.iyi:2:6
+
+ 2 | {% raise "stop" %}
+        ^----
+Error: stop
+
+
+In macro_raise_site.iyi:1:1
+
+ 1 | def f : Nil
+     ^
+Error: stop

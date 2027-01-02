@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In import_argument.iyi:11:11
+
+ 11 | label(@owner)
+            ^-----
+Error: expected argument #1 to 'Shop::Stock.label' to be String, not (String | Nil)
+
+Overloads are:
+ - Shop::Stock#label(name : String)

@@ -1,0 +1,86 @@
+Int32 -1
+Int32 0
+Bool false
+Bool false
+Int32 32
+Int32 32
+Array(UInt8) [10, 1, 2, 3]
+Array(UInt8) [192, 168, 0, 1]
+String "10.1.2.3"
+String "192.168.0.1"
+Bool false
+Bool false
+String "192.168.0.1"
+String "10.1.2.3"
+(Std::Netip::IP | Nil) nil
+(Std::Netip::IP | Nil) nil
+Std::Netip::IP ::ffff:192.168.0.1
+Std::Netip::IP ::ffff:10.1.2.3
+Bool false
+Bool false
+Bool false
+Bool false
+Bool false
+Bool false
+(Std::Netip::IP | Nil) 192.168.0.2
+(Std::Netip::IP | Nil) 10.1.2.4
+(Std::Netip::IP | Std::Netip::NetipError) ::1
+(Std::Netip::IP | Std::Netip::NetipError) netip: "bad" is not an IPv4 address: the octet "bad" is not decimal digits
+(Std::Netip::IP | Std::Netip::NetipError) netip: "::1" is not an IPv4 address: the octet "::1" is not decimal digits
+(Std::Netip::IP | Std::Netip::NetipError) netip: "bad" is not an IPv4 address: the octet "bad" is not decimal digits
+(Std::Netip::IP | Std::Netip::NetipError) ::1
+(Std::Netip::IP | Std::Netip::NetipError) netip: "bad" is not an IPv6 address: fewer than two colons
+Std::Netip::Prefix 10.0.0.0/8
+Std::Netip::Prefix 192.0.0.0/8
+(Std::Netip::IP | Nil) 10.1.2.2
+(Std::Netip::IP | Nil) 192.168.0.0
+Bool true
+Bool true
+Bool false
+Bool false
+String "3.2.1.10.in-addr.arpa"
+String "1.0.168.192.in-addr.arpa"
+Bool false
+Bool false
+String "10.1.2.3"
+String "192.168.0.1"
+UInt128 167838211
+UInt128 3232235521
+Std::Netip::IP 192.168.0.1
+Std::Netip::IP 10.1.2.3
+Bool false
+Bool false
+Std::Netip::IP 0.0.0.3
+Std::Netip::IP 0.0.0.1
+Std::Netip::IP 65.65.65.65
+Std::Netip::IP 200.200.200.200
+Bool true
+Bool true
+Std::Netip::IP ::3
+Std::Netip::IP ::1
+Bool false
+Bool false
+Int32 0
+Bool true
+Int32 32
+Bool false
+Bool true
+Std::Netip::IP 10.1.2.0
+Std::Netip::IP 0.0.0.255
+String "10.1.2.0/24"
+Std::Netip::IP 10.1.2.255
+Std::Netip::Prefix 10.1.2.0/24
+Std::Netip::IP 255.255.255.0
+Bool true
+Bool true
+(Std::Netip::NetipError | Std::Netip::Prefix) 10.0.0.0/8
+(Std::Netip::NetipError | Std::Netip::Prefix) 10.0.0.0/8
+Std::Netip::Prefix 10.1.2.192/26
+Bool true
+Bool true
+Array(Std::Netip::Prefix) [10.1.2.0/26, 10.1.2.64/26, 10.1.2.128/26, 10.1.2.192/26]
+Std::Netip::Prefix 10.1.2.0/23
+Std::Netip::Prefix 10.1.0.0/20
+String "10.1.2.0/24"
+Bool true
+Bool false

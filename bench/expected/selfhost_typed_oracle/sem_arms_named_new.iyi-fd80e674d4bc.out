@@ -1,0 +1,9 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Def Nil
+5:3 Def Nil
+9:1 Call Stream
+9:1 Path Stream.class
+9:12 NumberLiteral Int64
+9:32 NumberLiteral Int32
+9:44 BoolLiteral Bool

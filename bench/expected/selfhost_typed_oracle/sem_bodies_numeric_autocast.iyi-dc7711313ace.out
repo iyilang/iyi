@@ -1,0 +1,9 @@
+1:1 Def Nil
+5:1 TypeDeclaration Int32
+5:1 Var Int32
+5:5 Path Int32
+5:13 NumberLiteral Int32
+6:1 Assign Int64
+6:1 Var Int64
+6:5 Call Int64
+6:11 Var Int32

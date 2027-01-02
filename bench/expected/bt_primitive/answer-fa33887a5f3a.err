@@ -1,0 +1,7 @@
+iyi: panic: index 5 out of range for 2 elements
+0   [] at @REPO@/src/iyi/array.iyi:139:5
+1   pick at @REPO@/bench/fixtures/backtrace/bt_primitive.iyi:6:3
+2   __iyi_main at @REPO@/bench/fixtures/backtrace/bt_primitive.iyi:14:6
+3   __iyi_program at @REPO@/src/iyi/prelude.iyi:12520:3
+4   __iyi_enter at @REPO@/src/iyi/prelude.iyi:12505:3
+5   main at @REPO@/src/iyi/prelude.iyi:13689:3

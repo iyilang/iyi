@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In impl_near.iyi:6:6
+
+ 6 | impl Eunmerable for Row
+          ^---------
+Error: undefined constant Eunmerable
+
+Did you mean 'Enumerable'?

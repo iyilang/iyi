@@ -1,0 +1,75 @@
+module        std/format
+source        @REPO@/src/std/format.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           90 line(s)
+initialiser   1 line(s)
+hashes
+  interface      bcd92392aceaf0399b5d0ae6388c4a25
+  implementation a8e074b7a2c0ccf22ec031245b296902
+  source         227b1169203bd77dd0073959123954fb
+imports       (none)
+library       iyi's prelude
+unsafe        a number's digits are worked out in a scratch buffer it allocates and indexes itself
+extend self   true
+exports
+  def printf(format_string : String, args : Array) : Nil
+  def printf(format_string : String, args : Tuple) : Nil
+  def printf(format_string : String, *args : *T) : Nil forall T
+  def sprintf(format_string : String, args : Array) : String
+  def sprintf(format_string : String, args : Tuple) : String
+  def sprintf(format_string : String, *args : *T) : String forall T
+  # not exported, carried for the bodies that travel
+  private def format_list(format_string : String, args) : String
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies
+  ::IyiBig#div_small(small : UInt64)
+  ::IyiBig#to_decimal()
+  ::IyiFloatText#self.dragon4(value : Float64)
+  ::IyiFloatText#self.format_exp(value : Float64, uppercase : Bool, precision : Int32, hash_flag : Bool)
+  ::IyiFloatText#self.format_fixed(value : Float64, precision : Int32)
+  ::IyiFloatText#self.mul_wide(a : UInt64, b : UInt64)
+  ::IyiFloatText#self.scaled_digits(f : UInt64, e : Int32, places : Int32)
+  ::IyiFloatText#self.scaled_quick(f : UInt64, e : Int32, places : Int32)
+  ::IyiFormat#self.code_point(code)
+  ::IyiFormat#self.field_number(format_string : String, start : Int32, stop : Int32, what : String)
+  ::IyiFormat#self.format_arg(val, verb : Char, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32)
+  ::IyiFormat#self.format_char_arg(val, minus : Bool, width : Int32)
+  ::IyiFormat#self.format_digits(text : String, verb : Char, base : Int32, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32)
+  ::IyiFormat#self.format_float64(val : Float64, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32)
+  ::IyiFormat#self.format_float_exp(val : Float64, uppercase : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32)
+  ::IyiFormat#self.format_float_general(val : Float64, uppercase : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32)
+  ::IyiFormat#self.format_int64(val : Int64, base : Int32, uppercase : Bool, signed : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32)
+  ::IyiFormat#self.format_string_arg(str : String, minus : Bool, width : Int32, precision : Int32)
+  ::IyiFormat#self.format_truncated(val : Float64, verb : Char, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32)
+  ::IyiFormat#self.format_uint64(val : UInt64, base : Int32, uppercase : Bool, signed : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32)
+  ::IyiFormat#self.format_wide(val, verb : Char, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32)
+  ::IyiFormat#self.not_a_number(val, verb : Char)
+  ::IyiFormat#self.trim_fraction(text : String)
+  ::String#%(*args : *T)
+  ::String#%(arg)
+  ::String#%(args : Tuple)
+  ::String#self.format(format_string : String, *args : *T)
+  std/format#format_list(format_string : String, args)
+  std/format#printf(format_string : String, *args : *T)
+  std/format#sprintf(format_string : String, *args : *T)
+layouts       (none)
+object code   none: written by a --no-codegen build
+reopened
+  ::IyiBig (0 fields, 2 methods)
+  ::IyiFloatText (0 fields, 6 methods)
+  ::IyiFormat (0 fields, 15 methods)
+  ::String (0 fields, 4 methods)
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

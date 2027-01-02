@@ -1,0 +1,33 @@
+Type: Outer (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Type: Outer::Flags (enum)
+    visibility: public
+    abstract: false
+    parents: [Enum]
+    enum_members: [None=0]
+    Def: none?
+      visibility: public
+      abstract: false
+      args: []
+      return_type: Bool
+  Type: Outer::Info (class)
+    visibility: public
+    abstract: false
+    superclass: Reference
+    Ivar: Outer::Info#@flags
+      type: Outer::Flags
+    IvarOrder: [@flags]
+    parents: [Reference]
+    Def: initialize
+      visibility: public
+      abstract: false
+      args: [flags : Flags]
+      return_type: nil
+    Def: new
+      visibility: public
+      abstract: false
+      args: [flags : Flags]
+      return_type: nil

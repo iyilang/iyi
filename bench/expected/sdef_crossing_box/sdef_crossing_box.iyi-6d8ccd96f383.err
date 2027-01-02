@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In sdef_crossing_box.iyi:39:16
+
+ 39 | each_serve(Box.new(1))
+                     ^--
+Error: each_serve hands `cfg : Box` to other threads, several at once, and it is not Share: Box's field @n is given a setter `n=`. Pass the frozen copy (SPEC.md III.4.4)

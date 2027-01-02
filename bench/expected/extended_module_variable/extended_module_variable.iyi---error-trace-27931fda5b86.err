@@ -1,0 +1,5 @@
+In extended_module_variable.iyi:2:3
+
+ 2 | @count : Int32 = 0
+     ^
+Error: can't declare instance variables in Counted because Uses extends it

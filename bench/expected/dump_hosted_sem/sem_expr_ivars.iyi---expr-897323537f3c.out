@@ -1,0 +1,72 @@
+Expressions: Int32
+  ClassDef: Nil
+    name: Point
+  Assign: Point
+    target:
+      Var: Point
+        name: p
+    value:
+      Call: Point
+        name: new
+        obj:
+          Path: Point.class
+            names: [Point]
+        args:
+          NumberLiteral: Int32
+            value: 42
+  Assign: Int32
+    target:
+      Var: Int32
+        name: x
+    value:
+      Call: Int32
+        name: get_x
+        obj:
+          Var: Point
+            name: p
+        target_def: get_x: Int32
+        target_body:
+          InstanceVar: Int32
+            name: @x
+  Assign: Int32
+    target:
+      Var: Int32
+        name: y
+    value:
+      Call: Int32
+        name: get_y
+        obj:
+          Var: Point
+            name: p
+        target_def: get_y: Int32
+        target_body:
+          InstanceVar: Int32
+            name: @y
+  Assign: Int32
+    target:
+      Var: Int32
+        name: z
+    value:
+      Call: Int32
+        name: get_z
+        obj:
+          Var: Point
+            name: p
+        target_def: get_z: Int32
+        target_body:
+          InstanceVar: Int32
+            name: @z
+  Assign: Int32
+    target:
+      Var: Int32
+        name: w
+    value:
+      Call: Int32
+        name: get_w
+        obj:
+          Var: Point
+            name: p
+        target_def: get_w: Int32
+        target_body:
+          InstanceVar: Int32
+            name: @w

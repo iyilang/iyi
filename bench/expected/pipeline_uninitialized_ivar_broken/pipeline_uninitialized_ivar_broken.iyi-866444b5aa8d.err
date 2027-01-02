@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_uninitialized_ivar_broken.iyi:7:5
+
+ 7 | @got = uninitialized Array
+     ^---
+Error: can't declare variable of generic non-instantiated type Array(T)

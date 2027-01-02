@@ -1,0 +1,53 @@
+Type: Backend (class)
+  visibility: public
+  abstract: true
+  superclass: Reference
+  parents: [Reference]
+Type: Entry (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: ExplicitWinsHolder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: ExplicitWinsHolder#@backend
+    type: Backend+
+  IvarOrder: [@backend]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [backend : NativeBackend]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [backend : NativeBackend]
+    return_type: nil
+Type: InitArgHolder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: InitArgHolder#@backend
+    type: Backend+
+  Ivar: InitArgHolder#@items
+    type: Array(Entry)
+  IvarOrder: [@backend, @items]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [backend : Backend, items : Array(Entry)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [backend : Backend, items : Array(Entry)]
+    return_type: nil
+Type: NativeBackend (class)
+  visibility: public
+  abstract: false
+  superclass: Backend
+  parents: [Backend]

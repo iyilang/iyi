@@ -1,0 +1,6 @@
+7:3 run()|8:5 Call Int32
+7:3 run()|8:16 Call S1hScope::Types::TypeTable
+11:3 getter_value()|12:5 Call Int32
+11:3 getter_value()|12:5 Call S1hScope::Types::TypeTable
+11:3 getter_value()|12:5 Call S1hScope::Holder::Holder
+11:3 getter_value()|12:5 Path S1hScope::Holder::Holder.class

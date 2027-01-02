@@ -1,0 +1,29 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.native-boundary-compiler",
+   "sdef_elements_twin.iyi-90dd8645c3b8.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_box.hosted.txt",
+   "sdef_elements_twin.iyi-90dd8645c3b8.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_int.hosted",
+   "sdef_elements_twin.iyi-90dd8645c3b8.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_int.hosted.txt",
+   "sdef_elements_twin.iyi-90dd8645c3b8.3"
+  ],
+  [
+   "@TMP0@/boundary/sdef_forwarded.iyi",
+   "sdef_elements_twin.iyi-90dd8645c3b8.4"
+  ],
+  [
+   "@TMP0@/boundary/sdef_trusted_block.iyi",
+   "sdef_elements_twin.iyi-90dd8645c3b8.5"
+  ]
+ ]
+}

@@ -1,0 +1,12 @@
+In macro_raise_symbol.iyi:5:1
+
+ 5 | def f : Nil
+     ^
+Error: no such kind: :blue
+
+
+In macro_raise_symbol.iyi:6:3
+
+ 6 | want :blue
+     ^---
+Error: no such kind: :blue

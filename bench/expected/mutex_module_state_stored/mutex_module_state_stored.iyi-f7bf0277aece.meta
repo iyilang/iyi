@@ -1,0 +1,29 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/mutex_module_state.hosted",
+   "mutex_module_state_stored.iyi-f7bf0277aece.0"
+  ],
+  [
+   "@TMP0@/boundary/mutex_module_state.hosted.txt",
+   "mutex_module_state_stored.iyi-f7bf0277aece.1"
+  ],
+  [
+   "@TMP0@/boundary/mutex_module_state_copied.iyi",
+   "mutex_module_state_stored.iyi-f7bf0277aece.2"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_whole.native-boundary-compiler",
+   "mutex_module_state_stored.iyi-f7bf0277aece.3.gz"
+  ],
+  [
+   "@TMP0@/boundary/unit_module_state_kept.hosted",
+   "mutex_module_state_stored.iyi-f7bf0277aece.4"
+  ],
+  [
+   "@TMP0@/boundary/unit_module_state_kept.hosted.txt",
+   "mutex_module_state_stored.iyi-f7bf0277aece.5"
+  ]
+ ],
+ "program": "@TMP0@/boundary/mutex_module_state_stored.hosted"
+}

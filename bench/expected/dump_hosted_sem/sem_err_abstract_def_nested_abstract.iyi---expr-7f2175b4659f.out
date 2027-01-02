@@ -1,0 +1,1 @@
+ERROR: abstract `def Animal#sound()` must be implemented by Cat

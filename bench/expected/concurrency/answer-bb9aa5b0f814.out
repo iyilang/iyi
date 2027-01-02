@@ -1,0 +1,25 @@
+Int32 5
+Tuple(Int32, Bool) {5, false}
+Tuple(Int32, Bool) {5, true}
+Int32 9
+Int32 5
+Int32 10
+Int32 5
+Int32 5
+Int32 5
+Bool true
+(Cancelled | ChannelClosed | Tuple(String, Int32)) {"a", 1}
+(Cancelled | ChannelClosed | Int32 | String) "m"
+(Cancelled | ChannelClosed | Int32 | String) "none"
+(Cancelled | ChannelClosed | Int32 | String) 5
+(Cancelled | ChannelClosed | Int32) 1
+Bool true
+(Cancelled | ChannelClosed | Int32) 7
+Int32 10
+Int32 3
+(Cancelled | Int32) 3
+(Cancelled | Int32) 6
+(Cancelled | Int32) 2
+(Cancelled | Nil) nil
+Bool false
+(Cancelled | Nil) nil

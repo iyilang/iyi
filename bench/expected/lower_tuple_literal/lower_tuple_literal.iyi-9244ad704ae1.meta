@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_tuple_literal.cross.x86_64-pc-windows-msvc.ll",
+   "lower_tuple_literal.iyi-9244ad704ae1.0"
+  ],
+  [
+   "@TMP0@/lower_tuple_literal.cross.x86_64-pc-windows-msvc.o",
+   "lower_tuple_literal.iyi-9244ad704ae1.1"
+  ]
+ ]
+}

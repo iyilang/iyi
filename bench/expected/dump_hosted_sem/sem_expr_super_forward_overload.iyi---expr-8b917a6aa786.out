@@ -1,0 +1,34 @@
+Expressions: String
+  ClassDef: Nil
+    name: ForwardValue
+  ClassDef: Nil
+    name: ForwardParent
+  ClassDef: Nil
+    name: ForwardSpecific
+  ClassDef: Nil
+    name: ForwardChild
+  Call: String
+    name: choose
+    obj:
+      Call: ForwardChild
+        name: new
+        obj:
+          Path: ForwardChild.class
+            names: [ForwardChild]
+    args:
+      Call: ForwardSpecific
+        name: new
+        obj:
+          Path: ForwardSpecific.class
+            names: [ForwardSpecific]
+    target_def: choose: String
+    target_body:
+      Call: String
+        name: super
+        args:
+          Var: ForwardSpecific
+            name: value
+        target_def: choose: String
+        target_body:
+          StringLiteral: String
+            value: "broad"

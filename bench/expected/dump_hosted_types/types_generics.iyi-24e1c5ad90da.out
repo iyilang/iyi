@@ -1,0 +1,20 @@
+Class: Box (superclass: Reference)
+  virtual: Box(T)
+  metaclass: Box(T).class
+Alias: BoxInt = Box(Int32) (GenericClassInstanceType)
+Alias: BoxString = Box(String) (GenericClassInstanceType)
+Alias: ByteStaticArray = StaticArray(UInt8, 16) (StaticArrayInstanceType)
+Alias: IntArray = Array(Int32) (GenericClassInstanceType)
+Alias: IntPointer = Pointer(Int32) (PointerInstanceType)
+Alias: MyPair = Pair(String, Int32) (GenericClassInstanceType)
+Alias: MyTriple = Triple(Int32, String, Bool) (GenericClassInstanceType)
+Alias: NestedArray = Array(Array(Int32)) (GenericClassInstanceType)
+Alias: NestedBox = Box(Box(Int32)) (GenericClassInstanceType)
+Class: Pair (superclass: Reference)
+  virtual: Pair(K, V)
+  metaclass: Pair(K, V).class
+Alias: StringArray = Array(String) (GenericClassInstanceType)
+Alias: StringHash = Hash(String, Int32) (GenericClassInstanceType)
+Class: Triple (superclass: Reference)
+  virtual: Triple(A, B, C)
+  metaclass: Triple(A, B, C).class

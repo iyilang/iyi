@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_enum_class_methods.o -o @TMP0@/lowcall_enum_class_methods  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

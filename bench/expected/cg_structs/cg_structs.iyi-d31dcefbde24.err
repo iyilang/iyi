@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/cg_structs.iyi:45:1
+
+ 45 | fun make_point_x(x : Int32, y : Int32) : Int32
+      ^
+Error: `fun make_point_x` is a C function the compiler does not check, and `bench/fixtures/cg_structs.iyi` is not marked unsafe (3 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

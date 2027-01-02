@@ -1,0 +1,39 @@
+Tuple(Symbol, Int32, Char, String, Int32) {:a, 1, 'c', "z", 9}
+Tuple(String, Nil, String, Nil) {"a", nil, "a", nil}
+Bool false
+Bool true
+Bool false
+Bool true
+Float64 2.5
+Item Item(q, 4)
+Nil nil [":a", "1", "'c'"]
+Nil nil ["Pt", "Item(q, 4)"]
+Nil nil ["1", "a", "2.5"]
+Nil nil ["1", "a", "2.5"]
+Nil nil ["\"a\"", "nil"]
+Nil nil ["0", "1"]
+Bool false
+Bool false
+Int32 1
+Int32 1
+Int32 1
+Symbol :a
+String "{Pt, Item(q, 4)}"
+String "{\"a\", nil}"
+Item Item(q, 4)
+Int32 2
+Nil nil
+Char 'c'
+Tuple(Array(String), Array(String), Array(String)) {["1", "a", "2.5"], ["1", "a", "2.5"], ["1", "a", "2.5"]} ["1", "a", "2.5"]
+Tuple(Array(String), Array(String)) {["\"a\"", "nil"], ["\"a\"", "nil"]} ["\"a\"", "nil"]
+(String | Tuple(Array(String), Array(String))) "early" []
+Tuple(Nil, String) {nil, "a"}
+Tuple(Char, Int32, Symbol) {'c', 1, :a}
+Bool false
+Bool true
+Int32 2
+Int32 3
+Array(String | Nil) ["a", nil]
+Array(Float64 | Int32 | String) [1, "a", 2.5]
+String "{Pt, Item(q, 4)}"
+String "{:a, 1, 'c'}"

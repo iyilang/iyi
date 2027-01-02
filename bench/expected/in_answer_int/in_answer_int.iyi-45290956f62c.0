@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In in_answer_array.iyi:37:5
+
+ 37 | g.spawn(in: counter) { |n| [n] }
+        ^----
+Error: spawn(in: counter) answers `Array(Int32)`, which is not Share: Array(Int32)'s field @size is assigned in `append`; what a task of a Unit answers leaves the unit while the unit lives on, and the unit no longer guards it. Answer a Share value - a count, a copy's numbers, a String (SPEC.md III.4.18)

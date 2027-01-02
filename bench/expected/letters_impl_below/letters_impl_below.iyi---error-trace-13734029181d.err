@@ -1,0 +1,5 @@
+In letters_impl_below.iyi:6:14
+
+ 6 | impl Tat for Şe
+                  ^-
+Error: undefined constant Şe

@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In mutex_new_array.iyi:36:18
+
+ 36 | mu = Mutex.new { a }
+                       ^
+Error: the block Mutex.new makes the Mutex's value in captures `a : Array(Int32)`, which is not Share: Array(Int32)'s field @size is assigned in `append`; whatever the block can reach, the value behind the lock can reach, and the lock no longer guards it (SPEC.md III.4.4)

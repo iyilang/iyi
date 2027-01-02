@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In cast_in_block.iyi:4:10
+
+ 4 | puts held.as(String)
+          ^
+Error: can't cast Int32 to String

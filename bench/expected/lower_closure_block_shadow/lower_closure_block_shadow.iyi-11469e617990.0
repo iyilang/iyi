@@ -1,0 +1,131 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"->" = type { ptr, ptr }
+%closure_1 = type { i32 }
+%closure_2 = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.capture_pair.3A.Int32() #2
+  %1 = sub i32 %0, 66
+  call void @exit(i32 %1)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.capture_pair.3A.Int32() #0 {
+alloca:
+  %value = alloca i32, align 4
+  %first = alloca %"->", align 8
+  %second = alloca %"->", align 8
+  %value1 = alloca i32, align 4
+  %0 = alloca %"->", align 8
+  %value3 = alloca i32, align 4
+  %1 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 50, ptr %value, align 4
+  store i32 7, ptr %value1, align 4
+  %2 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%closure_1, ptr null, i32 1) to i64))
+  %value2 = getelementptr inbounds %closure_1, ptr %2, i32 0, i32 0
+  %3 = load i32, ptr %value1, align 4
+  store i32 %3, ptr %value2, align 4
+  %4 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @.7E.procProc.28.Int32.29..5E.bench.2F.fixtures.2F.lower_closure_block_shadow.2E.iyi.3A.12, ptr %4, align 8
+  %5 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr %2, ptr %5, align 8
+  %6 = load %"->", ptr %0, align 8
+  store %"->" %6, ptr %first, align 8
+  store i32 9, ptr %value3, align 4
+  %7 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%closure_2, ptr null, i32 1) to i64))
+  %value4 = getelementptr inbounds %closure_2, ptr %7, i32 0, i32 0
+  %8 = load i32, ptr %value3, align 4
+  store i32 %8, ptr %value4, align 4
+  %9 = getelementptr inbounds %"->", ptr %1, i32 0, i32 0
+  store ptr @.7E.procProc.28.Int32.29..5E.bench.2F.fixtures.2F.lower_closure_block_shadow.2E.iyi.3A.15, ptr %9, align 8
+  %10 = getelementptr inbounds %"->", ptr %1, i32 0, i32 1
+  store ptr %7, ptr %10, align 8
+  %11 = load %"->", ptr %1, align 8
+  store %"->" %11, ptr %second, align 8
+  %12 = load %"->", ptr %first, align 8
+  %13 = extractvalue %"->" %12, 0
+  %14 = extractvalue %"->" %12, 1
+  %15 = icmp eq ptr %14, null
+  br i1 %15, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  %16 = call i32 %13()
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %17 = call i32 %13(ptr %14)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  %18 = phi i32 [ %16, %ctx_is_null ], [ %17, %ctx_is_not_null ]
+  %19 = load %"->", ptr %second, align 8
+  %20 = extractvalue %"->" %19, 0
+  %21 = extractvalue %"->" %19, 1
+  %22 = icmp eq ptr %21, null
+  br i1 %22, label %ctx_is_null5, label %ctx_is_not_null6
+
+ctx_is_null5:                                     ; preds = %exit
+  %23 = call i32 %20()
+  br label %exit7
+
+ctx_is_not_null6:                                 ; preds = %exit
+  %24 = call i32 %20(ptr %21)
+  br label %exit7
+
+exit7:                                            ; preds = %ctx_is_not_null6, %ctx_is_null5
+  %25 = phi i32 [ %23, %ctx_is_null5 ], [ %24, %ctx_is_not_null6 ]
+  %26 = add i32 %18, %25
+  %27 = load i32, ptr %value, align 4
+  %28 = add i32 %26, %27
+  ret i32 %28
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable
+define internal i32 @.7E.procProc.28.Int32.29..5E.bench.2F.fixtures.2F.lower_closure_block_shadow.2E.iyi.3A.12(ptr %0) #0 {
+entry:
+  %value = getelementptr inbounds %closure_1, ptr %0, i32 0, i32 0
+  %1 = load i32, ptr %value, align 4
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.7E.procProc.28.Int32.29..5E.bench.2F.fixtures.2F.lower_closure_block_shadow.2E.iyi.3A.15(ptr %0) #0 {
+entry:
+  %value = getelementptr inbounds %closure_2, ptr %0, i32 0, i32 0
+  %1 = load i32, ptr %value, align 4
+  ret i32 %1
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

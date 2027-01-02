@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pointerof_call_refused.iyi:5:16
+
+ 5 | pointerof(LibC.getpid)
+                    ^-----
+Error: can't take address of LibC.getpid because it's a Call. `pointerof` expects a variable or constant.

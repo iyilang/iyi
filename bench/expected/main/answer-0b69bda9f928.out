@@ -1,0 +1,3 @@
+a:Int32 b:(String | Nil) nil false
+x:Array(Int64) nil true
+plain

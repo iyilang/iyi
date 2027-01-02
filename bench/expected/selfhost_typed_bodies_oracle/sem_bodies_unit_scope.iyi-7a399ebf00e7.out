@@ -1,0 +1,6 @@
+14:3 write()|15:5 Call Int32
+14:3 write()|15:13 Call Int32
+9:1 sibling(Int32)|10:3 Call Int32
+9:1 sibling(Int32)|10:3 Var Int32
+9:1 sibling(Int32)|10:11 Call Int32
+5:1 data_base()|6:3 NumberLiteral Int32

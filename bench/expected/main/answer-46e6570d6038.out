@@ -1,0 +1,10 @@
+App::Base::Base
+5
+3
+9
+7
+8
+App::Base::Base
+macro sees ::Base
+Int32
+macro sees an alias

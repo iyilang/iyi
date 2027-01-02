@@ -1,0 +1,1 @@
+cc @TMP0@/lowcross_extern_named_new_sysv.o -o @TMP0@/lowcross_extern_named_new_sysv  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

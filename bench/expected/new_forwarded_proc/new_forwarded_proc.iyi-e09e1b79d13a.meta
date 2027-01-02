@@ -1,0 +1,13 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_class_var_written.iyi",
+   "new_forwarded_proc.iyi-e09e1b79d13a.0"
+  ],
+  [
+   "@TMP0@/boundary/new_self_call.hosted.txt",
+   "new_forwarded_proc.iyi-e09e1b79d13a.1"
+  ]
+ ]
+}

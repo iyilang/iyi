@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In cast/outer/in.iyi:4:6
+
+ 4 | puts wide(1)
+          ^---
+Error: undefined method 'wide' for Main::Cast::Outer::In:Module
+
+`main/cast/outer` declares `wide` and does not mark it `pub`, so it is the module's own and no other module can reach it (SPEC.md R-2)

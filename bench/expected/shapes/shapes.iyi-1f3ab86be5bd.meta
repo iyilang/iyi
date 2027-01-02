@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/shapes-wasm32-wasi.ll",
+   "shapes.iyi-1f3ab86be5bd.0.gz"
+  ],
+  [
+   "@TMP0@/shapes-wasm32-wasi.wasm",
+   "shapes.iyi-1f3ab86be5bd.1.gz"
+  ]
+ ]
+}

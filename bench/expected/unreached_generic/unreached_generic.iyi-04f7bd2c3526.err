@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In shop/unreached_generic.iyi:8:19
+
+ 8 | x.is_a?(Array(Tool))
+                   ^---
+Error: `Parts::Tools` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)

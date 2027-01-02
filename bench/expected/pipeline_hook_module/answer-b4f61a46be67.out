@@ -1,0 +1,12 @@
+inner included in Outer
+host start
+marked included in Host
+host middle
+marked extended Host
+outer included in Host
+generic included in Host
+host end
+marked included in Point
+Host
+class Host
+Point

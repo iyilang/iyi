@@ -56,7 +56,7 @@ run_program() {
 }
 FIX="$REPO/bench/fixtures/native_cg"
 XFIX="$REPO/bench/fixtures/native_amd64_cg"
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 DRV="$WORK/native_cg$EXE"
 LINKER="$WORK/link_elf$EXE"
 TRIPLE='target triple = "x86_64-unknown-linux-gnu"'

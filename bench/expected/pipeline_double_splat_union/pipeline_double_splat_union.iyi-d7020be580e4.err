@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_double_splat_union.iyi:7:8
+
+ 7 | puts f(**nt)
+            ^
+Error: double splatting a union (NamedTuple(a: Int32) | NamedTuple(b: Int32)) is not yet supported

@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_super_dsplat_empty_pos.iyi:11:5
+
+ 11 | super(**o)
+      ^----
+Error: wrong number of arguments for 'P#m' (given 0, expected 2)
+
+Overloads are:
+ - P#m(a : Int32, b : Int32)

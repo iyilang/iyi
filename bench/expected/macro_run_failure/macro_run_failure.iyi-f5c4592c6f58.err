@@ -1,0 +1,20 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/macro_run_failure.iyi:4:6
+
+ 4 | {{ run("./macro_run/fail", "a b", "it's", "") }}
+        ^--
+Error: Error executing run (exit code: 3): ./macro_run/fail 'a b' 'it'"'"'s' ''
+
+stdout:
+
+    partial
+
+
+stderr:
+
+    bad
+    thing
+    
+    fourth
+

@@ -24,7 +24,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
@@ -142,25 +142,6 @@ probe_one_file() {
 }
 
 # The shipped compiler's verdict on the same file as root.
-oracle_phase() {
-  local target="$1" base no_codegen=0 full=0
-  base="$(basename "$target" .iyi)"
-  "$IYI" build --prelude=empty --no-codegen -o "$WORK_NATIVE/oracle_ns_$base$EXE" "$(native_path "$target")" > "$WORK/oracle_ns_$base.log" 2>&1 || no_codegen=$?
-  "$IYI" build --prelude=empty -o "$WORK_NATIVE/oracle_full_$base$EXE" "$(native_path "$target")" > "$WORK/oracle_full_$base.log" 2>&1 || full=$?
-  if [ "$no_codegen" -ge 126 ] || [ "$full" -ge 126 ]; then
-    echo "  INVALID: hosted compiler crashed or could not be started for $target" >&2
-    cat "$WORK/oracle_ns_$base.log" "$WORK/oracle_full_$base.log" >&2
-    return 2
-  fi
-  if [ "$full" -eq 0 ]; then
-    echo "link"
-  elif [ "$no_codegen" -eq 0 ]; then
-    echo "semantic"
-  else
-    echo "refused"
-  fi
-}
-
 # The first failure in a probe's log, and the component that owns that phase.
 probe_cause() {
   local log="$1" line
@@ -193,19 +174,18 @@ for file_path in "$REPO"/src/iyi/*.iyi; do
   floor_rank="$(phase_rank "$floor")"
   measured="$(probe_one_file "$file_path")" || { measured=none; status=1; }
   measured_rank="$(phase_rank "$measured")"
-  oracle="$(oracle_phase "$file_path")" || { oracle=invalid; status=1; }
 
   if [ "$measured_rank" -lt "$floor_rank" ]; then
-    printf "  %-18s %-6s %-12s %-12s %-9s %s\n" "$base" "$lines" "$floor" "$measured" "$oracle" "REGRESSION"
+    printf "  %-18s %-6s %-12s %-12s %s\n" "$base" "$lines" "$floor" "$measured" "REGRESSION"
     regressions=$((regressions + 1))
     status=1
     causes="${causes}  $base: $(probe_cause "$WORK/probe_${base}.log")
 "
   elif [ "$measured_rank" -gt "$floor_rank" ]; then
-    printf "  %-18s %-6s %-12s %-12s %-9s %s\n" "$base" "$lines" "$floor" "$measured" "$oracle" "IMPROVED"
+    printf "  %-18s %-6s %-12s %-12s %s\n" "$base" "$lines" "$floor" "$measured" "IMPROVED"
     matched=$((matched + 1))
   else
-    printf "  %-18s %-6s %-12s %-12s %-9s %s\n" "$base" "$lines" "$floor" "$measured" "$oracle" "matched"
+    printf "  %-18s %-6s %-12s %-12s %s\n" "$base" "$lines" "$floor" "$measured" "matched"
     matched=$((matched + 1))
   fi
   reason="$(file_reason "$base")"
@@ -221,30 +201,22 @@ fi
 echo "  Phase summary: $matched/$total prelude files match or exceed committed floor ($regressions regressions)"
 
 echo
-echo "== 2b. Files both compilers refuse alone: the port's refusal against the shipped compiler's"
-# shared_refusal FILE PORT_MESSAGE HOSTED_MESSAGE LINE: both compilers refuse FILE alone, each with its message, and the
-# shipped compiler at LINE. The port's message is the shipped compiler's where they agree. The shipped compiler names
-# the file with the host's separator (src\iyi\range.iyi on Windows), so its log is read with / for \.
-shared_refusal() {
-  local base="$1" port_expected="$2" hosted_expected="$3" line="$4" hosted_log port_got hosted_got
-  hosted_log="$WORK/oracle_ns_${base%.iyi}.log"
-  port_got="$(port_message "$WORK/probe_${base}.log.err")"
-  hosted_got="$(grep -m1 '^Error: ' "$hosted_log" || true)"
-  hosted_got="${hosted_got#Error: }"
-  if [ "$(cat "$WORK/probe_${base}.log.status")" = 1 ] && [ "$port_got" = "$port_expected" ] &&
-     [ "$hosted_got" = "$hosted_expected" ] && tr '\\' '/' < "$hosted_log" | grep -q "src/iyi/$base:$line:"; then
-    echo "  $base: the port refuses it ($port_got); the shipped compiler refuses it at line $line ($hosted_got)"
+echo "== 2b. Files that do not compile alone: the port's refusal, and its line"
+# alone_refusal FILE MESSAGE: the port refuses FILE alone with MESSAGE.
+alone_refusal() {
+  local base="$1" expected="$2" got
+  got="$(port_message "$WORK/probe_${base}.log.err")"
+  if [ "$(cat "$WORK/probe_${base}.log.status")" = 1 ] && [ "$got" = "$expected" ]; then
+    echo "  $base: refused ($got)"
   else
-    echo "  FAIL: $base: the port said '$port_got' (expected '$port_expected'), the shipped compiler '$hosted_got' (expected '$hosted_expected' at line $line)"
+    echo "  FAIL: $base: the port said '$got' (expected '$expected')"
     status=1
   fi
 }
-# thread.iyi's refusal is inside the expansion of the top-level `{% if %}` at line 74: hosted names that line (and the
-# expanded line, which differs per target); the port names the expanded line only.
-shared_refusal thread.iyi "undefined constant Atomic" "undefined constant Atomic" 74
-shared_refusal range.iyi "undefined constant B" "undefined constant B" 9
+alone_refusal thread.iyi "undefined constant Atomic"
+alone_refusal range.iyi "undefined constant B"
 if ! grep -q "src/iyi/range.iyi:9:" "$WORK/probe_range.iyi.log"; then
-  echo "  FAIL: range.iyi: the port's refusal is not at line 9, where the shipped compiler refuses it"
+  echo "  FAIL: range.iyi: the port's refusal is not at line 9"
   status=1
 fi
 

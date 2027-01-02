@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_call_partial_union.iyi:24:19
+
+ 24 | puts partial_only(partial_pick(7))
+                        ^-----------
+Error: expected argument #1 to 'partial_only' to be PartialTy, not PartialTy
+
+Overloads are:
+ - partial_only(t : PartialA | PartialB)

@@ -1,0 +1,51 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_raise_refused.iyi:17:15
+
+ 17 | x = 1.is_a?(Outer::Hidden)
+                  ^------------
+Error: private constant Outer::Hidden referenced
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_raise_refused.iyi:21:3
+
+ 21 | first_missing
+      ^------------
+Error: undefined local variable or method 'first_missing' for top-level
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_raise_refused.iyi:12:15
+
+ 12 | y = x.is_a?(Outer::Hidden)
+                  ^------------
+Error: private constant Outer::Hidden referenced
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_raise_refused.iyi:28:10
+
+ 28 | def a4 : Int64
+               ^----
+Error: method ::a4 must return Int64 but it is returning Int32
+
+Int32 is not in the declared type
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_raise_refused.iyi:34:14
+
+ 34 | x = ->(a : Outer::Buried) { 1 }
+                 ^------------
+Error: private constant Outer::Buried referenced
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_raise_refused.iyi:38:3
+
+ 38 | second_missing
+      ^-------------
+Error: undefined local variable or method 'second_missing' for top-level
+
+6 errors, one per definition that does not type

@@ -1,0 +1,25 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/parallel_box_capture.iyi",
+   "parallel_box_element.iyi-be0d482f1123.0"
+  ],
+  [
+   "@TMP0@/boundary/parallel_forwarded_box.iyi",
+   "parallel_box_element.iyi-be0d482f1123.1"
+  ],
+  [
+   "@TMP0@/boundary/parallel_int.iyi",
+   "parallel_box_element.iyi-be0d482f1123.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_inner_box.hosted.txt",
+   "parallel_box_element.iyi-be0d482f1123.3"
+  ],
+  [
+   "@TMP0@/boundary/sdef_trusted_block.native-boundary-compiler",
+   "parallel_box_element.iyi-be0d482f1123.4.gz"
+  ]
+ ]
+}

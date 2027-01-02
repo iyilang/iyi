@@ -1,0 +1,1 @@
+cc @TMP0@/cvar_tls_start.o -o @TMP0@/cvar_tls_start  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

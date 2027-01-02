@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/lock_self_ivar.iyi",
+   "get_answer_int.iyi-d93bd9adcbc8.0"
+  ],
+  [
+   "@TMP0@/boundary/lock_share_assign.native-boundary-compiler",
+   "get_answer_int.iyi-d93bd9adcbc8.1.gz"
+  ],
+  [
+   "@TMP0@/boundary/mutex_array_value.iyi",
+   "get_answer_int.iyi-d93bd9adcbc8.2"
+  ],
+  [
+   "@TMP0@/boundary/mutex_new_array.hosted.txt",
+   "get_answer_int.iyi-d93bd9adcbc8.3"
+  ],
+  [
+   "@TMP0@/boundary/mutex_new_array.iyi",
+   "get_answer_int.iyi-d93bd9adcbc8.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/get_answer_int.hosted"
+}

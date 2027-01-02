@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In expected_arrow.iyi:6:11
+
+ 6 | puts take(->(x : Char) { x })
+               ^
+Error: expected argument #1 to 'take' to be (Int32 -> _) | Nil, not Proc(Char, Char)
+
+Overloads are:
+ - take(x : (Int32 -> _) | Nil)

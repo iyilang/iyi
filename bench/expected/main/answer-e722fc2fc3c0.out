@@ -1,0 +1,13 @@
+none (Proc(Int32, Int32) | Proc(Int32, Nil) | Nil)
+4 (Int32 | Nil) (Proc(Int32, Int32) | Proc(Int32, Nil) | Nil)
+3
+nil (Int32 | Nil) (Proc(Int32, Int32) | Proc(Int32, Nil) | Nil)
+(Proc(Int32, Int32) | Proc(Int32, Nil) | Nil)
+(Proc(Int32, Int32) | Proc(Int32, Nil) | Nil) (Int32 | Proc(Int32, Nil) | Proc(Int32, String))
+(Proc(String, Nil) | Nil) (Int32 | Proc(Int32, Nil) | Proc(Int32, String))
+(Proc(Int32, Int32) | Proc(Int32, Nil) | Nil) (Int32 | Proc(Int32, Nil) | Proc(Int32, String))
+(Proc(Int32, Int32) | Proc(Int32, Nil) | Nil)
+(Proc(Int32, Int32) | Proc(Int32, Nil) | Nil)
+1
+(Ring(String) | Nil) Array(Ring(String)) (Tuple(Ring(String), Int32) | Nil) (Ring(String).class | Nil)
+(Chain(Int32) | Nil)

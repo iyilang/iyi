@@ -1,0 +1,2 @@
+error 2:13 message="wrong argument for StringLiteral#[] (NumberLiteral): 1"
+output text="  "

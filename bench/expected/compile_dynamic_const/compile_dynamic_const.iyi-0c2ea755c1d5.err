@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_dynamic_const.iyi:7:3
+
+ 7 | MADE = 1
+     ^
+Error: can't declare constant dynamically

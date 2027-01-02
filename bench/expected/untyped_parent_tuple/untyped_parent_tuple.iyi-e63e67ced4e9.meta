@@ -1,0 +1,45 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/untyped_parent_assign.hosted.txt",
+   "untyped_parent_tuple.iyi-e63e67ced4e9.0"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block.hosted.txt",
+   "untyped_parent_tuple.iyi-e63e67ced4e9.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block.iyi",
+   "untyped_parent_tuple.iyi-e63e67ced4e9.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_of_untyped.iyi",
+   "untyped_parent_tuple.iyi-e63e67ced4e9.3"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param.iyi",
+   "untyped_parent_tuple.iyi-e63e67ced4e9.4"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_sig.hosted.txt",
+   "untyped_parent_tuple.iyi-e63e67ced4e9.5"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_sig.iyi",
+   "untyped_parent_tuple.iyi-e63e67ced4e9.6"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_operand.hosted.txt",
+   "untyped_parent_tuple.iyi-e63e67ced4e9.7"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_statement.hosted.txt",
+   "untyped_parent_tuple.iyi-e63e67ced4e9.8"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_tuple.hosted.txt",
+   "untyped_parent_tuple.iyi-e63e67ced4e9.9"
+  ]
+ ]
+}

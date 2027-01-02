@@ -1,0 +1,11 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_arms_uncovered.iyi:17:14
+
+ 17 | puts consume(first(true), second(true))
+                   ^----
+Error: expected argument #1 to 'consume' to be Int32, not (Int32 | String)
+
+Overloads are:
+ - consume(a : Int32, b : Bool)
+ - consume(a : String, b : String)

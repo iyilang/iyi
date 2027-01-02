@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bare/shape.iyi:7:5
+
+ 7 | Shape::LIMIT
+     ^-----------
+Error: undefined constant Shape::LIMIT

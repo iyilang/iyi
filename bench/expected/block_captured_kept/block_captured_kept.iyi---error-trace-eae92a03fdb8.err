@@ -1,0 +1,5 @@
+In block_captured_kept.iyi:9:3
+
+ 9 | missing(n)
+     ^------
+Error: undefined method 'missing' for top-level

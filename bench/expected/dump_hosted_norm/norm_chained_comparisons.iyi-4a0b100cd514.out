@@ -1,0 +1,48 @@
+Expressions keyword=none
+  Def name="in_range"
+    args:
+      Arg name="x"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Bool global=false
+    body:
+      And
+        left:
+          Call name="<="
+            obj:
+              NumberLiteral value="0" kind=i32
+            args:
+              Var name="x"
+        right:
+          Call name="<="
+            obj:
+              Var name="x"
+            args:
+              NumberLiteral value="100" kind=i32
+  Def name="get_val"
+    return_type:
+      Path names=Int32 global=false
+    body:
+      NumberLiteral value="42" kind=i32
+  Def name="check_bounds"
+    return_type:
+      Path names=Bool global=false
+    body:
+      And
+        left:
+          Call name="<"
+            obj:
+              NumberLiteral value="10" kind=i32
+            args:
+              Assign
+                target:
+                  Var name="__temp_1"
+                value:
+                  Call name="get_val"
+        right:
+          Call name="<"
+            obj:
+              Var name="__temp_1"
+            args:
+              NumberLiteral value="50" kind=i32

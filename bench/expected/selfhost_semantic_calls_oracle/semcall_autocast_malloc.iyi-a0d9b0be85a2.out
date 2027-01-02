@@ -1,0 +1,3 @@
+Pointer(UInt8).malloc(1) => Pointer(UInt8).class::malloc(UInt64) -> needs body typing [cover all]
+Pointer(UInt8).malloc(instance(Int32)) => none
+Pointer(UInt8).malloc(1) => ok

@@ -1,0 +1,1 @@
+cc @TMP0@/lower_dead_tail.o -o @TMP0@/lower_dead_tail  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

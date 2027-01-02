@@ -1,0 +1,35 @@
+[Int32]
+[Int32, String]
+[Int32, Nil]
+[Int32, String, Nil]
+[A, C, Nil]
+[A]
+[A]
+[C, S]
+[Array(Int32), Hash(String, Int32 | Nil)]
+[Tuple(Int32, String), Nil]
+[Box(Int32), Box(String)]
+[Float64, Int32, Int64, Nil]
+1 false false
+2 true false
+2 true true
+1 false true
+1 false false
+truefalsefalsefalse,falsetruefalsefalse
+truefalsefalsefalse,truefalsefalsefalse,falsefalsetruefalse
+falsetruefalsefalse,falsetruefalsefalse,falsefalsetruefalse
+truefalsefalsefalse,falsefalsefalsefalse
+[Int32]
+[Int32, String]
+[]
+[String]
+[Float64, Int32]
+[]
+Int32 String false
+Bool Bool true
+1,2
+false,true
+false,false
+Int32 String
+Int32 String
+@a=[Int32, String];@b=[Int32, Nil];@c=[A, Array(Int32), Nil];@d=[String];@e=[Float64, Int32, String];@f=[Nil, Array(Int32)];@g=[Nil, Box(Int32)];@h=[Nil, C];

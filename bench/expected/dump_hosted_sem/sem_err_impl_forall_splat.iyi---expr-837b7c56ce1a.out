@@ -1,0 +1,1 @@
+ERROR: A is not a splat parameter of Pair(A, B), so it is bound without `*`: `impl Show for Pair(A, B) forall A, B`

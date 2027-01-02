@@ -1,0 +1,16 @@
+== Dog | Cat
+llvm_type: ptr
+llvm_type(wants_size): ptr
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: ptr
+size: 8
+align: 8
+passed_by_value: false
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: ptr
+intrinsic_return_type: ptr
+passed_indirectly: false

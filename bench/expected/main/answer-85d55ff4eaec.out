@@ -1,0 +1,22 @@
+Float32:Float32 Float32:Float32 Float32:Float32 Float32:Float32 Float32:Float32 Float32:Float32
+Float32:Float32 {} | Float32:Float32 {1}
+any -3:Int32 5.0:Float64
+number, any -3:Int32 5.0:Float64
+whole 250:(Int32 | UInt8) 3:Int64 whole 250:(Int32 | UInt8) 4:Int64
+part 1:Int32 NamedTuple(w: Int32) part 1:Int32 NamedTuple(w: Int32)
+one Int32 3
+one String 3
+nil
+7:UInt8 d Int32
+Float32:Float32 1 Int32
+odd 7:UInt8 d String 2:UInt8 3 String
+round same
+round same
+other
+same
+own Mark
+own Star
+dot own Mark
+dot own Dot
+int Star
+any (Int32 | String) Star

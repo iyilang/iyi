@@ -1,0 +1,5 @@
+10:13 Proc in Box#get(Int32) closure=1 self=- vars= mut=
+2:3 Def in Box#consume(Proc(Int32)) closure=0 self=0 vars= mut=
+6:3 Def in Box#initialize(Int32) closure=0 self=0 vars= mut=
+6:3 Def in Box.class#new(Int32) closure=0 self=0 vars= mut=
+9:3 Def in Box#get(Int32) closure=1 self=1 vars=n:Int32 mut=

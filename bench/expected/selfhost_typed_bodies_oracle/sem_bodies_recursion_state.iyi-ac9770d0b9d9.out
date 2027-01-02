@@ -1,0 +1,29 @@
+27:1 top()|28:3 Expressions Int32
+27:1 top()|28:3 Call Nil
+27:1 top()|28:3 Path S.class
+27:1 top()|29:3 Call Int32
+27:1 top()|29:3 Path S.class
+16:3 lock()|17:5 Expressions Nil
+16:3 lock()|17:5 If Nil
+16:3 lock()|17:19 Call Bool
+16:3 lock()|17:5 Return NoReturn
+16:3 lock()|18:5 Call Int32
+16:3 lock()|19:5 NilLiteral Nil
+22:3 shared?()|23:5 BoolLiteral Bool
+4:3 state()|5:5 Expressions Int32
+4:3 state()|5:5 Assign (Int32 | Nil)
+4:3 state()|5:5 Var (Int32 | Nil)
+4:3 state()|5:13 ClassVar (Int32 | Nil)
+4:3 state()|6:5 If Nil
+4:3 state()|6:21 IsA Bool
+4:3 state()|6:21 Var (Int32 | Nil)
+4:3 state()|6:33 Path Int32
+4:3 state()|6:5 Return NoReturn
+4:3 state()|6:12 Var Int32
+4:3 state()|7:5 Call Int32
+10:3 first()|11:5 Expressions Int32
+10:3 first()|11:5 Call Nil
+10:3 first()|12:5 Assign Int32
+10:3 first()|12:5 ClassVar (Int32 | Nil)
+10:3 first()|12:15 NumberLiteral Int32
+10:3 first()|13:5 NumberLiteral Int32

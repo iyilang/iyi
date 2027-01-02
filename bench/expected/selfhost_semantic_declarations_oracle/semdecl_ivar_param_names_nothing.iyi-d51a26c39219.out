@@ -1,0 +1,73 @@
+Type: Held (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Held#@output
+    type: Int32
+  IvarOrder: [@output]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [output : Pointer(Nope)]
+    return_type: nil
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [output : Nope]
+    return_type: nil
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [output : Shut::Hidden | Int32]
+    return_type: nil
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [output : Pointer(Nope)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [output : Nope]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [output : Shut::Hidden | Int32]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+Type: Lone (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [output : Nope]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [output : Nope]
+    return_type: nil
+Type: Shut (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Type: Shut::Hidden (class)
+    visibility: private
+    abstract: false
+    superclass: Reference
+    parents: [Reference]

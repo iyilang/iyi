@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/shifted_pairs-c84b90da.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "shifted_pairs/shifted_pairs.iyi--o-a7da0d26ea09" "$@"

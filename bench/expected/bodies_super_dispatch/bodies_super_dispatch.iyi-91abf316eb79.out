@@ -1,0 +1,19 @@
+int 1 SgBase
+child int 1 SgChild
+child str a SgGrand
+none
+some 3
+k1
+k2
+2
+21
+is 1 x
+si y 2
+ii 3 4
+ss a b
+8
+6
+gchild int Char
+gchild str Bool
+child str a SgChild
+child str a SgGrand

@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In sdef_assigned_inside.iyi:40:15
+
+ 40 | each_shared { x = 2; nil }
+                    ^
+Error: the block each_shared keeps, which may run on other threads assigns `x`, a local of the code that gave each_shared its block, so the block and that code share one mutable cell: a data race (SPEC.md III.4.4). Keep the value in an `Atomic`, or behind a `Mutex` (std/mutex)

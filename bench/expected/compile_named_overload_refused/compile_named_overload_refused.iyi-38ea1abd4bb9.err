@@ -1,0 +1,11 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_named_overload_refused.iyi:12:19
+
+ 12 | Stream.new(1_i64, buffer_size: "wrong", sync: true)
+                        ^
+Error: expected argument 'buffer_size' to 'Stream.new' to be Int32, not String
+
+Overloads are:
+ - Stream.new(fd : Int64, buffer_size : Int32 = 4096, sync : Bool = false)
+ - Stream.new(name : String)

@@ -1,0 +1,2 @@
+site 0 MacroFor 0:0 text="left:Int32;right:Int64;"
+output text="  left:Int32;right:Int64;\n"

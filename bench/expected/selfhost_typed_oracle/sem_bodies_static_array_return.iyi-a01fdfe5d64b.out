@@ -1,0 +1,32 @@
+6:1 ClassDef Nil
+9:1 ClassDef Nil
+12:1 Def Nil
+17:1 Def Nil
+22:1 Def Nil
+29:1 Def Nil
+34:1 Def Nil
+38:1 Def Nil
+42:1 Def Nil
+47:1 Assign StaticArray(UInt64, 4)
+47:1 Var StaticArray(UInt64, 4)
+47:9 Call StaticArray(UInt64, 4)
+48:1 Assign StaticArray(UInt8, 2)
+48:1 Var StaticArray(UInt8, 2)
+48:9 Call StaticArray(UInt8, 2)
+49:1 Assign (StaticArray(UInt64, 4) | Nil)
+49:1 Var (StaticArray(UInt64, 4) | Nil)
+49:9 Call (StaticArray(UInt64, 4) | Nil)
+49:18 BoolLiteral Bool
+50:1 Assign StaticArray(SaAnimal, 2)
+50:1 Var StaticArray(SaAnimal, 2)
+50:8 Call StaticArray(SaAnimal, 2)
+51:1 Assign Tuple(UInt64, Bool)
+51:1 Var Tuple(UInt64, Bool)
+51:8 Call Tuple(UInt64, Bool)
+52:1 Assign Tuple(UInt8, UInt8)
+52:1 Var Tuple(UInt8, UInt8)
+52:9 Call Tuple(UInt8, UInt8)
+52:18 NumberLiteral UInt8
+53:1 Assign Nil
+53:1 Var Nil
+53:8 Call Nil

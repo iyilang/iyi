@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_cycle_untyped_clone.o -o @TMP0@/lowcall_cycle_untyped_clone  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

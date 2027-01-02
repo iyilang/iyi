@@ -1,0 +1,14 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_reopen_unit/namespace_broken.iyi:6:11
+
+ 6 | class Slot::In
+           ^-------
+Error: `Slot::In` already exists (declared in `@REPO@/bench/fixtures/pipeline_reopen_unit/app/base.iyi`), and this file cannot add to it
+
+R-3: iyi has no open classes. A type's methods are the ones its own module
+declares, which is what lets a consumer answer "does this type implement
+that trait?" by reading one `.iyimod` instead of the whole program.
+
+Add the method where the type is declared, or write `impl Trait for Slot::In`
+here, which R-3 allows when the trait is this module's.

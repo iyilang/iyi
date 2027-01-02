@@ -1,0 +1,28 @@
+23:1 describe((Person | Robot))|24:3 Call String
+23:1 describe((Person | Robot))|24:3 Var (Person | Robot)
+12:3 greet()|13:5 StringLiteral String
+18:3 greet()|19:5 StringLiteral String
+27:1 choose(Bool)|28:3 If (Person | Robot)
+27:1 choose(Bool)|28:3 Var Bool
+27:1 choose(Bool)|28:10 Call Person
+27:1 choose(Bool)|28:10 Path Person.class
+27:1 choose(Bool)|28:23 Call Robot
+27:1 choose(Bool)|28:23 Path Robot.class
+5:1 new()|5:1 Expressions Person
+5:1 new()|5:1 Assign Person
+5:1 new()|5:1 Var Person
+5:1 new()|5:1 Call Person
+5:1 new()|5:1 If Nil
+5:1 new()|5:1 RespondsTo Bool
+5:1 new()|5:1 Var Person
+5:1 new()|5:1 Path GC:Module
+5:1 new()|5:1 Var Person
+8:1 new()|8:1 Expressions Robot
+8:1 new()|8:1 Assign Robot
+8:1 new()|8:1 Var Robot
+8:1 new()|8:1 Call Robot
+8:1 new()|8:1 If Nil
+8:1 new()|8:1 RespondsTo Bool
+8:1 new()|8:1 Var Robot
+8:1 new()|8:1 Path GC:Module
+8:1 new()|8:1 Var Robot

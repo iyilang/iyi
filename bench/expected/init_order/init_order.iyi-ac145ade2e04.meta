@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/boot/config.iyimod",
+   "init_order.iyi-ac145ade2e04.0"
+  ],
+  [
+   "@TMP0@/boot/registry.iyimod",
+   "init_order.iyi-ac145ade2e04.1"
+  ]
+ ]
+}

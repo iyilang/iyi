@@ -1,0 +1,32 @@
+size            5
+empty?          false true
+at              3 5
+appended        6 from 5, original 3,1,4,1,5
+concatenated    3,1,4,1,5,7 / 5
+copied          list 2, source 3
+to_a            3,1,4,1,5
+all?/any?       true true
+none?/one?      true true
+count           2
+find            4 nil
+index           2 nil
+first?/first    3 3
+map             6,2,8,2,10
+flat_map        3,3,1,1,4,4,1,1,5,5
+map_with_index  0,1,8,3,20
+select/reject   3,4,5 1,1
+partition       3+4+5 | 1+1
+take/skip       3,1 1,5
+take_while      3,1
+skip_while      4,1,5
+reduce          14
+each_with_object 30,10,40,10,50
+join            3-1-4-1-5
+includes?       true false
+max/min         5 1
+sum/product     14 60
+tally           2
+sorted          1,1,3,4,5
+max_by          pear
+group_by        pear,plum,kiwi
+two elem types  4,2,5,2,6 / 4,3,4,4

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In private_block_output.iyi:10:28
+
+ 10 | def with_lamp(& : Int32 -> Desk::Lamp) : Int32
+                                 ^---------
+Error: private constant Desk::Lamp referenced

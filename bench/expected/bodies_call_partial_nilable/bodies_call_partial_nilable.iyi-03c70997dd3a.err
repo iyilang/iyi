@@ -1,0 +1,11 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_call_partial_nilable.iyi:20:1
+
+ 20 | def nilable_take(t : NilableA | NilableB | Nil) : Int32
+      ^-----------
+Error: expected argument #1 to 'nilable_take' to be (NilableTy | Nil) or NilableC, not (NilableTy | Nil)
+
+Overloads are:
+ - nilable_take(t : NilableA | NilableB | Nil)
+ - nilable_take(t : NilableC)

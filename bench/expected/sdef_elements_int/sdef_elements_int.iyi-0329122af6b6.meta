@@ -1,0 +1,45 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_crossing_serial_one.native-boundary-compiler",
+   "sdef_elements_int.iyi-0329122af6b6.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.hosted",
+   "sdef_elements_int.iyi-0329122af6b6.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.hosted.txt",
+   "sdef_elements_int.iyi-0329122af6b6.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.native-boundary-compiler",
+   "sdef_elements_int.iyi-0329122af6b6.3.gz"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_box.hosted.txt",
+   "sdef_elements_int.iyi-0329122af6b6.4"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_int.hosted.txt",
+   "sdef_elements_int.iyi-0329122af6b6.5"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_twin.hosted.txt",
+   "sdef_elements_int.iyi-0329122af6b6.6"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_twin.iyi",
+   "sdef_elements_int.iyi-0329122af6b6.7"
+  ],
+  [
+   "@TMP0@/boundary/sdef_forwarded.iyi",
+   "sdef_elements_int.iyi-0329122af6b6.8"
+  ],
+  [
+   "@TMP0@/boundary/sdef_trusted_block.iyi",
+   "sdef_elements_int.iyi-0329122af6b6.9"
+  ]
+ ],
+ "program": "@TMP0@/boundary/sdef_elements_int.hosted"
+}

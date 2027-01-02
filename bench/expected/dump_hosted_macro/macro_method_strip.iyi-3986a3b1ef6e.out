@@ -1,0 +1,7 @@
+site 0 MacroExpression 2:3 text="\"\""
+site 1 MacroExpression 3:3 text="\"alpha\""
+site 2 MacroExpression 4:3 text="\"alpha\""
+site 3 MacroExpression 5:3 text="\"alpha beta\""
+site 4 MacroExpression 6:3 text="\"20.1.2\""
+site 5 MacroExpression 7:3 text="\"Ã©\""
+output text="  \"\"\n  \"alpha\"\n  \"alpha\"\n  \"alpha beta\"\n  \"20.1.2\"\n  \"Ã©\"\n"

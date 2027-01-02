@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_class_virtual.o -o @TMP0@/lowprim_class_virtual  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

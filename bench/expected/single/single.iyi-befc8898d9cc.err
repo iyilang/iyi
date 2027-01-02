@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In single.iyi:3:14
+
+ 3 | puts 1.5_f32 == 1.5
+                  ^
+Error: `==` of Float32 and Float64 is in `std/float`: `import std/float`

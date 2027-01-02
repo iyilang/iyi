@@ -1,0 +1,277 @@
+Expressions keyword=none
+  Def name="build"
+    args:
+      Arg name="info"
+      Arg name="fname"
+      Arg name="ftype"
+    body:
+      Expressions keyword=none
+        Call name="add"
+          obj:
+            Var name="info"
+          args:
+            Var name="fname"
+            ArrayLiteral
+            Call name="new"
+              obj:
+                Path names=InstanceVar global=false
+              args:
+                StringInterpolation
+                  StringLiteral value="@"
+                  Var name="fname"
+            NilLiteral
+            Call name="new"
+              obj:
+                Path names=Path global=false
+              args:
+                Var name="ftype"
+        Assign
+          target:
+            Var name="x"
+          value:
+            Call name="f"
+              args:
+                NumberLiteral value="1" kind=i32
+                ArrayLiteral
+                Call name="new"
+                  obj:
+                    Path names=Foo global=false
+        Assign
+          target:
+            Var name="y"
+          value:
+            Call name="f"
+              args:
+                Var name="fname"
+                ArrayLiteral
+                Call name="new"
+                  obj:
+                    Path names=InstanceVar global=false
+                  args:
+                    StringLiteral value="@a"
+  Def name="groups"
+    args:
+      Arg name="a"
+      Arg name="b"
+    body:
+      Expressions keyword=none
+        Call name="f"
+          args:
+            ArrayLiteral
+            Expressions keyword=paren
+              Call name="+"
+                obj:
+                  Var name="a"
+                args:
+                  Var name="b"
+        Call name="f"
+          args:
+            ArrayLiteral
+            Expressions keyword=paren
+              Call name="size"
+                obj:
+                  Var name="a"
+            NumberLiteral value="3" kind=i32
+        Call name="f"
+          args:
+            ArrayLiteral
+            TupleLiteral
+              NumberLiteral value="1" kind=i32
+              NumberLiteral value="2" kind=i32
+        Call name="f"
+          args:
+            ArrayLiteral
+            NamedTupleLiteral
+              entry key="x":
+                NumberLiteral value="1" kind=i32
+        Call name="f"
+          args:
+            HashLiteral
+            HashLiteral
+              entry:
+                key:
+                  StringLiteral value="k"
+                value:
+                  Var name="b"
+        Call name="f"
+          args:
+            ArrayLiteral
+            Call name="name"
+              obj:
+                Var name="self"
+        Call name="f"
+          args:
+            ArrayLiteral
+            Call name="new"
+              obj:
+                Path names=Foo global=true
+        Call name="f"
+          args:
+            ArrayLiteral
+          named_args:
+            NamedArgument name="self":
+              NumberLiteral value="1" kind=i32
+        Call name="f"
+          args:
+            ArrayLiteral
+          named_args:
+            NamedArgument name="typeof":
+              Var name="a"
+        Call name="g"
+          args:
+            ArrayLiteral
+            Expressions keyword=paren
+              Call name="+"
+                obj:
+                  Var name="a"
+                args:
+                  Var name="b"
+        Assign
+          target:
+            Var name="u"
+          value:
+            ArrayLiteral
+        Assign
+          target:
+            Var name="v"
+          value:
+            Call name="f"
+              args:
+                ArrayLiteral
+        Assign
+          target:
+            Var name="w"
+          value:
+            Call name="f"
+              args:
+                ArrayLiteral
+        Assign
+          target:
+            Var name="x"
+          value:
+            Call name="f"
+              args:
+                ArrayLiteral
+        Assign
+          target:
+            Var name="y"
+          value:
+            Call name="f"
+              args:
+                ArrayLiteral
+  Def name="outside"
+    args:
+      Arg name="a"
+      Arg name="b"
+    body:
+      Expressions keyword=none
+        Call name="f"
+          args:
+            UninitializedVar
+              var:
+                Var name="x"
+              declared_type:
+                Path names=Arg global=false
+            Call name="new"
+              obj:
+                Path names=Foo global=false
+        Call name="f"
+          args:
+            UninitializedVar
+              var:
+                Var name="x"
+              declared_type:
+                Path names=Arg global=false
+            Expressions keyword=paren
+              Call name="+"
+                obj:
+                  Var name="a"
+                args:
+                  Var name="b"
+        Call name="f"
+          args:
+            UninitializedVar
+              var:
+                Var name="x"
+              declared_type:
+                Path names=Arg global=false
+            TupleLiteral
+              NumberLiteral value="1" kind=i32
+              NumberLiteral value="2" kind=i32
+        Call name="f"
+          args:
+            UninitializedVar
+              var:
+                Var name="x"
+              declared_type:
+                Path names=Arg global=false
+            Call name="name"
+              obj:
+                Var name="self"
+        Call name="f"
+          args:
+            UninitializedVar
+              var:
+                Var name="x"
+              declared_type:
+                Path names=Arg global=false
+            Call name="new"
+              obj:
+                Path names=Foo global=true
+        Call name="f"
+          args:
+            UninitializedVar
+              var:
+                Var name="x"
+              declared_type:
+                Path names=Arg global=false
+            Path names=LIMIT global=false
+        Call name="f"
+          args:
+            TypeDeclaration
+              var:
+                Var name="y"
+              declared_type:
+                Path names=Arg global=false
+            Call name="new"
+              obj:
+                Path names=Foo global=false
+        Call name="f"
+          args:
+            TypeDeclaration
+              var:
+                Var name="y"
+              declared_type:
+                Path names=Arg global=false
+            Path names=LIMIT global=false
+        Call name="f"
+          args:
+            HashLiteral
+            Path names=LIMIT global=false
+            ArrayLiteral
+            Path names=Bounds::MAX global=false
+        Assign
+          target:
+            Var name="v"
+          value:
+            Call name="f"
+              args:
+                ArrayLiteral
+                Path names=LIMIT global=false
+        Assign
+          target:
+            Var name="w"
+          value:
+            Call name="f"
+              args:
+                ArrayLiteral
+        UninitializedVar
+          var:
+            Var name="x"
+          declared_type:
+            ProcNotation
+              inputs:
+                Path names=Arg global=false
+                Path names=Foo global=false
+              output:
+                Path names=Nil global=false

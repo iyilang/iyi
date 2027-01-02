@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_untyped_dead_locals.ll",
+   "lowcall_untyped_dead_locals.iyi-b7c8a25e166e.0"
+  ],
+  [
+   "@TMP0@/lowcall_untyped_dead_locals.o",
+   "lowcall_untyped_dead_locals.iyi-b7c8a25e166e.1"
+  ]
+ ]
+}

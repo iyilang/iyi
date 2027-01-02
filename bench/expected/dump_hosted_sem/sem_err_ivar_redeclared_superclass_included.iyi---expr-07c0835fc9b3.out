@@ -1,0 +1,1 @@
+ERROR: instance variable '@value' of Base, with Leaf < Base, is already declared as (Int32 | Nil) (trying to re-declare it in Leaf as (Int64 | Nil))

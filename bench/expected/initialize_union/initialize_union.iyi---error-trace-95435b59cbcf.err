@@ -1,0 +1,17 @@
+In initialize_union.iyi:10:7
+
+ 10 | def initialize
+          ^---------
+Error: this 'initialize' doesn't explicitly initialize instance variable '@cells' of Row, rendering it nilable
+
+The instance variable '@cells' is initialized in other 'initialize' methods,
+and by not initializing it here it's not clear if the variable is supposed
+to be nilable or if this is a mistake.
+
+To fix this error, either assign nil to it here:
+
+  @cells = nil
+
+Or declare it as nilable outside at the type level:
+
+  @cells : (Hash(String, Cell | Int32))?

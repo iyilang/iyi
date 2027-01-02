@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_effect_file_write_noop_refused.iyi:2:1
+
+ 2 | @[Effect(:file_write)]
+     ^
+Error: @[Effect(:file_write)] requires an operation argument (create, delete, rename, mkdir, link, symlink, touch, chmod)

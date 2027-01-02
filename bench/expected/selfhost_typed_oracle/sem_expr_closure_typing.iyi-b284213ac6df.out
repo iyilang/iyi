@@ -1,0 +1,27 @@
+1:1 Def Nil
+6:1 Def Nil
+10:1 Assign Int32
+10:1 Var Int32
+10:7 NumberLiteral Int32
+11:1 Call Int32
+11:8 NumberLiteral Int32
+11:11 Block Int32
+11:15 Var Int32
+12:3 Assign Int32
+12:3 Var Int32
+12:9 Var Int32
+15:1 Assign String
+15:1 Var String
+15:7 StringLiteral String
+16:1 Call (Int32 | String)
+16:11 Block (Int32 | String)
+16:15 Var (Int32 | String)
+17:3 Assign (Int32 | String)
+17:3 Var (Int32 | String)
+17:9 Var (Int32 | String)
+20:1 Assign Int32
+20:1 Var Int32
+20:13 Var Int32
+21:1 Assign (Int32 | String)
+21:1 Var (Int32 | String)
+21:13 Var (Int32 | String)

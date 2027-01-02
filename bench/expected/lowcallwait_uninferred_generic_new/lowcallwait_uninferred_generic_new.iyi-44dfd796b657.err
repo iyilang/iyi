@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/lowcallwait_uninferred_generic_new.iyi:13:6
+
+ 13 | Hold.new(7)
+           ^--
+Error: `Hold.new` can't infer `T` from its arguments: write it, `Hold(Int32).new`

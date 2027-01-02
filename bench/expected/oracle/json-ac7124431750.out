@@ -1,0 +1,108 @@
+{
+  "module": "calc/lexer",
+  "interface_hash": "09ab5fd580d487734041bf1ecf0c02e8",
+  "functions": [
+    {
+      "name": "scan",
+      "parameters": [
+        "source : String"
+      ],
+      "returns": "Array(Token) | BadCharacter",
+      "rendered": "def scan(source : String) : Array(Token) | BadCharacter"
+    }
+  ],
+  "types": [
+    {
+      "name": "BadCharacter",
+      "kind": "struct",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@at",
+          "type": "::Int32"
+        },
+        {
+          "name": "@found",
+          "type": "::Char"
+        }
+      ],
+      "methods": [
+        {
+          "name": "at",
+          "parameters": [],
+          "returns": "Int32",
+          "rendered": "def at : Int32"
+        },
+        {
+          "name": "found",
+          "parameters": [],
+          "returns": "Char",
+          "rendered": "def found : Char"
+        },
+        {
+          "name": "initialize",
+          "parameters": [
+            "at : Int32",
+            "found : Char"
+          ],
+          "rendered": "def initialize(at : Int32, found : Char)"
+        }
+      ]
+    },
+    {
+      "name": "Token",
+      "kind": "struct",
+      "doc": "What the scanner produces. A token is its kind, the text it covers and where\nit started, because an error that cannot say where is half an error.",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@kind",
+          "type": "::String"
+        },
+        {
+          "name": "@text",
+          "type": "::String"
+        },
+        {
+          "name": "@at",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "at",
+          "parameters": [],
+          "returns": "Int32",
+          "rendered": "def at : Int32"
+        },
+        {
+          "name": "initialize",
+          "parameters": [
+            "kind : String",
+            "text : String",
+            "at : Int32"
+          ],
+          "rendered": "def initialize(kind : String, text : String, at : Int32)"
+        },
+        {
+          "name": "kind",
+          "parameters": [],
+          "returns": "String",
+          "rendered": "def kind : String"
+        },
+        {
+          "name": "text",
+          "parameters": [],
+          "returns": "String",
+          "rendered": "def text : String"
+        }
+      ]
+    }
+  ],
+  "impls": [
+    {
+      "trait": "Error",
+      "type": "Calc::Lexer::BadCharacter"
+    }
+  ]
+}

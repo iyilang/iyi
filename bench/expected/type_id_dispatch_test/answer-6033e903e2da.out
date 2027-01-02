@@ -1,0 +1,4 @@
+ok - dispatches a case over a recursive union once the value arms narrow it to generic instances
+ok - dispatches a virtual call over an instantiated generic's subclass
+ok - writes nothing ahead of a program's output when it names both streams
+3 named tests: 3 passed, 0 failed

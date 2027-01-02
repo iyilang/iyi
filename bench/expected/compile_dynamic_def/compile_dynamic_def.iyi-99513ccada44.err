@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_dynamic_def.iyi:7:7
+
+ 7 | def made : Int32
+         ^---
+Error: can't declare def dynamically

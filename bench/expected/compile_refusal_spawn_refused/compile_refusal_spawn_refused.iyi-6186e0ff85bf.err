@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_refusal_spawn_refused.iyi:39:25
+
+ 39 | g.spawn(unit: :new) { names << "a" }
+                            ^----
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread captures `names : Array(String)`, which is not Share: Array(String)'s field @size is assigned in `append` (SPEC.md III.4.4)

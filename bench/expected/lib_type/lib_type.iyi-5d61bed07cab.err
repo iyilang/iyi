@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In lib_type.iyi:3:15
+
+ 3 | fun foo(x : String) : Int32
+                 ^-----
+Error: only primitive types, pointers, structs, unions, enums and tuples are allowed in lib declarations, not String

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In share_positional.iyi:35:1
+
+ 35 | @[Share(1)]
+      ^
+Error: Share on a def takes only named arguments, 'serial', 'crossing' and 'elements': it says the block the def keeps may run on other threads

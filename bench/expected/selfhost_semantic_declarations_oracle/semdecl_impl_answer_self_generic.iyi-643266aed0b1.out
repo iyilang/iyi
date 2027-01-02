@@ -1,0 +1,29 @@
+Type: Add (trait)
+  visibility: public
+  abstract: false
+  Def: add
+    visibility: public
+    abstract: true
+    args: [other : self]
+    return_type: self
+Type: Box (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  parents: [Add, Struct]
+  Def: add
+    visibility: public
+    abstract: false
+    args: [other : Box(T)]
+    return_type: Box(T)
+Type: N (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Add, Struct]
+  Def: add
+    visibility: public
+    abstract: false
+    args: [other : N]
+    return_type: N

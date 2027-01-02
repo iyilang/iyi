@@ -1,0 +1,54 @@
+2:3 scalar()|3:5 Expressions Int32
+2:3 scalar()|3:5 Assign Tuple(Int32, String, UInt8)
+2:3 scalar()|3:5 Var Tuple(Int32, String, UInt8)
+2:3 scalar()|3:14 TupleLiteral Tuple(Int32, String, UInt8)
+2:3 scalar()|3:15 NumberLiteral Int32
+2:3 scalar()|3:18 StringLiteral String
+2:3 scalar()|3:23 NumberLiteral UInt8
+2:3 scalar()|4:5 Assign Int32
+2:3 scalar()|4:5 Var Int32
+2:3 scalar()|4:9 Call Int32
+2:3 scalar()|4:9 Var Tuple(Int32, String, UInt8)
+2:3 scalar()|4:16 NumberLiteral Int32
+2:3 scalar()|5:5 Call Int32
+2:3 scalar()|5:5 Var Int32
+2:3 scalar()|5:9 NumberLiteral Int32
+8:3 text_size()|9:5 Expressions Int32
+8:3 text_size()|9:5 Assign Tuple(Int32, String)
+8:3 text_size()|9:5 Var Tuple(Int32, String)
+8:3 text_size()|9:14 TupleLiteral Tuple(Int32, String)
+8:3 text_size()|9:15 NumberLiteral Int32
+8:3 text_size()|9:18 StringLiteral String
+8:3 text_size()|10:5 Call Int32
+8:3 text_size()|10:5 Call String
+8:3 text_size()|10:5 Var Tuple(Int32, String)
+8:3 text_size()|10:12 NumberLiteral Int32
+13:3 negative()|14:5 Expressions UInt8
+13:3 negative()|14:5 Assign Tuple(Int32, String, UInt8)
+13:3 negative()|14:5 Var Tuple(Int32, String, UInt8)
+13:3 negative()|14:14 TupleLiteral Tuple(Int32, String, UInt8)
+13:3 negative()|14:15 NumberLiteral Int32
+13:3 negative()|14:18 StringLiteral String
+13:3 negative()|14:23 NumberLiteral UInt8
+13:3 negative()|15:5 Call UInt8
+13:3 negative()|15:5 Var Tuple(Int32, String, UInt8)
+13:3 negative()|15:12 NumberLiteral Int32
+18:3 absent()|19:5 Expressions Nil
+18:3 absent()|19:5 Assign Tuple(Int32, String, UInt8)
+18:3 absent()|19:5 Var Tuple(Int32, String, UInt8)
+18:3 absent()|19:14 TupleLiteral Tuple(Int32, String, UInt8)
+18:3 absent()|19:15 NumberLiteral Int32
+18:3 absent()|19:18 StringLiteral String
+18:3 absent()|19:23 NumberLiteral UInt8
+18:3 absent()|20:5 Call Nil
+18:3 absent()|20:5 Var Tuple(Int32, String, UInt8)
+18:3 absent()|20:12 NumberLiteral Int32
+23:3 named()|24:5 Expressions Int32
+23:3 named()|24:5 Assign NamedTuple(a: Int32, b: String)
+23:3 named()|24:5 Var NamedTuple(a: Int32, b: String)
+23:3 named()|24:14 NamedTupleLiteral NamedTuple(a: Int32, b: String)
+23:3 named()|24:18 NumberLiteral Int32
+23:3 named()|24:24 StringLiteral String
+23:3 named()|25:5 Call Int32
+23:3 named()|25:5 Var NamedTuple(a: Int32, b: String)
+23:3 named()|25:12 SymbolLiteral Symbol

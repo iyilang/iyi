@@ -1,0 +1,13 @@
+In accept_deprecated_type_name.iyi:5:19
+
+ 5 | puts [1, 2].size, T.new.is_a?(T)
+                       ^
+Warning: Deprecated T. use Other
+
+In accept_deprecated_type_name.iyi:5:31
+
+ 5 | puts [1, 2].size, T.new.is_a?(T)
+                                   ^
+Warning: Deprecated T. use Other
+
+A total of 2 warnings were found.

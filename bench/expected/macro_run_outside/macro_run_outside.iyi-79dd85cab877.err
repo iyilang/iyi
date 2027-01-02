@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/macro_run_outside.iyi:3:6
+
+ 3 | {{ run("../macro_run_outside_target") }}
+        ^--
+Error: `run` at @REPO@/bench/fixtures/macro_run_outside.iyi:3 cannot access "@REPO@/bench/macro_run_outside_target.iyi": compile-time paths must stay inside the macro's package

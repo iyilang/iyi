@@ -1,0 +1,64 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"Tuple(Int32, Int32)" = type { i32, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %tuple = alloca %"Tuple(Int32, Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @getpid()
+  %1 = icmp eq i32 %0, -1
+  br i1 %1, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = load %"Tuple(Int32, Int32)", ptr %tuple, align 4
+  %3 = call i32 @"*pick_tuple_member<Tuple(Int32, Int32)>:Int32"(%"Tuple(Int32, Int32)" %2) #3
+  call void @exit(i32 %3)
+  unreachable
+
+else:                                             ; preds = %entry
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+declare i32 @getpid()
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*pick_tuple_member<Tuple(Int32, Int32)>:Int32"(%"Tuple(Int32, Int32)" %tuple) #1 {
+alloca:
+  %tuple1 = alloca %"Tuple(Int32, Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"Tuple(Int32, Int32)" %tuple, ptr %tuple1, align 4
+  %0 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %tuple1, i32 0, i32 1
+  %1 = load i32, ptr %0, align 4
+  ret i32 %1
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

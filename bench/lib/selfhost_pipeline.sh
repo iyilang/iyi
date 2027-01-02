@@ -56,7 +56,7 @@ fi
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
 . "$REPO/bench/floor_base.sh" || exit 1
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 . "$REPO/bench/lib/mutation.sh"
 . "$REPO/bench/lib/work_bound.sh"
 # The six parts' deal of the proofs (bench/lib/mutation.sh MUTATION_DEAL): the checksums modulo 50, which part holds each.

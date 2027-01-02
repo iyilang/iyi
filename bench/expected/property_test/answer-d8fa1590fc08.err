@@ -1,0 +1,4 @@
+iyi: panic: property "nothing to check" checked nothing: its filter refused the values of all 100 cases
+property "broken": its generator panics on case 1 of 100
+iyi: panic: no such value
+  at @REPO@/test/std/property_test.iyi:61

@@ -1,0 +1,67 @@
+Array(Int32) [2, 2, 2, 2]
+(Bool | String) "early"
+Bool true
+Array(Array(Tuple(String, Int32))) [[{"pear", 3}, {"fig", 1}, {"apple", 2}]]
+(Array(String) | Nil) nil
+Int32 1
+Nil nil ["shape4", "shape3", "shape9", "shape4", "shape3", "shape9", "shape4", "shape3", "shape9"]
+Nil nil ["[Item(b, 2)]", "[Item(a, 1)]", "[Item(c, 3)]"]
+Array(Array(Int32)) [[3, 1, 2]]
+Nil nil ["b", "a"]
+Nil nil ["[Item(b, 2), Item(a, 1), Item(c, 3)]"]
+Array(Array(Int32)) [[3, 1, 2]]
+Nil nil ["3"]
+Nil nil ["0", "1", "2"]
+Array(String) ["pear", "fig", "apple"] ["pear", "fig", "apple"]
+Bool false
+(Int32 | Nil) 3
+(String | Nil) "early"
+Tuple(String, Int32) {"pear", 3}
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3)]
+(Int32 | Nil) 3
+(Array(Tuple(String, Int32)) | Nil) nil
+Hash(String, Array(String)) {"pear" => ["pear"], "fig" => ["fig"], "apple" => ["apple"]}
+Array(Array(String)) [["pear", "fig", "apple"]]
+Array(Array(Shape)) [[Sq, Ci, Sq]]
+Bool true
+(Int32 | Nil) 0
+Hash(String | Nil, Shape) {"shape4" => Sq, "shape3" => Ci, "shape9" => Sq}
+String "Item(b), Item(a), Item(c)"
+Array(Array(Tuple(String, Int32))) [[{"pear", 3}], [{"fig", 1}], [{"apple", 2}]]
+Array(String) ["3", "1", "2"]
+String "pear"
+(String | Nil) "pear"
+Shape Sq
+(Tuple(String, Int32) | Nil) {"pear", 3}
+String "pear"
+(String | Nil) "c"
+String "apple"
+(String | Nil) "apple"
+Tuple(String, Int32) {"pear", 3}
+(Tuple(String, Int32) | Nil) {"apple", 2}
+String "early"
+(String | Nil) "shape3"
+(Tuple(Int32, Int32) | Nil) nil
+Tuple(Item | Nil, Item | Nil) {Item(a, 1), Item(c, 3)}
+Tuple(String, String) {"apple-2", "pear-3"}
+Tuple(Int32 | Nil, Int32 | Nil) {1, 3}
+Bool true
+Bool false
+Array(Array(Item)) [[Item(c, 3)], [Item(b, 2), Item(a, 1)]]
+Bool true
+Int32 1
+(Shape | Nil) Sq
+Array(Int32) [3, 1]
+Array(Shape) [Sq, Ci, Sq]
+Int32 3
+Array(Item) []
+Array(Tuple(String, Int32)) [{"fig", 1}, {"apple", 2}]
+Array(Int32) [1, 2, 3]
+Int32 16
+Array(Int32) [3, 1, 2]
+Array(Tuple(String, Int32)) [{"pear", 3}, {"fig", 1}, {"apple", 2}]
+Hash(Int32, Int32) {3 => 1, 1 => 1, 2 => 1}
+Hash(Tuple(String, Int32), Int32) { {"b", 2} => 1, {"a", 1} => 1, {"c", 3} => 1 }
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3)]
+Hash(String, Int32) {"shape4" => 4, "shape3" => 3, "shape9" => 9}
+Array(Tuple(Tuple(String, Int32), Int32)) [{ {"pear", 3}, 3 }, { {"fig", 1}, 1 }, { {"apple", 2}, 2 }]

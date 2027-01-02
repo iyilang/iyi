@@ -1,0 +1,15 @@
+In previous_named.iyi:11:16
+
+ 11 | puts Shape.new.grow(1_i64)
+                     ^---
+Error: instantiating 'Shape#grow(Int64)'
+
+
+In previous_named.iyi:7:5
+
+ 7 | previous_def(times: 1)
+     ^-----------
+Error: missing argument: by
+
+Overloads are:
+ - Shape#grow(by : Int64)

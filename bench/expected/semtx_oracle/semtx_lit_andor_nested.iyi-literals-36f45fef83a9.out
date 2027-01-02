@@ -1,0 +1,232 @@
+Def name="check_nested"
+  args:
+    Arg name="node"
+      restriction:
+        Path names=ASTNode global=false
+    Arg name="other"
+      restriction:
+        Path names=ASTNode global=false
+  return_type:
+    Path names=ASTNode global=false
+  body:
+    Expressions keyword=none
+      If ternary=false and=false or=true truthy=false falsey=false
+        cond:
+          Assign
+            target:
+              Var name="__temp_1"
+            value:
+              Call name=">"
+                obj:
+                  Call name="size"
+                    obj:
+                      Var name="node"
+                args:
+                  NumberLiteral value="0" kind=i32
+        then:
+          Var name="__temp_1"
+        else:
+          If ternary=false and=true or=false truthy=false falsey=false
+            cond:
+              Assign
+                target:
+                  Var name="__temp_2"
+                value:
+                  Call name=">"
+                    obj:
+                      Call name="size"
+                        obj:
+                          Var name="other"
+                    args:
+                      NumberLiteral value="0" kind=i32
+            then:
+              Call name="=="
+                obj:
+                  Call name="name"
+                    obj:
+                      Var name="node"
+                args:
+                  Call name="name"
+                    obj:
+                      Var name="other"
+            else:
+              Var name="__temp_2"
+      Assign
+        target:
+          Var name="combined"
+        value:
+          If ternary=false and=false or=true truthy=false falsey=false
+            cond:
+              Assign
+                target:
+                  Var name="__temp_3"
+                value:
+                  If ternary=false and=true or=false truthy=false falsey=false
+                    cond:
+                      Assign
+                        target:
+                          Var name="__temp_4"
+                        value:
+                          Call name=">"
+                            obj:
+                              Call name="size"
+                                obj:
+                                  Var name="node"
+                            args:
+                              NumberLiteral value="0" kind=i32
+                    then:
+                      Call name=">"
+                        obj:
+                          Call name="size"
+                            obj:
+                              Var name="other"
+                        args:
+                          NumberLiteral value="0" kind=i32
+                    else:
+                      Var name="__temp_4"
+            then:
+              Var name="__temp_3"
+            else:
+              Call name="=="
+                obj:
+                  Call name="name"
+                    obj:
+                      Var name="node"
+                args:
+                  Call name="name"
+                    obj:
+                      Var name="other"
+      Call name="run"
+        args:
+          If ternary=false and=true or=false truthy=false falsey=false
+            cond:
+              Assign
+                target:
+                  Var name="__temp_5"
+                value:
+                  Call name=">"
+                    obj:
+                      Call name="size"
+                        obj:
+                          Var name="node"
+                    args:
+                      NumberLiteral value="0" kind=i32
+            then:
+              IsA
+                obj:
+                  Var name="other"
+                const:
+                  Path names=Var global=false
+            else:
+              Var name="__temp_5"
+          If ternary=false and=false or=true truthy=false falsey=false
+            cond:
+              Assign
+                target:
+                  Var name="__temp_6"
+                value:
+                  Call name=">"
+                    obj:
+                      Call name="size"
+                        obj:
+                          Var name="other"
+                    args:
+                      NumberLiteral value="0" kind=i32
+            then:
+              Var name="__temp_6"
+            else:
+              IsA
+                obj:
+                  Var name="node"
+                const:
+                  Path names=Var global=false
+      Call name="each"
+        obj:
+          Var name="node"
+        block:
+          Block args=[item] splat=none:
+            If ternary=false and=false or=true truthy=false falsey=false
+              cond:
+                Assign
+                  target:
+                    Var name="__temp_7"
+                  value:
+                    If ternary=false and=true or=false truthy=false falsey=false
+                      cond:
+                        IsA
+                          obj:
+                            Var name="item"
+                          const:
+                            Path names=Var global=false
+                      then:
+                        Call name=">"
+                          obj:
+                            Call name="size"
+                              obj:
+                                Call name="name"
+                                  obj:
+                                    Var name="item"
+                          args:
+                            NumberLiteral value="0" kind=i32
+                      else:
+                        IsA
+                          obj:
+                            Var name="item"
+                          const:
+                            Path names=Var global=false
+              then:
+                Var name="__temp_7"
+              else:
+                Call name=">"
+                  obj:
+                    Call name="size"
+                      obj:
+                        Var name="item"
+                  args:
+                    NumberLiteral value="0" kind=i32
+      Assign
+        target:
+          Var name="x"
+        value:
+          If ternary=false and=true or=false truthy=false falsey=false
+            cond:
+              Assign
+                target:
+                  Var name="__temp_8"
+                value:
+                  Call name=">"
+                    obj:
+                      Call name="size"
+                        obj:
+                          Call name="name"
+                            obj:
+                              Var name="node"
+                    args:
+                      NumberLiteral value="0" kind=i32
+            then:
+              If ternary=false and=false or=true truthy=false falsey=false
+                cond:
+                  Assign
+                    target:
+                      Var name="__temp_9"
+                    value:
+                      Call name=">"
+                        obj:
+                          Call name="size"
+                            obj:
+                              Call name="name"
+                                obj:
+                                  Var name="other"
+                        args:
+                          NumberLiteral value="0" kind=i32
+                then:
+                  Var name="__temp_9"
+                else:
+                  IsA
+                    obj:
+                      Var name="node"
+                    const:
+                      Path names=Var global=false
+            else:
+              Var name="__temp_8"
+      Var name="x"

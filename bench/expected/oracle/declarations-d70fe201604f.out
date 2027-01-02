@@ -1,0 +1,224 @@
+module kemal/router
+
+extend self
+
+@[Share]
+pub struct Context
+  @method : ::String
+  @path : ::String
+  def initialize(method : String, path : String)
+  end
+  def method : String
+    @method
+  end
+  def path : String
+    @path
+  end
+end
+
+# The finding the port produced. Kemal types a route block as
+# `HTTP::Server::Context -> _` and coerces the result on every request:
+# 
+#     result = block.call(ctx)
+#     result.is_a?(String) ? result : ""     # router.cr:301
+# 
+# Mandatory export signatures forbid `_`, so the block's return type has to be
+# named — and once it is named, the coercion becomes a bound. The check moves
+# from every request to compile time, and a user can now make their own type
+# returnable by implementing the trait, which Kemal cannot offer.
+pub trait IntoBody
+  abstract def into_body : String
+end
+
+pub class Router
+  @prefix : ::String
+  @routes : ::Array(::Kemal::Router::Router::RouteDefinition)
+  @filters : ::Array(::Kemal::Router::Router::FilterDefinition)
+  @sub_routers : ::Array(::Kemal::Router::Router::SubRouter)
+  private struct FilterDefinition
+    @kind : ::Symbol
+    @method : ::String
+    @path : ::String
+    @handler : ::Proc(::Kemal::Router::Context, ::String)
+    def handler : Handler
+      @handler
+    end
+    def initialize(kind : Symbol, method : String, path : String, handler : Handler)
+    end
+    def kind : Symbol
+      @kind
+    end
+    def method : String
+      @method
+    end
+    def path : String
+      @path
+    end
+  end
+  alias Handler = (Context -> String)
+  private struct RouteDefinition
+    @method : ::String
+    @path : ::String
+    @handler : ::Proc(::Kemal::Router::Context, ::String)
+    def handler : Handler
+      @handler
+    end
+    def initialize(method : String, path : String, handler : Handler)
+    end
+    def method : String
+      @method
+    end
+    def path : String
+      @path
+    end
+  end
+  private struct SubRouter
+    @path : ::String
+    @router : ::Kemal::Router::Router
+    def initialize(path : String, router : Router)
+    end
+    def path : String
+      @path
+    end
+    def router : Router
+      @router
+    end
+  end
+  private def add_filter(kind : Symbol, method : String, path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    handler = ->(ctx : Context) do
+      (block.call(ctx)).into_body
+    end
+    @filters << FilterDefinition.new(kind: kind, method: method, path: path, handler: handler)
+  end
+  private def add_route(method : String, path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    handler = ->(ctx : Context) do
+      (block.call(ctx)).into_body
+    end
+    @routes << RouteDefinition.new(method: method, path: path, handler: handler)
+  end
+  def after(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:after, "ALL", path, &block)
+  end
+  def after_delete(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:after, "DELETE", path, &block)
+  end
+  def after_get(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:after, "GET", path, &block)
+  end
+  def after_options(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:after, "OPTIONS", path, &block)
+  end
+  def after_patch(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:after, "PATCH", path, &block)
+  end
+  def after_post(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:after, "POST", path, &block)
+  end
+  def after_put(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:after, "PUT", path, &block)
+  end
+  def before(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:before, "ALL", path, &block)
+  end
+  def before_delete(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:before, "DELETE", path, &block)
+  end
+  def before_get(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:before, "GET", path, &block)
+  end
+  def before_options(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:before, "OPTIONS", path, &block)
+  end
+  def before_patch(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:before, "PATCH", path, &block)
+  end
+  def before_post(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:before, "POST", path, &block)
+  end
+  def before_put(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    add_filter(:before, "PUT", path, &block)
+  end
+  def delete(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    add_route("DELETE", path, &block)
+  end
+  def dispatch(ctx : Context) : String
+  end
+  # Ported from `register_filters`, which is the densest code in the file:
+  # `case` on a symbol, `select` destructuring a tuple, `in?` over a splat,
+  # and `starts_with?`.
+  def filters_for(method : String, path : String) : Array(Symbol)
+  end
+  def get(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    add_route("GET", path, &block)
+  end
+  def head(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    add_route("HEAD", path, &block)
+  end
+  def initialize(prefix : String = "")
+  end
+  private def join_paths(a : String, b : String) : String
+  end
+  def mount(path : String, router : Router) : Nil
+  end
+  # The sub-router arrives as a block parameter, and Kemal's original hands it
+  # to the block as `self` instead — `with sub_router yield`. That is the one
+  # thing about this port that reads worse than what it ports, so the reason is
+  # here rather than in a commit message.
+  # 
+  # R-2 asks an exported `def` to say what its block is (SPEC.md IV.2): the
+  # body stays in this module, so a consumer reading only the signature has no
+  # `yield` left to infer from. `& : Router -> Nil` says it. `with sub_router
+  # yield` cannot be said at all — what makes it a DSL is that the block's
+  # `self` changes, and `& : … -> …` has nowhere to write that down.
+  # 
+  # So this is the rule costing something visible, and it is being paid rather
+  # than avoided: a `namespace` that keeps `with` would have to stay unexported,
+  # which is a worse trade for a DSL than one extra `|r|`. Giving `with … yield`
+  # a notation is open (SPEC.md IV.2); until it has one, this is what an
+  # exported block-taking method looks like.
+  def namespace(path : String, & : (Router -> Nil)) : Nil
+    sub_router = Router.new
+    yield sub_router
+    @sub_routers << SubRouter.new(path: path, router: sub_router)
+  end
+  def options(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    add_route("OPTIONS", path, &block)
+  end
+  def patch(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    add_route("PATCH", path, &block)
+  end
+  def post(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    add_route("POST", path, &block)
+  end
+  def prefix : String
+    @prefix
+  end
+  def put(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    add_route("PUT", path, &block)
+  end
+  # Kemal's `register_routes` pushed into global singletons. This returns the
+  # flattened table instead, which is the same walk without the globals.
+  def routes(base_prefix : String = "") : Array(Tuple(String, String))
+  end
+end
+
+impl ::Kemal::Router::IntoBody for ::String
+  def into_body : String
+    self
+  end
+end
+
+impl ::Kemal::Router::IntoBody for ::Nil
+  def into_body : String
+    ""
+  end
+end
+
+impl ::Kemal::Router::IntoBody for ::Int32
+  def into_body : String
+    to_s
+  end
+end
+
+HTTP_METHODS = ["get", "post", "put", "patch", "delete", "options", "head"] of ::String
+FILTER_METHODS = ["get", "post", "put", "patch", "delete", "options"] of ::String

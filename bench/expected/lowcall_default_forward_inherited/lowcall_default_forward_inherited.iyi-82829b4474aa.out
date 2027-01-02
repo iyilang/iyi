@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_default_forward_inherited.o -o @TMP0@/lowcall_default_forward_inherited  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

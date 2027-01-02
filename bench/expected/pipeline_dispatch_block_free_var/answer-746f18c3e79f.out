@@ -1,0 +1,25 @@
+1
+(Bool | Int32)
+2
+(Int32 | String)
+1
+String
+1.5
+Float64
+7
+Int32
+5
+Int32
+1
+String
+1
+(Array(String) | String)
+1.5
+(Float64 | Symbol)
+1
+true
+1
+["1", "2"]
+Array(String)
+[1]
+Array(Bool | Int32)

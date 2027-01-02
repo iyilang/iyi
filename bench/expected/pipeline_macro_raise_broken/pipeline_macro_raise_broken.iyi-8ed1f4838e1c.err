@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_raise_broken.iyi:4:4
+
+ 4 | {% raise "boom" %}
+        ^----
+Error: boom

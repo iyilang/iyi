@@ -32,7 +32,7 @@ fail() { echo "FAIL: $*"; failed=1; }
 
 DRV="$WORK/work$EXE"
 build_driver() {
-  ./bin/iyi build -Diyi_count_allocs -o "$(native_path "$1")" "$(native_path bench/selfhost_check_work_exercise.iyi)" >"$1.log" 2>&1
+  ./bench/lib/hosted build -Diyi_count_allocs -o "$(native_path "$1")" "$(native_path bench/selfhost_check_work_exercise.iyi)" >"$1.log" 2>&1
 }
 
 # The most allocations one more part of a shape may cost: a tenth over what it was when the table was written.

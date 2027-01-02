@@ -1,0 +1,2 @@
+site 0 MacroExpression 4:3 text="(-> do\n  2\nend)..3"
+output text="  (-> do\n  2\nend)..3\n"

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_pointer_malloc.cross.x86_64-pc-windows-msvc.ll",
+   "lower_pointer_malloc.iyi-a2289ed41841.0"
+  ],
+  [
+   "@TMP0@/lower_pointer_malloc.cross.x86_64-pc-windows-msvc.o",
+   "lower_pointer_malloc.iyi-a2289ed41841.1"
+  ]
+ ]
+}

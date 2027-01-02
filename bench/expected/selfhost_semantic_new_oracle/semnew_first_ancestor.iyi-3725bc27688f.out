@@ -1,0 +1,7 @@
+def Child.new(text) vis public body [Assign,Call,If,Var] init(text)
+def Grandparent.new(number) vis public body [Assign,Call,If,Var] init(number)
+def Parent.new(text) vis public body [Assign,Call,If,Var] init(text)
+init Grandparent#initialize(number) vis protected
+init Parent#initialize(text) vis protected
+call 14:9 Generic.new(String) -> Child(Int32) target new(text) targets 1
+lookup T on Child(Int32) -> Int32

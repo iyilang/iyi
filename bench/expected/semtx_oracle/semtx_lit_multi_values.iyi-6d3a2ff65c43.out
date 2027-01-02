@@ -1,0 +1,42 @@
+Expressions keyword=none
+  MultiAssign
+    targets:
+      Var name="a"
+      Var name="b"
+    values:
+      NumberLiteral value="1" kind=i32
+      StringLiteral value="two"
+  MultiAssign
+    targets:
+      Var name="c"
+      Var name="d"
+      Var name="e"
+    values:
+      Var name="b"
+      Var name="a"
+      NumberLiteral value="3" kind=i32
+  MultiAssign
+    targets:
+      Var name="f"
+      Var name="g"
+    values:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+      HashLiteral
+        entry:
+          key:
+            NumberLiteral value="3" kind=i32
+          value:
+            NumberLiteral value="4" kind=i32
+  MultiAssign
+    targets:
+      Var name="h"
+      Var name="i"
+    values:
+      Call name="+"
+        obj:
+          Var name="a"
+        args:
+          NumberLiteral value="1" kind=i32
+      Var name="c"

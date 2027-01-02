@@ -1,0 +1,15 @@
+@REPO@/bench/fixtures/magic_names/pragma.iyi
+magic_names/virtual/a.iyi
+magic_names/virtual
+magic_names/virtual/a.iyi
+@REPO@/bench/fixtures/magic_names/pragma.iyi
+magic_names/virtual/b.iyi
+magic_names/virtual/b.iyi
+magic_names/virtual
+magic_names/virtual/b.iyi
+@REPO@/bench/fixtures/magic_names/pragma.iyi
+magic_names/pragma.iyi
+magic_names
+./magic_names/pragma.iyi
+./magic_names
+magic_names//pragma.iyi

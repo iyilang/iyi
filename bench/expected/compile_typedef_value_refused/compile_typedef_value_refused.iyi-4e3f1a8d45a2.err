@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_typedef_value_refused.iyi:9:15
+
+ 9 | LibNet.abs(1).zork
+                   ^---
+Error: undefined method 'zork' for LibNet::Handle

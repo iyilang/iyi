@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_dispatch_numeric_widen.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_dispatch_numeric_widen.iyi-7adf1cb12a41.0"
+  ],
+  [
+   "@TMP0@/lowcall_dispatch_numeric_widen.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_dispatch_numeric_widen.iyi-7adf1cb12a41.1"
+  ]
+ ]
+}

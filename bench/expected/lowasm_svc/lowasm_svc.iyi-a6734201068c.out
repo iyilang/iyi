@@ -1,0 +1,1 @@
+cc @TMP0@/lowasm_svc.o -o @TMP0@/lowasm_svc  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

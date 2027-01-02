@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_recursion_failed_call_refused.iyi:9:11
+
+ 9 | third(x)
+           ^
+Error: expected argument #1 to 'third' to be Nil, not Int32
+
+Overloads are:
+ - third(x : Nil)

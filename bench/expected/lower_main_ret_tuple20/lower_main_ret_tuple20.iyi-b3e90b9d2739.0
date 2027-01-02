@@ -1,0 +1,114 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)" = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)" @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %t = alloca %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", align 8
+  %0 = alloca %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @"*twenty<Int64>:Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)"(i64 100, ptr %0) #3
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %t, ptr align 8 %0, i64 160, i1 false)
+  %1 = load %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %t, align 8
+  ret %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)" %1
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  %0 = call %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)" @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*twenty<Int64>:Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)"(i64 %b, ptr noalias %return) #1 {
+alloca:
+  %0 = alloca %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 0
+  store i64 %b, ptr %1, align 8
+  %2 = add i64 %b, 1
+  %3 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 1
+  store i64 %2, ptr %3, align 8
+  %4 = add i64 %b, 2
+  %5 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 2
+  store i64 %4, ptr %5, align 8
+  %6 = add i64 %b, 3
+  %7 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 3
+  store i64 %6, ptr %7, align 8
+  %8 = add i64 %b, 4
+  %9 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 4
+  store i64 %8, ptr %9, align 8
+  %10 = add i64 %b, 5
+  %11 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 5
+  store i64 %10, ptr %11, align 8
+  %12 = add i64 %b, 6
+  %13 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 6
+  store i64 %12, ptr %13, align 8
+  %14 = add i64 %b, 7
+  %15 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 7
+  store i64 %14, ptr %15, align 8
+  %16 = add i64 %b, 8
+  %17 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 8
+  store i64 %16, ptr %17, align 8
+  %18 = add i64 %b, 9
+  %19 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 9
+  store i64 %18, ptr %19, align 8
+  %20 = add i64 %b, 10
+  %21 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 10
+  store i64 %20, ptr %21, align 8
+  %22 = add i64 %b, 11
+  %23 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 11
+  store i64 %22, ptr %23, align 8
+  %24 = add i64 %b, 12
+  %25 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 12
+  store i64 %24, ptr %25, align 8
+  %26 = add i64 %b, 13
+  %27 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 13
+  store i64 %26, ptr %27, align 8
+  %28 = add i64 %b, 14
+  %29 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 14
+  store i64 %28, ptr %29, align 8
+  %30 = add i64 %b, 15
+  %31 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 15
+  store i64 %30, ptr %31, align 8
+  %32 = add i64 %b, 16
+  %33 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 16
+  store i64 %32, ptr %33, align 8
+  %34 = add i64 %b, 17
+  %35 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 17
+  store i64 %34, ptr %35, align 8
+  %36 = add i64 %b, 18
+  %37 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 18
+  store i64 %36, ptr %37, align 8
+  %38 = add i64 %b, 19
+  %39 = getelementptr inbounds %"Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)", ptr %0, i32 0, i32 19
+  store i64 %38, ptr %39, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %0, i64 160, i1 false)
+  ret void
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg) #2
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.memmove.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: readwrite) }
+attributes #3 = { noinline }

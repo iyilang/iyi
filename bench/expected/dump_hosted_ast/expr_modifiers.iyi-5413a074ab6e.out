@@ -1,0 +1,89 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="10" kind=i32
+  Assign
+    target:
+      Var name="status"
+    value:
+      StringLiteral value="ok"
+  If ternary=false
+    cond:
+      Call name="=="
+        obj:
+          Var name="status"
+        args:
+          StringLiteral value="ok"
+    then:
+      Assign
+        target:
+          Var name="x"
+        value:
+          NumberLiteral value="20" kind=i32
+    else:
+      Nop
+  Unless
+    cond:
+      Call name="!="
+        obj:
+          Var name="status"
+        args:
+          StringLiteral value="ok"
+    then:
+      Assign
+        target:
+          Var name="x"
+        value:
+          NumberLiteral value="30" kind=i32
+    else:
+      Nop
+  If ternary=false
+    cond:
+      Call name="<"
+        obj:
+          Var name="x"
+        args:
+          NumberLiteral value="0" kind=i32
+    then:
+      Return
+        NumberLiteral value="0" kind=i32
+    else:
+      Nop
+  Unless
+    cond:
+      Call name=">="
+        obj:
+          Var name="x"
+        args:
+          NumberLiteral value="0" kind=i32
+    then:
+      Return
+        NumberLiteral value="100" kind=i32
+    else:
+      Nop
+  If ternary=false
+    cond:
+      Call name="=="
+        obj:
+          Var name="x"
+        args:
+          NumberLiteral value="50" kind=i32
+    then:
+      Break
+        nil
+    else:
+      Nop
+  Unless
+    cond:
+      Call name=">"
+        obj:
+          Var name="x"
+        args:
+          NumberLiteral value="10" kind=i32
+    then:
+      Next
+        nil
+    else:
+      Nop

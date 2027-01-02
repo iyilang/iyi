@@ -1,0 +1,25 @@
+3: value=-128 kind=i8
+4: error=Arithmetic overflow
+5: value=-127 kind=i8
+6: value=127 kind=i8
+7: error=Arithmetic overflow
+8: value=2147483648 kind=i64
+9: error=Arithmetic overflow
+10: value=-170141183460469231731687303715884105727 kind=i128
+11: value=254 kind=u8
+12: value=0 kind=i32
+13: value=255 kind=u8
+14: value=0 kind=u8
+15: value=127 kind=i8
+16: value=-128 kind=i8
+17: value=65534 kind=u16
+18: value=18446744073709551614 kind=u64
+19: value=0 kind=i128
+20: value=-170141183460469231731687303715884105728 kind=i128
+21: error=invalid constant value
+22: error=invalid constant value
+23: error=invalid constant value
+24: value=3 kind=i32
+25: error=invalid constant value
+26: value=-1 kind=i32
+27: error=constant value must be an integer, not f64

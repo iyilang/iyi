@@ -1,0 +1,8 @@
+1:1 ClassDef Nil
+4:1 ClassDef Nil
+7:1 ClassDef Nil
+10:1 Def Nil
+14:1 Def Nil
+19:1 Assign Int32
+19:1 Var Int32
+19:5 Call Int32

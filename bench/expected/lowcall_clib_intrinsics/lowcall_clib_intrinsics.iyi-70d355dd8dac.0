@@ -1,0 +1,127 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @llvm.donothing() #5
+  %0 = call double @llvm.ceil.f64(double 2.250000e+00) #5
+  %1 = fcmp oeq double %0, 3.000000e+00
+  br i1 %1, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  call void @exit(i32 1)
+  unreachable
+
+exit:                                             ; preds = %then
+  %2 = call double @llvm.floor.f64(double -2.250000e+00) #5
+  %3 = fcmp oeq double %2, -3.000000e+00
+  br i1 %3, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  call void @exit(i32 2)
+  unreachable
+
+exit3:                                            ; preds = %then1
+  %4 = call double @llvm.copysign.f64(double 2.500000e+00, double -1.000000e+00) #5
+  %5 = fcmp oeq double %4, -2.500000e+00
+  br i1 %5, label %then4, label %else5
+
+then4:                                            ; preds = %exit3
+  br label %exit6
+
+else5:                                            ; preds = %exit3
+  call void @exit(i32 3)
+  unreachable
+
+exit6:                                            ; preds = %then4
+  %6 = call float @llvm.ceil.f32(float 1.250000e+00) #5
+  %7 = fcmp oeq float %6, 2.000000e+00
+  br i1 %7, label %then7, label %else8
+
+then7:                                            ; preds = %exit6
+  br label %exit9
+
+else8:                                            ; preds = %exit6
+  call void @exit(i32 4)
+  unreachable
+
+exit9:                                            ; preds = %then7
+  %8 = call double @llvm.ceil.f64(double 2.000000e+00) #5
+  %9 = fcmp oeq double %8, 2.000000e+00
+  br i1 %9, label %then10, label %else11
+
+then10:                                           ; preds = %exit9
+  br label %exit12
+
+else11:                                           ; preds = %exit9
+  call void @exit(i32 5)
+  unreachable
+
+exit12:                                           ; preds = %then10
+  %10 = call double @llvm.floor.f64(double 5.000000e-01) #5
+  %11 = fcmp oeq double %10, 0.000000e+00
+  br i1 %11, label %then13, label %else14
+
+then13:                                           ; preds = %exit12
+  br label %exit15
+
+else14:                                           ; preds = %exit12
+  call void @llvm.trap() #5
+  unreachable
+
+exit15:                                           ; preds = %then13
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(none)
+declare void @llvm.donothing() #1
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare double @llvm.ceil.f64(double) #2
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare double @llvm.floor.f64(double) #2
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare double @llvm.copysign.f64(double, double) #2
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare float @llvm.ceil.f32(float) #2
+
+; Function Attrs: cold noreturn nounwind memory(inaccessiblemem: write)
+declare void @llvm.trap() #4
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nosync nounwind willreturn memory(none) }
+attributes #2 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #3 = { noreturn }
+attributes #4 = { cold noreturn nounwind memory(inaccessiblemem: write) }
+attributes #5 = { noinline }

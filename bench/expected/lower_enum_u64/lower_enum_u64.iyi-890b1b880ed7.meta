@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_enum_u64.cross.x86_64-pc-windows-msvc.ll",
+   "lower_enum_u64.iyi-890b1b880ed7.0"
+  ],
+  [
+   "@TMP0@/lower_enum_u64.cross.x86_64-pc-windows-msvc.o",
+   "lower_enum_u64.iyi-890b1b880ed7.1"
+  ]
+ ]
+}

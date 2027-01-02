@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_clib_calloc.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_clib_calloc.iyi-9bf0dc804f88.0"
+  ],
+  [
+   "@TMP0@/lowcall_clib_calloc.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_clib_calloc.iyi-9bf0dc804f88.1"
+  ]
+ ]
+}

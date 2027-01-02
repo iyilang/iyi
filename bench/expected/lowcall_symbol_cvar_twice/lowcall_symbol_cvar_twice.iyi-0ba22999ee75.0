@@ -1,0 +1,44 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@"'last_value'" = private constant { i32, i32, i32, [11 x i8] } { i32 1, i32 10, i32 10, [11 x i8] c"last_value\00" }
+@":symbol_table" = internal constant [1 x ptr] [ptr @"'last_value'"]
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"A::x" = internal global i32 0
+
+define internal i32 @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %a = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.A.3A..3A.x.3A.Symbol() #1
+  store i32 %0, ptr %a, align 4
+  ret i32 %0
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  %0 = call i32 @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.A.3A..3A.x.3A.Symbol() #0 {
+entry:
+  %0 = load i32, ptr @"A::x", align 4
+  ret i32 %0
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { noinline }

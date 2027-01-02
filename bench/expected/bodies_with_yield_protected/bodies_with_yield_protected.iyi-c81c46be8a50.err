@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_with_yield_protected.iyi:13:24
+
+ 13 | puts TcWyProt.new.go { prot }
+                             ^---
+Error: protected method 'prot' called for TcWyProt

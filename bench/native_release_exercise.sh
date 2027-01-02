@@ -35,7 +35,7 @@ trap 'rm -rf "$WORK"' EXIT
 export IYI_CACHE_DIR="$WORK/cache"
 trap 'exit 130' INT
 trap 'exit 143' TERM
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 SOURCE="$REPO/src/compiler/stage1.iyi"
 STAGE1="$WORK/iyi-stage1"
 FIX="$REPO/bench/fixtures/native_release"

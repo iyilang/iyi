@@ -1,0 +1,43 @@
+Std::Deque::Deque(NamedTuple(name: String, n: Int32)) Deque{{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}, {name: "pear", n: 3}, {name: "fig", n: 1}}
+Std::Deque::Deque(Tuple(String, Int32)) Deque{{"pear", 3}, {"fig", 1}, {"apple", 2}, {"pear", 3}, {"fig", 1}, {"apple", 2}}
+Std::Deque::Deque(String) Deque{"pear", "fig", "apple", "apple"}
+Std::Deque::Deque(Item) Deque{Item(b, 2), Item(a, 1), Item(c, 3), Item(a, 1)}
+Bool false
+Bool false
+Item Item(c, 3)
+Int32 1
+Std::Deque::Deque(Item) Deque{}
+Std::Deque::Deque(Tuple(String, Int32)) Deque{}
+Std::Deque::Deque(Shape) Deque{Sq, Ci, Sq, Sq, Ci, Sq}
+Std::Deque::Deque(NamedTuple(name: String, n: Int32)) Deque{{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}, {name: "apple", n: 2}}
+Int32 2
+Std::Deque::Deque(String) Deque{"pear", "fig", "apple"}
+Std::Deque::Deque(NamedTuple(name: String, n: Int32)) Deque{{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}}
+Std::Deque::Deque(Tuple(String, Int32)) Deque{{"pear", 3}, {"fig", 1}, {"apple", 2}, {"pear", 3}}
+Std::Deque::Deque(Shape) Deque{Sq, Ci, Sq, Sq}
+String "Deque{[3, 1, 2], [3, 1], [2]}"
+String "Deque{\"pear\", \"fig\", \"apple\"}"
+Array(Int32) [2]
+String "apple"
+Nil nil
+Nil nil
+(Array(Int32) | Nil) [2]
+(String | Nil) "apple"
+Std::Deque::Deque(Tuple(String, Int32)) Deque{{"pear", 3}, {"fig", 1}, {"apple", 2}, {"pear", 3}}
+Std::Deque::Deque(Tuple(String, Int32)) Deque{{"pear", 3}, {"fig", 1}, {"apple", 2}, {"apple", 2}}
+Std::Deque::Deque(Int32) Deque{3, 1, 2}
+Std::Deque::Deque(Shape) Deque{Sq, Sq, Ci}
+Std::Deque::Deque(Int32 | Nil) Deque{1, 3, nil}
+Std::Deque::Deque(Shape) Deque{Sq, Ci, Sq}
+Shape Sq
+(Int32 | Nil) 3
+Nil nil
+Nil nil
+(Shape | Nil) Sq
+(Item | Nil) Item(b, 2)
+Int32 3
+Int32 3
+String "Deque{Sq, Ci, Sq}"
+String "Deque{Item(b, 2), Item(a, 1), Item(c, 3)}"
+Std::Deque::Deque(NamedTuple(name: String, n: Int32)) Deque{{name: "pear", n: 3}, {name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}}
+Std::Deque::Deque(Int32) Deque{2, 3, 1, 2}

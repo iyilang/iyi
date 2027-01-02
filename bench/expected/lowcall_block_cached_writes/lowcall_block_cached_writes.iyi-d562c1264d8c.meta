@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_block_cached_writes.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_block_cached_writes.iyi-d562c1264d8c.0"
+  ],
+  [
+   "@TMP0@/lowcall_block_cached_writes.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_block_cached_writes.iyi-d562c1264d8c.1"
+  ]
+ ]
+}

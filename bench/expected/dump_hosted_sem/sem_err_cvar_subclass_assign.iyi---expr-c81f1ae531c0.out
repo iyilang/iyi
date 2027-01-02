@@ -1,0 +1,1 @@
+ERROR: class variable '@@inh' of T is already defined as Int32 in Base

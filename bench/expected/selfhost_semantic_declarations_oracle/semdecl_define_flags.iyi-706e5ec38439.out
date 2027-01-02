@@ -1,0 +1,5 @@
+Type: DefineMode (enum)
+  visibility: public
+  abstract: false
+  parents: [Enum]
+  enum_members: [Off=0]

@@ -21,7 +21,7 @@ set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/bench/lib/host.sh"
 require_test_host
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 REPO_NATIVE="$(native_path "$REPO")"
@@ -88,7 +88,7 @@ puts exclusive.clone.exclusive
 puts inclusive == exclusive
 puts exclusive == exclusive.clone
 PORT_RANGE
-CRYSTAL_PATH="$REPO_NATIVE/src" "$REPO/bin/crystal" build -o "$WORK_NATIVE/range-hosted$EXE" "$WORK_NATIVE/range-hosted.cr"
+CRYSTAL_PATH="$REPO_NATIVE/src" "$REPO/bench/lib/hosted" build -o "$WORK_NATIVE/range-hosted$EXE" "$WORK_NATIVE/range-hosted.cr"
 "$WORK/range-hosted$EXE" > "$WORK/range-hosted.out"
 # A compiler or launch failure is not a caught behavioral mutation.
 check_range_exclusive() {

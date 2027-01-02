@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_generic_nested_new_refused.iyi:22:15
+
+ 22 | Holder(Int32).new.b
+                    ^--
+Error: wrong number of arguments for 'Holder(Int32).new' (given 0, expected 1)
+
+Overloads are:
+ - Holder(X).new(b : Int32)

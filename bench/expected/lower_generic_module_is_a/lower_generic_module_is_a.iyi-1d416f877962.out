@@ -1,0 +1,1 @@
+cc @TMP0@/lower_generic_module_is_a.o -o @TMP0@/lower_generic_module_is_a  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

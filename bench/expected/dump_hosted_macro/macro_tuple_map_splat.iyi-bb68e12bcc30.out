@@ -1,0 +1,2 @@
+site 0 MacroExpression 5:17 text="1, 2 + 0"
+output text="  def sum_pair(a : Int32, b : Int32)\n    a + b\n  end\n  puts sum_pair(1, 2 + 0)\n"

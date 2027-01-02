@@ -1,0 +1,5 @@
+In @TMP0@/sentence-suf_u8_negative.iyi:1:5
+
+ 1 | x = -1_u8
+         ^----
+Error: Invalid negative value -1 for UInt8

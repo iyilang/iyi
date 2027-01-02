@@ -1,0 +1,9 @@
+Expressions: Int32
+  Macro: Nil
+  Assign: Int32
+    target:
+      Var: Int32
+        name: x
+    value:
+      NumberLiteral: Int32
+        value: 42

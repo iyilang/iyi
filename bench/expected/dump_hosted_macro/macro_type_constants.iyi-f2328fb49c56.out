@@ -1,0 +1,6 @@
+site 0 MacroExpression 4:3 text="[Red, Blue]"
+site 1 MacroExpression 4:25 text="7"
+site 2 MacroExpression 4:54 text="true"
+site 3 MacroExpression 4:87 text="false"
+site 4 MacroExpression 4:124 text="nil"
+output text="  [Red, Blue]|7|true|false|nil\n"

@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_class_block_constant.o -o @TMP0@/lowcall_class_block_constant  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

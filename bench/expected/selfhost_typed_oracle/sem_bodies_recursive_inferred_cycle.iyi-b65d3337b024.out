@@ -1,0 +1,7 @@
+1:1 Def Nil
+9:1 Def Nil
+17:1 Def Nil
+25:1 Call (Bool | Nil)
+25:25 BoolLiteral Bool
+26:1 Call Bool
+26:25 BoolLiteral Bool

@@ -1,0 +1,378 @@
+Expressions: (Int32 | String)
+  ClassDef: Nil
+    name: Box
+  Def: Nil
+    name: fa1
+  Def: Nil
+    name: fa0
+  Def: Nil
+    name: fb2
+  Def: Nil
+    name: fb1
+  Def: Nil
+    name: fb0
+  Def: Nil
+    name: fc3
+  Def: Nil
+    name: fc2
+  Def: Nil
+    name: fc1
+  Def: Nil
+    name: fc0
+  Def: Nil
+    name: fd1
+  Def: Nil
+    name: fd0
+  Def: Nil
+    name: fe1
+  Def: Nil
+    name: fe0
+  Def: Nil
+    name: fm1
+  Def: Nil
+    name: fm0
+  Def: Nil
+    name: mid
+  Def: Nil
+    name: fg1
+  Def: Nil
+    name: fg0
+  Def: Nil
+    name: inside
+  TypeDeclaration: Int32
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: a
+    value:
+      Call: (Int32 | String)
+        name: fa0
+        block:
+          Block: (Int32 | String)
+            body:
+              Var: (Int32 | String)
+                name: k
+        target_def: fa0: (Int32 | String)
+        target_body:
+          Call: (Int32 | String)
+            name: fa1
+            block:
+              Block: (Int32 | String)
+                body:
+                  Yield: (Int32 | String)
+            target_def: fa1: (Int32 | String)
+            target_body:
+              Yield: (Int32 | String)
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: b
+    value:
+      Call: (Int32 | String)
+        name: fb0
+        block:
+          Block: (Int32 | String)
+            body:
+              Var: (Int32 | String)
+                name: k
+        target_def: fb0: (Int32 | String)
+        target_body:
+          Call: (Int32 | String)
+            name: fb1
+            block:
+              Block: (Int32 | String)
+                body:
+                  Yield: (Int32 | String)
+            target_def: fb1: (Int32 | String)
+            target_body:
+              Call: (Int32 | String)
+                name: fb2
+                block:
+                  Block: (Int32 | String)
+                    body:
+                      Yield: (Int32 | String)
+                target_def: fb2: (Int32 | String)
+                target_body:
+                  Yield: (Int32 | String)
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: c
+    value:
+      Call: (Int32 | String)
+        name: fc0
+        block:
+          Block: (Int32 | String)
+            body:
+              Var: (Int32 | String)
+                name: k
+        target_def: fc0: (Int32 | String)
+        target_body:
+          Call: (Int32 | String)
+            name: fc1
+            block:
+              Block: (Int32 | String)
+                body:
+                  Yield: (Int32 | String)
+            target_def: fc1: (Int32 | String)
+            target_body:
+              Call: (Int32 | String)
+                name: fc2
+                block:
+                  Block: (Int32 | String)
+                    body:
+                      Yield: (Int32 | String)
+                target_def: fc2: (Int32 | String)
+                target_body:
+                  Call: (Int32 | String)
+                    name: fc3
+                    block:
+                      Block: (Int32 | String)
+                        body:
+                          Yield: (Int32 | String)
+                    target_def: fc3: (Int32 | String)
+                    target_body:
+                      Yield: (Int32 | String)
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: d
+    value:
+      Call: (Int32 | String)
+        name: fd0
+        block:
+          Block: (Int32 | String)
+            body:
+              Var: (Int32 | String)
+                name: k
+        target_def: fd0: (Int32 | String)
+        target_body:
+          Expressions: (Int32 | String)
+            Assign: Int32
+              target:
+                Var: Int32
+                  name: j
+              value:
+                NumberLiteral: Int32
+                  value: 1
+            Call: (Int32 | String)
+              name: fd1
+              block:
+                Block: (Int32 | String)
+                  body:
+                    Expressions: (Int32 | String)
+                      Var: Int32
+                        name: j
+                      Yield: (Int32 | String)
+              target_def: fd1: (Int32 | String)
+              target_body:
+                Yield: (Int32 | String)
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: e
+    value:
+      Call: (Int32 | String)
+        name: fe0
+        block:
+          Block: (Int32 | String)
+            body:
+              Var: (Int32 | String)
+                name: k
+        target_def: fe0: (Int32 | String)
+        target_body:
+          Call: (Int32 | String)
+            name: fe1
+            block:
+              Block: (Int32 | String)
+                body:
+                  Call: (Int32 | String)
+                    name: fe1
+                    block:
+                      Block: (Int32 | String)
+                        body:
+                          Yield: (Int32 | String)
+                    target_def: fe1: (Int32 | String)
+                    target_body:
+                      Yield: (Int32 | String)
+            target_def: fe1: (Int32 | String)
+            target_body:
+              Yield: (Int32 | String)
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: m
+    value:
+      Call: (Int32 | String)
+        name: mid
+        block:
+          Block: (Int32 | String)
+            body:
+              Var: (Int32 | String)
+                name: k
+        target_def: mid: (Int32 | String)
+        target_body:
+          Expressions: (Int32 | String)
+            Assign: Int32
+              target:
+                Var: Int32
+                  name: m
+              value:
+                NumberLiteral: Int32
+                  value: 0
+            Assign: (Int32 | String)
+              target:
+                Var: (Int32 | String)
+                  name: n
+              value:
+                Call: (Int32 | String)
+                  name: fm0
+                  block:
+                    Block: (Int32 | String)
+                      body:
+                        Yield: (Int32 | String)
+                  target_def: fm0: (Int32 | String)
+                  target_body:
+                    Call: (Int32 | String)
+                      name: fm1
+                      block:
+                        Block: (Int32 | String)
+                          body:
+                            Yield: (Int32 | String)
+                      target_def: fm1: (Int32 | String)
+                      target_body:
+                        Yield: (Int32 | String)
+            Assign: Int32
+              target:
+                Var: Int32
+                  name: m
+              value:
+                NumberLiteral: Int32
+                  value: 2
+            Var: (Int32 | String)
+              name: n
+  Assign: String
+    target:
+      Var: String
+        name: k
+    value:
+      StringLiteral: String
+        value: "s"
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: g
+    value:
+      Call: (Int32 | String)
+        name: inside
+        target_def: inside: (Int32 | String)
+        target_body:
+          Expressions: (Int32 | String)
+            TypeDeclaration: Int32
+            Assign: (Int32 | String)
+              target:
+                Var: (Int32 | String)
+                  name: x
+              value:
+                Call: (Int32 | String)
+                  name: fg0
+                  block:
+                    Block: (Int32 | String)
+                      body:
+                        Var: (Int32 | String)
+                          name: k
+                  target_def: fg0: (Int32 | String)
+                  target_body:
+                    Call: (Int32 | String)
+                      name: fg1
+                      block:
+                        Block: (Int32 | String)
+                          body:
+                            Yield: (Int32 | String)
+                      target_def: fg1: (Int32 | String)
+                      target_body:
+                        Yield: (Int32 | String)
+            Assign: Box(Int32 | String)
+              target:
+                Var: Box(Int32 | String)
+                  name: y
+              value:
+                Call: Box(Int32 | String)
+                  name: fg0
+                  block:
+                    Block: Box(Int32 | String)
+                      body:
+                        Call: Box(Int32 | String)
+                          name: new
+                          obj:
+                            Path: Box(T).class
+                              names: [Box]
+                          args:
+                            Var: (Int32 | String)
+                              name: k
+                  target_def: fg0: Box(Int32 | String)
+                  target_body:
+                    Call: Box(Int32 | String)
+                      name: fg1
+                      block:
+                        Block: Box(Int32 | String)
+                          body:
+                            Yield: Box(Int32 | String)
+                      target_def: fg1: Box(Int32 | String)
+                      target_body:
+                        Yield: Box(Int32 | String)
+            Assign: Int32
+              target:
+                Var: Int32
+                  name: z
+              value:
+                Call: Int32
+                  name: fg0
+                  block:
+                    Block: Int32
+                      body:
+                        NumberLiteral: Int32
+                          value: 2
+                  target_def: fg0: Int32
+                  target_body:
+                    Call: Int32
+                      name: fg1
+                      block:
+                        Block: Int32
+                          body:
+                            Yield: Int32
+                      target_def: fg1: Int32
+                      target_body:
+                        Yield: Int32
+            Assign: (Int32 | String)
+              target:
+                Var: (Int32 | String)
+                  name: w
+              value:
+                Call: (Int32 | String)
+                  name: fg0
+                  block:
+                    Block: (Int32 | String)
+                      body:
+                        Var: (Int32 | String)
+                          name: k
+                  target_def: fg0: (Int32 | String)
+                  target_body:
+                    Call: (Int32 | String)
+                      name: fg1
+                      block:
+                        Block: (Int32 | String)
+                          body:
+                            Yield: (Int32 | String)
+                      target_def: fg1: (Int32 | String)
+                      target_body:
+                        Yield: (Int32 | String)
+            Assign: String
+              target:
+                Var: String
+                  name: k
+              value:
+                StringLiteral: String
+                  value: "s"
+            Var: (Int32 | String)
+              name: x

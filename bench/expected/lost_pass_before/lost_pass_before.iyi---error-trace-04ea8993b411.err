@@ -1,0 +1,21 @@
+In lost_pass_before.iyi:2:1
+
+ 2 | def wrong(n : Int32) : Int32
+     ^----
+Error: instantiating 'wrong(Int32)'
+
+
+In lost_pass_before.iyi:2:24
+
+ 2 | def wrong(n : Int32) : Int32
+                            ^----
+Error: method ::wrong must return Int32 but it is returning String
+
+String is not in the declared type
+
+String trace:
+
+  lost_pass_before.iyi:3
+
+      "seven"
+

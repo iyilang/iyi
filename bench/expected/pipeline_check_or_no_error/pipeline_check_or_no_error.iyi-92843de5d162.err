@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_check_or_no_error.iyi:8:3
+
+ 8 | read_port(path).or(8080)
+     ^
+Error: `.or` has no error to recover: no member of Int32 implements `Error`. `.or` is for a union with an error member — see SPEC.md III.1.3

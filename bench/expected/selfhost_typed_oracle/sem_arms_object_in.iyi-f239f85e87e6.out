@@ -1,0 +1,14 @@
+1:1 Assign Int32
+1:1 Var Int32
+1:5 NumberLiteral Int32
+2:1 Call Nil
+2:6 Call Bool
+2:6 Var Int32
+2:12 NumberLiteral Int32
+2:15 NumberLiteral Int32
+2:18 NumberLiteral Int32
+3:1 Call Nil
+3:6 Call Bool
+3:6 StringLiteral String
+3:14 StringLiteral String
+3:19 StringLiteral String

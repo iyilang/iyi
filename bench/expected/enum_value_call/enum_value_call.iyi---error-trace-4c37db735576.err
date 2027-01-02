@@ -1,0 +1,5 @@
+In enum_value_call.iyi:3:10
+
+ 3 | High = 'a'.ord
+            ^
+Error: invalid constant value

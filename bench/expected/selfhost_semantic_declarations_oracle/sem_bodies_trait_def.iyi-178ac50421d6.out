@@ -1,0 +1,13 @@
+Type: Sized (trait)
+  visibility: public
+  abstract: false
+  Def: doubled
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+  Def: size
+    visibility: public
+    abstract: true
+    args: []
+    return_type: Int32

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowconst_path_fold.cross.x86_64-pc-windows-msvc.ll",
+   "lowconst_path_fold.iyi-fc0be7c7dcc6.0"
+  ],
+  [
+   "@TMP0@/lowconst_path_fold.cross.x86_64-pc-windows-msvc.o",
+   "lowconst_path_fold.iyi-fc0be7c7dcc6.1"
+  ]
+ ]
+}

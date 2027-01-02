@@ -1,0 +1,126 @@
+Type: Base (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: cmp
+    visibility: public
+    abstract: false
+    args: [other : Base]
+    return_type: Int32
+  Def: self.zero
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Base
+Type: Cmp (trait)
+  visibility: public
+  abstract: false
+  Def: cmp
+    visibility: public
+    abstract: true
+    args: [other : self]
+    return_type: Int32
+  Def: same?
+    visibility: public
+    abstract: false
+    args: [other : self]
+    return_type: Bool
+  Def: self.zero
+    visibility: public
+    abstract: true
+    args: []
+    return_type: self
+Type: Derived (class)
+  visibility: public
+  abstract: false
+  superclass: Base
+  parents: [Base, Cmp]
+Type: Named (trait)
+  visibility: public
+  abstract: false
+  Def: label
+    visibility: public
+    abstract: true
+    args: []
+    return_type: String
+  Def: title
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+Type: Ord (trait)
+  visibility: public
+  abstract: false
+  supertraits: [Cmp]
+  Def: less?
+    visibility: public
+    abstract: false
+    args: [other : self]
+    return_type: Bool
+  Def: same?
+    visibility: public
+    abstract: false
+    args: [other : self]
+    return_type: Bool
+Type: Score (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: Score#@n
+    type: Int32
+  IvarOrder: [@n]
+  parents: [Cmp, Named, Ord, Struct, Titled]
+  Def: cmp
+    visibility: public
+    abstract: false
+    args: [other : Score]
+    return_type: Int32
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [n : Int32]
+    return_type: nil
+  Def: label
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+  Def: new
+    visibility: public
+    abstract: false
+    args: [n : Int32]
+    return_type: nil
+  Def: self.zero
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Score
+Type: Titled (trait)
+  visibility: public
+  abstract: false
+  Def: label
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+  Def: title
+    visibility: public
+    abstract: true
+    args: []
+    return_type: String
+Type: Wide (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Cmp, Struct]
+  Def: cmp
+    visibility: public
+    abstract: false
+    args: [other]
+    return_type: Int32
+  Def: self.zero
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Wide

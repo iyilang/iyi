@@ -1,0 +1,25 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/untyped_parent_assign.iyi",
+   "untyped_parent_while_cond.iyi-f4fb42c93437.0"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_call_itself.hosted.txt",
+   "untyped_parent_while_cond.iyi-f4fb42c93437.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_if_cond.hosted.txt",
+   "untyped_parent_while_cond.iyi-f4fb42c93437.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_statement.iyi",
+   "untyped_parent_while_cond.iyi-f4fb42c93437.3"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_tuple.iyi",
+   "untyped_parent_while_cond.iyi-f4fb42c93437.4"
+  ]
+ ]
+}

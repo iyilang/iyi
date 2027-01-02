@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_nil_method.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_nil_method.iyi-dc9dd5dc1350.0"
+  ],
+  [
+   "@TMP0@/lowcall_nil_method.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_nil_method.iyi-dc9dd5dc1350.1"
+  ]
+ ]
+}

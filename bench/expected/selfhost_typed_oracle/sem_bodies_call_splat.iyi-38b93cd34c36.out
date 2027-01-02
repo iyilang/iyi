@@ -1,0 +1,17 @@
+1:1 Def Nil
+5:1 Def Nil
+9:1 Assign Tuple(Int32, Int32)
+9:1 Var Tuple(Int32, Int32)
+9:8 TupleLiteral Tuple(Int32, Int32)
+9:9 NumberLiteral Int32
+9:12 NumberLiteral Int32
+10:1 Assign Int32
+10:1 Var Int32
+10:5 Call Int32
+10:9 Splat Tuple(Int32, Int32)
+10:10 Var Tuple(Int32, Int32)
+11:1 Assign Int32
+11:1 Var Int32
+11:5 Call Int32
+11:13 NumberLiteral Int32
+11:16 NumberLiteral Int32

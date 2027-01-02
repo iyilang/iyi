@@ -1,0 +1,15 @@
+Class: Car (superclass: Vehicle)
+  virtual: Car+
+  metaclass: Car.class
+Class: ElectricCar (superclass: Car)
+  virtual: ElectricCar
+  metaclass: ElectricCar.class
+Alias: ElectricFleet = Vehicle+ (VirtualType)
+Alias: Fleet = Vehicle+ (VirtualType)
+Class: Truck (superclass: Vehicle)
+  virtual: Truck
+  metaclass: Truck.class
+Class: Vehicle (superclass: Reference)
+  virtual: Vehicle+
+  metaclass: Vehicle.class
+Alias: VehicleOrNil = (Vehicle | Nil) (NilableReferenceUnionType)

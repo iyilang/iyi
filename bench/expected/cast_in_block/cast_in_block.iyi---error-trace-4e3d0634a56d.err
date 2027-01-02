@@ -1,0 +1,12 @@
+In cast_in_block.iyi:8:1
+
+ 8 | told(2)
+     ^---
+Error: instantiating 'told(Int32)'
+
+
+In cast_in_block.iyi:4:10
+
+ 4 | puts held.as(String)
+          ^
+Error: can't cast Int32 to String

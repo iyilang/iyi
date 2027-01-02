@@ -1,0 +1,6 @@
+string
+string?
+int32?
+string?
+(Int32 | Nil)
+true

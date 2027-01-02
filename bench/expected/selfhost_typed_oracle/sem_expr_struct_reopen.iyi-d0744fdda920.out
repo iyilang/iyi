@@ -1,0 +1,6 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+7:1 Assign Bool
+7:1 Var Bool
+7:7 Call Bool
+7:7 NilLiteral Nil

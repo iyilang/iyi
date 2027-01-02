@@ -40,7 +40,7 @@ fail() { echo "FAIL: $*"; failed=1; }
 TOOL="$WORK/tool$EXE"
 FIX=bench/fixtures/native_stream
 build_tool() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path src/compiler/tools/compile_native.iyi)" >"$1.log" 2>&1
+  ./bench/lib/hosted build -o "$(native_path "$1")" "$(native_path src/compiler/tools/compile_native.iyi)" >"$1.log" 2>&1
 }
 
 # compiled TOOL PROGRAM TARGET THREADS: the program built into $WORK/out/THREADS, always under one name: a linker signs or

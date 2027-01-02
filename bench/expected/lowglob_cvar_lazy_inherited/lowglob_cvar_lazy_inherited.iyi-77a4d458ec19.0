@@ -1,0 +1,153 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"Tuple(UInt64, UInt64)" = type { i64, i64 }
+%"(Bool | Nil)" = type { i32, [1 x i64] }
+%"->" = type { ptr, ptr }
+%Nil = type {}
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Base::inh" = internal global i32 4
+@"T::inh" = internal global i32 4
+@"T::inh:init" = internal global i1 false
+@"Bool:type_id" = internal constant i32 26
+@"Nil:type_id" = internal constant i32 0
+
+define internal void @__iyi_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %first = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @"~Base::inh:init"()
+  %0 = call i32 @"*T^Base::inh:Int32"() #3
+  store i32 %0, ptr %first, align 4
+  %1 = call i32 @"*T^Base::set_base<Int32>:Int32"(i32 7) #3
+  %2 = call i32 @"*Base::set_base<Int32>:Int32"(i32 9) #3
+  %3 = call i32 @"*T^Base::inh:Int32"() #3
+  call void @exit(i32 %3)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define internal void @__iyi_once(ptr %flag, ptr %initializer) #1 {
+alloca:
+  %cell = alloca %"Tuple(UInt64, UInt64)", align 8
+  %0 = alloca %"Tuple(UInt64, UInt64)", align 8
+  %1 = alloca %"(Bool | Nil)", align 8
+  %2 = alloca %"(Bool | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %3 = load i1, ptr %flag, align 1
+  %4 = xor i1 %3, true
+  br i1 %4, label %then, label %else
+
+then:                                             ; preds = %entry
+  %5 = ptrtoint ptr %initializer to i64
+  %6 = getelementptr inbounds %"Tuple(UInt64, UInt64)", ptr %0, i32 0, i32 0
+  store i64 %5, ptr %6, align 8
+  %7 = getelementptr inbounds %"Tuple(UInt64, UInt64)", ptr %0, i32 0, i32 1
+  store i64 0, ptr %7, align 8
+  %8 = load %"Tuple(UInt64, UInt64)", ptr %0, align 8
+  store %"Tuple(UInt64, UInt64)" %8, ptr %cell, align 8
+  %9 = load %"->", ptr %cell, align 8
+  %10 = extractvalue %"->" %9, 0
+  %11 = extractvalue %"->" %9, 1
+  %12 = icmp eq ptr %11, null
+  br i1 %12, label %ctx_is_null, label %ctx_is_not_null
+
+else:                                             ; preds = %entry
+  %13 = load i32, ptr @"Nil:type_id", align 4
+  %14 = getelementptr inbounds %"(Bool | Nil)", ptr %2, i32 0, i32 0
+  store i32 %13, ptr %14, align 4
+  %15 = getelementptr inbounds %"(Bool | Nil)", ptr %2, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %15, align 8
+  %16 = getelementptr inbounds i8, ptr %2, i64 4
+  store i32 0, ptr %16, align 4
+  br label %exit1
+
+ctx_is_null:                                      ; preds = %then
+  %17 = call %Nil %10()
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %then
+  %18 = call %Nil %10(ptr %11)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  store i1 true, ptr %flag, align 1
+  %19 = load i32, ptr @"Bool:type_id", align 4
+  %20 = getelementptr inbounds %"(Bool | Nil)", ptr %1, i32 0, i32 0
+  store i32 %19, ptr %20, align 4
+  %21 = getelementptr inbounds %"(Bool | Nil)", ptr %1, i32 0, i32 1
+  store i64 1, ptr %21, align 8
+  %22 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %22, align 4
+  br label %exit1
+
+exit1:                                            ; preds = %else, %exit
+  %23 = phi ptr [ %1, %exit ], [ %2, %else ]
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__iyi_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+define internal void @"~Base::inh:init"() #0 {
+entry:
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*T^Base::inh:Int32"() #1 {
+entry:
+  %0 = call ptr @"~T::inh:read"()
+  %1 = load i32, ptr %0, align 4
+  ret i32 %1
+}
+
+define internal void @"~T::inh:init"() #0 {
+entry:
+  ret void
+}
+
+define internal ptr @"~T::inh:read"() #0 {
+entry:
+  call void @__iyi_once(ptr @"T::inh:init", ptr @"~T::inh:init")
+  ret ptr @"T::inh"
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*T^Base::set_base<Int32>:Int32"(i32 %v) #1 {
+entry:
+  %0 = call ptr @"~T::inh:read"()
+  store i32 %v, ptr %0, align 4
+  ret i32 %v
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Base::set_base<Int32>:Int32"(i32 %v) #1 {
+entry:
+  store i32 %v, ptr @"Base::inh", align 4
+  ret i32 %v
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

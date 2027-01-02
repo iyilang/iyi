@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_atomic_store.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_atomic_store.iyi-c9ad8ff11d34.0"
+  ],
+  [
+   "@TMP0@/lowprim_atomic_store.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_atomic_store.iyi-c9ad8ff11d34.1"
+  ]
+ ]
+}

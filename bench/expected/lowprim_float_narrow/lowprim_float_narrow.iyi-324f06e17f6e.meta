@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_float_narrow.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_float_narrow.iyi-324f06e17f6e.0"
+  ],
+  [
+   "@TMP0@/lowprim_float_narrow.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_float_narrow.iyi-324f06e17f6e.1"
+  ]
+ ]
+}

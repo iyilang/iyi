@@ -1,0 +1,4 @@
+match_zero_proc.call => matched
+match_one_proc.call(instance(Int32)) => matched
+match_one_proc.call => none
+match_zero_proc.call(instance(Int32)) => none

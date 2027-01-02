@@ -1,0 +1,1 @@
+cc @TMP0@/lower_struct_if_join.o -o @TMP0@/lower_struct_if_join  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_main_ret_tuple.cross.x86_64-pc-windows-msvc.ll",
+   "lower_main_ret_tuple.iyi-1f51cb6020be.0"
+  ],
+  [
+   "@TMP0@/lower_main_ret_tuple.cross.x86_64-pc-windows-msvc.o",
+   "lower_main_ret_tuple.iyi-1f51cb6020be.1"
+  ]
+ ]
+}

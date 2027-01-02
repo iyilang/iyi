@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/parallel_forwarded_box.hosted.txt",
+   "plain_self_keyword.iyi-b3bd050c5487.0"
+  ],
+  [
+   "@TMP0@/boundary/parallel_int.native-boundary-compiler",
+   "plain_self_keyword.iyi-b3bd050c5487.1.gz"
+  ],
+  [
+   "@TMP0@/boundary/plain_box_stays.iyi",
+   "plain_self_keyword.iyi-b3bd050c5487.2"
+  ],
+  [
+   "@TMP0@/boundary/share_crossing_unknown.iyi",
+   "plain_self_keyword.iyi-b3bd050c5487.3"
+  ],
+  [
+   "@TMP0@/boundary/share_serial_unknown.iyi",
+   "plain_self_keyword.iyi-b3bd050c5487.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/plain_self_keyword.hosted"
+}

@@ -1,0 +1,8 @@
+1:1 ImportDecl Nil
+1:1 UsingDecl Nil
+3:1 ClassDef Nil
+4:3 Def Nil
+9:1 Def Nil
+13:1 Def Nil
+18:1 Call Int32
+19:1 Call Int32

@@ -30,8 +30,8 @@ if ! command -v perl >/dev/null 2>&1; then
   echo "  FAILED: perl is required for the mutation proofs" >&2
   exit 1
 fi
-IYI="$REPO/bin/iyi"
-CRYSTAL="${CRYSTAL:-crystal}"
+IYI="$REPO/bench/lib/hosted"
+CRYSTAL="$REPO/bench/lib/hosted"
 TARGET_IYI="$REPO/src/compiler/platform/target.iyi"
 FLAGS_IYI="$REPO/src/compiler/platform/flags.iyi"
 LINKER_IYI="$REPO/src/compiler/platform/linker.iyi"

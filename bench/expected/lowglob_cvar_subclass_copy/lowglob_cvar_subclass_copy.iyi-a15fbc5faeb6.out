@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_cvar_subclass_copy.o -o @TMP0@/lowglob_cvar_subclass_copy  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

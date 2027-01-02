@@ -1,0 +1,27 @@
+ACCEPT @TMP0@/opa/row_0.iyi
+ACCEPT @TMP0@/opa/row_1.iyi
+ACCEPT @TMP0@/opa/row_2.iyi
+ACCEPT @TMP0@/opa/row_3.iyi
+ACCEPT @TMP0@/opa/row_4.iyi
+ACCEPT @TMP0@/opa/row_5.iyi
+ACCEPT @TMP0@/opa/row_6.iyi
+ACCEPT @TMP0@/opa/row_7.iyi
+ACCEPT @TMP0@/opa/row_8.iyi
+ACCEPT @TMP0@/opa/row_9.iyi
+ACCEPT @TMP0@/opa/row_10.iyi
+ACCEPT @TMP0@/opa/row_11.iyi
+ACCEPT @TMP0@/opa/row_12.iyi
+ACCEPT @TMP0@/opa/row_13.iyi
+REFUSE @TMP0@/opa/row_14.iyi Syntax error in @TMP0@/opa/row_14.iyi:1:5: '+=' before definition of 'x'
+REFUSE @TMP0@/opa/row_15.iyi Syntax error in @TMP0@/opa/row_15.iyi:1:6: '||=' before definition of 'x'
+REFUSE @TMP0@/opa/row_16.iyi Syntax error in @TMP0@/opa/row_16.iyi:1:8: unexpected token: "+="
+REFUSE @TMP0@/opa/row_17.iyi Syntax error in @TMP0@/opa/row_17.iyi:1:7: unexpected token: "+="
+REFUSE @TMP0@/opa/row_18.iyi Syntax error in @TMP0@/opa/row_18.iyi:1:1: can't change the value of self
+REFUSE @TMP0@/opa/row_19.iyi Syntax error in @TMP0@/opa/row_19.iyi:1:7: can't reassign to constant
+REFUSE @TMP0@/opa/row_20.iyi Syntax error in @TMP0@/opa/row_20.iyi:1:14: unexpected token: "+="
+REFUSE @TMP0@/opa/row_21.iyi Syntax error in @TMP0@/opa/row_21.iyi:1:13: unexpected token: "+="
+REFUSE @TMP0@/opa/row_22.iyi Syntax error in @TMP0@/opa/row_22.iyi:1:17: unexpected token: "+="
+REFUSE @TMP0@/opa/row_23.iyi Syntax error in @TMP0@/opa/row_23.iyi:2:7: unexpected token: "+="
+REFUSE @TMP0@/opa/row_24.iyi Syntax error in @TMP0@/opa/row_24.iyi:1:13: unexpected token: "="
+REFUSE @TMP0@/opa/row_25.iyi Syntax error in @TMP0@/opa/row_25.iyi:1:6: unexpected token: "="
+REFUSE @TMP0@/opa/row_26.iyi Syntax error in @TMP0@/opa/row_26.iyi:1:6: '+=' before definition of 'x?'

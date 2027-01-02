@@ -1,0 +1,29 @@
+In undefined_method_traced.iyi:5:1
+
+ 5 | def go(n : Int32) : Int32
+     ^-
+Error: instantiating 'go(Int32)'
+
+
+In undefined_method_traced.iyi:10:8
+
+ 10 | held.nope
+           ^---
+Error: undefined method 'nope' for Int32
+
+Int32 trace:
+
+  undefined_method_traced.iyi:10
+
+      held.nope
+
+
+  undefined_method_traced.iyi:8
+
+        held = 3
+
+
+  undefined_method_traced.iyi:8
+
+        held = 3
+

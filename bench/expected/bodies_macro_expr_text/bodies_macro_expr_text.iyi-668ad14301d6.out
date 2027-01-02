@@ -1,0 +1,93 @@
+"#{arr.map do |e| "#{e}" end}"
+"#{(x
+y)}"
+"#{(->(a : Int32) do
+  a
+end).call(1)}"
+arr.map do |e| e end
+arr.map do |e|
+  e
+end
+arr.map do |e|
+  e
+  e
+end
+arr.map do |e|
+  arr.map do |f|
+    f
+  end
+end
+arr.each do
+end
+(x
+y)
+(x
+y)
+begin
+  x
+  y
+end
+->(a : Int32) do
+  a
+end
+-> do
+  x
+end
+->(a : Int32) do
+  a
+  a
+end
+->(a : Int32) : Int32 do
+  a
+end
+[1, 2].size
+([] of Int32).size
+{1 => 2}.size
+{1, 2}.size
+x[1].foo
+x[1] = 2
+x.foo = 2
+-x
+(!x).foo
+(x + 1).foo
+x + (y + 1)
+(x.as(Int32)).foo
+arr.map(&.to_s)
+arr.map do |e|
+  if e
+    1
+  elsif x
+    2
+  else
+    3
+  end
+end
+arr.map do |e|
+  if e
+    2
+  else
+    1
+  end
+end
+arr.each do |e|
+  while e
+    x
+    y
+  end
+end
+arr.each do |e|
+  while !e
+    x
+  end
+end
+"#{(begin
+  x
+  y
+end)}"
+30
+10
+["a", x, "b"]
+3
+[x, y]
+2
+[1, 2]

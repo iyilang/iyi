@@ -1,0 +1,1 @@
+ERROR: can't implement a trait for (Box(Int32) | Box(String)), it's a union

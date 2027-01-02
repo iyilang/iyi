@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In answers_other_type.iyi:1:23
+
+ 1 | def name(n : Int32) : String
+                           ^-----
+Error: method ::name must return String but it is returning (Int32 | String)
+
+Int32 is not in the declared type

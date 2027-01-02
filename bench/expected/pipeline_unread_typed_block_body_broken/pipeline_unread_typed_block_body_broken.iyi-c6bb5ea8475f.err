@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unread_typed_block_body_broken.iyi:6:20
+
+ 6 | puts typed { |a| a.zork }
+                        ^---
+Error: undefined method 'zork' for Int32

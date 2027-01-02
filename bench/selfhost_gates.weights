@@ -113,7 +113,6 @@ native_stack_root_exercise                   120   # estimated from native_naked
 native_stream_exercise                       192   # linux 105 (n=7); windows 160 (n=7); darwin 70 (n=2)
 native_wasm_exercise                         54    # linux 22 (n=7); windows 45 (n=7); darwin 15 (n=2)
 native_wasm_link_exercise                    30    # estimated: two small tools, and nothing more where wasmtime is missing
-native_whole_program_exercise                2145  # linux 1027 (n=7); windows 838 (n=7); darwin 1430 (n=2)
 native_win64_codegen_exercise                518   # linux 45 (n=7); windows 432 (n=7); darwin 35 (n=3)
 native_win64_eh_exercise                     241   # linux 45 (n=7); windows 201 (n=6); darwin 40 (n=2)
 native_x86_64_exercise                       34    # linux 12 (n=7); windows 28 (n=7); darwin 11 (n=2)
@@ -145,7 +144,6 @@ selfhost_formatter_exercise                  736   # linux 289 (n=7); windows 61
 selfhost_gate_limits_exercise                64    # linux 24 (n=7); windows 53 (n=7); darwin 24 (n=2)
 selfhost_iyimod_exercise                     275   # linux 180 (n=7); windows 229 (n=6); darwin 76 (n=2)
 selfhost_lexer_exercise                      124   # linux 46 (n=7); windows 103 (n=7); darwin 34 (n=2)
-selfhost_linea_corpus_exercise               1124  # linux 537 (n=7); windows 937 (n=7); darwin 394 (n=3)
 selfhost_link_libraries_exercise             1500  # an estimate: 6 to 8 builds of stage one on a host
 selfhost_llvm_exercise                       22    # linux 7 (n=7); windows 18 (n=7); darwin 14 (n=2)
 selfhost_lower_asm_exercise                  190   # linux 107 (n=7); windows 158 (n=7); darwin 65 (n=2)

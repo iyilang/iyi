@@ -1,0 +1,5 @@
+In @TMP0@/sentence-suf_hex_i32.iyi:1:5
+
+ 1 | x = 0xffffffff_i32
+         ^-------------
+Error: 0xffffffff doesn't fit in an Int32

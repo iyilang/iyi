@@ -1,0 +1,59 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="values"
+    value:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+        NumberLiteral value="3" kind=i32
+  MultiAssign
+    targets:
+      Var name="first"
+      Splat
+        Var name="middle"
+      Var name="last"
+    values:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+        NumberLiteral value="3" kind=i32
+        NumberLiteral value="4" kind=i32
+  MultiAssign
+    targets:
+      Var name="head"
+      Splat
+        Underscore
+      Var name="tail"
+    values:
+      Var name="values"
+  MultiAssign
+    targets:
+      Splat
+        Var name="rest"
+      Var name="final"
+    values:
+      NumberLiteral value="1" kind=i32
+      NumberLiteral value="2" kind=i32
+      NumberLiteral value="3" kind=i32
+  MultiAssign
+    targets:
+      Var name="a"
+      Splat
+        Var name="b"
+      Var name="c"
+    values:
+      NumberLiteral value="1" kind=i32
+      NumberLiteral value="2" kind=i32
+      NumberLiteral value="3" kind=i32
+      NumberLiteral value="4" kind=i32
+  MultiAssign
+    targets:
+      Var name="x"
+      Splat
+        Underscore
+      Var name="y"
+    values:
+      NumberLiteral value="1" kind=i32
+      NumberLiteral value="2" kind=i32
+      NumberLiteral value="3" kind=i32

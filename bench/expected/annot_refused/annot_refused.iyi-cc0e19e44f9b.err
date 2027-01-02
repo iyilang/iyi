@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In annot_refused.iyi:5:7
+
+ 5 | {% if Tag %}
+           ^--
+Error: undefined constant Tag
+
+`Tag` is exported by `t`, and this file has not brought it into scope. Import it by name, `import t::{Tag}`, or write it as `T::Tag` (SPEC.md R-2b)

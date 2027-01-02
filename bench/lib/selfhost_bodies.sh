@@ -11,9 +11,9 @@ require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 cd "$REPO" || exit 1
 # The hosted compiler that builds the port's tools: this checkout's, or the one IYI_COMPILER names.
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 export IYI_PATH="$REPO_NATIVE/src"
-CRYSTAL="${CRYSTAL:-crystal}"
+CRYSTAL="$REPO/bench/lib/hosted"
 FLOOR_FILE="$REPO/bench/selfhost_bodies.floor"
 RAISE="${BODIES_RAISE:-0}"
 WORK="$(mktemp -d)"

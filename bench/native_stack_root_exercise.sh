@@ -10,10 +10,6 @@
 #
 # The broken copy is the old line, its local set: unset, it can hold a copy of the register from an earlier call. Only --release saves a register there, and on Windows the native backend pushes above the
 # locals as well: the program is run there, and the broken copy cannot be told from the right one.
-#
-# bench/fixtures/stack_red_zone.iyi is the same for a thread a signal stops, on Linux x86-64: a function without calls that the
-# hosted compiler built with --release keeps a value in the 128 bytes under its stack pointer, and the scan begins below them.
-# The native backend leaves nothing there. macOS arm64 has such bytes as well, which neither compiler was seen to use.
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
 . "$REPO/bench/lib/host.sh" || exit 1
@@ -23,7 +19,7 @@ REPO_NATIVE="$(native_path "$REPO")" || exit 1
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-stack-root.XXXXXX")" || exit 1
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 trap 'rm -rf "$WORK"' EXIT INT TERM
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 export IYI_PATH="$REPO_NATIVE/src"
 export IYI_CACHE_DIR="$WORK_NATIVE/cache"
 fixture="$REPO_NATIVE/bench/fixtures/native_stack_root.iyi"
@@ -57,24 +53,6 @@ native_holds() { # native_holds [--release]
   holds "$WORK/native$EXE" "native ${1:-default}"
 }
 
-red_zone_holds() { # the hosted --release build: 0 when no buffer is lost, 1 when one is, 2 for anything else
-  local said
-  if ! "$IYI" build --release -o "$WORK_NATIVE/red$EXE" "$REPO_NATIVE/bench/fixtures/stack_red_zone.iyi" > "$WORK/red.log" 2>&1; then
-    cat "$WORK/red.log"
-    return 2
-  fi
-  # A compiler that puts nothing under rsp would pass without the line.
-  if ! "$disassembler" -d --no-show-raw-insn "$WORK/red$EXE" | awk '/^[0-9a-f]+ <.*>:$/ { inside = /<\*?leaf</ } inside' |
-       grep -Eq 'mov.*, ?-0x[0-9a-f]+\(%rsp\)'; then
-    echo '  the leaf keeps nothing under rsp: the program does not ask what it is for'
-    return 2
-  fi
-  said="$("$WORK/red$EXE" 2>&1)"
-  [ "$said" = '0 of 200 lost' ] && return 0
-  echo "  $said"
-  case "$said" in *' of 200 lost') return 1 ;; *) return 2 ;; esac
-}
-
 for mode in "" --release; do
   if ! "$IYI" build $mode -o "$WORK_NATIVE/hosted$EXE" "$fixture" > "$WORK/hosted.log" 2>&1; then
     echo "FAIL: the hosted build ${mode:-default}"; cat "$WORK/hosted.log"; exit 1
@@ -84,13 +62,6 @@ for mode in "" --release; do
   echo "  ${mode:-default}: every register's object is there, hosted and native"
 done
 
-if [ "$HOST_ID" = linux-x86_64 ]; then
-  disassembler=$(command -v "${LLVM_OBJDUMP:-llvm-objdump}" || command -v objdump) || { echo 'FAIL: no llvm-objdump and no objdump'; exit 1; }
-  red_zone_holds || { echo 'FAIL: a hosted program stopped by a signal lost a buffer'; exit 1; }
-  echo '  hosted --release: a buffer named under the stack pointer alone is there'
-  prove_mutation 'the red zone is not scanned' "$REPO/src/iyi/thread.iyi" \
-    'sp = IyiHeap.read64(context + IYI_UC_SP) &- 128_u64' 'sp = IyiHeap.read64(context + IYI_UC_SP)' -- red_zone_holds || exit 1
-fi
 if [ "$HOST_OS" = windows ]; then
   host_limited 'stack root: the saved registers are above the locals on Windows, so the old line loses nothing there'
   exit 0

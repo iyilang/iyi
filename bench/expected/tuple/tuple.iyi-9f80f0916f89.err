@@ -1,0 +1,20 @@
+Showing last frame. Use --error-trace for full trace.
+
+In tuple.iyi:2:1
+
+ 2 | struct Pair
+     ^
+Error: recursive struct Pair detected
+
+  `@rest : Tuple(Int32, Int32 | Pair)` -> `Tuple(Int32, Int32 | Pair)` -> `(Int32 | Pair)` -> `Pair`
+
+The struct Pair has, either directly or indirectly,
+an instance variable whose type is, eventually, this same
+struct. This makes it impossible to represent the struct
+in memory, because the size of this instance variable depends
+on the size of this struct, which depends on the size of
+this instance variable, causing an infinite cycle.
+
+You should probably be using classes here, as classes
+instance variables are always behind a pointer, which makes
+it possible to always compute a size for them.

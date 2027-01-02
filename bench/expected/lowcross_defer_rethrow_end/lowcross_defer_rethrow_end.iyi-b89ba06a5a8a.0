@@ -1,0 +1,96 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"\01??_7type_info@@6B@" = external constant ptr
+@"\01??_R0PEAX@8" = global { ptr, ptr, [6 x i8] } { ptr @"\01??_7type_info@@6B@", ptr null, [6 x i8] c".PEAX\00" }
+@"Exception:type_id" = internal constant i32 5
+@"_CT??_R0PEAX@88" = global { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub (i64 ptrtoint (ptr @"\01??_R0PEAX@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }
+@__ImageBase = external constant i8
+@_CTA1PEAX = global { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }
+@_TI1PEAX = global { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub (i64 ptrtoint (ptr @_CTA1PEAX to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @.2A.ends.3C.Int32.3E..3A.NoReturn(i32 1) #3
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: noreturn uwtable
+define internal void @.2A.ends.3C.Int32.3E..3A.NoReturn(i32 %x) #1 personality ptr @__CxxFrameHandler3 {
+alloca:
+  %outer = alloca ptr, align 8
+  %0 = alloca ptr, align 8
+  %1 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %2 = call ptr @malloc(i64 8)
+  store ptr %2, ptr %outer, align 8
+  br label %exit
+
+rescue:                                           ; preds = %rescue1
+  %3 = catchswitch within none [label %catch_body2] unwind to caller
+
+rescue1:                                          ; No predecessors!
+  %4 = catchswitch within none [label %catch_body] unwind label %rescue
+
+exit:                                             ; preds = %entry
+  call void @exit(i32 3)
+  unreachable
+
+catch_body:                                       ; preds = %rescue1
+  %5 = catchpad within %4 [ptr @"\01??_R0PEAX@8", i32 0, ptr %0]
+  %6 = load ptr, ptr %0, align 8
+  %7 = load i32, ptr @"Exception:type_id", align 4
+  catchret from %5 to label %ensure_after_catch
+
+ensure_after_catch:                               ; preds = %catch_body
+  call void @exit(i32 3)
+  unreachable
+
+invoke_out:                                       ; No predecessors!
+  unreachable
+
+catch_body2:                                      ; preds = %rescue
+  %8 = catchpad within %3 [ptr @"\01??_R0PEAX@8", i32 0, ptr %1]
+  %9 = load ptr, ptr %1, align 8
+  %10 = load i32, ptr @"Exception:type_id", align 4
+  catchret from %8 to label %ensure_after_catch3
+
+ensure_after_catch3:                              ; preds = %catch_body2
+  %11 = load ptr, ptr %outer, align 8
+  call void @free(ptr %11)
+  call void @_CxxThrowException(ptr %1, ptr @_TI1PEAX)
+  unreachable
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+declare void @_CxxThrowException(ptr, ptr)
+
+declare void @free(ptr)
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn uwtable }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

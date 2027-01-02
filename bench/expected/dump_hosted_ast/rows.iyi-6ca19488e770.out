@@ -1,0 +1,5 @@
+Def name="f"
+  body:
+    Yield
+      NumberLiteral value="1" kind=i32
+      NumberLiteral value="2" kind=i32

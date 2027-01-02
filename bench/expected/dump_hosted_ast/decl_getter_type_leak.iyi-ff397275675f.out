@@ -1,0 +1,33 @@
+Expressions keyword=none
+  ClassDef struct=true abstract=false
+    name:
+      Path names=User global=false
+    body:
+      Expressions keyword=none
+        Call name="getter"
+          args:
+            TypeDeclaration
+              var:
+                Var name="name"
+              declared_type:
+                Path names=String global=false
+        Call name="getter"
+          args:
+            TypeDeclaration
+              var:
+                Var name="age"
+              declared_type:
+                Path names=Int32 global=false
+  Def name="greeting"
+    body:
+      StringInterpolation
+        StringLiteral value="hello "
+        Call name="name"
+  Assign
+    target:
+      Var name="name"
+    value:
+      StringLiteral value="outside"
+  Call name="puts"
+    args:
+      Var name="name"

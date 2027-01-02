@@ -1,0 +1,1 @@
+cc @TMP0@/lowcast_virtual_range.o -o @TMP0@/lowcast_virtual_range  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

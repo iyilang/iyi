@@ -1,0 +1,2 @@
+error 0:0 message="a macro range steps from an integer, and 1.5 is a float"
+output text="  "

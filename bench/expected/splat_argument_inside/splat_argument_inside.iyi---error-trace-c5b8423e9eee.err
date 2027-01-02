@@ -1,0 +1,8 @@
+In splat_argument_inside.iyi:4:1
+
+ 4 | row(*{1, "s"})
+     ^--
+Error: expected argument #2 to 'row' to be Array(String), not String
+
+Overloads are:
+ - row(id : Int32, cells : Array(String), last : Bool = true)

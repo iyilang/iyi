@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_reference_storage_metaclass_refused.iyi:10:25
+
+ 10 | storage = uninitialized ReferenceStorage(Plain.class)
+                              ^
+Error: Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageMetaclassRefused::Plain.class (T must be a reference type)

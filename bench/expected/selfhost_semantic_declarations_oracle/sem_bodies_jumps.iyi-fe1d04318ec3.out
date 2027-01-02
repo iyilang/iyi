@@ -1,0 +1,10 @@
+Def: early
+  visibility: public
+  abstract: false
+  args: [x]
+  return_type: nil
+Def: twice
+  visibility: public
+  abstract: false
+  args: []
+  return_type: nil

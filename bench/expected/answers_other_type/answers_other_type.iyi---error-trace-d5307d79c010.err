@@ -1,0 +1,31 @@
+In answers_other_type.iyi:1:1
+
+ 1 | def name(n : Int32) : String
+     ^---
+Error: instantiating 'name(Int32)'
+
+
+In answers_other_type.iyi:1:23
+
+ 1 | def name(n : Int32) : String
+                           ^-----
+Error: method ::name must return String but it is returning (Int32 | String)
+
+Int32 is not in the declared type
+
+Int32 trace:
+
+  answers_other_type.iyi:2
+
+      if n > 1
+
+
+  answers_other_type.iyi:5
+
+        n
+
+
+  answers_other_type.iyi:1
+
+    def name(n : Int32) : String
+

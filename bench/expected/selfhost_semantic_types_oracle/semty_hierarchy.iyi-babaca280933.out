@@ -1,0 +1,17 @@
+Animal.subclasses => [Dog, Cat]
+Dog.subclasses => [Puppy]
+Puppy.subclasses => []
+Animal.all_subclasses => [Dog, Puppy, Cat]
+Dog.all_subclasses => [Puppy]
+Shape.all_subclasses => [Circle, Rectangle]
+Puppy.leaf? => true
+Dog.leaf? => false
+Animal.leaf? => false
+Animal.virtual? => false
+Animal.virtual_type => Animal+
+Dog.virtual_type => Dog+
+Puppy.virtual_type => Puppy
+Animal.instance_type => Animal
+Animal.reference_like? => true
+Animal.struct? => false
+Animal.metaclass? => false

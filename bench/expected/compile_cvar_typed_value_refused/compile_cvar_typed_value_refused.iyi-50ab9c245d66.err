@@ -1,0 +1,17 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_cvar_typed_value_refused.iyi:2:18
+
+ 2 | @@y : Int32 = (@@x = 1)
+                    ^
+Error: can't infer the type of class variable '@@x' of K
+
+Did you mean '@@y'?
+
+Could you add a type annotation like this
+
+    class K
+      @@x : Type
+    end
+
+replacing `Type` with the expected type of `@@x`?

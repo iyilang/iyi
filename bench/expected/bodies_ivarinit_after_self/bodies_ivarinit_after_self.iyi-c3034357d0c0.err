@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+Error: instance variable '@count' of Counter must be Int32, not Nil
+
+'self' was used before initializing instance variable '@count', rendering it nilable
+
+

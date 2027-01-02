@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_refusal_late_refused.iyi:36:22
+
+ 36 | puts side(shapes[0]).zork
+                           ^---
+Error: undefined method 'zork' for Int32

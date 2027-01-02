@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_clib_calloc.o -o @TMP0@/lowcall_clib_calloc  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

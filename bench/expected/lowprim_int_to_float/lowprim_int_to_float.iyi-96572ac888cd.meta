@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_int_to_float.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_int_to_float.iyi-96572ac888cd.0"
+  ],
+  [
+   "@TMP0@/lowprim_int_to_float.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_int_to_float.iyi-96572ac888cd.1"
+  ]
+ ]
+}

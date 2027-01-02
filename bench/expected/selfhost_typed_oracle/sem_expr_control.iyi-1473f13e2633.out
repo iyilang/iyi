@@ -1,0 +1,19 @@
+1:1 Assign Bool
+1:1 Var Bool
+1:8 BoolLiteral Bool
+2:1 Assign Int32
+2:1 Var Int32
+2:6 If Int32
+2:9 Var Bool
+3:8 NumberLiteral Int32
+5:8 NumberLiteral Int32
+7:1 Assign (Int32 | Nil)
+7:1 Var (Int32 | Nil)
+7:6 If (Int32 | Nil)
+7:9 Var Bool
+8:8 NumberLiteral Int32
+10:1 While Nil
+10:7 Var Bool
+11:3 Assign Int32
+11:3 Var Int32
+11:14 NumberLiteral Int32

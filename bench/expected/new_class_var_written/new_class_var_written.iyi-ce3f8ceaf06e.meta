@@ -1,0 +1,29 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_class_var_array.iyi",
+   "new_class_var_written.iyi-ce3f8ceaf06e.0"
+  ],
+  [
+   "@TMP0@/boundary/new_class_var_assigned.iyi",
+   "new_class_var_written.iyi-ce3f8ceaf06e.1"
+  ],
+  [
+   "@TMP0@/boundary/new_self_keyword.hosted",
+   "new_class_var_written.iyi-ce3f8ceaf06e.2"
+  ],
+  [
+   "@TMP0@/boundary/new_self_keyword.hosted.txt",
+   "new_class_var_written.iyi-ce3f8ceaf06e.3"
+  ],
+  [
+   "@TMP0@/boundary/new_self_share.hosted",
+   "new_class_var_written.iyi-ce3f8ceaf06e.4"
+  ],
+  [
+   "@TMP0@/boundary/new_self_share.hosted.txt",
+   "new_class_var_written.iyi-ce3f8ceaf06e.5"
+  ]
+ ]
+}

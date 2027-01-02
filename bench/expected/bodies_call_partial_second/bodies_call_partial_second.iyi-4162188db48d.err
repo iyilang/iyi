@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_call_partial_second.iyi:23:23
+
+ 23 | puts partial_sec("s", partial_sec_pick(0))
+                            ^---------------
+Error: expected argument #2 to 'partial_sec' to be PartialSecTy, not PartialSecTy
+
+Overloads are:
+ - partial_sec(a : Int32, t : PartialSecA | PartialSecB)

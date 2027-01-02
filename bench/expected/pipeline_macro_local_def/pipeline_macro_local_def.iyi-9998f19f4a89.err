@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_local_def.iyi:6:3
+
+ 6 | y
+     ^
+Error: undefined method 'y' for top-level
+
+If you declared 'y' in a suffix if, declare it in a regular if for this to work. If the variable was declared in a macro it's not visible outside it.

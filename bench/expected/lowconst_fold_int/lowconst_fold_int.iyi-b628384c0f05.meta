@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowconst_fold_int.ll",
+   "lowconst_fold_int.iyi-b628384c0f05.0"
+  ],
+  [
+   "@TMP0@/lowconst_fold_int.o",
+   "lowconst_fold_int.iyi-b628384c0f05.1"
+  ]
+ ]
+}

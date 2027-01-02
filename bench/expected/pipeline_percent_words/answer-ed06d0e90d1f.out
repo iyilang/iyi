@@ -1,0 +1,10 @@
+0
+Array(String)
+Array(Symbol)
+["a", "b"]
+2
+["a{b}c", "x[y]", "(z)", "d e"]
+[:"a{b}", :c]
+["a[b", "c]d"]
+["n2m", "q", "\t", "in 2"]
+["p", "q", "last"]

@@ -1,0 +1,41 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/in_unit_subclass.iyi",
+   "mutex_module_state_copied.iyi-df2904557d6c.0"
+  ],
+  [
+   "@TMP0@/boundary/mutex_module_state.hosted",
+   "mutex_module_state_copied.iyi-df2904557d6c.1"
+  ],
+  [
+   "@TMP0@/boundary/mutex_module_state.hosted.txt",
+   "mutex_module_state_copied.iyi-df2904557d6c.2"
+  ],
+  [
+   "@TMP0@/boundary/mutex_module_state_stored.hosted",
+   "mutex_module_state_copied.iyi-df2904557d6c.3"
+  ],
+  [
+   "@TMP0@/boundary/mutex_module_state_stored.hosted.txt",
+   "mutex_module_state_copied.iyi-df2904557d6c.4"
+  ],
+  [
+   "@TMP0@/boundary/new_early_constant.iyi",
+   "mutex_module_state_copied.iyi-df2904557d6c.5"
+  ],
+  [
+   "@TMP0@/boundary/new_late_constant.iyi",
+   "mutex_module_state_copied.iyi-df2904557d6c.6"
+  ],
+  [
+   "@TMP0@/boundary/unit_module_state_kept.hosted",
+   "mutex_module_state_copied.iyi-df2904557d6c.7"
+  ],
+  [
+   "@TMP0@/boundary/unit_module_state_kept.hosted.txt",
+   "mutex_module_state_copied.iyi-df2904557d6c.8"
+  ]
+ ],
+ "program": "@TMP0@/boundary/mutex_module_state_copied.hosted"
+}

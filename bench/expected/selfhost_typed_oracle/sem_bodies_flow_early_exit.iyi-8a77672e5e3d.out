@@ -1,0 +1,54 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+7:1 Def Nil
+15:1 Def Nil
+19:1 Def Nil
+24:1 Def Nil
+29:1 Def Nil
+36:1 Def Nil
+40:1 Def Nil
+51:1 Assign Int32
+51:1 Var Int32
+51:5 Call Int32
+51:24 Call (Elem | Nil)
+51:35 BoolLiteral Bool
+52:1 Assign Int32
+52:1 Var Int32
+52:5 Call Int32
+52:24 Call (Elem | Nil)
+52:35 BoolLiteral Bool
+53:1 Assign Int32
+53:1 Var Int32
+53:5 Call Int32
+53:23 Call (Elem | Nil)
+53:34 BoolLiteral Bool
+54:1 Assign Int32
+54:1 Var Int32
+54:5 Call Int32
+54:16 Block Int32
+54:20 Var (Elem | Nil)
+55:3 Expressions Int32
+55:3 If Nil
+55:13 IsA Bool
+55:13 Var (Elem | Nil)
+55:3 Next NoReturn
+55:8 NumberLiteral Int32
+56:3 Call Int32
+56:3 Var Elem
+58:1 Assign Int32
+58:1 Var Int32
+58:5 Call Int32
+58:21 Call (Elem | Nil)
+58:32 BoolLiteral Bool
+59:1 Assign (Elem | Nil)
+59:1 Var (Elem | Nil)
+59:5 Call (Elem | Nil)
+59:16 BoolLiteral Bool
+60:1 If Nil
+60:4 IsA Bool
+60:4 Var (Elem | Nil)
+61:3 Call NoReturn
+63:1 Assign Int32
+63:1 Var Int32
+63:5 Call Int32
+63:5 Var Elem

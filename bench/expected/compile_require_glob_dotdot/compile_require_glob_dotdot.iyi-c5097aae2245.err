@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_glob_dotdot.iyi:4:1
+
+ 4 | require "./compile_require_glob/nodir/../*"
+     ^
+Error: can't find file './compile_require_glob/nodir/../*' relative to '@REPO@/bench/fixtures/compile_require_glob_dotdot.iyi'
+
+

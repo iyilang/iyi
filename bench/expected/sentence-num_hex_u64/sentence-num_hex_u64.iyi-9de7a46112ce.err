@@ -1,0 +1,5 @@
+In @TMP0@/sentence-num_hex_u64.iyi:1:5
+
+ 1 | x = 0x10000000000000000
+         ^------------------
+Error: 0x10000000000000000 doesn't fit in an UInt64, try using the suffix i128

@@ -1,0 +1,27 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Def Nil
+6:3 Def Nil
+10:3 Def Nil
+15:1 ClassDef Nil
+16:3 Expressions Nil
+16:3 Def Nil
+20:3 Def Nil
+24:3 Def Nil
+29:1 Def Nil
+37:1 Assign (Bird | Cat)
+37:1 Var (Bird | Cat)
+37:7 Call (Bird | Cat)
+37:16 BoolLiteral Bool
+38:1 Assign String
+38:1 Var String
+38:9 Call String
+38:9 Var (Bird | Cat)
+39:1 Assign Int32
+39:1 Var Int32
+39:9 Call Int32
+39:9 Var (Bird | Cat)
+40:1 Assign (Int32 | String)
+40:1 Var (Int32 | String)
+40:8 Call (Int32 | String)
+40:8 Var (Bird | Cat)

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In yielded.iyi:17:1
+
+ 17 | yielded { Via.new }
+      ^------
+Error: expected block to return C(Int32), not Via

@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_super_module_owner.o -o @TMP0@/lowcall_super_module_owner  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

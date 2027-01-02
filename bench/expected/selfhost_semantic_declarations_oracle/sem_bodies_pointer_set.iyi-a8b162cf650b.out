@@ -1,0 +1,21 @@
+Def: set_raw
+  visibility: public
+  abstract: false
+  args: [q : Pointer(Int32)]
+  return_type: nil
+Def: set_void
+  visibility: public
+  abstract: false
+  args: [q : Pointer(Void)]
+  return_type: Nil
+Type: Pointer (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Value
+  parents: [Value]
+  Def: value=
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil

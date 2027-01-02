@@ -1,0 +1,2 @@
+site 0 MacroFor 0:0 text=" + 1  + 2  + 3  + 4 "
+output text="  0  + 1  + 2  + 3  + 4 \n"

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In unread_default.iyi:1:7
+
+ 1 | def g(x : Array(Striing) = "a") : Int32
+           ^
+Error: can't restrict String to Array(Striing)

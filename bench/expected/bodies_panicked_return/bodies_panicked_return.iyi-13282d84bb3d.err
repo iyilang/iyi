@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_panicked_return.iyi:3:29
+
+ 3 | def bodies_panicked_value : Int32
+                                 ^----
+Error: method ::bodies_panicked_value must return Int32 but it is returning (Int32 | Panicked)
+
+Panicked is not in the declared type. `Panicked` is what a task answers when it panics (SPEC.md III.1.4): a def that returns a typed group lists it

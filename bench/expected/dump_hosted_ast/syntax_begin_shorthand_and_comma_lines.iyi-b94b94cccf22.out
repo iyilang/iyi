@@ -1,0 +1,65 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="x"
+    value:
+      Expressions keyword=begin
+        NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="y"
+    value:
+      Expressions keyword=begin
+        NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="z"
+    value:
+      Expressions keyword=begin
+        NumberLiteral value="3" kind=i32
+        NumberLiteral value="4" kind=i32
+  Def name="probe"
+    args:
+      Arg name="list"
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="kind"
+          value:
+            NumberLiteral value="1" kind=i32
+        Call name="map"
+          obj:
+            Var name="list"
+          block:
+            Block args=[__arg0] splat=none:
+              Call name="kind"
+                obj:
+                  Var name="__arg0"
+        Call name="each"
+          obj:
+            Var name="list"
+          block:
+            Block args=[__arg1] splat=none:
+              Call name="run"
+                obj:
+                  Var name="__arg1"
+                args:
+                  Var name="kind"
+  Def name="check"
+    args:
+      Arg name="path"
+      Arg name="limit"
+    body:
+      Call name="abort"
+        args:
+          StringInterpolation
+            StringLiteral value="the socket path is "
+            Call name="bytesize"
+              obj:
+                Var name="path"
+            StringLiteral value=" bytes and the kernel takes "
+            Var name="limit"
+            StringLiteral value=": "
+            Var name="path"
+          Path names=Exit::FAILURE global=false

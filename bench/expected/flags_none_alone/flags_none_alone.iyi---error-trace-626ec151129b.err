@@ -1,0 +1,5 @@
+In flags_none_alone.iyi:2:1
+
+ 2 | enum Mode
+     ^
+Error: enum Mode must have at least one member

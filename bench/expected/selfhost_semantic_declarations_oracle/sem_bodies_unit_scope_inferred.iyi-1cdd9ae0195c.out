@@ -1,0 +1,23 @@
+Type: SemBodiesUnitScopeInferred (module)
+  visibility: public
+  abstract: false
+  Def: data_base
+    visibility: private
+    abstract: false
+    args: []
+    return_type: Int32
+  Def: sibling
+    visibility: private
+    abstract: false
+    args: [value : Int32]
+    return_type: nil
+  Type: SemBodiesUnitScopeInferred::Writer (class)
+    visibility: private
+    abstract: false
+    superclass: Reference
+    parents: [Reference]
+    Def: write
+      visibility: public
+      abstract: false
+      args: []
+      return_type: nil

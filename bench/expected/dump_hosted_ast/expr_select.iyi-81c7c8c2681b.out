@@ -1,0 +1,79 @@
+Expressions keyword=none
+  Def name="await"
+    args:
+      Arg name="done"
+      Arg name="limit"
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="timed_out"
+          value:
+            Call name="<="
+              obj:
+                Var name="limit"
+              args:
+                NumberLiteral value="0" kind=i32
+        Assign
+          target:
+            Var name="cancelled"
+          value:
+            BoolLiteral value=false
+        Unless
+          cond:
+            Var name="timed_out"
+          then:
+            Select
+              whens:
+                When
+                  conds:
+                    Assign
+                      target:
+                        Var name="ended"
+                      value:
+                        Call name="receive"
+                          obj:
+                            Var name="done"
+                  body:
+                    Assign
+                      target:
+                        Var name="cancelled"
+                      value:
+                        IsA nil_check=false
+                          obj:
+                            Var name="ended"
+                          const:
+                            Path names=Cancelled global=false
+                When
+                  conds:
+                    Call name="timeout"
+                      args:
+                        Var name="limit"
+                  body:
+                    Assign
+                      target:
+                        Var name="timed_out"
+                      value:
+                        BoolLiteral value=true
+          else:
+            Nop
+        Var name="timed_out"
+  Def name="poll"
+    args:
+      Arg name="done"
+    body:
+      Select
+        whens:
+          When
+            conds:
+              Assign
+                target:
+                  Var name="value"
+                value:
+                  Call name="receive"
+                    obj:
+                      Var name="done"
+            body:
+              Var name="value"
+        else:
+          NilLiteral

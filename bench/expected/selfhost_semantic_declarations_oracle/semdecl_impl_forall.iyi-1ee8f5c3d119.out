@@ -1,0 +1,83 @@
+Type: Box (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: Box#@value
+    type: T
+  IvarOrder: [@value]
+  parents: [Show, Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: show
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+  Def: unwrap
+    visibility: public
+    abstract: false
+    args: []
+    return_type: T
+Type: Pair (struct)
+  visibility: public
+  abstract: false
+  type_vars: [A, B]
+  superclass: Struct
+  Ivar: Pair#@first
+    type: A
+  Ivar: Pair#@second
+    type: B
+  IvarOrder: [@first, @second]
+  parents: [Show, Struct]
+  Def: each_first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Array(A | B)
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [first : A, second : B]
+    return_type: nil
+  Def: label
+    visibility: public
+    abstract: false
+    args: [value : A]
+    return_type: String
+  Def: label
+    visibility: public
+    abstract: false
+    args: [value : B]
+    return_type: String
+  Def: new
+    visibility: public
+    abstract: false
+    args: [first : A, second : B]
+    return_type: nil
+  Def: show
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+  Def: swap
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Pair(B, A)
+Type: Show (trait)
+  visibility: public
+  abstract: false
+  Def: show
+    visibility: public
+    abstract: true
+    args: []
+    return_type: String

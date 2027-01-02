@@ -1,0 +1,242 @@
+Expressions keyword=none
+  Def name="names"
+    args:
+      Arg name="x"
+        restriction:
+          Path names=Bool global=false
+      Arg name="y"
+        restriction:
+          Path names=Int32 global=false
+      Arg name="box"
+        restriction:
+          Path names=Box global=false
+    return_type:
+      Path names=Nil global=false
+    body:
+      Expressions keyword=none
+        Not
+          Var name="x"
+        Call name="inspect"
+          obj:
+            Not
+              Var name="x"
+        Call name="map"
+          obj:
+            ArrayLiteral
+              Var name="x"
+          block:
+            Block args=[__arg0] splat=none:
+              Not
+                Var name="__arg0"
+        Call name="map"
+          obj:
+            ArrayLiteral
+              Var name="y"
+          block:
+            Block args=[__arg1] splat=none:
+              Not
+                Call name="even?"
+                  obj:
+                    Var name="__arg1"
+        Call name="%"
+          obj:
+            Var name="y"
+          args:
+            NumberLiteral value="4" kind=i32
+        Call name="/"
+          obj:
+            Var name="y"
+          args:
+            NumberLiteral value="2" kind=i32
+        Call name="<<"
+          obj:
+            Var name="y"
+          args:
+            NumberLiteral value="1" kind=i32
+        Call name="<=>"
+          obj:
+            Var name="y"
+          args:
+            NumberLiteral value="2" kind=i32
+        Call name="+"
+          obj:
+            Var name="y"
+          args:
+            NumberLiteral value="3" kind=i32
+        Call name="%"
+          obj:
+            Call name="/"
+              obj:
+                Var name="box"
+              args:
+                NumberLiteral value="2" kind=i32
+          args:
+            NumberLiteral value="3" kind=i32
+  Def name="ranges"
+    args:
+      Arg name="from"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Nil global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="first"
+          value:
+            HashLiteral
+              entry:
+                key:
+                  RangeLiteral exclusive=false
+                    from:
+                      NumberLiteral value="1" kind=i32
+                    to:
+                      Nop
+                value:
+                  StringLiteral value="a"
+              entry:
+                key:
+                  RangeLiteral exclusive=true
+                    from:
+                      NumberLiteral value="2" kind=i32
+                    to:
+                      Nop
+                value:
+                  StringLiteral value="b"
+        Assign
+          target:
+            Var name="second"
+          value:
+            HashLiteral
+              entry:
+                key:
+                  Expressions keyword=paren
+                    RangeLiteral exclusive=false
+                      from:
+                        NumberLiteral value="1" kind=i32
+                      to:
+                        Nop
+                value:
+                  StringLiteral value="a"
+        RangeLiteral exclusive=false
+          from:
+            Expressions keyword=paren
+              Return
+                nil
+          to:
+            NumberLiteral value="3" kind=i32
+        Expressions keyword=paren
+          RangeLiteral exclusive=false
+            from:
+              Var name="from"
+            to:
+              Nop
+  Def name="braces"
+    args:
+      Arg name="name"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Nil global=false
+    body:
+      Expressions keyword=none
+        Call name="name"
+          block:
+            Block args=[] splat=none:
+              NumberLiteral value="1" kind=i32
+        Call name="other"
+          block:
+            Block args=[] splat=none:
+              NumberLiteral value="2" kind=i32
+        Call name="other"
+          block:
+            Block args=[x] splat=none:
+              Var name="x"
+        Call name="group"
+          block:
+            Block args=[g] splat=none:
+              Call name="spawn"
+                obj:
+                  Var name="g"
+                block:
+                  Block args=[] splat=none:
+                    NumberLiteral value="3" kind=i32
+        Var name="name"
+  Def name="nested"
+    return_type:
+      Path names=Nil global=false
+    body:
+      Defer
+        Expressions keyword=begin
+          Assign
+            target:
+              Var name="twice"
+            value:
+              ProcLiteral
+                Def name="->"
+                  args:
+                    Arg name="k"
+                      restriction:
+                        Path names=Int32 global=false
+                  return_type:
+                    Union parens=true
+                      types:
+                        Path names=Int32 global=false
+                        Path names=Failure global=false
+                  body:
+                    Call name="+"
+                      obj:
+                        Propagate
+                          Call name="half"
+                            args:
+                              Var name="k"
+                      args:
+                        NumberLiteral value="1" kind=i32
+          Call name="call"
+            obj:
+              Var name="twice"
+            args:
+              NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="text"
+    value:
+      StringInterpolation
+        StringLiteral value="as it #{is} \\t"
+  Assign
+    target:
+      Var name="tab"
+    value:
+      StringInterpolation
+        StringLiteral value="a\tb\tc"
+  TraitDef
+    name:
+      Path names=Counted global=false
+    supertraits:
+      Generic
+        name:
+          Path names=Convert global=false
+        type_vars:
+          Path names=Int32 global=false
+      Path names=Named global=false
+    body:
+      Def name="counted" abstract=true
+        return_type:
+          Path names=Int32 global=false
+        body:
+          Nop
+  Macro name="fresh"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  "
+        MacroVar name="total"
+          exps:
+            NumberLiteral value="1" kind=i32
+            StringLiteral value="a"
+        MacroLiteral value=" = 2\n  "
+        MacroVar name="total"
+          exps:
+            NumberLiteral value="1" kind=i32
+            StringLiteral value="a"
+        MacroLiteral value="\n"

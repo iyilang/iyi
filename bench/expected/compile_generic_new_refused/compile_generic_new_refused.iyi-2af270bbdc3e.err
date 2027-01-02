@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_generic_new_refused.iyi:12:6
+
+ 12 | Hold.new(7)
+           ^--
+Error: `Hold.new` can't infer `T` from its arguments: write it, `Hold(Int32).new`

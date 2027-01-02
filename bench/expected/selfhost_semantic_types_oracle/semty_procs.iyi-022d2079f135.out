@@ -1,0 +1,15 @@
+intersect(Proc(Int32, Int32), Proc(Int32, Int32)) => Proc(Int32, Int32)
+intersect(Proc(Int32, Int32), Proc(Int32, String)) => nil
+intersect(Proc(Dog, Int32), Proc(Animal, Int32)) => nil
+intersect(Proc(Animal, Int32), Proc(Dog, Int32)) => nil
+intersect(Proc(Int32, Void), Proc(Int32, Nil)) => Proc(Int32, Nil)
+intersect(Proc(Int32, Nil), Proc(Int32, Void)) => Proc(Int32, Nil)
+intersect(Proc(Int32), Proc(Int32, Int32)) => nil
+merge(Proc(Int32, Int32), Proc(Int32, Int32)) => Proc(Int32, Int32)
+merge(Proc(Int32, Int32), Proc(Int32, String)) => (Proc(Int32, Int32) | Proc(Int32, String))
+merge(Proc(Dog, Int32), Proc(Animal, Int32)) => (Proc(Animal, Int32) | Proc(Dog, Int32))
+Proc(Int32, Int32).proc? => true
+Proc(Int32, Int32).struct? => true
+Proc(Dog, Int32).virtual_type => Proc(Dog, Int32)
+filter(Proc(Int32, Int32), is_a, Proc(Int32, Int32)) => Proc(Int32, Int32)
+filter(Proc(Int32, Int32), is_a, Proc(Int32, String)) => nil

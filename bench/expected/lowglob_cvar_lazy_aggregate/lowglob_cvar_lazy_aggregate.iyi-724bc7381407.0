@@ -1,0 +1,218 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"Cell(Bool)" = type { i1 }
+%"Tuple(UInt64, UInt64)" = type { i64, i64 }
+%"(Bool | Nil)" = type { i32, [1 x i64] }
+%"->" = type { ptr, ptr }
+%Nil = type {}
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Counters::count" = internal global i32 0
+@"Counters::ran" = internal global i1 false
+@"Counters::cell" = internal global %"Cell(Bool)" zeroinitializer
+@"Cell(Bool).class:type_id" = internal constant i32 96
+@"Counters::cell:init" = internal global i1 false
+@"Bool:type_id" = internal constant i32 24
+@"Nil:type_id" = internal constant i32 0
+
+define internal void @__iyi_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i1 @"*read_value:Bool"() #4
+  %1 = call i1 @"*consume<Bool>:Bool"(i1 %0) #4
+  call void @__iyi_once(ptr @"Counters::cell:init", ptr @"~Counters::cell:init")
+  %2 = call i1 @"*read_value:Bool"() #4
+  %3 = call i1 @"*consume<Bool>:Bool"(i1 %2) #4
+  br i1 %3, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = call i32 @"*Counters::count:Int32"() #4
+  call void @exit(i32 %4)
+  unreachable
+
+else:                                             ; preds = %entry
+  call void @exit(i32 3)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define internal void @__iyi_once(ptr %flag, ptr %initializer) #1 {
+alloca:
+  %cell = alloca %"Tuple(UInt64, UInt64)", align 8
+  %0 = alloca %"Tuple(UInt64, UInt64)", align 8
+  %1 = alloca %"(Bool | Nil)", align 8
+  %2 = alloca %"(Bool | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %3 = load i1, ptr %flag, align 1
+  %4 = xor i1 %3, true
+  br i1 %4, label %then, label %else
+
+then:                                             ; preds = %entry
+  %5 = ptrtoint ptr %initializer to i64
+  %6 = getelementptr inbounds %"Tuple(UInt64, UInt64)", ptr %0, i32 0, i32 0
+  store i64 %5, ptr %6, align 8
+  %7 = getelementptr inbounds %"Tuple(UInt64, UInt64)", ptr %0, i32 0, i32 1
+  store i64 0, ptr %7, align 8
+  %8 = load %"Tuple(UInt64, UInt64)", ptr %0, align 8
+  store %"Tuple(UInt64, UInt64)" %8, ptr %cell, align 8
+  %9 = load %"->", ptr %cell, align 8
+  %10 = extractvalue %"->" %9, 0
+  %11 = extractvalue %"->" %9, 1
+  %12 = icmp eq ptr %11, null
+  br i1 %12, label %ctx_is_null, label %ctx_is_not_null
+
+else:                                             ; preds = %entry
+  %13 = load i32, ptr @"Nil:type_id", align 4
+  %14 = getelementptr inbounds %"(Bool | Nil)", ptr %2, i32 0, i32 0
+  store i32 %13, ptr %14, align 4
+  %15 = getelementptr inbounds %"(Bool | Nil)", ptr %2, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %15, align 8
+  %16 = getelementptr inbounds i8, ptr %2, i64 4
+  store i32 0, ptr %16, align 4
+  br label %exit1
+
+ctx_is_null:                                      ; preds = %then
+  %17 = call %Nil %10()
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %then
+  %18 = call %Nil %10(ptr %11)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  store i1 true, ptr %flag, align 1
+  %19 = load i32, ptr @"Bool:type_id", align 4
+  %20 = getelementptr inbounds %"(Bool | Nil)", ptr %1, i32 0, i32 0
+  store i32 %19, ptr %20, align 4
+  %21 = getelementptr inbounds %"(Bool | Nil)", ptr %1, i32 0, i32 1
+  store i64 1, ptr %21, align 8
+  %22 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %22, align 4
+  br label %exit1
+
+exit1:                                            ; preds = %else, %exit
+  %23 = phi ptr [ %1, %exit ], [ %2, %else ]
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__iyi_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i1 @"*read_value:Bool"() #1 {
+entry:
+  %0 = call i1 @"*Counters::value:Bool"()
+  ret i1 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i1 @"*Counters::value:Bool"() #1 {
+entry:
+  %0 = call ptr @"~Counters::cell:read"()
+  %1 = getelementptr inbounds %"Cell(Bool)", ptr %0, i32 0, i32 0
+  %2 = load i1, ptr %1, align 1
+  ret i1 %2
+}
+
+define internal void @"~Counters::cell:init"() #0 {
+alloca:
+  %0 = alloca %"Cell(Bool)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"Cell(Bool).class:type_id", align 4
+  %2 = call i1 @"*Counters::make_value:Bool"()
+  %3 = call %"Cell(Bool)" @"*Cell(Bool)^Cell(T)::new<Bool>:Cell(Bool)"(i32 %1, i1 %2)
+  store %"Cell(Bool)" %3, ptr %0, align 1
+  %4 = load %"Cell(Bool)", ptr %0, align 1
+  store %"Cell(Bool)" %4, ptr @"Counters::cell", align 1
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal i1 @"*Counters::make_value:Bool"() #1 {
+entry:
+  %0 = load i1, ptr @"Counters::ran", align 1
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  store i32 2, ptr @"Counters::count", align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  store i1 true, ptr @"Counters::ran", align 1
+  store i32 1, ptr @"Counters::count", align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  ret i1 true
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"Cell(Bool)" @"*Cell(Bool)^Cell(T)::new<Bool>:Cell(Bool)"(i32 %self, i1 %value) #1 {
+alloca:
+  %_ = alloca %"Cell(Bool)", align 8
+  %0 = alloca %"Cell(Bool)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"Cell(Bool).class:type_id", align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%"Cell(Bool)", ptr null, i32 1) to i64), i1 false)
+  %2 = load %"Cell(Bool)", ptr %0, align 1
+  store %"Cell(Bool)" %2, ptr %_, align 1
+  %3 = call i1 @"*Cell(Bool)^Cell(T)#initialize<Bool>:Bool"(ptr %_, i1 %value)
+  %4 = load %"Cell(Bool)", ptr %_, align 1
+  ret %"Cell(Bool)" %4
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i1 @"*Cell(Bool)^Cell(T)#initialize<Bool>:Bool"(ptr %self, i1 %value) #1 {
+entry:
+  %0 = getelementptr inbounds %"Cell(Bool)", ptr %self, i32 0, i32 0
+  store i1 %value, ptr %0, align 1
+  ret i1 %value
+}
+
+define internal ptr @"~Counters::cell:read"() #0 {
+entry:
+  call void @__iyi_once(ptr @"Counters::cell:init", ptr @"~Counters::cell:init")
+  ret ptr @"Counters::cell"
+}
+
+; Function Attrs: uwtable(sync)
+define internal i1 @"*consume<Bool>:Bool"(i1 %n) #1 {
+entry:
+  ret i1 %n
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Counters::count:Int32"() #1 {
+entry:
+  %0 = load i32, ptr @"Counters::count", align 4
+  ret i32 %0
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

@@ -1,0 +1,4 @@
+1:1 Def Nil
+5:1 Call Tuple()
+6:1 Call Tuple(Int32)
+6:9 NumberLiteral Int32

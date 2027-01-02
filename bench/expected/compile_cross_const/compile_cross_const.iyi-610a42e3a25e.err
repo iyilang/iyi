@@ -1,0 +1,7 @@
+In @TMP0@/marked/cross_const_mod.iyi:1:1
+
+ 1 | @[Unsafe("fixture declares C functions for the runtime test")]
+     ^--------------------------------------------------------------
+Warning: `cross_const_mod` is marked @[Unsafe] and does nothing unsafe: remove the mark, so the compiler checks this module (SPEC.md III.13)
+
+A total of 1 warnings were found.

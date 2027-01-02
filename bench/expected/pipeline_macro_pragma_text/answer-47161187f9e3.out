@@ -1,0 +1,2 @@
+a #<loc:push> b
+in a string #<loc:pop> kept

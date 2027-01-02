@@ -1,0 +1,5 @@
+In @TMP0@/marked/compile_def_parens_refused.iyi:4:9
+
+ 4 | def x y
+           ^
+Error: unexpected token: "y" (parentheses are mandatory for def parameters)

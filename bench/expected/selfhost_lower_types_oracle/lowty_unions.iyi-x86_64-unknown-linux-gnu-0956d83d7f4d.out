@@ -1,0 +1,112 @@
+== Int32?
+llvm_type: %"(Int32 | Nil)"
+llvm_type(wants_size): %"(Int32 | Nil).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Int32 | Nil)"
+size: 16
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Int32 | Nil)"
+intrinsic_return_type: %"(Int32 | Nil)"
+passed_indirectly: false
+== Int32 | Bool
+llvm_type: %"(Bool | Int32)"
+llvm_type(wants_size): %"(Bool | Int32).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Bool | Int32)"
+size: 16
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Bool | Int32)"
+intrinsic_return_type: %"(Bool | Int32)"
+passed_indirectly: false
+== Int32 | Node
+llvm_type: %"(Int32 | Node)"
+llvm_type(wants_size): %"(Int32 | Node).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Int32 | Node)"
+size: 16
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Int32 | Node)"
+intrinsic_return_type: %"(Int32 | Node)"
+passed_indirectly: false
+== Int8 | Int64
+llvm_type: %"(Int64 | Int8)"
+llvm_type(wants_size): %"(Int64 | Int8).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Int64 | Int8)"
+size: 16
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Int64 | Int8)"
+intrinsic_return_type: %"(Int64 | Int8)"
+passed_indirectly: false
+== Int32 | Float64 | Nil
+llvm_type: %"(Float64 | Int32 | Nil)"
+llvm_type(wants_size): %"(Float64 | Int32 | Nil).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Float64 | Int32 | Nil)"
+size: 16
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Float64 | Int32 | Nil)"
+intrinsic_return_type: %"(Float64 | Int32 | Nil)"
+passed_indirectly: false
+== Int16 | Char
+llvm_type: %"(Char | Int16)"
+llvm_type(wants_size): %"(Char | Int16).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Char | Int16)"
+size: 16
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Char | Int16)"
+intrinsic_return_type: %"(Char | Int16)"
+passed_indirectly: false
+== Int128 | Int8
+llvm_type: %"(Int128 | Int8)"
+llvm_type(wants_size): %"(Int128 | Int8).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Int128 | Int8)"
+size: 32
+align: 16
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Int128 | Int8)"
+intrinsic_return_type: %"(Int128 | Int8)"
+passed_indirectly: false

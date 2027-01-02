@@ -1,0 +1,22 @@
+5:1 Def Nil
+9:1 Def Nil
+13:1 Def Nil
+17:1 ClassDef Nil
+18:3 Def Nil
+23:1 Assign Proc(Int32, Int32)
+23:1 Var Proc(Int32, Int32)
+23:11 ProcPointer Proc(Int32, Int32)
+23:26 Path Int32
+24:1 Assign Proc(Int32)
+24:1 Var Proc(Int32)
+24:11 ProcPointer Proc(Int32)
+25:1 Assign Proc(Int32, Int32, Int32)
+25:1 Var Proc(Int32, Int32, Int32)
+25:8 ProcPointer Proc(Int32, Int32, Int32)
+25:20 Path Int32
+25:27 Path Int32
+26:1 Assign Proc(Int32, Int32)
+26:1 Var Proc(Int32, Int32)
+26:9 ProcPointer Proc(Int32, Int32)
+26:11 Path ProcBox.class
+26:25 Path Int32

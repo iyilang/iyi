@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_indirect_argument.cross.x86_64-pc-windows-msvc.ll",
+   "lower_indirect_argument.iyi-46d25ac207d9.0"
+  ],
+  [
+   "@TMP0@/lower_indirect_argument.cross.x86_64-pc-windows-msvc.o",
+   "lower_indirect_argument.iyi-46d25ac207d9.1"
+  ]
+ ]
+}

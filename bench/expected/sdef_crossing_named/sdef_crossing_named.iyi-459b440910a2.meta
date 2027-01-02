@@ -1,0 +1,25 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_crossing_serial_one.native-boundary-compiler",
+   "sdef_crossing_named.iyi-459b440910a2.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_share.native-boundary-compiler",
+   "sdef_crossing_named.iyi-459b440910a2.1.gz"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.iyi",
+   "sdef_crossing_named.iyi-459b440910a2.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_box.iyi",
+   "sdef_crossing_named.iyi-459b440910a2.3"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_int.iyi",
+   "sdef_crossing_named.iyi-459b440910a2.4"
+  ]
+ ]
+}

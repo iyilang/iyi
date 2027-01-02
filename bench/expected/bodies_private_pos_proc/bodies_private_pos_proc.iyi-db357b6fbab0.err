@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_private_pos_proc.iyi:16:12
+
+ 16 | f = ->(x : TcPos::Inn) { x.inner }
+                 ^---------
+Error: private constant TcPos::Inn referenced

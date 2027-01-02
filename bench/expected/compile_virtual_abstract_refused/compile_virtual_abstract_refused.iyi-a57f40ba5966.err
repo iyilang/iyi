@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_virtual_abstract_refused.iyi:20:5
+
+ 20 | x.a("s")
+          ^
+Error: expected argument #1 to 'K#a' to be Int32, not String
+
+Overloads are:
+ - K#a(x : Int32)

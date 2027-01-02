@@ -1,0 +1,129 @@
+H(P) Q
+H(P) P
+A
+H(P) Q
+A
+H(Mark)
+H(Mark)
+A
+Two(P, P)
+Two(P, P)
+A
+A
+H(Array(P))
+H(Array(P))
+A
+H(Tuple(P, P))
+A
+H(Proc(P, Nil))
+A
+H(P)
+H(P)
+A
+A
+A.class
+A.class
+A.class
+other
+H(_)
+G(P)
+G(P)
+Held
+Held
+Box(P)
+Named
+Named
+Leaf(P)
+Base(Int32)
+Base(Int32)
+Bool
+Bool
+Char
+Char
+Bool
+Bool
+true
+Bool1 2 1 Bool Bool
+Char
+Char
+false
+Char1 2 1 Char Char
+Either
+Own | Kept(Value)
+Own | Kept(Value)
+Either
+Own | Kept(Value)?
+any
+any
+any
+Own | Kept(Value)?
+Tuple(Own | Kept(Value))
+Tuple(Own | Kept(Value))
+any
+Yard
+other
+(Shed | _)?
+Shed | Crate(Value)
+other
+(Shed | _)?
+Shed | Crate(Value)
+Union(Shed, Crate(Int))
+(Shed | _)?
+Shed | Crate(Value)
+Union(Shed, Crate(Int))
+(Shed | _)?
+Yard
+other
+(Shed | _)?
+other
+other
+Crate(Int).class
+other
+other
+other
+Yard
+Yard
+Yard
+Yard
+Yard
+Yard
+Shed | Crate(Value)?
+other
+Shed | Crate(Value)?
+TaggedOrChar | Crate(Value)
+TaggedOrChar | Crate(Value)
+((Shed | Crate(Value)) | Barn)?
+((Shed | Crate(Value)) | Barn)?
+other
+((Shed | Crate(Value)) | Barn)?
+TintedOrFlat
+TintedOrFlat
+TintedOrFlat
+TintedOrFlat
+any
+any
+FigureClassOrNil
+any
+any
+FigureClassOrNil
+any
+any
+FigureClassOrNil
+FlatClass
+FlatClassOrNil
+CupOrNil
+CupOrNil
+any
+TintedOrCup
+CupOrNil
+TintedOrCup
+CupOrNil
+any
+any
+any
+OneCup
+OneCup
+any
+(Dyed | Tinted)
+any
+c

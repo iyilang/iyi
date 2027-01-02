@@ -1,0 +1,2 @@
+error 2:13 message="undefined macro variable 'missing_name'"
+output text="  before "

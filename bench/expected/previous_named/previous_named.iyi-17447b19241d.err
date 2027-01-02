@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In previous_named.iyi:7:5
+
+ 7 | previous_def(times: 1)
+     ^-----------
+Error: missing argument: by
+
+Overloads are:
+ - Shape#grow(by : Int64)

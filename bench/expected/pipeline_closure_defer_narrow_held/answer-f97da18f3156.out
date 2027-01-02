@@ -1,0 +1,16 @@
+in
+(Int32 | String) 1
+(Int32 | Nil) 5
+(Int32 | Nil) 5
+(Int32 | Nil) 5
+f
+f
+f (Int32 | Nil) nil
+f (Int32 | Nil) 5
+f (Int32 | Nil) nil
+(Int32 | String | Nil) 5
+(Int32 | String | Nil) nil
+(Int32 | String | Nil) "s"
+(Int32 | String | Nil) nil
+nil
+(Int32 | String | Nil) "s"

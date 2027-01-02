@@ -1,0 +1,8 @@
+Type: Main (module)
+  visibility: public
+  abstract: false
+  Type: Main::Scanner (class)
+    visibility: public
+    abstract: false
+    superclass: Lexer::Lexer
+    parents: [Lexer::Lexer]

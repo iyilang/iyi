@@ -1,0 +1,49 @@
+single
+union
+union
+single
+single
+A tagged
+kind-a
+A not marked
+on-def
+not tagged
+Colour tagged
+-lc
+lib untagged
+name has 1 args and 0 named
+name unmarked
+plain has none
+plain unmarked
+both has 1 args and 0 named
+both marked
+renamed
+b-class
+B tagged
+k
+[key, flag]
+true
+x true 1
+y true 20
+g true 7
+h true 8
+h-note
+module-note
+generic-note
+::NamedTuple.new
+1
+g plain
+h annotated
+["a"]
+0
+["a"]
+a none
+b
+p
+c none
+x true 1
+y true 20
+g true 7
+h true 8
+h-note
+20

@@ -1,0 +1,1 @@
+cc @TMP0@/shapes-aarch64-apple-darwin.o -o @TMP0@/shapes-aarch64-apple-darwin  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_indirect_holes64.cross.x86_64-pc-windows-msvc.ll",
+   "lower_indirect_holes64.iyi-36891717be0b.0.gz"
+  ],
+  [
+   "@TMP0@/lower_indirect_holes64.cross.x86_64-pc-windows-msvc.o",
+   "lower_indirect_holes64.iyi-36891717be0b.1"
+  ]
+ ]
+}

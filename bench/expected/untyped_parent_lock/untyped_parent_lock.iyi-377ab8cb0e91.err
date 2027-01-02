@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In untyped_parent_lock.iyi:40:7
+
+ 40 | bx.n + v.size
+      ^-
+Error: the block Mutex#lock runs behind the Mutex's lock captures `bx : Box`, which is not Share: Box's field @n is given a setter `n=`; whatever the block can reach, the value behind the lock can reach, and the lock no longer guards it (SPEC.md III.4.4)

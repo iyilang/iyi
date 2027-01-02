@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In expected_arrow_partly.iyi:6:6
+
+ 6 | take(1 > 2 ? 'c' : ->(x : Int32) { x })
+          ^
+Error: expected argument #1 to 'take' to be (Int32 -> _) | Nil, not (Char | Proc(Int32, Int32))
+
+Overloads are:
+ - take(x : (Int32 -> _) | Nil)

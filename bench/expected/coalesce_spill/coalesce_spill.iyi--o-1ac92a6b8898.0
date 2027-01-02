@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/addr_fold-e5b956c3.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "addr_fold/addr_fold.iyi--o-5aec31650ee8" "$@"

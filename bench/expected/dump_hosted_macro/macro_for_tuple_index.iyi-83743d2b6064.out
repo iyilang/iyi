@@ -1,0 +1,2 @@
+site 0 MacroFor 0:0 text="0:1 1:\"two\" 2::three "
+output text="  0:1 1:\"two\" 2::three \n"

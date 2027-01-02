@@ -1,0 +1,9 @@
+User.make("iyi").greet() => User::greet() -> String [cover all]
+User.make("iyi").shout() => User::shout() -> String [cover all]
+Robot.make(42).greet() => Robot::greet() -> String [cover all]
+Holder.all().size() => Array(Greet)::size() -> Int32 [cover all]
+User.new("iyi") => User.class::new(String) -> needs body typing [cover all]
+Robot.new(42) => Robot.class::new(Int32) -> needs body typing [cover all]
+User.new() => none
+User.new("iyi") => ok
+Robot.new(42) => ok

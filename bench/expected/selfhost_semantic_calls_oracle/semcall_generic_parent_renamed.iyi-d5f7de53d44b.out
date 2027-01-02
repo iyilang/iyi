@@ -1,0 +1,6 @@
+renamed_ren.keep(1) => RenamedRen(Int32)::keep(Int32) -> Int32 [cover all]
+renamed_ren.keep(instance(String)) => none
+renamed_ren.keep_pointer(instance(Pointer(Int32))) => RenamedRen(Int32)::keep_pointer(Pointer(Int32)) -> Int32 [cover all]
+renamed_ren.keep_pointer(instance(Pointer(String))) => none
+renamed_two.keep(1) => RenamedTwo(String, Int32)::keep(Int32) -> Int32 [cover all]
+renamed_two.keep(instance(String)) => none

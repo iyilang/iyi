@@ -1,0 +1,1 @@
+cc @TMP0@/invoke.o -o @TMP0@/invoke  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

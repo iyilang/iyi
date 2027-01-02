@@ -1,0 +1,1 @@
+cc @TMP0@/lowconst_float_nan.o -o @TMP0@/lowconst_float_nan  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unread_typed_block_write_broken.iyi:12:11
+
+ 12 | puts only(x)
+                ^
+Error: expected argument #1 to 'only' to be Int32, not (Int32 | String)
+
+Overloads are:
+ - only(t : Int32)

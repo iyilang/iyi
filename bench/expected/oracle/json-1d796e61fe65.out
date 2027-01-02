@@ -1,0 +1,39 @@
+{
+  "module": "app/greeter",
+  "doc": "A module other files can import. See `../modules.iyi`.\n\nR-1: the module path is the compilation unit's name, and it is absolute —\nresolved from the project root, never relative to whoever imports it. That\nis what makes `app/greeter` mean the same module in every file that writes\nit. The file lives at `app/greeter.iyi` because the path says so.",
+  "interface_hash": "4489c190957a32b563794b92ad47aed5",
+  "functions": [
+    {
+      "name": "polite",
+      "parameters": [
+        "name : String"
+      ],
+      "returns": "String",
+      "rendered": "def polite(name : String) : String"
+    },
+    {
+      "name": "title",
+      "parameters": [],
+      "returns": "String",
+      "doc": "Also exported, and deliberately named the same as something in\n`app/formal` — see how `modules.iyi` has to deal with that.",
+      "rendered": "def title : String"
+    }
+  ],
+  "types": [
+    {
+      "name": "Greet",
+      "kind": "trait",
+      "visibility": "pub",
+      "methods": [
+        {
+          "name": "greet",
+          "parameters": [],
+          "returns": "String",
+          "required": true,
+          "rendered": "abstract def greet : String"
+        }
+      ]
+    }
+  ],
+  "impls": []
+}

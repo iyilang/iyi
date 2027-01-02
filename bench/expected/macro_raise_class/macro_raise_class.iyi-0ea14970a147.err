@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In macro_raise_class.iyi:6:9
+
+ 6 | class A
+           ^
+Error: no such kind: :red

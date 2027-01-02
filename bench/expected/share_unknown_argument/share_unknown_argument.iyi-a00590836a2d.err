@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In share_unknown_argument.iyi:35:9
+
+ 35 | @[Share(what: 1)]
+              ^
+Error: unknown Share named argument on a def, valid arguments are: 'serial', 'crossing', 'elements'

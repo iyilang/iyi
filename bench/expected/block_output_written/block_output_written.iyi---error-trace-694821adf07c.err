@@ -1,0 +1,5 @@
+In block_output_written.iyi:17:18
+
+ 17 | Table(Int32).new.each { |i| i > 0 ? 'c' : i }
+                       ^---
+Error: expected block to return T | ::Nil, not (Char | Int32)

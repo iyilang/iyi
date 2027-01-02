@@ -1,0 +1,5 @@
+In lost_pass_field.iyi:9:21
+
+ 9 | @half : Float64 = half { 3 }
+                       ^---
+Error: expected block to return Float64, not Int32

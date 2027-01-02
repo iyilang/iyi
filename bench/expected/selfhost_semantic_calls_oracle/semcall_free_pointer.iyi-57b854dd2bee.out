@@ -1,0 +1,2 @@
+Cell.load(byte_ptr, false) => error: argument is not a literal
+Cell.load(byte_ptr, true) => error: argument is not a literal

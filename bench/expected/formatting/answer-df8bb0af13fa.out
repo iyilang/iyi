@@ -1,0 +1,12 @@
+last 30
+first 10
+written 99
+char o
+slice lo
+hex ff
+bin 101
+rjust '   ab'
+ljust 'ab***'
+rep ababab
+nil nil
+maybe 99

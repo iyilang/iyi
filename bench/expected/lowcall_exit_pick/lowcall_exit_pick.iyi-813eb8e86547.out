@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_exit_pick.o -o @TMP0@/lowcall_exit_pick  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

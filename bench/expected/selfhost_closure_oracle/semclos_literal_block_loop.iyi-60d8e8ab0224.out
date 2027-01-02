@@ -1,0 +1,11 @@
+11:14 Block in top#outer(Int32) closure=- self=- vars=own:Int32,looped:Int32 mut=looped
+13:15 Proc in top#outer(Int32) closure=1 self=- vars= mut=
+16:17 Proc in top#outer(Int32) closure=1 self=- vars= mut=
+1:1 Def in top#consume(Proc(Int32)) closure=0 self=0 vars= mut=
+21:13 Proc in top#outer(Int32) closure=1 self=- vars= mut=
+22:5 Proc in top#outer(Int32) closure=0 self=- vars=deep:Int32 mut=
+24:15 Proc in top#outer(Int32) closure=1 self=- vars= mut=
+28:13 Proc in top#outer(Int32) closure=1 self=- vars= mut=
+30:11 Proc in top#outer(Int32) closure=1 self=- vars= mut=
+5:1 Def in top#each_one() closure=0 self=0 vars= mut=
+9:1 Def in top#outer(Int32) closure=0 self=0 vars=n:Int32,inside:Int32,tested:Int32 mut=n,inside

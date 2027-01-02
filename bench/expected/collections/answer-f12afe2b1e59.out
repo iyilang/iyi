@@ -1,0 +1,127 @@
+String "1x"
+String "b2"
+Array(String) ["fig", "apple"]
+Float64 4.0
+Bool true
+Array(Int32) [1, 2, 3]
+Array(Int32) [2]
+Array(Int32) [2, 3]
+Array(Int32) [0, 1, 3, 6]
+Bool true
+Bool false
+Bool true
+Hash(String, Int32) {"pear" => 1, "fig" => 2, "apple" => 1}
+Hash(String, Array(Int32)) {"a" => [1]}
+Array(Array(String)) [["pear"], ["fig"], ["apple"], ["fig"]]
+Array(Int32) [1, 3]
+Array(String) ["b", "c"]
+Int32 2
+Int32 1
+6
+Nil nil
+x1
+x2
+y3
+Nil nil
+b 2
+a 1
+c 3
+Nil nil
+b
+a
+a
+c
+Nil nil
+pearfig
+figapple
+applefig
+Nil nil
+Array(Int32) [2, 1]
+Array(Array(String)) [["pear", "fig", "apple"], ["fig"]]
+0 b 2
+1 a 1
+2 c 3
+Nil nil
+Array(Int32) [2, 4, 6]
+Hash(String, Int32) {"b" => 2, "a" => 1, "c" => 3}
+Array(String) ["b", "a", "c"]
+Array(Int32) [1]
+Array(Int32) []
+(Tuple(String, Int32) | Nil) {"c", 3}
+Array(String) ["pear", "fig"]
+Array(String) ["b", "b", "a", "c", "c", "c"]
+Array(Int32) [1, 2, 3, 4]
+Array(Tuple(Bool, Int32)) [{false, 1}, {true, 2}]
+Hash(Bool, Array(Tuple(String, Int32))) {false => [{"b", 2}], true => [{"a", 1}, {"c", 3}]}
+Array(String) ["4[\"pear\"]", "3[\"fig\", \"fig\"]", "5[\"apple\"]"]
+Hash(String, Array(Int32)) {"x" => [1, 2, 7], "y" => [3]}
+Hash(String, Array(Int32)) {"y" => [3]}
+Bool true
+Array(Array(String)) [["pear", "fig", "apple"], ["fig", "", ""]]
+Bool true
+(Int32 | Nil) 2
+(Int32 | Nil) 1
+String "pear, fig, apple, fig"
+Array(Tuple(String, Array(Int32))) [{"x", [1, 2]}, {"y", [3]}]
+Array(String) ["apple", "fig"]
+Array(String) ["FIG", "FIG"]
+Array(Int32) [3, 7]
+Int32 15
+Array(String) ["x:3", "y:3"]
+Array(Int32) [6]
+String "b2,a1,c3"
+Array(String) ["0b2", "1a1", "2c3"]
+Tuple(String, Int32) {"c", 3}
+String "apple"
+Tuple(String, Int32) {"c", 3}
+Hash(String, Array(Int32)) {"x" => [1, 2], "y" => [3], "z" => [9]}
+String "a"
+Tuple(String, String) {"apple", "pear"}
+Array(Int32) [2, 3]
+pear0
+fig1
+apple2
+fig3
+Nil nil
+Array(String) ["pear1", "fig2"]
+Array(Tuple(String, Int32)) [{"b", 2}, {"c", 3}]
+Array(String) ["pear0", "fig1", "apple2", "fig3"]
+Array(String) ["b2", "a1", "c3"]
+Array(Array(Tuple(String, Int32))) [[{"b", 2}, {"c", 3}], [{"a", 1}]]
+Array(Array(Int32)) [[2, 4], [1, 3]]
+Int32 6
+Int32 6
+Array(Int32) [2, 3]
+Array(String) ["pear", "apple"]
+Hash(String, Array(Int32)) {"y" => [3]}
+Hash(String, Array(Int32)) {"x" => [1, 2]}
+b
+c
+Nil nil
+Int32 3
+Array(String) ["apple", "fig", "fig", "pear"]
+Array(String) ["pear", "fig", "fig", "apple"]
+Array(String) ["c", "b", "a"]
+Array(Tuple(String, Int32)) [{"a", 1}, {"b", 2}, {"c", 3}]
+Float64 2.0
+Int32 6
+Int32 3
+Int32 6
+Array(String) ["pear1", "fig2", "apple1"]
+Array(Tuple(String, Int32)) [{"fig", 2}, {"pear", 1}, {"apple", 1}]
+Hash(String, Int32) {"pear" => 1, "fig" => 2, "apple" => 1}
+Array(Tuple(String, Array(Int32))) [{"y", [3]}, {"x", [1, 2]}]
+Int32 3
+Array(Array(Int32)) [[1, 3], [2, 4]]
+Array(String) ["pear", "fig", "apple"]
+Array(Int32) [1, 2, 3]
+String "fig"
+Array(String) ["fig", "apple", "fig"]
+(String | Nil) nil
+Array(String) ["b2", "a2", "c9"]
+Int32 11
+Int32 3
+Array(String) ["+3"]
+Array(Int32) [6, 2, 4]
+Array(Int32) [7, 12]
+Int32 6

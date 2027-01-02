@@ -1,0 +1,16 @@
+In message_line_end.iyi:3:6
+
+ 3 | {% raise "first\nsecond\n" %}
+        ^----
+Error: first
+
+second
+
+
+In message_line_end.iyi:6:1
+
+ 6 | refusing
+     ^-------
+Error: first
+
+second

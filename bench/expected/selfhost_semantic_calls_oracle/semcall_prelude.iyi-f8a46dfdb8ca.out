@@ -1,0 +1,10 @@
+arr(1).size => Array(Int32)::size() -> Int32 [cover all]
+arr(1).each { 1 } => Array(Int32)::each() -> Nil [cover all]
+arr(1).<<(2) => Array(Int32)::<<(Int32) -> Array(Int32) [cover all]
+arr(1).nope(1) => none
+hsh(1).size => Hash(Int32, String)::size() -> Int32 [cover all]
+str(1).size => String::size() -> Int32 [cover all]
+str(1).to_s => String::to_s() -> String [cover all]
+num(1).to_s => Int32::to_s() -> String [cover all]
+num(1).class => Int32::class() -> needs body typing [cover all]
+num(1).nope(1) => none

@@ -1,0 +1,1 @@
+cc @TMP0@/lowcast_noreturn_union.o -o @TMP0@/lowcast_noreturn_union  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

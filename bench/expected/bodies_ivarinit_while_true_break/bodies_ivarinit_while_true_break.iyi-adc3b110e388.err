@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_ivarinit_while_true_break.iyi:15:8
+
+ 15 | puts W.new(1, true).show
+             ^--
+Error: instance variable '@a' of W must be Int32, not Nil

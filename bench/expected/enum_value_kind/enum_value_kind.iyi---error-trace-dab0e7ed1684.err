@@ -1,0 +1,5 @@
+In enum_value_kind.iyi:2:9
+
+ 2 | Low = 1_u8
+           ^
+Error: enum value must be an Int32

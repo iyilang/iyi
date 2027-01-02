@@ -1,0 +1,102 @@
+Expressions: (Box(Int32 | String) | Box(Int32) | Nil)
+  ClassDef: Nil
+    name: Box
+  Def: Nil
+    name: each_v
+  Def: Nil
+    name: helper
+  Def: Nil
+    name: top
+  Call: (Box(Int32 | String) | Box(Int32) | Nil)
+    name: top
+    target_def: top: (Box(Int32 | String) | Box(Int32) | Nil)
+    target_body:
+      Expressions: (Box(Int32 | String) | Box(Int32) | Nil)
+        TypeDeclaration: Int32
+        Assign: (Box(Int32 | String) | Nil)
+          target:
+            Var: (Box(Int32 | String) | Nil)
+              name: x
+          value:
+            Call: (Box(Int32 | String) | Nil)
+              name: helper
+              args:
+                Var: (Int32 | String)
+                  name: c
+              target_def: helper: (Box(Int32 | String) | Nil)
+              target_body:
+                Expressions: (Box(Int32 | String) | Nil)
+                  Assign: Nil
+                    target:
+                      Var: Nil
+                        name: y
+                    value:
+                      NilLiteral: Nil
+                        value: nil
+                  Call: Box(Int32 | String)
+                    name: each_v
+                    args:
+                      Var: (Int32 | String)
+                        name: c
+                    block:
+                      Block: Box(Int32 | String)
+                        block_args: [b: Box(Int32 | String)]
+                        body:
+                          Assign: Box(Int32 | String)
+                            target:
+                              Var: Box(Int32 | String)
+                                name: y
+                            value:
+                              Var: Box(Int32 | String)
+                                name: b
+                    target_def: each_v: Box(Int32 | String)
+                    target_body:
+                      Yield: Box(Int32 | String)
+                        yield_exps:
+                          Call: Box(Int32 | String)
+                            name: new
+                            obj:
+                              Path: Box(T).class
+                                names: [Box]
+                            args:
+                              Var: (Int32 | String)
+                                name: v
+                  Var: (Box(Int32 | String) | Nil)
+                    name: y
+        Call: (Box(Int32 | String) | Box(Int32))
+          name: each_v
+          args:
+            Var: (Int32 | String)
+              name: c
+          block:
+            Block: (Box(Int32 | String) | Box(Int32))
+              block_args: [b: (Box(Int32 | String) | Box(Int32))]
+              body:
+                Assign: (Box(Int32 | String) | Box(Int32))
+                  target:
+                    Var: (Box(Int32 | String) | Box(Int32))
+                      name: x
+                  value:
+                    Var: (Box(Int32 | String) | Box(Int32))
+                      name: b
+          target_def: each_v: (Box(Int32 | String) | Box(Int32))
+          target_body:
+            Yield: (Box(Int32 | String) | Box(Int32))
+              yield_exps:
+                Call: Box(Int32 | String)
+                  name: new
+                  obj:
+                    Path: Box(T).class
+                      names: [Box]
+                  args:
+                    Var: (Int32 | String)
+                      name: v
+        Assign: String
+          target:
+            Var: String
+              name: c
+          value:
+            StringLiteral: String
+              value: "s"
+        Var: (Box(Int32 | String) | Box(Int32) | Nil)
+          name: x

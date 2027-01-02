@@ -1,0 +1,18 @@
+begin
+  foo("  a\n  b")
+  "c"
+end
+begin
+  bar("  a", "  b\n  c")
+  "d"
+end
+[1].map do |e|
+  foo("  a")
+  e
+end
+[1].each do |e|
+  if e
+    foo("  a\n  b")
+    e
+  end
+end

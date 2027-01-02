@@ -1,0 +1,116 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %__temp_3 = alloca i1, align 1
+  %__temp_2 = alloca i1, align 1
+  %__temp_1 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i128 @unsigned_value()
+  %1 = icmp eq i128 %0, -1
+  store i1 %1, ptr %__temp_3, align 1
+  br i1 %1, label %then5, label %else6
+
+then:                                             ; preds = %exit8
+  br label %exit9
+
+else:                                             ; preds = %exit8
+  br label %exit9
+
+then1:                                            ; preds = %exit7
+  %2 = call i128 @accept_signed(i128 -7)
+  %3 = icmp eq i128 %2, -7
+  br label %exit8
+
+else2:                                            ; preds = %exit7
+  %4 = load i1, ptr %__temp_1, align 1
+  br label %exit8
+
+then3:                                            ; preds = %exit
+  %5 = call i128 @accept_unsigned(i128 7)
+  %6 = icmp eq i128 %5, 7
+  br label %exit7
+
+else4:                                            ; preds = %exit
+  %7 = load i1, ptr %__temp_2, align 1
+  br label %exit7
+
+then5:                                            ; preds = %entry
+  %8 = call i128 @signed_value()
+  %9 = icmp eq i128 %8, -170141183460469231731687303715884105728
+  br label %exit
+
+else6:                                            ; preds = %entry
+  %10 = load i1, ptr %__temp_3, align 1
+  br label %exit
+
+exit:                                             ; preds = %else6, %then5
+  %11 = phi i1 [ %9, %then5 ], [ %10, %else6 ]
+  store i1 %11, ptr %__temp_2, align 1
+  br i1 %11, label %then3, label %else4
+
+exit7:                                            ; preds = %else4, %then3
+  %12 = phi i1 [ %6, %then3 ], [ %7, %else4 ]
+  store i1 %12, ptr %__temp_1, align 1
+  br i1 %12, label %then1, label %else2
+
+exit8:                                            ; preds = %else2, %then1
+  %13 = phi i1 [ %3, %then1 ], [ %4, %else2 ]
+  br i1 %13, label %then, label %else
+
+exit9:                                            ; preds = %else, %then
+  %14 = phi i32 [ 7, %then ], [ 1, %else ]
+  call void @exit(i32 %14)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define i128 @unsigned_value() #0 {
+entry:
+  ret i128 -1
+}
+
+; Function Attrs: uwtable
+define i128 @signed_value() #0 {
+entry:
+  ret i128 -170141183460469231731687303715884105728
+}
+
+; Function Attrs: uwtable
+define i128 @accept_unsigned(i128 %value) #0 {
+entry:
+  ret i128 %value
+}
+
+; Function Attrs: uwtable
+define i128 @accept_signed(i128 %value) #0 {
+entry:
+  ret i128 %value
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }

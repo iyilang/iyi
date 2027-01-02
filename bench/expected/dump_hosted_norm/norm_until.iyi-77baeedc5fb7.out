@@ -1,0 +1,77 @@
+Expressions keyword=none
+  Def name="drain_queue"
+    args:
+      Arg name="count"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="total"
+          value:
+            NumberLiteral value="0" kind=i32
+        While
+          cond:
+            Not
+              Call name="=="
+                obj:
+                  Var name="count"
+                args:
+                  NumberLiteral value="0" kind=i32
+          body:
+            Expressions keyword=none
+              Assign
+                target:
+                  Var name="total"
+                value:
+                  Call name="+"
+                    obj:
+                      Var name="total"
+                    args:
+                      Var name="count"
+              Assign
+                target:
+                  Var name="count"
+                value:
+                  Call name="-"
+                    obj:
+                      Var name="count"
+                    args:
+                      NumberLiteral value="1" kind=i32
+        Var name="total"
+  Def name="wait_ready"
+    args:
+      Arg name="ready"
+        restriction:
+          Path names=Bool global=false
+      Arg name="attempts"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Nil global=false
+    body:
+      While
+        cond:
+          Not
+            Or
+              left:
+                Var name="ready"
+              right:
+                Call name="<="
+                  obj:
+                    Var name="attempts"
+                  args:
+                    NumberLiteral value="0" kind=i32
+        body:
+          Assign
+            target:
+              Var name="attempts"
+            value:
+              Call name="-"
+                obj:
+                  Var name="attempts"
+                args:
+                  NumberLiteral value="1" kind=i32

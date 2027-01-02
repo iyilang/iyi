@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_effect_kind_refused.iyi:2:10
+
+ 2 | @[Effect(:clocks)]
+              ^
+Error: unknown or disallowed effect kind :clocks

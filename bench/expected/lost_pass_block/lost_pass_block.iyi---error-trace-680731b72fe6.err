@@ -1,0 +1,26 @@
+In lost_pass_block.iyi:6:1
+
+ 6 | def go(n : Int32) : Bool
+     ^-
+Error: instantiating 'go(Int32)'
+
+
+In lost_pass_block.iyi:10:3
+
+ 10 | outer(n, y)
+      ^----
+Error: instantiating 'outer(Int32, (Int32 | Nil))'
+
+
+In lost_pass_block.iyi:3:3
+
+ 3 | small?(n)
+     ^-----
+Error: instantiating 'small?(Int32)'
+
+
+In lost_pass_block.iyi:14:7
+
+ 14 | [n].any? { |i| i > 2 ? nil : i }
+          ^---
+Error: expected block to return Bool, not (Int32 | Nil)

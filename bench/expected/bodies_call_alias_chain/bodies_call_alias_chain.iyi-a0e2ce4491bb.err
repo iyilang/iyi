@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_call_alias_chain.iyi:31:17
+
+ 31 | puts chain_take(chain_pick(7))
+                      ^---------
+Error: expected argument #1 to 'chain_take' to be ChainC, not ChainTy
+
+Overloads are:
+ - chain_take(t : ChainC)

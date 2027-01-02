@@ -1,0 +1,53 @@
+{
+ "files": [
+  [
+   "@TMP0@/machine/app/claims.iyimod",
+   "main.iyi-fd81fecc4eaa.0.gz"
+  ],
+  [
+   "@TMP0@/machine/app/deep/uses.iyimod",
+   "main.iyi-fd81fecc4eaa.1"
+  ],
+  [
+   "@TMP0@/machine/app/held.iyimod",
+   "main.iyi-fd81fecc4eaa.2"
+  ],
+  [
+   "@TMP0@/machine/app/letters.iyimod",
+   "main.iyi-fd81fecc4eaa.3.gz"
+  ],
+  [
+   "@TMP0@/machine/app/shapes.iyimod",
+   "main.iyi-fd81fecc4eaa.4.gz"
+  ],
+  [
+   "@TMP0@/machine/std/enumerable.iyimod",
+   "main.iyi-fd81fecc4eaa.5"
+  ],
+  [
+   "@TMP0@/machine/std/float.iyimod",
+   "main.iyi-fd81fecc4eaa.6.gz"
+  ],
+  [
+   "@TMP0@/machine/std/int.iyimod",
+   "main.iyi-fd81fecc4eaa.7.gz"
+  ],
+  [
+   "@TMP0@/machine/std/number.iyimod",
+   "main.iyi-fd81fecc4eaa.8"
+  ],
+  [
+   "@TMP0@/machine/std/set.iyimod",
+   "main.iyi-fd81fecc4eaa.9"
+  ],
+  [
+   "@TMP0@/machine/std/traits.iyimod",
+   "main.iyi-fd81fecc4eaa.10"
+  ],
+  [
+   "@TMP0@/machine/std/tuple.iyimod",
+   "main.iyi-fd81fecc4eaa.11"
+  ]
+ ],
+ "program": "@TMP0@/first"
+}

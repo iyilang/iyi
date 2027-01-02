@@ -1,0 +1,153 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="empty_arr"
+    value:
+      ArrayLiteral
+  Assign
+    target:
+      Var name="empty_hash"
+    value:
+      HashLiteral
+  Assign
+    target:
+      Var name="simple_arr"
+    value:
+      ArrayLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+        NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="nested_arr"
+    value:
+      ArrayLiteral
+        ArrayLiteral
+          NumberLiteral value="1" kind=i32
+          NumberLiteral value="2" kind=i32
+        ArrayLiteral
+          NumberLiteral value="3" kind=i32
+          NumberLiteral value="4" kind=i32
+        ArrayLiteral
+          NumberLiteral value="5" kind=i32
+          NumberLiteral value="6" kind=i32
+  Assign
+    target:
+      Var name="simple_hash"
+    value:
+      HashLiteral
+        entry:
+          key:
+            StringLiteral value="apple"
+          value:
+            NumberLiteral value="1" kind=i32
+        entry:
+          key:
+            StringLiteral value="banana"
+          value:
+            NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="nested_hash"
+    value:
+      HashLiteral
+        entry:
+          key:
+            StringLiteral value="group1"
+          value:
+            HashLiteral
+              entry:
+                key:
+                  StringLiteral value="a"
+                value:
+                  NumberLiteral value="10" kind=i32
+              entry:
+                key:
+                  StringLiteral value="b"
+                value:
+                  NumberLiteral value="20" kind=i32
+        entry:
+          key:
+            StringLiteral value="group2"
+          value:
+            HashLiteral
+              entry:
+                key:
+                  StringLiteral value="c"
+                value:
+                  NumberLiteral value="30" kind=i32
+              entry:
+                key:
+                  StringLiteral value="d"
+                value:
+                  NumberLiteral value="40" kind=i32
+  Assign
+    target:
+      Var name="array_access"
+    value:
+      Call name="[]"
+        obj:
+          Var name="simple_arr"
+        args:
+          NumberLiteral value="0" kind=i32
+  Assign
+    target:
+      Var name="hash_access"
+    value:
+      Call name="[]"
+        obj:
+          Var name="simple_hash"
+        args:
+          StringLiteral value="apple"
+  Assign
+    target:
+      Var name="array_update"
+    value:
+      Expressions keyword=paren
+        Call name="[]="
+          obj:
+            Var name="simple_arr"
+          args:
+            NumberLiteral value="1" kind=i32
+            NumberLiteral value="99" kind=i32
+  Assign
+    target:
+      Var name="hash_update"
+    value:
+      Expressions keyword=paren
+        Call name="[]="
+          obj:
+            Var name="simple_hash"
+          args:
+            StringLiteral value="banana"
+            NumberLiteral value="100" kind=i32
+  Assign
+    target:
+      Path names=LIMIT global=false
+    value:
+      NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="of_then_const"
+    value:
+      ArrayLiteral
+        ArrayLiteral
+        Path names=LIMIT global=false
+        HashLiteral
+        Path names=Bounds::MAX global=false
+        TupleLiteral
+          ArrayLiteral
+            NumberLiteral value="1" kind=i32
+          Path names=LIMIT global=false
+  Assign
+    target:
+      Var name="of_proc_value"
+    value:
+      HashLiteral
+  Assign
+    target:
+      Var name="of_proc_args"
+    value:
+      ArrayLiteral
+        ArrayLiteral
+        Path names=LIMIT global=false

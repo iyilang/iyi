@@ -1,0 +1,2 @@
+site 0 MacroIf 2:18 text="512"
+output text="  CHANNEL_WAIT = 512\n"

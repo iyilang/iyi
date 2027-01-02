@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_block_yield_noreturn.o -o @TMP0@/lowcall_block_yield_noreturn  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

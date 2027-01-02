@@ -1,0 +1,7 @@
+In bench/fixtures/bodies_int_operands.iyi:18:25
+
+ 18 | mask : UInt128 = wide & 18446744073709551615
+                              ^
+Warning: 18446744073709551615 doesn't fit in an Int64, try using the suffix u64 or i128
+
+A total of 1 warnings were found.

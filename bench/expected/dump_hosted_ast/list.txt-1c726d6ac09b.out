@@ -1,0 +1,15 @@
+REFUSE @TMP0@/caseparse/row_0.iyi Syntax error in @TMP0@/caseparse/row_0.iyi:4:5: exhaustive case (case ... in) doesn't allow an 'else'
+REFUSE @TMP0@/caseparse/row_1.iyi Syntax error in @TMP0@/caseparse/row_1.iyi:4:3: expected 'when', not 'in'
+REFUSE @TMP0@/caseparse/row_2.iyi Syntax error in @TMP0@/caseparse/row_2.iyi:4:5: expected 'in', not 'when'
+REFUSE @TMP0@/caseparse/row_3.iyi Syntax error in @TMP0@/caseparse/row_3.iyi:4:4: duplicate when Int32 in case
+REFUSE @TMP0@/caseparse/row_4.iyi Syntax error in @TMP0@/caseparse/row_4.iyi:4:6: duplicate when 1 in case
+REFUSE @TMP0@/caseparse/row_5.iyi Syntax error in @TMP0@/caseparse/row_5.iyi:4:6: duplicate when 1.00 in case
+REFUSE @TMP0@/caseparse/row_6.iyi Syntax error in @TMP0@/caseparse/row_6.iyi:3:4: `in 1` matches a value, and `in` matches types: a value is matched with `when 1 then ...`, and `else` takes the rest (`_` is no pattern here)
+REFUSE @TMP0@/caseparse/row_7.iyi Syntax error in @TMP0@/caseparse/row_7.iyi:4:4: expression of exhaustive case (case ... in) must be a constant (like `IO::Memory`), a generic (like `Array(Int32)`), a bool literal (true or false), a nil literal (nil) or a question method (like `.red?`)
+REFUSE @TMP0@/caseparse/row_8.iyi Syntax error in @TMP0@/caseparse/row_8.iyi:3:4: expression of exhaustive case (case ... in) must be a constant (like `IO::Memory`), a generic (like `Array(Int32)`), a bool literal (true or false), a nil literal (nil) or a question method (like `.red?`)
+REFUSE @TMP0@/caseparse/row_9.iyi Syntax error in @TMP0@/caseparse/row_9.iyi:3:4: expression of exhaustive case (case ... in) must be a constant (like `IO::Memory`), a generic (like `Array(Int32)`), a bool literal (true or false), a nil literal (nil) or a question method (like `.red?`)
+REFUSE @TMP0@/caseparse/row_10.iyi Syntax error in @TMP0@/caseparse/row_10.iyi:4:5: splat is not allowed inside case expression
+REFUSE @TMP0@/caseparse/row_11.iyi Syntax error in @TMP0@/caseparse/row_11.iyi:2:3: exhaustive case (case ... in) requires a case expression (case exp; in ..)
+REFUSE @TMP0@/caseparse/row_12.iyi Syntax error in @TMP0@/caseparse/row_12.iyi:5:4: duplicate when {Int32, Char} in case
+ACCEPT @TMP0@/caseparse/row_13.iyi
+ACCEPT @TMP0@/caseparse/row_14.iyi

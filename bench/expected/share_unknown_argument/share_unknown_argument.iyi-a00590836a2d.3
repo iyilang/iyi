@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In share_elements_no_block.iyi:35:9
+
+ 35 | @[Share(elements: "x")]
+              ^
+Error: Share's 'elements' says the values `each_el` hands its block are read on other threads, with what to do instead when they are not Share: `elements: "Make them Share"`, on a def that keeps its block, `&block : T -> R`

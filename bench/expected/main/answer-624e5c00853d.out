@@ -1,0 +1,24 @@
+kid UInt8
+kid two
+base String
+Int64
+number
+3
+Cell(String)
+gas number
+heat text
+<High>
+ann
+nobody
+2
+{1, "a"}
+Bag(Char)
+a
+Int32 Tuple(String, Char) 1 {"a", 'c'}
+Int32 Tuple() 1 {}
+Int32 Tuple(String) 1 {"a"}
+Proc(Int32, Int32)
+(Int32 | String)
+1
+(Int32 | String)
+s

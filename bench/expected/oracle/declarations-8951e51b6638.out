@@ -1,0 +1,9 @@
+module app/formal
+
+extend self
+
+pub def address(name : String) : String
+end
+
+pub def title : String
+end

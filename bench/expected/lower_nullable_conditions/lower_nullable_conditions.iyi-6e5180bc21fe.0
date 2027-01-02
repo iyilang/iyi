@@ -1,0 +1,230 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%String = type { i32, i32, i32, i8 }
+%Marker = type { i32 }
+%OtherMarker = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"'AB'" = private constant { i32, i32, i32, [3 x i8] } { i32 1, i32 2, i32 2, [3 x i8] c"AB\00" }
+@"Marker:type_id" = internal constant i32 6
+@"OtherMarker:type_id" = internal constant i32 7
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @"*String#to_unsafe:Pointer(UInt8)"(ptr @"'AB'") #4
+  %1 = call ptr @strchr(ptr %0, i32 65)
+  %2 = icmp ne ptr %1, null
+  br i1 %2, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %3 = phi i32 [ 65, %then ], [ 88, %else ]
+  %4 = call i32 @putchar(i32 %3)
+  %5 = call ptr @"*String#to_unsafe:Pointer(UInt8)"(ptr @"'AB'") #4
+  %6 = call ptr @strchr(ptr %5, i32 90)
+  %7 = icmp ne ptr %6, null
+  br i1 %7, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %8 = phi i32 [ 88, %then1 ], [ 66, %else2 ]
+  %9 = call i32 @putchar(i32 %8)
+  %10 = call ptr @"*optional_object<Bool>:(Marker | Nil)"(i1 true) #4
+  %11 = icmp ne ptr %10, null
+  br i1 %11, label %then4, label %else5
+
+then4:                                            ; preds = %exit3
+  br label %exit6
+
+else5:                                            ; preds = %exit3
+  br label %exit6
+
+exit6:                                            ; preds = %else5, %then4
+  %12 = phi i32 [ 67, %then4 ], [ 88, %else5 ]
+  %13 = call i32 @putchar(i32 %12)
+  %14 = call ptr @"*optional_object<Bool>:(Marker | Nil)"(i1 false) #4
+  %15 = icmp ne ptr %14, null
+  br i1 %15, label %then7, label %else8
+
+then7:                                            ; preds = %exit6
+  br label %exit9
+
+else8:                                            ; preds = %exit6
+  br label %exit9
+
+exit9:                                            ; preds = %else8, %then7
+  %16 = phi i32 [ 88, %then7 ], [ 68, %else8 ]
+  %17 = call i32 @putchar(i32 %16)
+  %18 = call ptr @"*optional_reference_union<Bool, Bool>:(Marker | OtherMarker | Nil)"(i1 true, i1 false) #4
+  %19 = icmp ne ptr %18, null
+  br i1 %19, label %then10, label %else11
+
+then10:                                           ; preds = %exit9
+  br label %exit12
+
+else11:                                           ; preds = %exit9
+  br label %exit12
+
+exit12:                                           ; preds = %else11, %then10
+  %20 = phi i32 [ 69, %then10 ], [ 88, %else11 ]
+  %21 = call i32 @putchar(i32 %20)
+  %22 = call ptr @"*optional_reference_union<Bool, Bool>:(Marker | OtherMarker | Nil)"(i1 false, i1 true) #4
+  %23 = icmp ne ptr %22, null
+  br i1 %23, label %then13, label %else14
+
+then13:                                           ; preds = %exit12
+  br label %exit15
+
+else14:                                           ; preds = %exit12
+  br label %exit15
+
+exit15:                                           ; preds = %else14, %then13
+  %24 = phi i32 [ 70, %then13 ], [ 88, %else14 ]
+  %25 = call i32 @putchar(i32 %24)
+  %26 = call ptr @"*optional_reference_union<Bool, Bool>:(Marker | OtherMarker | Nil)"(i1 false, i1 false) #4
+  %27 = icmp ne ptr %26, null
+  br i1 %27, label %then16, label %else17
+
+then16:                                           ; preds = %exit15
+  br label %exit18
+
+else17:                                           ; preds = %exit15
+  br label %exit18
+
+exit18:                                           ; preds = %else17, %then16
+  %28 = phi i32 [ 88, %then16 ], [ 71, %else17 ]
+  %29 = call i32 @putchar(i32 %28)
+  call void @exit(i32 7)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*String#to_unsafe:Pointer(UInt8)"(ptr %self) #1 {
+entry:
+  %0 = getelementptr inbounds %String, ptr %self, i32 0, i32 3
+  ret ptr %0
+}
+
+declare ptr @strchr(ptr, i32)
+
+declare i32 @putchar(i32)
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*optional_object<Bool>:(Marker | Nil)"(i1 %present) #1 {
+entry:
+  br i1 %present, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @"*Marker::new:Marker"()
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %1 = phi ptr [ %0, %then ], [ null, %else ]
+  ret ptr %1
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Marker::new:Marker"() #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Marker, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Marker, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Marker, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Marker:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*optional_reference_union<Bool, Bool>:(Marker | OtherMarker | Nil)"(i1 %first, i1 %second) #1 {
+entry:
+  br i1 %first, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @"*Marker::new:Marker"()
+  br label %exit
+
+else:                                             ; preds = %entry
+  br i1 %second, label %then1, label %else2
+
+exit:                                             ; preds = %exit3, %then
+  %1 = phi ptr [ %0, %then ], [ %3, %exit3 ]
+  ret ptr %1
+
+then1:                                            ; preds = %else
+  %2 = call ptr @"*OtherMarker::new:OtherMarker"()
+  br label %exit3
+
+else2:                                            ; preds = %else
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %3 = phi ptr [ %2, %then1 ], [ null, %else2 ]
+  br label %exit
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*OtherMarker::new:OtherMarker"() #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%OtherMarker, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%OtherMarker, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %OtherMarker, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"OtherMarker:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_block_free_partial.iyi:6:6
+
+ 6 | puts w { |x| {x, x} }
+          ^
+Error: expected block to return ::Tuple(R, String), not Tuple(Int32, Int32)

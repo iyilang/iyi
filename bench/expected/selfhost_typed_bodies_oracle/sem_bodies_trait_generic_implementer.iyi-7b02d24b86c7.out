@@ -1,0 +1,57 @@
+18:3 new(Int32)|18:3 Expressions Box(Int32)
+18:3 new(Int32)|18:3 Assign Box(Int32)
+18:3 new(Int32)|18:3 Call Box(Int32)
+18:3 new(Int32)|18:3 Generic Box(Int32).class
+18:3 new(Int32)|18:3 Path Int32
+18:3 new(Int32)|18:3 Call Int32
+18:3 new(Int32)|18:3 Var Int32
+18:3 new(Int32)|18:3 RespondsTo Bool
+18:3 new(Int32)|18:3 Path GC:Module
+18:3 initialize(Int32)|19:3 Assign Int32
+18:3 initialize(Int32)|18:18 InstanceVar Int32
+18:3 initialize(Int32)|18:18 Var Int32
+39:1 render(Box(Int32))|40:3 Call String
+39:1 render(Box(Int32))|40:3 Var Box(Int32)
+28:3 show()|29:5 StringLiteral String
+39:1 render(Box(String))|40:3 Call String
+39:1 render(Box(String))|40:3 Var Box(String)
+28:3 show()|29:5 StringLiteral String
+18:3 new(String)|18:3 Expressions Box(String)
+18:3 new(String)|18:3 Assign Box(String)
+18:3 new(String)|18:3 Call Box(String)
+18:3 new(String)|18:3 Generic Box(String).class
+18:3 new(String)|18:3 Path String
+18:3 new(String)|18:3 Call String
+18:3 new(String)|18:3 Var String
+18:3 new(String)|18:3 RespondsTo Bool
+18:3 new(String)|18:3 Path GC:Module
+18:3 initialize(String)|19:3 Assign String
+18:3 initialize(String)|18:18 InstanceVar String
+18:3 initialize(String)|18:18 Var String
+39:1 render(Pair(Int32, String))|40:3 Call String
+39:1 render(Pair(Int32, String))|40:3 Var Pair(Int32, String)
+34:3 show()|35:5 StringLiteral String
+23:3 new(Int32,String)|23:3 Expressions Pair(Int32, String)
+23:3 new(Int32,String)|23:3 Assign Pair(Int32, String)
+23:3 new(Int32,String)|23:3 Call Pair(Int32, String)
+23:3 new(Int32,String)|23:3 Generic Pair(Int32, String).class
+23:3 new(Int32,String)|23:3 Path Int32
+23:3 new(Int32,String)|23:3 Path String
+23:3 new(Int32,String)|23:3 Call String
+23:3 new(Int32,String)|23:3 Var Int32
+23:3 new(Int32,String)|23:3 Var String
+23:3 new(Int32,String)|23:3 RespondsTo Bool
+23:3 new(Int32,String)|23:3 Path GC:Module
+23:3 initialize(Int32,String)|24:3 Expressions String
+23:3 initialize(Int32,String)|23:18 Assign Int32
+23:3 initialize(Int32,String)|23:18 InstanceVar Int32
+23:3 initialize(Int32,String)|23:18 Var Int32
+23:3 initialize(Int32,String)|23:30 Assign String
+23:3 initialize(Int32,String)|23:30 InstanceVar String
+23:3 initialize(Int32,String)|23:30 Var String
+43:1 measure(Box(Int32))|44:3 Call Int32
+43:1 measure(Box(Int32))|44:3 Var Box(Int32)
+50:3 size()|51:5 NumberLiteral Int32
+12:3 empty?()|13:5 Call Bool
+12:3 empty?()|13:5 Call Int32
+12:3 empty?()|13:13 NumberLiteral Int32

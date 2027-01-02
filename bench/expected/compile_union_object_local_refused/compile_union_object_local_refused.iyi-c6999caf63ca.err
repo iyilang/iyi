@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_union_object_local_refused.iyi:2:13
+
+ 2 | x : Int32 | Reference = 1
+                 ^--------
+Error: can't use Reference in unions yet, use a more specific type

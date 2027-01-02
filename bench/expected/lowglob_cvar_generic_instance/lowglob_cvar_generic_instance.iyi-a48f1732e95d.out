@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_cvar_generic_instance.o -o @TMP0@/lowglob_cvar_generic_instance  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

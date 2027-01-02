@@ -1,0 +1,5 @@
+In scalar_superclass.iyi:1:11
+
+ 1 | class B < Float64
+               ^------
+Error: Float64 is not a class, it's a struct

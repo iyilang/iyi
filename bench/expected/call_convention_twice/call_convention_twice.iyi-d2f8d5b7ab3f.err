@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In call_convention_twice.iyi:6:3
+
+ 6 | @[CallConvention("Fast")]
+     ^
+Error: call convention already specified

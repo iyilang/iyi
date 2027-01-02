@@ -1,0 +1,80 @@
+texts
+table
+maybe
+pair
+box
+other
+replies
+number
+other
+last
+last
+true
+false
+true
+true
+true
+false
+false
+false
+false
+true
+(Array(Reply) | Int32 | Nil)
+true
+false
+true
+2
+false
+false
+false
+false
+Array(String)
+false
+false
+false
+1
+false
+false
+true
+false
+Int32
+false
+false
+false
+2
+true
+true
+true
+false
+Hash(String, Array(String))
+false
+false
+false
+2
+false
+false
+false
+true
+texts true false false false false false true false
+maybe false true false false false false false true
+pair false false true false false false false true
+named false false false true false false false true
+table false false false false true false false true
+either false false false false false true false true
+held (Array(Reply) | Int32 | Nil) true, more Array(Reply) false, (Array(Reply) | Int32 | Nil) true true Hold(Reply)
+held (Array(Other) | Int32 | Nil) true, more Array(Other) false, (Array(Other) | Int32 | Nil) true false Hold(Other)
+false
+Array(Int32) Array(String): false false false false
+Array(Int32) Array(Int32): true false true true
+Hash(String, Int32) Hash(Int32, String): false false false false
+Array(Reply) Array(Deep): false false false false
+Array(Reply) Array(Reply): true false true true
+Array(Int32) Reference: true true false false
+Array(Int32) String: false false false false
+Reply Deep: false false false false
+Int32 Reply: true true false false
+Set(Int32) Object: true true false false
+Box(Int32) Box(String): false false false false
+Box(Int32) Box(Int32): true false true true
+Box(Int32) Reference: true true false false
+IntBox Array(Int32): false false false false

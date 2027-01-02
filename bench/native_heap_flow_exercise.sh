@@ -20,7 +20,7 @@ KNOWN="$REPO/bench/fixtures/native_flow"
 failed=0
 fail() { echo "FAIL: $*"; failed=1; }
 
-build_tool() { ./bin/iyi build -o "$(native_path "$2")" "$(native_path "src/compiler/tools/$1.iyi")" >"$WORK/build.log" 2>&1; }
+build_tool() { ./bench/lib/hosted build -o "$(native_path "$2")" "$(native_path "src/compiler/tools/$1.iyi")" >"$WORK/build.log" 2>&1; }
 # heap TARGET OPT CG PASSES, code TARGET OPT CG PASSES
 heap() { "$PY" bench/native_code_flow.py "$WORK/heap" "$2" "$3" none 1 "$HEAP_FUNCTIONS" --kind heap --target "$1" --known "$KNOWN/heap.txt" --passes "$4" --jobs 2; }
 code() { "$PY" bench/native_code_flow.py "$WORK/code" "$2" "$3" none 1 2001 --target "$1" --known "$KNOWN/known.txt" --passes "$4" --jobs 2; }

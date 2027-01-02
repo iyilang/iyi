@@ -1,0 +1,4 @@
+1:1 Def in top#start(Proc(Nil)) closure=0 self=0 vars= mut=
+5:1 Def in top#start() closure=0 self=0 vars= mut=
+9:7 Block in top closure=- self=- vars= mut=
+9:7 Proc in top closure=0 self=- vars= mut=

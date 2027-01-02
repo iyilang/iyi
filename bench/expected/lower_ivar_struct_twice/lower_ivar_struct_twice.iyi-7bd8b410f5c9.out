@@ -1,0 +1,1 @@
+cc @TMP0@/lower_ivar_struct_twice.o -o @TMP0@/lower_ivar_struct_twice  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,33 @@
+In expansion_getter.iyi:5:3
+
+ 5 | m bar
+     ^
+Error: expanding macro
+
+
+In expansion_getter.iyi:5:3
+
+ 5 | m bar
+     ^
+Error: expanding macro
+
+
+There was a problem expanding macro 'm'
+
+Called macro defined in expansion_getter.iyi:1:1
+
+ 1 | macro m(x)
+
+Which expanded to:
+
+ > 1 | getter bar : Strng
+Error: expanding macro
+
+
+In expansion_getter.iyi:5:8
+
+ 5 | m bar
+          ^----
+Error: undefined constant Strng
+
+Did you mean 'String'?

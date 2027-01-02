@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_generic_share.hosted",
+   "new_const_array.iyi-723cdc11a29c.0"
+  ],
+  [
+   "@TMP0@/boundary/new_generic_share.hosted.txt",
+   "new_const_array.iyi-723cdc11a29c.1"
+  ],
+  [
+   "@TMP0@/boundary/new_share_local.hosted",
+   "new_const_array.iyi-723cdc11a29c.2"
+  ],
+  [
+   "@TMP0@/boundary/new_share_local.hosted.txt",
+   "new_const_array.iyi-723cdc11a29c.3"
+  ]
+ ]
+}

@@ -1,0 +1,49 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_order_a.iyi:1:1
+
+ 1 | lib LibC
+     ^
+Error: `lib LibC` declares C functions the compiler does not check, and `compile_order_a` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_order/a.iyi:1:1
+
+ 1 | lib LibC
+     ^
+Error: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/compile_require_order/a.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_order/b.iyi:1:1
+
+ 1 | lib LibC
+     ^
+Error: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/compile_require_order/b.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_order/c.iyi:1:1
+
+ 1 | lib LibC
+     ^
+Error: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/compile_require_order/c.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_order/d.iyi:1:1
+
+ 1 | lib LibC
+     ^
+Error: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/compile_require_order/d.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_order/e.iyi:1:1
+
+ 1 | lib LibC
+     ^
+Error: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/compile_require_order/e.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+6 errors, one per definition that does not type

@@ -1,0 +1,1 @@
+cc @TMP0@/lower_struct_class_var.o -o @TMP0@/lower_struct_class_var  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

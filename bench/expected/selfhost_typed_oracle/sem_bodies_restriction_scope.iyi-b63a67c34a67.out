@@ -1,0 +1,12 @@
+3:1 ImportDecl Nil
+4:1 ImportDecl Nil
+1:1 ModuleDef Nil
+1:1 Expressions Nil
+1:1 Extend Nil
+3:1 UsingDecl Nil
+4:1 UsingDecl Nil
+6:1 Call Nil
+6:6 Call Int32
+6:6 Call T6Scope::NoImports::Empty
+6:6 Path T6Scope::NoImports::Empty.class
+6:22 Call Int32

@@ -1,0 +1,29 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_class_var_written.iyi",
+   "new_self_keyword.iyi-3f511cd5f887.0"
+  ],
+  [
+   "@TMP0@/boundary/new_forwarded_proc.hosted.txt",
+   "new_self_keyword.iyi-3f511cd5f887.1"
+  ],
+  [
+   "@TMP0@/boundary/new_forwarded_proc.iyi",
+   "new_self_keyword.iyi-3f511cd5f887.2"
+  ],
+  [
+   "@TMP0@/boundary/new_in_loop.hosted.txt",
+   "new_self_keyword.iyi-3f511cd5f887.3"
+  ],
+  [
+   "@TMP0@/boundary/new_self_call.hosted.txt",
+   "new_self_keyword.iyi-3f511cd5f887.4"
+  ],
+  [
+   "@TMP0@/boundary/new_self_share.iyi",
+   "new_self_keyword.iyi-3f511cd5f887.5"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_self_keyword.hosted"
+}

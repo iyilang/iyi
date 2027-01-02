@@ -1,0 +1,1 @@
+cc @TMP0@/hosted/asm_reloc.o -o @TMP0@/hosted/asm_reloc  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

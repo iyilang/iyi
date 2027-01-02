@@ -1,0 +1,9 @@
+ClassDef struct=false abstract=false
+  name:
+    Path names=Outer global=false
+  body:
+    ClassDef struct=false abstract=false
+      name:
+        Path names=Inner global=false
+      body:
+        Nop

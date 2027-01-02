@@ -1,0 +1,14 @@
+Int32 1 2
+Int64 2 1
+Int32 1 2
+Float64 2.5 1.0
+Int32 1 2
+Int32 Int32 Int32 2
+UInt8 UInt8 UInt8 5
+String Int64 k 1 2
+Int32 UInt8 1 2 3
+Int32 Int32 1
+(Int32 | String) Int32 1
+(Int64 | String) Int64 2
+(Int64 | String) Int64 String
+Char Tuple() Int32

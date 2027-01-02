@@ -1,0 +1,19 @@
+In lost_pass_constant.iyi:13:1
+
+ 13 | def go(n : Int32) : Nil
+      ^-
+Error: instantiating 'go(Int32)'
+
+
+In lost_pass_constant.iyi:17:3
+
+ 17 | outer(n, y)
+      ^----
+Error: instantiating 'outer(Int32, (Int32 | String))'
+
+
+In lost_pass_constant.iyi:7:8
+
+ 7 | HALF = half { 3 }
+            ^---
+Error: expected block to return Float64, not Int32

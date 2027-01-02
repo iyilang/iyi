@@ -1,0 +1,175 @@
+Expressions keyword=none
+  NumberLiteral value="18446744073709551615" kind=u64
+  Call name="&+"
+    obj:
+      NumberLiteral value="18446744073709551615" kind=u64
+    args:
+      NumberLiteral value="1" kind=u64
+  Call name="//"
+    obj:
+      NumberLiteral value="18446744073709551615" kind=u64
+    args:
+      NumberLiteral value="2" kind=u8
+  NumberLiteral value="-9223372036854775808" kind=i64
+  NumberLiteral value="170141183460469231731687303715884105728" kind=u128
+  NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+  NumberLiteral value="-170141183460469231731687303715884105728" kind=i128
+  Call name="+"
+    obj:
+      NumberLiteral value="170141183460469231731687303715884105727" kind=u128
+    args:
+      NumberLiteral value="1" kind=u128
+  Call name="+"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="1" kind=u128
+  Call name="&+"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="1" kind=u128
+  Call name="&-"
+    obj:
+      NumberLiteral value="0" kind=u128
+    args:
+      NumberLiteral value="1" kind=i8
+  Call name="&*"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+  Call name="*"
+    obj:
+      NumberLiteral value="170141183460469231731687303715884105728" kind=u128
+    args:
+      NumberLiteral value="2" kind=u128
+  Call name="&*"
+    obj:
+      NumberLiteral value="170141183460469231731687303715884105728" kind=u128
+    args:
+      NumberLiteral value="2" kind=u128
+  Call name="+"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="*"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="*"
+    obj:
+      NumberLiteral value="0" kind=u128
+    args:
+      NumberLiteral value="-1" kind=i128
+  Call name="+"
+    obj:
+      NumberLiteral value="-1" kind=i128
+    args:
+      NumberLiteral value="170141183460469231731687303715884105728" kind=u128
+  Call name="+"
+    obj:
+      NumberLiteral value="-170141183460469231731687303715884105728" kind=i128
+    args:
+      NumberLiteral value="170141183460469231731687303715884105728" kind=u128
+  Call name="*"
+    obj:
+      NumberLiteral value="-1" kind=i8
+    args:
+      NumberLiteral value="128" kind=u128
+  Call name="~"
+    obj:
+      NumberLiteral value="0" kind=u128
+  Call name="~"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+  Call name="^"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="&"
+    obj:
+      NumberLiteral value="-1" kind=i8
+    args:
+      NumberLiteral value="170141183460469231731687303715884105728" kind=u128
+  Call name="<<"
+    obj:
+      NumberLiteral value="1" kind=u128
+    args:
+      NumberLiteral value="127" kind=i32
+  Call name="<<"
+    obj:
+      NumberLiteral value="1" kind=i128
+    args:
+      NumberLiteral value="127" kind=i32
+  Call name=">>"
+    obj:
+      NumberLiteral value="170141183460469231731687303715884105728" kind=u128
+    args:
+      NumberLiteral value="127" kind=i32
+  Call name=">>"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="128" kind=i32
+  Call name=">>"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="-1" kind=i32
+  Call name="<<"
+    obj:
+      NumberLiteral value="1" kind=i32
+    args:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+  Call name=">>"
+    obj:
+      NumberLiteral value="-1" kind=i128
+    args:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+  Call name="<<"
+    obj:
+      NumberLiteral value="1" kind=i32
+    args:
+      NumberLiteral value="-170141183460469231731687303715884105728" kind=i128
+  Call name="//"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="2" kind=u128
+  Call name="%"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="2" kind=u128
+  Call name="//"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="-1" kind=i128
+  Call name="%"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="-1" kind=i128
+  Call name="//"
+    obj:
+      NumberLiteral value="1" kind=i128
+    args:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+  Call name="//"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="0" kind=u128
+  Call name="%"
+    obj:
+      NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+    args:
+      NumberLiteral value="0" kind=u128
+  NumberLiteral value="340282366920938463463374607431768211455" kind=u128
+  NumberLiteral value="-1" kind=i128
+  NumberLiteral value="170141183460469231731687303715884105728" kind=u128

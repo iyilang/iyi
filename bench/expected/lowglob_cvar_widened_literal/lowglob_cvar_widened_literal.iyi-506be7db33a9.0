@@ -1,0 +1,284 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Float64 | Nil)" = type { i32, [1 x i64] }
+%K = type { i32, double }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"T::f" = internal global double 2.000000e+00
+@"T::q" = internal global %"(Float64 | Nil)" zeroinitializer
+@"Float64:type_id" = internal constant i32 21
+@"T::u" = internal global i8 -56
+@"K:type_id" = internal constant i32 7
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %r = alloca i32, align 4
+  %q = alloca %"(Float64 | Nil)", align 8
+  %c = alloca double, align 8
+  %__temp_1 = alloca i1, align 1
+  %k = alloca ptr, align 8
+  %__temp_2 = alloca i1, align 1
+  %0 = alloca %"(Float64 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @"~T::q:init"()
+  store i32 0, ptr %r, align 4
+  %1 = call double @"*T::f:Float64"() #4
+  %2 = fcmp ogt double %1, 1.500000e+00
+  br i1 %2, label %then, label %else
+
+then:                                             ; preds = %entry
+  %3 = load i32, ptr %r, align 4
+  %4 = or i32 %3, 1
+  store i32 %4, ptr %r, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %5 = call double @"*T::f:Float64"() #4
+  %6 = fcmp olt double %5, 2.500000e+00
+  br i1 %6, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  %7 = load i32, ptr %r, align 4
+  %8 = or i32 %7, 2
+  store i32 %8, ptr %r, align 4
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %9 = call %"(Float64 | Nil)" @"*T::q:(Float64 | Nil)"() #4
+  store %"(Float64 | Nil)" %9, ptr %0, align 8
+  %10 = load %"(Float64 | Nil)", ptr %0, align 8
+  store %"(Float64 | Nil)" %10, ptr %q, align 8
+  %11 = getelementptr inbounds i8, ptr %q, i64 4
+  store i32 0, ptr %11, align 4
+  %12 = getelementptr inbounds %"(Float64 | Nil)", ptr %q, i32 0, i32 0
+  %13 = load i32, ptr %12, align 4
+  %14 = load i32, ptr @"Float64:type_id", align 4
+  %15 = icmp eq i32 %14, %13
+  br i1 %15, label %then6, label %else7
+
+then4:                                            ; preds = %exit8
+  %16 = load i32, ptr %r, align 4
+  %17 = or i32 %16, 4
+  store i32 %17, ptr %r, align 4
+  br label %exit9
+
+else5:                                            ; preds = %exit8
+  br label %exit9
+
+then6:                                            ; preds = %exit3
+  %18 = getelementptr inbounds %"(Float64 | Nil)", ptr %q, i32 0, i32 1
+  %19 = load double, ptr %18, align 8
+  %20 = fcmp ogt double %19, 3.500000e+00
+  br label %exit8
+
+else7:                                            ; preds = %exit3
+  br label %exit8
+
+exit8:                                            ; preds = %else7, %then6
+  %21 = phi i1 [ %20, %then6 ], [ false, %else7 ]
+  br i1 %21, label %then4, label %else5
+
+exit9:                                            ; preds = %else5, %then4
+  %22 = call i8 @"*T::bump:UInt8"() #4
+  %23 = call i8 @"*T::u:UInt8"() #4
+  %24 = zext i8 %23 to i32
+  %25 = icmp eq i32 %24, 201
+  %26 = and i1 true, %25
+  br i1 %26, label %then10, label %else11
+
+then10:                                           ; preds = %exit9
+  %27 = load i32, ptr %r, align 4
+  %28 = or i32 %27, 8
+  store i32 %28, ptr %r, align 4
+  br label %exit12
+
+else11:                                           ; preds = %exit9
+  br label %exit12
+
+exit12:                                           ; preds = %else11, %then10
+  store double 1.000000e+00, ptr %c, align 8
+  %29 = load double, ptr %c, align 8
+  %30 = fcmp ogt double %29, 5.000000e-01
+  store i1 %30, ptr %__temp_1, align 1
+  br i1 %30, label %then15, label %else16
+
+then13:                                           ; preds = %exit17
+  %31 = load i32, ptr %r, align 4
+  %32 = or i32 %31, 16
+  store i32 %32, ptr %r, align 4
+  br label %exit18
+
+else14:                                           ; preds = %exit17
+  br label %exit18
+
+then15:                                           ; preds = %exit12
+  %33 = load double, ptr %c, align 8
+  %34 = fcmp olt double %33, 1.500000e+00
+  br label %exit17
+
+else16:                                           ; preds = %exit12
+  %35 = load i1, ptr %__temp_1, align 1
+  br label %exit17
+
+exit17:                                           ; preds = %else16, %then15
+  %36 = phi i1 [ %34, %then15 ], [ %35, %else16 ]
+  br i1 %36, label %then13, label %else14
+
+exit18:                                           ; preds = %else14, %then13
+  %37 = call ptr @"*K^Reference::new:K"() #4
+  store ptr %37, ptr %k, align 8
+  %38 = load ptr, ptr %k, align 8
+  %39 = getelementptr inbounds %K, ptr %38, i32 0, i32 1
+  %40 = load double, ptr %39, align 8
+  %41 = fcmp ogt double %40, 5.000000e-01
+  store i1 %41, ptr %__temp_2, align 1
+  br i1 %41, label %then21, label %else22
+
+then19:                                           ; preds = %exit23
+  %42 = load i32, ptr %r, align 4
+  %43 = or i32 %42, 32
+  store i32 %43, ptr %r, align 4
+  br label %exit24
+
+else20:                                           ; preds = %exit23
+  br label %exit24
+
+then21:                                           ; preds = %exit18
+  %44 = load ptr, ptr %k, align 8
+  %45 = getelementptr inbounds %K, ptr %44, i32 0, i32 1
+  %46 = load double, ptr %45, align 8
+  %47 = fcmp olt double %46, 1.500000e+00
+  br label %exit23
+
+else22:                                           ; preds = %exit18
+  %48 = load i1, ptr %__temp_2, align 1
+  br label %exit23
+
+exit23:                                           ; preds = %else22, %then21
+  %49 = phi i1 [ %47, %then21 ], [ %48, %else22 ]
+  br i1 %49, label %then19, label %else20
+
+exit24:                                           ; preds = %else20, %then19
+  %50 = load ptr, ptr %k, align 8
+  %51 = call double @"*K#three:Float64"(ptr %50) #4
+  %52 = load ptr, ptr %k, align 8
+  %53 = getelementptr inbounds %K, ptr %52, i32 0, i32 1
+  %54 = load double, ptr %53, align 8
+  %55 = fcmp ogt double %54, 2.500000e+00
+  br i1 %55, label %then25, label %else26
+
+then25:                                           ; preds = %exit24
+  %56 = load i32, ptr %r, align 4
+  %57 = or i32 %56, 64
+  store i32 %57, ptr %r, align 4
+  br label %exit27
+
+else26:                                           ; preds = %exit24
+  br label %exit27
+
+exit27:                                           ; preds = %else26, %then25
+  %58 = load i32, ptr %r, align 4
+  call void @exit(i32 %58)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+define internal void @"~T::q:init"() #0 {
+entry:
+  %0 = load i32, ptr @"Float64:type_id", align 4
+  store i32 %0, ptr @"T::q", align 4
+  store double 4.000000e+00, ptr getelementptr inbounds (%"(Float64 | Nil)", ptr @"T::q", i32 0, i32 1), align 8
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"T::q", i64 4), align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal double @"*T::f:Float64"() #1 {
+entry:
+  %0 = load double, ptr @"T::f", align 8
+  ret double %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Float64 | Nil)" @"*T::q:(Float64 | Nil)"() #1 {
+entry:
+  %0 = load %"(Float64 | Nil)", ptr @"T::q", align 8
+  ret %"(Float64 | Nil)" %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i8 @"*T::bump:UInt8"() #1 {
+entry:
+  store i8 -55, ptr @"T::u", align 1
+  ret i8 -55
+}
+
+; Function Attrs: uwtable(sync)
+define internal i8 @"*T::u:UInt8"() #1 {
+entry:
+  %0 = load i8, ptr @"T::u", align 1
+  ret i8 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*K^Reference::new:K"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%K, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%K, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %K, ptr %0, i32 0, i32 1
+  store double 1.000000e+00, ptr %1, align 8
+  %2 = getelementptr inbounds %K, ptr %0, i32 0, i32 0
+  %3 = load i32, ptr @"K:type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %0, ptr %x, align 8
+  %4 = load ptr, ptr %x, align 8
+  ret ptr %4
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal double @"*K#three:Float64"(ptr %self) #1 {
+entry:
+  %0 = getelementptr inbounds %K, ptr %self, i32 0, i32 1
+  store double 3.000000e+00, ptr %0, align 8
+  ret double 3.000000e+00
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

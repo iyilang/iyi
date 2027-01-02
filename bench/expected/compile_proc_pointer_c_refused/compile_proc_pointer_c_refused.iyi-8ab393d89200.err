@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_proc_pointer_c_refused.iyi:16:40
+
+ 16 | LibPointerC.qsort(place, 1_u64, 4_u64, ->order.compare(Pointer(Void), Pointer(Void)))
+                                             ^
+Error: can't send closure to C function (closured vars: order)

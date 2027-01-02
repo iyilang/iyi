@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/lowcallwait_super_missing.iyi:10:5
+
+ 10 | super
+      ^----
+Error: undefined method 'greet' for Object

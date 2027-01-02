@@ -37,8 +37,8 @@ if [ "$HOST_OS" != windows ] && [ -z "$HOST_LLVM_CONFIG" ]; then
   host_limited "llvm-config is required to build the hosted oracle"
   exit 1
 fi
-IYI="$REPO/bin/iyi"
-HOSTED_COMPILER="$REPO/bin/crystal"
+IYI="$REPO/bench/lib/hosted"
+HOSTED_COMPILER="$REPO/bench/lib/hosted"
 NORM="$REPO/src/compiler/semantic/normalizer.iyi"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

@@ -1,0 +1,18 @@
+In hook_inherited.iyi:7:1
+
+ 7 | class Saw < Tool
+     ^
+Error: expanding macro
+
+
+There was a problem expanding macro 'inherited'
+
+Called macro defined in hook_inherited.iyi:2:3
+
+ 2 | macro inherited
+
+Which expanded to:
+
+ > 1 |     hammer
+   2 |   
+Error: undefined local variable or method 'hammer' for Saw.class

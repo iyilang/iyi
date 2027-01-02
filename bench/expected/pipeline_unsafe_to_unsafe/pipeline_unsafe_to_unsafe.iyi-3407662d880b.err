@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_to_unsafe.iyi:3:12
+
+ 3 | puts "iyi".to_unsafe[0]
+                ^--------
+Error: `"iyi".to_unsafe` answers `Pointer(UInt8)`, raw memory the compiler does not check, and `bench/fixtures/pipeline_unsafe_to_unsafe.iyi` is not marked unsafe. Read a byte with `byte_at(i)`, see the bytes with `Bytes.of(text)`, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

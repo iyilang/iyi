@@ -1,0 +1,25 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_multi_import.iyi:4:1
+
+ 4 | fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+     ^
+Error: `fun main` is a C function the compiler does not check, and `bench/fixtures/compile_multi_import.iyi` is not marked unsafe (2 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/multi_mod_a.iyi:1:1
+
+ 1 | fun multi_mod_a_val : Int32
+     ^
+Error: `fun multi_mod_a_val` is a C function the compiler does not check, and `multi_mod_a` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/multi_mod_b.iyi:1:1
+
+ 1 | fun multi_mod_b_val : Int32
+     ^
+Error: `fun multi_mod_b_val` is a C function the compiler does not check, and `multi_mod_b` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+3 errors, one per definition that does not type

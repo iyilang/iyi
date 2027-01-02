@@ -1,0 +1,24 @@
+In spawn_serial_retired.iyi:2:1
+
+ 2 | def start(tasks : IyiGroup) : Nil
+     ^----
+Error: instantiating 'start(IyiGroup)'
+
+
+In spawn_serial_retired.iyi:3:9
+
+ 3 | tasks.spawn_serial() { puts 1 }
+           ^-----------
+Error: `spawn_serial` is gone: one verb starts a task now. Write `g.spawn(unit: :same) { }`, which keeps the task in its spawner's unit whatever it captures, as `spawn_serial` did; `g.spawn { }` lets the compiler place it (SPEC.md III.4.16)
+
+IyiGroup trace:
+
+  spawn_serial_retired.iyi:3
+
+      tasks.spawn_serial() { puts 1 }
+
+
+  spawn_serial_retired.iyi:2
+
+    def start(tasks : IyiGroup) : Nil
+

@@ -1,0 +1,4 @@
+site 0 MacroIf 2:3 text=""
+site 1 MacroIf 3:3 text=""
+site 2 MacroIf 4:3 text=""
+output text="  \n  \n  \n"

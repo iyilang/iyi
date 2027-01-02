@@ -1,0 +1,25 @@
+
+Warning: about its id
+
+In accept_placeless_warnings.iyi:8:8
+
+ 8 | warned word
+            ^
+Warning: about the node
+
+
+Warning: about a symbol
+
+
+Warning: about its id
+
+In accept_placeless_warnings.iyi:9:8
+
+ 9 | warned other
+            ^
+Warning: about the node
+
+
+Warning: about a symbol
+
+A total of 6 warnings were found.

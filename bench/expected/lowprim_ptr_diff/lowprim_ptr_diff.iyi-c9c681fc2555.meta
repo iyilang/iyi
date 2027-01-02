@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_ptr_diff.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_ptr_diff.iyi-c9c681fc2555.0"
+  ],
+  [
+   "@TMP0@/lowprim_ptr_diff.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_ptr_diff.iyi-c9c681fc2555.1"
+  ]
+ ]
+}

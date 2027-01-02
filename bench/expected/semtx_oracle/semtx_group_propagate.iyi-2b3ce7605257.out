@@ -1,0 +1,203 @@
+Expressions keyword=none
+  Def name="read_port"
+    args:
+      Arg name="path"
+        restriction:
+          Path names=String global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      NumberLiteral value="8080" kind=i32
+  Def name="gather_ports"
+    args:
+      Arg name="path"
+        restriction:
+          Path names=String global=false
+    return_type:
+      Generic
+        name:
+          Path names=Tuple global=false
+        type_vars:
+          Path names=Int32 global=false
+          Path names=Int32 global=false
+    body:
+      Not
+        Expressions keyword=none
+          Assign
+            target:
+              Var name="__temp_6"
+            value:
+              Call name="group"
+                block:
+                  Block args=[g] splat=none:
+                    Expressions keyword=none
+                      Assign
+                        target:
+                          Var name="__temp_1"
+                        value:
+                          Call name="spawn"
+                            obj:
+                              Var name="g"
+                            block:
+                              Block args=[] splat=none:
+                                Call name="read_port"
+                                  args:
+                                    Var name="path"
+                      Assign
+                        target:
+                          Var name="t1"
+                        value:
+                          Var name="__temp_1"
+                      Assign
+                        target:
+                          Var name="__temp_2"
+                        value:
+                          Call name="spawn"
+                            obj:
+                              Var name="g"
+                            block:
+                              Block args=[] splat=none:
+                                Call name="read_port"
+                                  args:
+                                    Var name="path"
+                      Assign
+                        target:
+                          Var name="t2"
+                        value:
+                          Var name="__temp_2"
+                      Assign
+                        target:
+                          Var name="__temp_3"
+                        value:
+                          Call name="value"
+                            obj:
+                              Var name="__temp_1"
+                      Assign
+                        target:
+                          Var name="__temp_4"
+                        value:
+                          Call name="value"
+                            obj:
+                              Var name="__temp_2"
+                      Assign
+                        target:
+                          Var name="__temp_5"
+                        value:
+                          Call name="first_failure"
+                            obj:
+                              Var name="g"
+                      If ternary=false and=false or=false truthy=false falsey=false
+                        cond:
+                          And
+                            left:
+                              IsA
+                                obj:
+                                  Var name="__temp_3"
+                                const:
+                                  Path names=Error global=true
+                            right:
+                              Call name="=="
+                                obj:
+                                  Call name="object_id"
+                                    obj:
+                                      Call name="fiber"
+                                        obj:
+                                          Var name="__temp_1"
+                                args:
+                                  Var name="__temp_5"
+                        then:
+                          Var name="__temp_3"
+                        else:
+                          If ternary=false and=false or=false truthy=false falsey=false
+                            cond:
+                              And
+                                left:
+                                  IsA
+                                    obj:
+                                      Var name="__temp_4"
+                                    const:
+                                      Path names=Error global=true
+                                right:
+                                  Call name="=="
+                                    obj:
+                                      Call name="object_id"
+                                        obj:
+                                          Call name="fiber"
+                                            obj:
+                                              Var name="__temp_2"
+                                    args:
+                                      Var name="__temp_5"
+                            then:
+                              Var name="__temp_4"
+                            else:
+                              If ternary=false and=false or=false truthy=false falsey=false
+                                cond:
+                                  IsA
+                                    obj:
+                                      Var name="__temp_3"
+                                    const:
+                                      Path names=Error global=true
+                                then:
+                                  Var name="__temp_3"
+                                else:
+                                  If ternary=false and=false or=false truthy=false falsey=false
+                                    cond:
+                                      IsA
+                                        obj:
+                                          Var name="__temp_4"
+                                        const:
+                                          Path names=Error global=true
+                                    then:
+                                      Var name="__temp_4"
+                                    else:
+                                      TupleLiteral
+                                        Var name="__temp_3"
+                                        Var name="__temp_4"
+          If ternary=false and=false or=false truthy=false falsey=false
+            cond:
+              IsA
+                obj:
+                  Var name="__temp_6"
+                const:
+                  Path names=Error global=true
+            then:
+              Return
+                Var name="__temp_6"
+            else:
+              Nop
+          Var name="__temp_6"
+  Def name="first_port"
+    args:
+      Arg name="path"
+        restriction:
+          Path names=String global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="ports"
+          value:
+            Expressions keyword=none
+              Assign
+                target:
+                  Var name="__temp_7"
+                value:
+                  Call name="gather_ports"
+                    args:
+                      Var name="path"
+              If ternary=false and=false or=false truthy=false falsey=false
+                cond:
+                  IsA
+                    obj:
+                      Var name="__temp_7"
+                    const:
+                      Path names=Error global=true
+                then:
+                  Return
+                    Var name="__temp_7"
+                else:
+                  Nop
+              Var name="__temp_7"
+        Var name="ports"

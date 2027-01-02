@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In lost_pass_case_below.iyi:7:3
+
+ 7 | case level
+     ^
+Error: case is not exhaustive for enum Level.
+
+Missing members:
+ - High

@@ -1,0 +1,63 @@
+In missing_overloads.iyi:5:1
+
+ 5 | scale(given, times: 'c')
+     ^----
+Error: no overload matches 'scale' with types (Int32 | String | Nil), times: Char
+
+Overloads are:
+ - scale(by : Int32, times = nil, *rest)
+Couldn't find overloads for these types:
+ - scale(by : String, times : Char)
+ - scale(by : Nil, times : Char)
+
+Nil trace:
+
+  missing_overloads.iyi:5
+
+    scale(given, times: 'c')
+
+
+  missing_overloads.iyi:4
+
+    given = [1, nil, "s"][0]
+
+
+  missing_overloads.iyi:4
+
+    given = [1, nil, "s"][0]
+                         ^
+
+  @REPO@/src/iyi/array.iyi:136
+
+      def [](index : Int32) : T
+          ^~
+
+  @REPO@/src/iyi/array.iyi:137
+
+        return @buffer.array_at(index) if index.to_i64.unsafe_to_u64 < @size.to_i64.unsafe_to_u64
+
+
+  @REPO@/src/iyi/array.iyi:140
+
+        @buffer.array_at(at)
+                ^~~~~~~~
+
+  @REPO@/src/iyi/array.iyi:957
+
+      def array_at(offset : Int32) : T
+          ^~~~~~~~
+
+  @REPO@/src/iyi/array.iyi:958
+
+        (self + offset.to_i64).array_slot
+                               ^~~~~~~~~~
+
+  @REPO@/src/iyi/array.iyi:950
+
+      def array_slot : T
+          ^~~~~~~~~~
+
+  @REPO@/src/iyi/array.iyi:950
+
+      def array_slot : T
+

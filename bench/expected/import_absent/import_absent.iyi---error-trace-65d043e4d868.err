@@ -1,0 +1,7 @@
+In import_absent.iyi:1:1
+
+ 1 | import shop/stock::{Itme}
+     ^
+Error: Shop::Stock has no `Itme`: nothing by that name is declared in `shop/stock`, `pub` or not.
+
+Did you mean `Item`?

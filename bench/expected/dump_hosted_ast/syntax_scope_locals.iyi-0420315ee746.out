@@ -1,0 +1,153 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="y"
+    value:
+      NumberLiteral value="2" kind=i32
+  Def name="read_outer"
+    body:
+      Call name="x"
+  Def name="first_total"
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="total"
+          value:
+            NumberLiteral value="1" kind=i32
+        Var name="total"
+  Def name="second_total"
+    body:
+      Call name="total"
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Holder global=false
+    body:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="shared"
+          value:
+            Var name="x"
+        Def name="read_in_class"
+          body:
+            Call name="x"
+  ModuleDef
+    name:
+      Path names=Namespace global=false
+    body:
+      Assign
+        target:
+          Var name="inside"
+        value:
+          Var name="x"
+  Assign
+    target:
+      Var name="proc_read"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="z"
+          body:
+            Var name="x"
+  Assign
+    target:
+      Var name="block_read"
+    value:
+      Call name="each"
+        obj:
+          ArrayLiteral
+            NumberLiteral value="1" kind=i32
+        block:
+          Block args=[item] splat=none:
+            Var name="x"
+  Assign
+    target:
+      Var name="block_leak"
+    value:
+      Call name="each"
+        obj:
+          ArrayLiteral
+            NumberLiteral value="1" kind=i32
+        block:
+          Block args=[leaked] splat=none:
+            Var name="leaked"
+  Assign
+    target:
+      Var name="block_after"
+    value:
+      Call name="leaked"
+  TypeOf
+    Assign
+      target:
+        Var name="typed"
+      value:
+        NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="typed_after"
+    value:
+      Call name="typed"
+  Assign
+    target:
+      Var name="typeof_outer"
+    value:
+      TypeOf
+        Var name="x"
+  Assign
+    target:
+      Path names=LIMIT global=false
+    value:
+      Call name="x"
+  Assign
+    target:
+      InstanceVar name="@instance_from_outer"
+    value:
+      Call name="x"
+  Assign
+    target:
+      ClassVar name="@@class_from_outer"
+    value:
+      Call name="x"
+  Assign
+    target:
+      Var name="minus"
+    value:
+      Call name="-"
+        obj:
+          Var name="x"
+        args:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="divided"
+    value:
+      Call name="/"
+        obj:
+          Var name="x"
+        args:
+          NumberLiteral value="2" kind=i32
+  OpAssign op="+"
+    target:
+      Var name="x"
+    value:
+      Var name="y"
+  Assign
+    target:
+      Var name="$~"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="after_dollar"
+    value:
+      Global name="$~"
+  Macro name="shown"
+    body:
+      MacroLiteral value="  x\n"

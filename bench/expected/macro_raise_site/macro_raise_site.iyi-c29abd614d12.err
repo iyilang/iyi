@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In macro_raise_site.iyi:1:1
+
+ 1 | def f : Nil
+     ^
+Error: stop

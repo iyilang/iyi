@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_arms_named_numeric_partial.iyi:9:11
+
+ 9 | puts pick(value: either(false), amount: 7_i32)
+               ^
+Error: expected argument 'value' to 'pick' to be Int32, not (Bool | Int32)
+
+Overloads are:
+ - pick(value : Int32, amount : Int64)

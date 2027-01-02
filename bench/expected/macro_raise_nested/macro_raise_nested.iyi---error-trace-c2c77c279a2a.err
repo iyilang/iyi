@@ -1,0 +1,24 @@
+In macro_raise_nested.iyi:2:6
+
+ 2 | {% raise "bad" %}
+        ^----
+Error: bad
+
+
+In macro_raise_nested.iyi:7:1
+
+ 7 | outer 1
+     ^
+Error: expanding macro
+
+
+There was a problem expanding macro 'outer'
+
+Called macro defined in macro_raise_nested.iyi:4:1
+
+ 4 | macro outer(kind)
+
+Which expanded to:
+
+ > 1 | inner 1
+Error: bad

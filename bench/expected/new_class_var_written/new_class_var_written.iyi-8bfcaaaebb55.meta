@@ -1,0 +1,29 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_class_var_array.iyi",
+   "new_class_var_written.iyi-8bfcaaaebb55.0"
+  ],
+  [
+   "@TMP0@/boundary/new_class_var_assigned.hosted.txt",
+   "new_class_var_written.iyi-8bfcaaaebb55.1"
+  ],
+  [
+   "@TMP0@/boundary/new_class_var_share.iyi",
+   "new_class_var_written.iyi-8bfcaaaebb55.2"
+  ],
+  [
+   "@TMP0@/boundary/new_class_var_written.hosted.txt",
+   "new_class_var_written.iyi-8bfcaaaebb55.3"
+  ],
+  [
+   "@TMP0@/boundary/new_self_share.native-boundary-compiler",
+   "new_class_var_written.iyi-8bfcaaaebb55.4.gz"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_never_made.iyi",
+   "new_class_var_written.iyi-8bfcaaaebb55.5"
+  ]
+ ]
+}

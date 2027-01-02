@@ -1,0 +1,5 @@
+In const_bare_generic.iyi:6:1
+
+ 6 | HELD : Box = Box.new(1)
+     ^---
+Error: can't declare variable of generic non-instantiated type Box(T)

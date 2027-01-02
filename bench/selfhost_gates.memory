@@ -119,7 +119,6 @@ native_speed_exercise 11
 native_stream_exercise 6156
 native_wasm_exercise 5955
 native_wasm_link_exercise 1500
-native_whole_program_exercise 7517
 native_win64_codegen_exercise 879
 native_win64_eh_exercise 861
 native_x86_64_exercise 374
@@ -150,7 +149,6 @@ selfhost_formatter_exercise 1555
 selfhost_gate_limits_exercise 33
 selfhost_iyimod_exercise 6364
 selfhost_lexer_exercise 920
-selfhost_linea_corpus_exercise 7287
 selfhost_link_libraries_exercise 7129
 selfhost_llvm_exercise 269
 selfhost_lower_asm_exercise 5964

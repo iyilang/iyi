@@ -1,0 +1,90 @@
+Std::Path::Path Path["a/../b.txt/apple"]
+Std::Path::Path Path["/usr/lib/x.tar.gz"]
+Int32 0
+Int32 0
+Bool true
+Bool true
+Std::Path::Path Path["zz"]
+Std::Path::Path Path["zz"]
+Std::Path::Path Path["apple"]
+Std::Path::Path Path["pear/fig"]
+Std::Path::Path Path["apple/apple"]
+Std::Path::Path Path["/usr/lib/x.tar.gz"]
+Std::Path::Path Path["apple/apple/apple"]
+Std::Path::Path Path["/usr/lib/x.tar.gz"]
+Bool true
+Bool false
+(String | Nil) nil
+(String | Nil) "/"
+String "x.tar.gz"
+String "x.tar.gz"
+Int32 0
+Int32 0
+Int32 0
+Int32 0
+String "/usr/lib"
+String "a/.."
+(String | Nil) nil
+(String | Nil) nil
+Nil nil ["Path[\"/\"]", "Path[\"/usr\"]", "Path[\"/usr/lib\"]"]
+Nil nil ["k", "k", "k"]
+Nil nil ["Path[\".\"]", "Path[\"a\"]", "Path[\"a/..\"]"]
+Nil nil ["a", "..", "b.txt"]
+Nil nil ["/", "usr", "lib", "x.tar.gz"]
+Nil nil ["k", "k", "k"]
+Bool false
+Bool false
+Bool false
+Bool false
+String "b.txt"
+Std::Path::Path Path["/usr/lib/x.tar.gz"]
+String ".gz"
+String ".txt"
+String "Path[\"a/../b.txt\"]"
+String "Path[\"/usr/lib/x.tar.gz\"]"
+Std::Path::Path Path["a/../b.txt/apple"]
+Std::Path::Path Path["a/../b.txt/pear/fig/apple"]
+Std::Path::Path Path["a/../b.txt/apple/apple"]
+Std::Path::Path Path["/usr/lib/x.tar.gz"]
+Std::Path::Path Path["/usr/lib/x.tar.gz/apple/apple/apple"]
+Std::Path::Path Path["/usr/lib/x.tar.gz/pear/pear/pear"]
+Bool true
+Bool true
+Std::Path::Path Path["a/../b.txt"]
+Std::Path::Path Path["/usr/lib/x.tar.gz"]
+Std::Path::Path Path["b.txt"]
+Std::Path::Path Path["/usr/lib/x.tar.gz"]
+Std::Path::Path Path["/usr/lib"]
+Std::Path::Path Path["a/.."]
+Array(Std::Path::Path) [Path["/"], Path["/usr"], Path["/usr/lib"]]
+Array(Std::Path::Path) [Path["."], Path["a"], Path["a/.."]]
+Array(String) ["a", "..", "b.txt"]
+Array(String) ["/", "usr", "lib", "x.tar.gz"]
+Std::Path::Path Path["zz"]
+Std::Path::Path Path["zz"]
+Bool true
+Bool true
+Bool false
+Bool true
+(Std::Path::Path | Nil) nil
+(Std::Path::Path | Nil) nil
+(String | Nil) nil
+(String | Nil) "/"
+Std::Path::Path Path["a/../apple"]
+Std::Path::Path Path["/usr/lib/x.tar.gz"]
+String "x.tar"
+String "b"
+Std::Path::Path Path["/usr/lib/x.tar.gz"]
+Std::Path::Path Path["a/../b.txt"]
+Std::Path::Path Path["/usr/lib/x.tar.gz"]
+Std::Path::Path Path["a/../b.txt"]
+String "/usr/lib/x.tar.gz"
+String "a/../b.txt"
+Std::Path::Path Path.windows("a/../b.txt")
+Std::Path::Path Path.windows("/usr/lib/x.tar.gz")
+Std::Path::Path Path.windows("zz")
+Std::Path::Path Path.windows("zz")
+Bool false
+Bool false
+String "apple"
+String "pear"

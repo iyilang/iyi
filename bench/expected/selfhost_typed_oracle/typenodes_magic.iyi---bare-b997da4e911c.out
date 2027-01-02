@@ -1,0 +1,6 @@
+1:1 Assign String
+1:1 Var String
+1:5 StringLiteral String
+2:1 Assign Int32
+2:1 Var Int32
+2:5 NumberLiteral Int32

@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_alias_union_redefine.o -o @TMP0@/lowcall_alias_union_redefine  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

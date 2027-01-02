@@ -1,0 +1,3 @@
+site 0 MacroExpression 2:3 text=""
+error 3:11 message="wrong argument for StringLiteral#[] (NumberLiteral): 1"
+output text="  \n  "

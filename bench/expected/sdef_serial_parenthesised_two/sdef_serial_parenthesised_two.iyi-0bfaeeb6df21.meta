@@ -1,0 +1,37 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_serial_parenthesised.hosted",
+   "sdef_serial_parenthesised_two.iyi-0bfaeeb6df21.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_serial_parenthesised.hosted.txt",
+   "sdef_serial_parenthesised_two.iyi-0bfaeeb6df21.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_serial_parenthesised.native-boundary-compiler",
+   "sdef_serial_parenthesised_two.iyi-0bfaeeb6df21.2.gz"
+  ],
+  [
+   "@TMP0@/boundary/subclass_owning_receiverless.native-boundary-compiler",
+   "sdef_serial_parenthesised_two.iyi-0bfaeeb6df21.3.gz"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_call_itself.iyi",
+   "sdef_serial_parenthesised_two.iyi-0bfaeeb6df21.4"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_if_cond.iyi",
+   "sdef_serial_parenthesised_two.iyi-0bfaeeb6df21.5"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_own_local.native-boundary-compiler",
+   "sdef_serial_parenthesised_two.iyi-0bfaeeb6df21.6.gz"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_while_cond.iyi",
+   "sdef_serial_parenthesised_two.iyi-0bfaeeb6df21.7"
+  ]
+ ]
+}

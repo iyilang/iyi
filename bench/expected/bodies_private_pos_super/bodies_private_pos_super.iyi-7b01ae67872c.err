@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_private_pos_super.iyi:12:18
+
+ 12 | class TcPosKid < TcPos::Inn
+                       ^---------
+Error: private constant TcPos::Inn referenced

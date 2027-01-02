@@ -1,0 +1,2 @@
+ok - reads a module path from the root, not from where it is written
+1 named tests: 1 passed, 0 failed

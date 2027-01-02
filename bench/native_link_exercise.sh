@@ -36,7 +36,7 @@ if [ -z "$PY" ]; then
 fi
 
 triple="${1:-aarch64-apple-darwin}"
-iyi=./bin/iyi
+iyi=./bench/lib/hosted
 driver_src=src/compiler/tools/link_macho.iyi
 imports_src=src/compiler/native/link/imports.iyi
 codesign_src=src/compiler/native/link/codesign.iyi
@@ -352,7 +352,7 @@ linked=0
 for src in samples/iyi/*.iyi; do
   name="$(basename "$src" .iyi)"
   obj="$work/corpus/$name.o"
-  if ! "$iyi" build --cross-compile --target "$triple" -o "$(native_path "$obj")" "$src" \
+  if ! ./bin/iyi build --cross-compile --target "$triple" -o "$(native_path "$obj")" "$src" \
       >"$work/corpus/$name.link" 2>"$work/corpus/$name.err"; then
     fail "the oracle does not compile $src"
     continue

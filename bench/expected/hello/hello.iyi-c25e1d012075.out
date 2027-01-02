@@ -1,0 +1,1 @@
+cc @TMP0@/hello-aarch64-linux-gnu.o -o @TMP0@/hello-aarch64-linux-gnu  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

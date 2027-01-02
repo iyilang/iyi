@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowens_invoke.cross.x86_64-pc-windows-msvc.ll",
+   "lowens_invoke.iyi-6252ecc12f7d.0"
+  ],
+  [
+   "@TMP0@/lowens_invoke.cross.x86_64-pc-windows-msvc.o",
+   "lowens_invoke.iyi-6252ecc12f7d.1"
+  ]
+ ]
+}

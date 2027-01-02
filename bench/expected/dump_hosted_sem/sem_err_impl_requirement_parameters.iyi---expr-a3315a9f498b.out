@@ -1,0 +1,1 @@
+ERROR: impl Go for Y does not answer Go#go(x : Int32): Y#go(x : String) takes other parameters, so a call through Go has no method to run. Write the method with the requirement's parameters; where it says `self`, Y will do

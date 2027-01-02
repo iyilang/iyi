@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In proc_bare_generic.iyi:6:5
+
+ 6 | f = ->(a : Box) { 1 }
+         ^
+Error: can't use Box as a Proc argument type yet, use a more specific type

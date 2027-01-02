@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_dispatch_union_magic.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_dispatch_union_magic.iyi-bdde715a1daa.0"
+  ],
+  [
+   "@TMP0@/lowcall_dispatch_union_magic.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_dispatch_union_magic.iyi-bdde715a1daa.1"
+  ]
+ ]
+}

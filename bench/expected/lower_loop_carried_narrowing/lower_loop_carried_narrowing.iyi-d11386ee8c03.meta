@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_loop_carried_narrowing.ll",
+   "lower_loop_carried_narrowing.iyi-d11386ee8c03.0"
+  ],
+  [
+   "@TMP0@/lower_loop_carried_narrowing.o",
+   "lower_loop_carried_narrowing.iyi-d11386ee8c03.1"
+  ]
+ ]
+}

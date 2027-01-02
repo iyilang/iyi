@@ -78,8 +78,7 @@ pe_build_driver() {
   "$HOSTED_COMPILER" build -o "$(native_path "$3/$1$EXE")" "$(native_path "$root/$2")" >"$3/$1.build" 2>&1
 }
 
-# pe_build_corpus DIR: compiles every sample and every object fixture for Windows with the hosted compiler, one
-# object each. DIR/manifest lists the names that compiled; a source that does not compile is a failure.
+# pe_build_corpus DIR: compiles every sample and every object fixture for Windows with the port, one object each. DIR/manifest lists the names that compiled; a source that does not compile is a failure.
 pe_build_corpus() {
   local dir="$1" src name
   mkdir -p "$dir"
@@ -87,9 +86,9 @@ pe_build_corpus() {
   for src in samples/iyi/*.iyi bench/fixtures/native_obj/*.iyi bench/fixtures/native_elf/*.iyi bench/fixtures/native_pe/*.iyi; do
     [ -f "$src" ] || continue
     name="$(basename "$src" .iyi)"
-    if ! "$HOSTED_COMPILER" build --cross-compile --target "$PE_TARGET" -o "$(native_path "$dir/$name.obj")" "$(native_path "$root/$src")" \
+    if ! "$root/bin/iyi" build --cross-compile --target "$PE_TARGET" -o "$(native_path "$dir/$name.obj")" "$(native_path "$root/$src")" \
         >"$dir/$name.build" 2>"$dir/$name.err" || [ ! -f "$dir/$name.obj" ]; then
-      fail "the hosted compiler does not compile $src for $PE_TARGET: $(head -n 1 "$dir/$name.err" | tr -d '\r')"
+      fail "the port does not compile $src for $PE_TARGET: $(head -n 1 "$dir/$name.err" | tr -d '\r')"
       continue
     fi
     printf '%s\n' "$name" >>"$dir/manifest"

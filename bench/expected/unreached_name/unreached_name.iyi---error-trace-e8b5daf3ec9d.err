@@ -1,0 +1,12 @@
+In shop/unreached.iyi:4:3
+
+ 4 | def kept : Int32
+     ^---
+Error: instantiating 'Shop::Unreached::Bench#kept()'
+
+
+In shop/unreached.iyi:5:12
+
+ 5 | ([] of Tool).size
+            ^---
+Error: `Parts::Tools` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)

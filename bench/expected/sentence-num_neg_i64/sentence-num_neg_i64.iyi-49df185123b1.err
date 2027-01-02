@@ -1,0 +1,5 @@
+In @TMP0@/sentence-num_neg_i64.iyi:1:5
+
+ 1 | x = -9223372036854775809
+         ^-------------------
+Error: -9223372036854775809 doesn't fit in an Int64, try using the suffix i128

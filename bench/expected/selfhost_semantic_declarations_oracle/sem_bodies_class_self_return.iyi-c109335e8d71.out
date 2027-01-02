@@ -1,0 +1,15 @@
+Type: SelfResult (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Struct]
+  Def: self.explicit
+    visibility: public
+    abstract: false
+    args: []
+    return_type: self
+  Def: self.value
+    visibility: public
+    abstract: false
+    args: []
+    return_type: self

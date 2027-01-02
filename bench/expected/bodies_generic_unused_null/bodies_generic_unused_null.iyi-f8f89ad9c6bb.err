@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_generic_unused_null.iyi:4:23
+
+ 4 | @p = Pointer(UInt8).null
+                         ^---
+Error: undefined method 'null' for Pointer(UInt8).class

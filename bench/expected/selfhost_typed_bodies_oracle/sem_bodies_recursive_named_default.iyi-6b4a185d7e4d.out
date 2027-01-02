@@ -1,0 +1,17 @@
+1:1 recursive_named_default(Bool)|2:3 Expressions Tuple(Bool, Bool)
+1:1 recursive_named_default(Bool)|2:3 If Tuple(Bool, Bool)
+1:1 recursive_named_default(Bool)|2:6 Var Bool
+1:1 recursive_named_default(Bool)|3:5 Call Tuple(Bool, Bool)
+1:1 recursive_named_default(Bool)|3:29 BoolLiteral Bool
+1:1 recursive_named_default(Bool)|3:43 BoolLiteral Bool
+1:1 recursive_named_default(Bool)|5:5 TupleLiteral Tuple(Bool, Bool)
+1:1 recursive_named_default(Bool)|5:6 Var Bool
+1:1 recursive_named_default(Bool)|5:12 Var Bool
+1:1 recursive_named_default(Bool,Bool)|2:3 If Tuple(Bool, Bool)
+1:1 recursive_named_default(Bool,Bool)|2:6 Var Bool
+1:1 recursive_named_default(Bool,Bool)|3:5 Call Tuple(Bool, Bool)
+1:1 recursive_named_default(Bool,Bool)|3:29 BoolLiteral Bool
+1:1 recursive_named_default(Bool,Bool)|3:43 BoolLiteral Bool
+1:1 recursive_named_default(Bool,Bool)|5:5 TupleLiteral Tuple(Bool, Bool)
+1:1 recursive_named_default(Bool,Bool)|5:6 Var Bool
+1:1 recursive_named_default(Bool,Bool)|5:12 Var Bool

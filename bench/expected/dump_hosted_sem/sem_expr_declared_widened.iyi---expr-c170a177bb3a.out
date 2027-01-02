@@ -1,0 +1,144 @@
+Expressions: Float64
+  Def: Nil
+    name: g
+  Def: Nil
+    name: run
+  TypeDeclaration: Int32
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: r
+    value:
+      Call: (Int32 | String)
+        name: g
+        args:
+          Var: (Int32 | String)
+            name: c
+        target_def: g: (Int32 | String)
+        target_body:
+          Var: (Int32 | String)
+            name: x
+  Assign: String
+    target:
+      Var: String
+        name: c
+    value:
+      StringLiteral: String
+        value: "s"
+  TypeDeclaration: Int32
+  Assign: (Bool | Int32)
+    target:
+      Var: (Bool | Int32)
+        name: k
+    value:
+      Call: (Bool | Int32)
+        name: g
+        args:
+          Var: (Bool | Int32)
+            name: v
+        target_def: g: (Bool | Int32)
+        target_body:
+          Var: (Bool | Int32)
+            name: x
+  While: Nil
+    cond:
+      BoolLiteral: Bool
+        value: true
+    body:
+      Expressions: NoReturn
+        Assign: Bool
+          target:
+            Var: Bool
+              name: v
+          value:
+            BoolLiteral: Bool
+              value: true
+        Break: NoReturn
+  TypeDeclaration: Int32
+  Assign: (Int32 | Nil)
+    target:
+      Var: (Int32 | Nil)
+        name: s
+    value:
+      Call: (Int32 | Nil)
+        name: g
+        args:
+          Var: (Int32 | Nil)
+            name: w
+        target_def: g: (Int32 | Nil)
+        target_body:
+          Var: (Int32 | Nil)
+            name: x
+  Call: Nil
+    name: run
+    block:
+      Block: Nil
+        body:
+          Assign: Nil
+            target:
+              Var: Nil
+                name: w
+            value:
+              NilLiteral: Nil
+                value: nil
+    target_def: run: Nil
+    target_body:
+      Yield: Nil
+  Def: Nil
+    name: in_def
+  Call: (Char | Int32)
+    name: in_def
+    args:
+      NumberLiteral: Int32
+        value: 3
+    target_def: in_def: (Char | Int32)
+    target_body:
+      Expressions: (Char | Int32)
+        TypeDeclaration: Int32
+        Assign: (Char | Int32)
+          target:
+            Var: (Char | Int32)
+              name: n
+          value:
+            Call: (Char | Int32)
+              name: g
+              args:
+                Var: (Char | Int32)
+                  name: z
+              target_def: g: (Char | Int32)
+              target_body:
+                Var: (Char | Int32)
+                  name: x
+        Assign: Char
+          target:
+            Var: Char
+              name: z
+          value:
+            CharLiteral: Char
+              value: 'z'
+        Var: (Char | Int32)
+          name: n
+  TypeDeclaration: Nil
+  Call: Float64
+    name: run
+    block:
+      Block: Float64
+        body:
+          Expressions: Float64
+            Assign: Float64
+              target:
+                Var: Float64
+                  name: e
+              value:
+                NumberLiteral: Float64
+                  value: 2_f64
+            Assign: Float64
+              target:
+                Var: Float64
+                  name: f
+              value:
+                Var: Float64
+                  name: e
+    target_def: run: Float64
+    target_body:
+      Yield: Float64

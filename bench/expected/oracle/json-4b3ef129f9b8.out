@@ -1,0 +1,193 @@
+{
+  "module": "std/list",
+  "doc": "`List(T)`, an immutable sequence that can be handed between tasks.\n\n```iyi\nimport std/list::{List}\n\nlist = List.new([1, 2, 3])\nlist[0]                     # => 1\nlist[-1]                    # => 3\nlist[5]?                    # => nil\nlist.appended(4)            # => List[1, 2, 3, 4]\nlist                        # => List[1, 2, 3]\nlist.map { |x| x * 10 }     # => [10, 20, 30]\nlist == List.new([1, 2, 3]) # => true\n```\n\n* `List(T)`: built from an array, which it copies; it is `Share`, so a\n  task can pass one to another without a lock.\n* `appended` and `concatenated`: a new list with more elements; nothing\n  changes a list once it is built.\n* `ListIterator(T)`: a lazy walk over a list, with every adaptor of\n  std/iterator.\n\nThe `Enumerable` methods (`map`, `select`, `sum`, `to_a` and the rest)\ncome with it and answer arrays. `[]` panics on an index out of range;\n`[]?` answers nil. Each `appended` copies the whole list, `O(n)`: to\nbuild a long list, fill an `Array` and make one `List` of it at the end.",
+  "interface_hash": "6091c60e6f1a9b03ac3ad24f11021b25",
+  "functions": [],
+  "types": [
+    {
+      "name": "List",
+      "kind": "generic struct",
+      "doc": "An immutable, shareable sequence of *T*. Its elements are copied in when\nit is built, so changing the array it came from later does not change\nthe list.\n\n```iyi\nimport std/list::{List}\n\nsource = [1, 2]\nlist = List.new(source)\nsource << 3\nlist.size # => 2\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@items",
+          "type": "::Array(T)"
+        }
+      ],
+      "methods": [
+        {
+          "name": "==",
+          "parameters": [
+            "other : List(U)"
+          ],
+          "returns": "Bool",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "Whether *other* holds equal elements in the same order.\n\n```iyi\nimport std/list::{List}\n\nList.new([1, 2]) == List.new([1, 2]) # => true\nList.new([1, 2]) == List.new([2, 1]) # => false\n```",
+          "rendered": "def ==(other : List(U)) : Bool forall U"
+        },
+        {
+          "name": "[]",
+          "parameters": [
+            "index : Int32"
+          ],
+          "returns": "T",
+          "doc": "The element at *index*; a negative index counts from the end, so -1 is\nthe last. Panics with \"index 5 out of range for 3 elements\" when there\nis no such element; `[]?` answers nil instead.\n\n```iyi\nimport std/list::{List}\n\nlist = List.new([10, 20, 30])\nlist[1]  # => 20\nlist[-3] # => 10\n```",
+          "rendered": "def [](index : Int32) : T"
+        },
+        {
+          "name": "[]?",
+          "parameters": [
+            "index : Int32"
+          ],
+          "returns": "T | ::Nil",
+          "doc": "The element at *index*, counting from the end when negative, or nil\nwhen there is no such element.\n\n```iyi\nimport std/list::{List}\n\nlist = List.new([10, 20])\nlist[-1]? # => 20\nlist[2]?  # => nil\nlist[-3]? # => nil\n```",
+          "rendered": "def []?(index : Int32) : T | ::Nil"
+        },
+        {
+          "name": "adopt",
+          "parameters": [
+            "items : Array(T)"
+          ],
+          "returns": "Nil",
+          "visibility": "protected",
+          "doc": "Makes *items* the store, without a copy.",
+          "rendered": "protected def adopt(items : Array(T)) : Nil"
+        },
+        {
+          "name": "appended",
+          "parameters": [
+            "item : T"
+          ],
+          "returns": "List(T)",
+          "doc": "A new list with *item* added at the end; this list is unchanged. Copies\nevery element, `O(n)`.\n\n```iyi\nimport std/list::{List}\n\na = List.new([1])\na.appended(2) # => List[1, 2]\na             # => List[1]\n```",
+          "rendered": "def appended(item : T) : List(T)"
+        },
+        {
+          "name": "at",
+          "parameters": [
+            "index : Int32"
+          ],
+          "returns": "T",
+          "doc": "The same as `[]`: the element at *index*, panicking when out of range.",
+          "rendered": "def at(index : Int32) : T"
+        },
+        {
+          "name": "concatenated",
+          "parameters": [
+            "other : List(T)"
+          ],
+          "returns": "List(T)",
+          "doc": "A new list with this list's elements and then *other*'s; neither\nchanges. `O(n + m)`.\n\n```iyi\nimport std/list::{List}\n\nList.new([1, 2]).concatenated(List.new([3])) # => List[1, 2, 3]\n```",
+          "rendered": "def concatenated(other : List(T)) : List(T)"
+        },
+        {
+          "name": "empty?",
+          "parameters": [],
+          "returns": "Bool",
+          "doc": "Whether the list has no elements.",
+          "rendered": "def empty? : Bool"
+        },
+        {
+          "name": "hash",
+          "parameters": [],
+          "returns": "Int32",
+          "doc": "A hash code that agrees with `==`, so a list can be a `Hash` key. It is\nthe same as the hash of an array with the same elements.",
+          "rendered": "def hash : Int32"
+        },
+        {
+          "name": "initialize",
+          "parameters": [
+            "items : Array(T)"
+          ],
+          "returns": "Nil",
+          "doc": "A list of a copy of *items*, `O(n)`.\n\n```iyi\nimport std/list::{List}\n\nList.new([\"a\", \"b\"]) # => List[\"a\", \"b\"]\n```",
+          "rendered": "def initialize(items : Array(T)) : Nil"
+        },
+        {
+          "name": "inspect",
+          "parameters": [],
+          "returns": "String",
+          "doc": "The same as `to_s`: `List[1, 2]`.",
+          "rendered": "def inspect : String"
+        },
+        {
+          "name": "owning",
+          "receiver": "self",
+          "parameters": [
+            "items : Array(T)"
+          ],
+          "returns": "List(T)",
+          "visibility": "protected",
+          "doc": "A list that takes *items* as its store without copying; the caller must\nhold no other reference to it.",
+          "rendered": "protected def self.owning(items : Array(T)) : List(T)"
+        },
+        {
+          "name": "size",
+          "parameters": [],
+          "returns": "Int32",
+          "doc": "The number of elements.",
+          "rendered": "def size : Int32"
+        },
+        {
+          "name": "to_s",
+          "parameters": [],
+          "returns": "String",
+          "doc": "The list written as `List[...]` with each element inspected.\n\n```iyi\nimport std/list::{List}\n\nList.new([\"pear\", \"fig\"]).to_s # => \"List[\\\"pear\\\", \\\"fig\\\"]\"\n```",
+          "rendered": "def to_s : String"
+        }
+      ]
+    },
+    {
+      "name": "ListIterator",
+      "kind": "generic class",
+      "doc": "A lazy walk over a `List`, with every `Iterator` adaptor. Adaptors share\nthe walk: taking two elements and then the rest answers the rest.\n\n```iyi\nimport std/list::{List, ListIterator}\n\nit = ListIterator.new(List.new([1, 2, 3, 4]))\nit.first(2).to_a # => [1, 2]\nit.to_a          # => [3, 4]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@list",
+          "type": "::Std::List::List(T)"
+        },
+        {
+          "name": "@index",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "list : List(T)"
+          ],
+          "doc": "An iterator at the start of *list*.",
+          "rendered": "def initialize(list : List(T))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "The next element, or `Stop` after the last.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    }
+  ],
+  "impls": [
+    {
+      "trait": "Std::Enumerable::Enumerable",
+      "type": "Std::List::List(T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::List::ListIterator(T)"
+    }
+  ]
+}

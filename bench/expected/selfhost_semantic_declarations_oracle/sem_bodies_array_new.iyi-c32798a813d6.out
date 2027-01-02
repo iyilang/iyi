@@ -1,0 +1,30 @@
+Def: blocked
+  visibility: public
+  abstract: false
+  args: []
+  return_type: String
+Def: plain
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Box
+Type: Box (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [n : Int32]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [n : Int32]
+    return_type: nil
+  Def: self.new
+    visibility: public
+    abstract: false
+    args: [n : Int32]
+    return_type: String

@@ -1,0 +1,10 @@
+1:1 ModuleDef Nil
+1:1 Expressions Int32
+1:1 Extend Nil
+3:1 Def Nil
+7:1 Def Nil
+11:1 ClassDef Nil
+12:3 Def Nil
+17:1 Call Int32
+17:1 Call SemBodiesUnitScopeInferred::Writer
+17:1 Path SemBodiesUnitScopeInferred::Writer.class

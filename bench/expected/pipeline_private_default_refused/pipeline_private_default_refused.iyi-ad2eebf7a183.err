@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_private_default_refused.iyi:8:24
+
+ 8 | def opt(x : Int32, k : Shelf::Inn? = nil) : Int32
+                            ^---------
+Error: private constant Shelf::Inn referenced

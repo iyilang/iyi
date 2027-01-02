@@ -1,0 +1,56 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"Tuple(UInt64, Bool)" = type { i64, i1 }
+
+@"'cmpxchg'" = private constant { i32, i32, i32, [8 x i8] } { i32 1, i32 7, i32 7, [8 x i8] c"cmpxchg\00" }
+@"'sequentially_consis...'" = private constant { i32, i32, i32, [24 x i8] } { i32 1, i32 23, i32 23, [24 x i8] c"sequentially_consistent\00" }
+@":symbol_table" = internal constant [2 x ptr] [ptr @"'cmpxchg'", ptr @"'sequentially_consis...'"]
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %x = alloca i64, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i64 0, ptr %x, align 8
+  %0 = call %"Tuple(UInt64, Bool)" @"*compare<Pointer(UInt64), UInt64, UInt64>:Tuple(UInt64, Bool)"(ptr %x, i64 0, i64 7) #2
+  ret void
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"Tuple(UInt64, Bool)" @"*compare<Pointer(UInt64), UInt64, UInt64>:Tuple(UInt64, Bool)"(ptr %p, i64 %expected, i64 %desired) #1 {
+alloca:
+  %0 = alloca %"Tuple(UInt64, Bool)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = cmpxchg ptr %p, i64 %expected, i64 %desired seq_cst seq_cst, align 8
+  %2 = extractvalue { i64, i1 } %1, 0
+  %3 = getelementptr inbounds %"Tuple(UInt64, Bool)", ptr %0, i32 0, i32 0
+  store i64 %2, ptr %3, align 8
+  %4 = extractvalue { i64, i1 } %1, 1
+  %5 = getelementptr inbounds %"Tuple(UInt64, Bool)", ptr %0, i32 0, i32 1
+  store i1 %4, ptr %5, align 1
+  %6 = load %"Tuple(UInt64, Bool)", ptr %0, align 8
+  ret %"Tuple(UInt64, Bool)" %6
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noinline }

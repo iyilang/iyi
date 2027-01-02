@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/boundary/claim_name_only_read.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "claim_name_only_read/claim_name_only_read.iyi-8122e83a1d2f" "$@"

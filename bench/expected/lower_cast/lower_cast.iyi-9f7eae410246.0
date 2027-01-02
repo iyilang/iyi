@@ -1,0 +1,197 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Bool | Int32)" = type { i32, [1 x i64] }
+%"(Bool | Int32 | Nil)" = type { i32, [1 x i64] }
+%"(Bool | Nil)" = type { i32, [1 x i64] }
+%"(Int32 | Nil)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Int32:type_id" = internal constant i32 11
+@"Nil:type_id" = internal constant i32 0
+@"Bool:type_id" = internal constant i32 22
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @"*ptr_casts:Nil"() #2
+  %0 = call %"(Bool | Int32)" @"*upcast_mixed<Int32>:(Bool | Int32)"(i32 1) #2
+  %1 = call %"(Bool | Int32 | Nil)" @"*nilcast_up<Int32>:(Bool | Int32 | Nil)"(i32 2) #2
+  %2 = call %"(Bool | Nil)" @"*nilcast_miss<Int32>:(Bool | Nil)"(i32 3) #2
+  %3 = call %"(Int32 | Nil)" @"*nilcast_down<Bool>:(Int32 | Nil)"(i1 true) #2
+  ret void
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*ptr_casts:Nil"() #1 {
+alloca:
+  %p = alloca ptr, align 8
+  %q = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store ptr null, ptr %p, align 8
+  %0 = load ptr, ptr %p, align 8
+  store ptr %0, ptr %q, align 8
+  %1 = load ptr, ptr %q, align 8
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Bool | Int32)" @"*upcast_mixed<Int32>:(Bool | Int32)"(i32 %x) #1 {
+alloca:
+  %0 = alloca %"(Bool | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"Int32:type_id", align 4
+  %2 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 0
+  store i32 %1, ptr %2, align 4
+  %3 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 1
+  store i32 %x, ptr %3, align 4
+  %4 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %5, align 4
+  %6 = load %"(Bool | Int32)", ptr %0, align 8
+  ret %"(Bool | Int32)" %6
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Bool | Int32 | Nil)" @"*nilcast_up<Int32>:(Bool | Int32 | Nil)"(i32 %x) #1 {
+alloca:
+  %0 = alloca %"(Bool | Int32)", align 8
+  %1 = alloca %"(Bool | Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %2 = load i32, ptr @"Int32:type_id", align 4
+  %3 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 0
+  store i32 %2, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 1
+  store i32 %x, ptr %4, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %6, align 4
+  %7 = load %"(Bool | Int32)", ptr %0, align 8
+  store %"(Bool | Int32)" %7, ptr %1, align 8
+  %8 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %8, align 4
+  %9 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %9, align 4
+  %10 = load %"(Bool | Int32 | Nil)", ptr %1, align 8
+  ret %"(Bool | Int32 | Nil)" %10
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Bool | Nil)" @"*nilcast_miss<Int32>:(Bool | Nil)"(i32 %x) #1 {
+alloca:
+  %0 = alloca %"(Bool | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"Nil:type_id", align 4
+  %2 = getelementptr inbounds %"(Bool | Nil)", ptr %0, i32 0, i32 0
+  store i32 %1, ptr %2, align 4
+  %3 = getelementptr inbounds %"(Bool | Nil)", ptr %0, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %3, align 8
+  %4 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = load %"(Bool | Nil)", ptr %0, align 8
+  ret %"(Bool | Nil)" %5
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Int32 | Nil)" @"*nilcast_down<Bool>:(Int32 | Nil)"(i1 %c) #1 {
+alloca:
+  %x = alloca %"(Bool | Int32)", align 8
+  %0 = alloca %"(Bool | Int32)", align 8
+  %1 = alloca %"(Bool | Int32)", align 8
+  %2 = alloca %"(Int32 | Nil)", align 8
+  %3 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %c, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = load i32, ptr @"Int32:type_id", align 4
+  %5 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 0
+  store i32 %4, ptr %5, align 4
+  %6 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 1
+  store i32 1, ptr %6, align 4
+  %7 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %7, align 4
+  %8 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %8, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %9 = load i32, ptr @"Bool:type_id", align 4
+  %10 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 0
+  store i32 %9, ptr %10, align 4
+  %11 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 1
+  store i64 1, ptr %11, align 8
+  %12 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %12, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %13 = phi ptr [ %0, %then ], [ %1, %else ]
+  %14 = load %"(Bool | Int32)", ptr %13, align 8
+  store %"(Bool | Int32)" %14, ptr %x, align 8
+  %15 = getelementptr inbounds i8, ptr %x, i64 4
+  store i32 0, ptr %15, align 4
+  %16 = getelementptr inbounds %"(Bool | Int32)", ptr %x, i32 0, i32 0
+  %17 = load i32, ptr %16, align 4
+  %18 = load i32, ptr @"Int32:type_id", align 4
+  %19 = icmp eq i32 %18, %17
+  br i1 %19, label %matches, label %doesnt_match
+
+matches:                                          ; preds = %exit
+  %20 = getelementptr inbounds %"(Bool | Int32)", ptr %x, i32 0, i32 1
+  %21 = load i32, ptr %20, align 4
+  %22 = load i32, ptr @"Int32:type_id", align 4
+  %23 = getelementptr inbounds %"(Int32 | Nil)", ptr %3, i32 0, i32 0
+  store i32 %22, ptr %23, align 4
+  %24 = getelementptr inbounds %"(Int32 | Nil)", ptr %3, i32 0, i32 1
+  store i32 %21, ptr %24, align 4
+  %25 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %25, align 4
+  %26 = getelementptr inbounds i8, ptr %3, i64 12
+  store i32 0, ptr %26, align 4
+  br label %exit1
+
+doesnt_match:                                     ; preds = %exit
+  %27 = load i32, ptr @"Nil:type_id", align 4
+  %28 = getelementptr inbounds %"(Int32 | Nil)", ptr %2, i32 0, i32 0
+  store i32 %27, ptr %28, align 4
+  %29 = getelementptr inbounds %"(Int32 | Nil)", ptr %2, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %29, align 8
+  %30 = getelementptr inbounds i8, ptr %2, i64 4
+  store i32 0, ptr %30, align 4
+  br label %exit1
+
+exit1:                                            ; preds = %matches, %doesnt_match
+  %31 = phi ptr [ %2, %doesnt_match ], [ %3, %matches ]
+  %32 = load %"(Int32 | Nil)", ptr %31, align 8
+  ret %"(Int32 | Nil)" %32
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noinline }

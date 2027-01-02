@@ -1,0 +1,88 @@
+Def name="drain"
+  args:
+    Arg name="queue"
+    Arg name="sink"
+  body:
+    Expressions keyword=none
+      Assign
+        target:
+          Var name="__temp_4"
+        value:
+          Call name="select"
+            obj:
+              Path names=Channel global=true
+            args:
+              TupleLiteral
+                Call name="send_select_action"
+                  obj:
+                    Var name="sink"
+                  args:
+                    Call name="receive?"
+                      obj:
+                        Var name="queue"
+                Call name="empty_select_action?"
+                  obj:
+                    Var name="queue"
+              NumberLiteral value="-1" kind=i32
+      Assign
+        target:
+          Var name="__temp_1"
+        value:
+          Call name="[]"
+            obj:
+              Var name="__temp_4"
+            args:
+              NumberLiteral value="0" kind=i32
+      Assign
+        target:
+          Var name="__temp_2"
+        value:
+          Call name="[]"
+            obj:
+              Var name="__temp_4"
+            args:
+              NumberLiteral value="1" kind=i32
+      Assign
+        target:
+          Var name="__temp_3"
+        value:
+          Call name="[]"
+            obj:
+              Var name="__temp_4"
+            args:
+              NumberLiteral value="2" kind=i32
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          Call name="==="
+            obj:
+              NumberLiteral value="0" kind=i32
+            args:
+              Var name="__temp_1"
+        then:
+          If ternary=false and=false or=false truthy=false falsey=false
+            cond:
+              Var name="__temp_3"
+            then:
+              NilLiteral
+            else:
+              Nop
+        else:
+          If ternary=false and=false or=false truthy=false falsey=false
+            cond:
+              Call name="==="
+                obj:
+                  NumberLiteral value="1" kind=i32
+                args:
+                  Var name="__temp_1"
+            then:
+              If ternary=false and=false or=false truthy=false falsey=false
+                cond:
+                  Var name="__temp_3"
+                then:
+                  NilLiteral
+                else:
+                  Nop
+            else:
+              Call name="raise"
+                args:
+                  StringLiteral value="BUG: invalid select index"

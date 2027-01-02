@@ -1,0 +1,47 @@
+Array(String) ["1", "2.5", "", "x"]
+0:1
+1:2.5
+2:
+3:x
+Nil nil
+Array(String) ["integer", "float", "null", "string"]
+Bool true
+Array(String) ["a", "b", "n"]
+a
+[1,2.5,null,"x"]
+b
+{"c":true}
+n
+12
+Nil nil
+Array(String) ["a=[1,2.5,null,\"x\"]", "b={\"c\":true}", "n=12"]
+Int32 1
+Int64 12
+(String | Nil) nil
+String "{\"x\":1,\"y\":[\"s\",2,null]}"
+String "[\n  true\n]"
+String "x"
+Std::Json::Any true
+(Std::Json::Any | Nil) nil
+Array(Int32) [1, 2]
+String "s"
+Int64 3
+Hash(String, Int32) {"a" => 1}
+Hash(String, Array(Float64)) {"a" => [1.5]}
+Std::Json::Any [1,2.5,null,"x"]
+(Std::Json::Any | Nil) nil
+String "[1,2]"
+Bool true
+(Std::Json::Any | Nil) nil
+Int32 4
+String "{\"1\":\"x\"}"
+String "[1,2]"
+String "[{\"a\":\"b\"}]"
+String "{\"a\":[1,2.5,null,\"x\"],\"b\":{\"c\":true},\"n\":12}"
+String "{\"a\":null,\"b\":3}"
+String "{\"a\":[1,2]}"
+String "\"q\\\"x\""
+String "{\n  \"a\": [\n    1,\n    2.5,\n    null,\n    \"x\"\n  ],\n  \"b\": {\n    \"c\": true\n  },\n  \"n\": 12\n}"
+Array(String) ["x", "y"]
+Array(String) ["a", "b"]
+Array(String) ["x", "y"]

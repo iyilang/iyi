@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_hook_arity_broken.iyi:5:9
+
+ 5 | macro inherited(subclass)
+           ^--------
+Error: wrong number of parameters for macro 'inherited' (given 1, expected 0)

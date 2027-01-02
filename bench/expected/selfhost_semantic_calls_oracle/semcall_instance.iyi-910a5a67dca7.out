@@ -1,0 +1,8 @@
+agree(1, 2) => args=Int32,Int32 body=pending
+agree(1, "a") => error: expected argument #2 to 'agree' to be Int32, not String
+pick(1) => args=Int32 body=pending
+pick("a") => args=String body=pending
+member(1) => args=Int32 body=pending
+nilable(nil) => args=Nil body=pending
+spread(1, 2) => args=Int32,Int32 body=pending
+wide(1) => args=Int64 body=pending

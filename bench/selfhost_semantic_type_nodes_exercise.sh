@@ -24,8 +24,8 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/bench/lib/host.sh" || exit 1
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")"
-IYI="$REPO/bin/iyi"
-HOSTED_COMPILER="$REPO/bin/crystal"
+IYI="$REPO/bench/lib/hosted"
+HOSTED_COMPILER="$REPO/bench/lib/hosted"
 DUMP_SRC="$REPO/src/compiler/tools/typed_dump.iyi"
 TYPE_NODES="$REPO/src/compiler/semantic/type_nodes.iyi"
 TOP_LEVEL="$REPO/src/compiler/semantic/top_level.iyi"

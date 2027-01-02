@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_enum_alias_refused.iyi:7:12
+
+ 7 | enum Tag : Label
+                ^----
+Error: enum base type must be an integer type

@@ -1,0 +1,3 @@
+collect() => error: wrong number of arguments for 'collect' (given 0, expected 2+)
+collect(1, 2, 3) => ok
+gather() => error: wrong number of arguments for 'gather' (given 0, expected 1+)

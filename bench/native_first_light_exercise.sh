@@ -31,7 +31,7 @@ if [ "$HOST_OS" = darwin ]; then
   export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:"$PATH"
   export LIBRARY_PATH=${LIBRARY_PATH:-/opt/homebrew/opt/bdw-gc/lib}
 fi
-iyi="$REPO/bin/iyi"
+iyi="$REPO/bench/lib/hosted"
 FIX=bench/fixtures/native_cg
 FL=bench/fixtures/native_first_light
 TOOL_SRC=src/compiler/tools/compile_native.iyi

@@ -1,0 +1,26 @@
+In undefined_method.iyi:1:1
+
+ 1 | def show(count : Int32) : String
+     ^---
+Error: instantiating 'show(Int32)'
+
+
+In undefined_method.iyi:2:9
+
+ 2 | count.to_sting
+           ^-------
+Error: undefined method 'to_sting' for Int32
+
+`to_s` is the spelling here: `1.to_s`.
+
+Int32 trace:
+
+  undefined_method.iyi:2
+
+      count.to_sting
+
+
+  undefined_method.iyi:1
+
+    def show(count : Int32) : String
+

@@ -1,0 +1,260 @@
+Expressions: String
+  ClassDef: Nil
+    name: Box
+  Def: Nil
+    name: g
+  Def: Nil
+    name: each
+  Def: Nil
+    name: f
+  Def: Nil
+    name: twice
+  Def: Nil
+    name: with_twice
+  Def: Nil
+    name: find
+  Def: Nil
+    name: early
+  Assign: Nil
+    target:
+      Var: Nil
+        name: n
+    value:
+      NilLiteral: Nil
+        value: nil
+  Call: String
+    name: each
+    block:
+      Block: Box(Int32 | String)
+        block_args: [b: Box(Int32 | String)]
+        body:
+          Assign: Box(Int32 | String)
+            target:
+              Var: Box(Int32 | String)
+                name: n
+            value:
+              Call: Box(Int32 | String)
+                name: g
+                args:
+                  Var: Box(Int32 | String)
+                    name: b
+                target_def: g: Box(Int32 | String)
+                target_body:
+                  Var: Box(Int32 | String)
+                    name: x
+    target_def: each: String
+    target_body:
+      Expressions: String
+        TypeDeclaration: Int32
+        Yield: Box(Int32 | String)
+          yield_exps:
+            Call: Box(Int32 | String)
+              name: new
+              obj:
+                Path: Box(T).class
+                  names: [Box]
+              args:
+                Var: (Int32 | String)
+                  name: c
+        Assign: String
+          target:
+            Var: String
+              name: c
+          value:
+            StringLiteral: String
+              value: "s"
+  Assign: Box(Int32 | String)
+    target:
+      Var: Box(Int32 | String)
+        name: r
+    value:
+      Call: Box(Int32 | String)
+        name: f
+        args:
+          BoolLiteral: Bool
+            value: true
+        target_def: f: Box(Int32 | String)
+        target_body:
+          Expressions: Box(Int32 | String)
+            TypeDeclaration: Int32
+            Assign: Box(Int32 | String)
+              target:
+                Var: Box(Int32 | String)
+                  name: b
+              value:
+                Call: Box(Int32 | String)
+                  name: new
+                  obj:
+                    Path: Box(T).class
+                      names: [Box]
+                  args:
+                    Var: (Int32 | String)
+                      name: c
+            If: Nil
+              cond:
+                Var: Bool
+                  name: flag
+              then:
+                Return: NoReturn
+                  exp:
+                    Var: Box(Int32 | String)
+                      name: b
+              else:
+                Nop: Nil
+            Assign: String
+              target:
+                Var: String
+                  name: c
+              value:
+                StringLiteral: String
+                  value: "s"
+            Var: Box(Int32 | String)
+              name: b
+  Assign: (Int32 | String)
+    target:
+      Var: (Int32 | String)
+        name: z
+    value:
+      Call: (Int32 | String)
+        name: early
+        args:
+          BoolLiteral: Bool
+            value: true
+        target_def: early: (Int32 | String)
+        target_body:
+          Expressions: Int32
+            TypeDeclaration: Nil
+            Assign: Int32
+              target:
+                Var: Int32
+                  name: n
+              value:
+                Call: Int32
+                  name: find
+                  block:
+                    Block: Int32
+                      body:
+                        Expressions: Int32
+                          If: Nil
+                            cond:
+                              Var: Bool
+                                name: flag
+                            then:
+                              Return: NoReturn
+                                exp:
+                                  StringLiteral: String
+                                    value: "early"
+                            else:
+                              Nop: Nil
+                          NumberLiteral: Int32
+                            value: 1
+                  target_def: find: Int32
+                  target_body:
+                    Expressions: Int32
+                      Yield: Int32
+                      NumberLiteral: Int32
+                        value: 0
+            Assign: Int32
+              target:
+                Var: Int32
+                  name: q
+              value:
+                Var: Int32
+                  name: n
+            Var: Int32
+              name: q
+  TypeDeclaration: Int32
+  Assign: Int32
+    target:
+      Var: Int32
+        name: k
+    value:
+      NumberLiteral: Int32
+        value: 0
+  Call: Int32
+    name: twice
+    block:
+      Block: Int32
+        block_args: [x: Int32]
+        body:
+          Assign: Int32
+            target:
+              Var: Int32
+                name: k
+            value:
+              Var: Int32
+                name: x
+    target_def: twice: Int32
+    target_body:
+      Expressions: Int32
+        Yield: Int32
+          yield_exps:
+            NumberLiteral: Int32
+              value: 1
+        Yield: Int32
+          yield_exps:
+            NumberLiteral: Int32
+              value: 2
+  Assign: Box(Int32 | String)
+    target:
+      Var: Box(Int32 | String)
+        name: e
+    value:
+      Call: Box(Int32 | String)
+        name: new
+        obj:
+          Path: Box(T).class
+            names: [Box]
+        args:
+          Var: (Int32 | String)
+            name: d
+  Assign: Int32
+    target:
+      Var: Int32
+        name: w
+    value:
+      Call: Int32
+        name: with_twice
+        target_def: with_twice: Int32
+        target_body:
+          Expressions: Int32
+            Assign: Int32
+              target:
+                Var: Int32
+                  name: t
+              value:
+                NumberLiteral: Int32
+                  value: 0
+            Call: Int32
+              name: twice
+              block:
+                Block: Int32
+                  block_args: [y: Int32]
+                  body:
+                    Assign: Int32
+                      target:
+                        Var: Int32
+                          name: t
+                      value:
+                        Var: Int32
+                          name: y
+              target_def: twice: Int32
+              target_body:
+                Expressions: Int32
+                  Yield: Int32
+                    yield_exps:
+                      NumberLiteral: Int32
+                        value: 1
+                  Yield: Int32
+                    yield_exps:
+                      NumberLiteral: Int32
+                        value: 2
+            Var: Int32
+              name: t
+  Assign: String
+    target:
+      Var: String
+        name: d
+    value:
+      StringLiteral: String
+        value: "s"

@@ -1,0 +1,17 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_box_local.hosted.txt",
+   "new_share_local.iyi-30e7dad39906.0"
+  ],
+  [
+   "@TMP0@/boundary/new_generic_share.hosted",
+   "new_share_local.iyi-30e7dad39906.1.gz"
+  ],
+  [
+   "@TMP0@/boundary/new_generic_wrap.hosted.txt",
+   "new_share_local.iyi-30e7dad39906.2"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_share_local.hosted"
+}

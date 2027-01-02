@@ -1,0 +1,31 @@
+Expressions: String
+  ClassDef: Nil
+    name: Config
+  Assign: Int32
+    target:
+      Var: Int32
+        name: c1
+    value:
+      Call: Int32
+        name: get_count
+        obj:
+          Path: Config.class
+            names: [Config]
+        target_def: get_count: Int32
+        target_body:
+          ClassVar: Int32
+            name: @@count
+  Assign: String
+    target:
+      Var: String
+        name: c2
+    value:
+      Call: String
+        name: get_name
+        obj:
+          Path: Config.class
+            names: [Config]
+        target_def: get_name: String
+        target_body:
+          ClassVar: String
+            name: @@name

@@ -1,0 +1,3 @@
+reports/report_test.iyi: fail
+  report exists: false
+0 passed, 1 failed — a failing test prints above

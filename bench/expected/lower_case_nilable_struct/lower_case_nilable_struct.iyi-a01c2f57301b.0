@@ -1,0 +1,165 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(Point | Nil)" = type { i32, [1 x i64] }
+%Point = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Nil:type_id" = internal constant i32 0
+@"Point:type_id" = internal constant i32 33
+
+define internal i32 @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %v = alloca %"(Point | Nil)", align 8
+  %0 = alloca %"(Point | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call %"(Point | Nil)" @.2A.choose.3C.Int32.3E..3A..28.Point.20..7C..20.Nil.29.(i32 1) #2
+  store %"(Point | Nil)" %1, ptr %0, align 8
+  %2 = load %"(Point | Nil)", ptr %0, align 8
+  store %"(Point | Nil)" %2, ptr %v, align 8
+  %3 = getelementptr inbounds i8, ptr %v, i64 4
+  store i32 0, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Point | Nil)", ptr %v, i32 0, i32 0
+  %5 = load i32, ptr %4, align 4
+  %6 = load i32, ptr @"Nil:type_id", align 4
+  %7 = icmp eq i32 %6, %5
+  br i1 %7, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %8 = getelementptr inbounds %"(Point | Nil)", ptr %v, i32 0, i32 1
+  %9 = getelementptr inbounds %Point, ptr %8, i32 0, i32 0
+  %10 = load i32, ptr %9, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %11 = phi i32 [ 0, %then ], [ %10, %else ]
+  ret i32 %11
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  %0 = call i32 @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal %"(Point | Nil)" @.2A.choose.3C.Int32.3E..3A..28.Point.20..7C..20.Nil.29.(i32 %n) #0 {
+alloca:
+  %__temp_1 = alloca i32, align 4
+  %it = alloca i32, align 4
+  %__temp_2 = alloca i32, align 4
+  %__temp_3 = alloca i32, align 4
+  %0 = alloca %"(Point | Nil)", align 8
+  %1 = alloca %"(Point | Nil)", align 8
+  %2 = alloca %Point, align 8
+  %3 = alloca %"(Point | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %4 = call i1 @.2A.Int32.23..3D..3D..3D..3C.Int32.3E..3A.Bool(i32 0, i32 %n)
+  br i1 %4, label %then, label %else
+
+then:                                             ; preds = %entry
+  store i32 %n, ptr %__temp_1, align 4
+  %5 = load i32, ptr %__temp_1, align 4
+  store i32 %5, ptr %it, align 4
+  %6 = load i32, ptr @"Nil:type_id", align 4
+  %7 = getelementptr inbounds %"(Point | Nil)", ptr %0, i32 0, i32 0
+  store i32 %6, ptr %7, align 4
+  %8 = getelementptr inbounds %"(Point | Nil)", ptr %0, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %8, align 8
+  %9 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %9, align 4
+  %10 = load %"(Point | Nil)", ptr %0, align 8
+  ret %"(Point | Nil)" %10
+
+else:                                             ; preds = %entry
+  %11 = call i1 @.2A.Int32.23..3D..3D..3D..3C.Int32.3E..3A.Bool(i32 2, i32 %n)
+  br i1 %11, label %then1, label %else2
+
+then1:                                            ; preds = %else
+  store i32 %n, ptr %__temp_2, align 4
+  %12 = load i32, ptr %__temp_2, align 4
+  store i32 %12, ptr %it, align 4
+  %13 = load i32, ptr @"Nil:type_id", align 4
+  %14 = getelementptr inbounds %"(Point | Nil)", ptr %1, i32 0, i32 0
+  store i32 %13, ptr %14, align 4
+  %15 = getelementptr inbounds %"(Point | Nil)", ptr %1, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %15, align 8
+  %16 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %16, align 4
+  %17 = load %"(Point | Nil)", ptr %1, align 8
+  ret %"(Point | Nil)" %17
+
+else2:                                            ; preds = %else
+  store i32 %n, ptr %__temp_3, align 4
+  %18 = load i32, ptr %__temp_3, align 4
+  store i32 %18, ptr %it, align 4
+  %19 = call %Point @.2A.Point.3A..3A.new.3C.Int32.3E..3A.Point(i32 7)
+  store %Point %19, ptr %2, align 4
+  %20 = load i32, ptr @"Point:type_id", align 4
+  %21 = getelementptr inbounds %"(Point | Nil)", ptr %3, i32 0, i32 0
+  store i32 %20, ptr %21, align 4
+  %22 = getelementptr inbounds %"(Point | Nil)", ptr %3, i32 0, i32 1
+  %23 = load %Point, ptr %2, align 4
+  store %Point %23, ptr %22, align 4
+  %24 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %24, align 4
+  %25 = getelementptr inbounds i8, ptr %3, i64 12
+  store i32 0, ptr %25, align 4
+  %26 = load %"(Point | Nil)", ptr %3, align 8
+  ret %"(Point | Nil)" %26
+}
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Int32.23..3D..3D..3D..3C.Int32.3E..3A.Bool(i32 %self, i32 %other) #0 {
+entry:
+  %0 = icmp eq i32 %self, %other
+  ret i1 %0
+}
+
+; Function Attrs: uwtable
+define internal %Point @.2A.Point.3A..3A.new.3C.Int32.3E..3A.Point(i32 %x) #0 {
+alloca:
+  %_ = alloca %Point, align 8
+  %0 = alloca %Point, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Point, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Point, ptr %0, align 4
+  store %Point %1, ptr %_, align 4
+  %2 = call i32 @.2A.Point.23.initialize.3C.Int32.3E..3A.Int32(ptr %_, i32 %x)
+  %3 = load %Point, ptr %_, align 4
+  ret %Point %3
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Point.23.initialize.3C.Int32.3E..3A.Int32(ptr %self, i32 %x) #0 {
+entry:
+  %0 = getelementptr inbounds %Point, ptr %self, i32 0, i32 0
+  store i32 %x, ptr %0, align 4
+  ret i32 %x
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noinline }

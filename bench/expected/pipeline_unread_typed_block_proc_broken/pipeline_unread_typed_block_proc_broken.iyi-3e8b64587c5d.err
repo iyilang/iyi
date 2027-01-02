@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unread_typed_block_proc_broken.iyi:7:13
+
+ 7 | puts typed(&pr)
+                 ^---
+Error: no overload matches 'Proc(String, String)#call' with type Int32
+
+Overloads are:
+ - Proc(*T, R)#call(*args : *T)

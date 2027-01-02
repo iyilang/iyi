@@ -1,0 +1,24 @@
+In wide.iyi:1:1
+
+ 1 | def f(x : Int32) : Int32
+     ^
+Error: instantiating 'f(Int32)'
+
+
+In wide.iyi:2:20
+
+ 2 | y = "日本語 é ✓"; x.nope("ünïcode")
+                         ^---
+Error: undefined method 'nope' for Int32
+
+Int32 trace:
+
+  wide.iyi:2
+
+      y = "日本語 é ✓"; x.nope("ünïcode")
+
+
+  wide.iyi:1
+
+    def f(x : Int32) : Int32
+

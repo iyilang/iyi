@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_noreturn_block_refused.iyi:8:14
+
+ 8 | r = [1, 2].map { |i| foo(raise "x") }
+                ^--
+Error: can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says

@@ -1,0 +1,1 @@
+cl.exe /nologo @TMP0@/bodies_block_local_init_hosted.obj @TMP1@/bodies_block_local_init_hosted /link /Brepro /INCREMENTAL:NO /STACK:0x800000 /LIBPATH:@REPO@/.build/../lib/iyi msvcrt.lib ucrt.lib vcruntime.lib kernel32.lib

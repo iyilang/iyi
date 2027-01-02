@@ -1,0 +1,11 @@
+1:1 Assign Pointer(Int32).class
+1:1 Var Pointer(Int32).class
+1:5 Generic Pointer(Int32).class
+1:5 Path Pointer(T).class
+1:13 Path Int32
+2:1 Assign Box(Int32).class
+2:1 Var Box(Int32).class
+2:5 Generic Box(Int32).class
+2:5 Path Box(T).class
+2:9 Path Int32
+4:1 ClassDef Nil

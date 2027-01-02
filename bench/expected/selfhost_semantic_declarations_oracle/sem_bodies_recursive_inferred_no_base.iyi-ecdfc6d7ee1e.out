@@ -1,0 +1,5 @@
+Def: recursive_inferred_no_base
+  visibility: public
+  abstract: false
+  args: []
+  return_type: nil

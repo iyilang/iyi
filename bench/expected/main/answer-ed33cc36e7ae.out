@@ -1,0 +1,31 @@
+[4, 2, 3]
+2
+["a"]
+Ring(Int32, 3)
+true
+false
+true
+[1.0, 4.0, 2.0, 5.0, 3.0, 6.0]
+[14.0, 32.0, 32.0, 77.0]
+Matrix(2, 2)
+Matrix(8, 3)
+Array(Proc(Char, Bool, Bool))
+7
+18
+M7
+M9
+true
+false
+(Held(Char, 5) | Nil) Int32
+three
+other 8
+(Held(Int32, 5_u8) | Nil) UInt8
+[1, 2]
+Array(1)
+Array(8)
+0
+StaticArray(Int32, 8)
+Array(8)
+5
+6 Int32 Char [3, 1]
+10

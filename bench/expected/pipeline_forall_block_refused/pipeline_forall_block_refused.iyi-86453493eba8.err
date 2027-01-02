@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_forall_block_refused.iyi:13:47
+
+ 13 | def first_text(items : Array(Int32), times) : Array(Int32)
+                                                    ^
+Error: method ::first_text must return Array(Int32) but it is returning String
+
+String is not in the declared type

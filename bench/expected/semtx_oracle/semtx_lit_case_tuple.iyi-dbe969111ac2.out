@@ -1,0 +1,127 @@
+Expressions keyword=none
+  Def name="pair_kind"
+    args:
+      Arg name="left"
+        restriction:
+          Path names=ASTNode global=false
+      Arg name="right"
+        restriction:
+          Path names=ASTNode global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Case exhaustive=false
+        cond:
+          TupleLiteral
+            Var name="left"
+            Var name="right"
+        whens:
+          When
+            conds:
+              TupleLiteral
+                Path names=Var global=false
+                Path names=Var global=false
+            body:
+              NumberLiteral value="1" kind=i32
+          When
+            conds:
+              TupleLiteral
+                Path names=NilLiteral global=false
+                Underscore
+            body:
+              NumberLiteral value="2" kind=i32
+          When
+            conds:
+              TupleLiteral
+                Path names=Path global=false
+                Path names=Generic global=false
+            body:
+              NumberLiteral value="3" kind=i32
+          When
+            conds:
+              Path names=Call global=false
+            body:
+              NumberLiteral value="4" kind=i32
+        else:
+          NumberLiteral value="5" kind=i32
+  Def name="single"
+    args:
+      Arg name="node"
+        restriction:
+          Path names=ASTNode global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Case exhaustive=false
+        cond:
+          TupleLiteral
+            Var name="node"
+        whens:
+          When
+            conds:
+              TupleLiteral
+                Path names=Var global=false
+            body:
+              NumberLiteral value="1" kind=i32
+        else:
+          NumberLiteral value="2" kind=i32
+  Def name="temp_pair"
+    args:
+      Arg name="node"
+        restriction:
+          Path names=ASTNode global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Case exhaustive=false
+        cond:
+          TupleLiteral
+            Call name="clone"
+              obj:
+                Var name="node"
+            Call name="size"
+              obj:
+                Var name="node"
+        whens:
+          When
+            conds:
+              TupleLiteral
+                Path names=Var global=false
+                NumberLiteral value="0" kind=i32
+            body:
+              NumberLiteral value="0" kind=i32
+          When
+            conds:
+              TupleLiteral
+                Underscore
+                NumberLiteral value="1" kind=i32
+            body:
+              NumberLiteral value="1" kind=i32
+  Def name="wild"
+    args:
+      Arg name="node"
+        restriction:
+          Path names=ASTNode global=false
+      Arg name="other"
+        restriction:
+          Path names=ASTNode global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Case exhaustive=false
+        cond:
+          TupleLiteral
+            Call name="size"
+              obj:
+                Var name="node"
+            Call name="size"
+              obj:
+                Var name="other"
+        whens:
+          When
+            conds:
+              TupleLiteral
+                Underscore
+                Underscore
+            body:
+              NumberLiteral value="7" kind=i32

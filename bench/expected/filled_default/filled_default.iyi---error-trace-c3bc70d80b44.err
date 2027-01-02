@@ -1,0 +1,31 @@
+In filled_default.iyi:6:1
+
+ 6 | scaled(value: 1)
+     ^-----
+Error: instantiating 'scaled(value: Int32)'
+
+
+In filled_default.iyi:2:1
+
+ 2 | def scaled(value, factor = 2)
+     ^-----
+Error: instantiating 'scaled(Int32, Int32)'
+
+
+In filled_default.iyi:3:9
+
+ 3 | value.missing
+           ^------
+Error: undefined method 'missing' for Int32
+
+Int32 trace:
+
+  filled_default.iyi:3
+
+      value.missing
+
+
+  filled_default.iyi:2
+
+    def scaled(value, factor = 2)
+

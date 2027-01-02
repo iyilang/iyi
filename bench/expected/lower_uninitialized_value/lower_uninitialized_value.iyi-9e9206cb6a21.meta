@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_uninitialized_value.ll",
+   "lower_uninitialized_value.iyi-9e9206cb6a21.0"
+  ],
+  [
+   "@TMP0@/lower_uninitialized_value.o",
+   "lower_uninitialized_value.iyi-9e9206cb6a21.1"
+  ]
+ ]
+}

@@ -1,0 +1,218 @@
+4:1 check_choice((Item | Nil),Bool)|5:3 If (Item | Nil)
+4:1 check_choice((Item | Nil),Bool)|5:6 Or (Bool | Item)
+4:1 check_choice((Item | Nil),Bool)|5:6 Var (Item | Nil)
+4:1 check_choice((Item | Nil),Bool)|5:16 Var Bool
+4:1 check_choice((Item | Nil),Bool)|6:5 Var (Item | Nil)
+4:1 check_choice((Item | Nil),Bool)|8:5 NilLiteral Nil
+12:1 check_nested((Item | Nil),Bool,Bool)|13:3 If (Item | Nil)
+12:1 check_nested((Item | Nil),Bool,Bool)|13:6 Or (Bool | Item)
+12:1 check_nested((Item | Nil),Bool,Bool)|13:6 Or (Bool | Item)
+12:1 check_nested((Item | Nil),Bool,Bool)|13:6 Var (Item | Nil)
+12:1 check_nested((Item | Nil),Bool,Bool)|13:16 Var Bool
+12:1 check_nested((Item | Nil),Bool,Bool)|13:25 Var Bool
+12:1 check_nested((Item | Nil),Bool,Bool)|14:5 Var (Item | Nil)
+12:1 check_nested((Item | Nil),Bool,Bool)|16:5 NilLiteral Nil
+20:1 check_grouped((Item | Nil),Bool,Bool)|21:3 If (Item | Nil)
+20:1 check_grouped((Item | Nil),Bool,Bool)|21:6 And (Bool | Item)
+20:1 check_grouped((Item | Nil),Bool,Bool)|21:6 Var Bool
+20:1 check_grouped((Item | Nil),Bool,Bool)|21:15 Expressions (Bool | Item)
+20:1 check_grouped((Item | Nil),Bool,Bool)|21:16 Or (Bool | Item)
+20:1 check_grouped((Item | Nil),Bool,Bool)|21:16 Var (Item | Nil)
+20:1 check_grouped((Item | Nil),Bool,Bool)|21:26 Var Bool
+20:1 check_grouped((Item | Nil),Bool,Bool)|22:5 Var (Item | Nil)
+20:1 check_grouped((Item | Nil),Bool,Bool)|24:5 NilLiteral Nil
+28:1 check_negation((Item | Nil))|29:3 If (Item | Nil)
+28:1 check_negation((Item | Nil))|29:6 Not Bool
+28:1 check_negation((Item | Nil))|29:7 Var (Item | Nil)
+28:1 check_negation((Item | Nil))|30:5 Var Nil
+28:1 check_negation((Item | Nil))|32:5 Var Item
+36:1 check_merge(Bool,Bool)|37:3 If (Int32 | String | Nil)
+36:1 check_merge(Bool,Bool)|37:6 Var Bool
+36:1 check_merge(Bool,Bool)|38:5 If (Int32 | String)
+36:1 check_merge(Bool,Bool)|38:8 Var Bool
+36:1 check_merge(Bool,Bool)|39:7 NumberLiteral Int32
+36:1 check_merge(Bool,Bool)|41:7 StringLiteral String
+36:1 check_merge(Bool,Bool)|44:5 NilLiteral Nil
+69:1 check_dead_arm(Pair,Nil)|70:3 Expressions Int32
+69:1 check_dead_arm(Pair,Nil)|70:3 Assign Nil
+69:1 check_dead_arm(Pair,Nil)|70:3 Var Nil
+69:1 check_dead_arm(Pair,Nil)|70:10 Var Nil
+69:1 check_dead_arm(Pair,Nil)|71:3 If (Leaf | Nil)
+69:1 check_dead_arm(Pair,Nil)|71:6 IsA Bool
+69:1 check_dead_arm(Pair,Nil)|71:6 Var Nil
+69:1 check_dead_arm(Pair,Nil)|72:5 If Leaf
+69:1 check_dead_arm(Pair,Nil)|72:8 IsA Bool
+69:1 check_dead_arm(Pair,Nil)|72:8 Var Pair
+69:1 check_dead_arm(Pair,Nil)|72:19 Path Pair
+69:1 check_dead_arm(Pair,Nil)|73:7 Assign Leaf
+69:1 check_dead_arm(Pair,Nil)|73:7 Var Leaf
+69:1 check_dead_arm(Pair,Nil)|73:14 Call Leaf
+69:1 check_dead_arm(Pair,Nil)|73:26 Cast Pair
+69:1 check_dead_arm(Pair,Nil)|73:26 Var Pair
+69:1 check_dead_arm(Pair,Nil)|73:34 Path Pair
+69:1 check_dead_arm(Pair,Nil)|78:3 Call Int32
+69:1 check_dead_arm(Pair,Nil)|78:3 Var Leaf
+64:1 expand_pair(Pair)|65:3 Call Leaf
+64:1 expand_pair(Pair)|65:3 Path Leaf.class
+49:3 touch()|50:5 NumberLiteral Int32
+82:1 check_dead_then(Nil,Item)|83:3 Expressions Item
+82:1 check_dead_then(Nil,Item)|83:3 If Item
+82:1 check_dead_then(Nil,Item)|83:6 Var Nil
+82:1 check_dead_then(Nil,Item)|86:5 Assign Item
+82:1 check_dead_then(Nil,Item)|86:5 Var Item
+82:1 check_dead_then(Nil,Item)|86:12 Var Item
+82:1 check_dead_then(Nil,Item)|88:3 Var Item
+92:1 check_dead_else(Pair,Leaf)|93:3 Expressions Leaf
+92:1 check_dead_else(Pair,Leaf)|93:3 If Leaf
+92:1 check_dead_else(Pair,Leaf)|93:6 IsA Bool
+92:1 check_dead_else(Pair,Leaf)|93:6 Var Pair
+92:1 check_dead_else(Pair,Leaf)|93:17 Path Pair
+92:1 check_dead_else(Pair,Leaf)|94:5 Assign Leaf
+92:1 check_dead_else(Pair,Leaf)|94:5 Var Leaf
+92:1 check_dead_else(Pair,Leaf)|94:13 Var Leaf
+92:1 check_dead_else(Pair,Leaf)|98:3 Var Leaf
+107:1 check_dead_elsif(Pair,Nil,Bool)|108:3 Expressions Leaf
+107:1 check_dead_elsif(Pair,Nil,Bool)|108:3 Assign Nil
+107:1 check_dead_elsif(Pair,Nil,Bool)|108:3 Var Nil
+107:1 check_dead_elsif(Pair,Nil,Bool)|108:10 Var Nil
+107:1 check_dead_elsif(Pair,Nil,Bool)|109:3 If Leaf
+107:1 check_dead_elsif(Pair,Nil,Bool)|109:6 Var Bool
+107:1 check_dead_elsif(Pair,Nil,Bool)|110:5 Assign Leaf
+107:1 check_dead_elsif(Pair,Nil,Bool)|110:5 Var Leaf
+107:1 check_dead_elsif(Pair,Nil,Bool)|110:12 Call Leaf
+107:1 check_dead_elsif(Pair,Nil,Bool)|110:12 Path Leaf.class
+107:1 check_dead_elsif(Pair,Nil,Bool)|111:3 If Leaf
+107:1 check_dead_elsif(Pair,Nil,Bool)|111:9 IsA Bool
+107:1 check_dead_elsif(Pair,Nil,Bool)|111:9 Var Pair
+107:1 check_dead_elsif(Pair,Nil,Bool)|111:20 Path Pair
+107:1 check_dead_elsif(Pair,Nil,Bool)|112:5 Assign Leaf
+107:1 check_dead_elsif(Pair,Nil,Bool)|112:5 Var Leaf
+107:1 check_dead_elsif(Pair,Nil,Bool)|112:12 Call Leaf
+107:1 check_dead_elsif(Pair,Nil,Bool)|112:24 Cast Pair
+107:1 check_dead_elsif(Pair,Nil,Bool)|112:24 Var Pair
+107:1 check_dead_elsif(Pair,Nil,Bool)|112:32 Path Pair
+107:1 check_dead_elsif(Pair,Nil,Bool)|116:3 Var Leaf
+120:1 check_dead_while(Pair,Nil,Bool)|121:3 Expressions Nil
+120:1 check_dead_while(Pair,Nil,Bool)|121:3 Assign Nil
+120:1 check_dead_while(Pair,Nil,Bool)|121:3 Var Nil
+120:1 check_dead_while(Pair,Nil,Bool)|121:10 Var Nil
+120:1 check_dead_while(Pair,Nil,Bool)|122:3 While Nil
+120:1 check_dead_while(Pair,Nil,Bool)|122:9 Var Bool
+120:1 check_dead_while(Pair,Nil,Bool)|123:5 If Nil
+120:1 check_dead_while(Pair,Nil,Bool)|123:12 IsA Bool
+120:1 check_dead_while(Pair,Nil,Bool)|123:12 Var Pair
+120:1 check_dead_while(Pair,Nil,Bool)|123:23 Path Pair
+120:1 check_dead_while(Pair,Nil,Bool)|127:3 Var Nil
+131:1 check_dead_loop(Pair,Nil)|132:3 Expressions Nil
+131:1 check_dead_loop(Pair,Nil)|132:3 Assign Nil
+131:1 check_dead_loop(Pair,Nil)|132:3 Var Nil
+131:1 check_dead_loop(Pair,Nil)|132:10 Var Nil
+131:1 check_dead_loop(Pair,Nil)|133:3 While Nil
+131:1 check_dead_loop(Pair,Nil)|133:9 Not Bool
+131:1 check_dead_loop(Pair,Nil)|133:10 IsA Bool
+131:1 check_dead_loop(Pair,Nil)|133:10 Var Pair
+131:1 check_dead_loop(Pair,Nil)|133:21 Path Pair
+131:1 check_dead_loop(Pair,Nil)|136:3 Var Nil
+140:1 check_dead_and(Pair,Nil)|141:3 Expressions Nil
+140:1 check_dead_and(Pair,Nil)|141:3 Assign Nil
+140:1 check_dead_and(Pair,Nil)|141:3 Var Nil
+140:1 check_dead_and(Pair,Nil)|141:10 Var Nil
+140:1 check_dead_and(Pair,Nil)|142:3 If (Int32 | Nil)
+140:1 check_dead_and(Pair,Nil)|142:6 And Bool
+140:1 check_dead_and(Pair,Nil)|142:6 Not Bool
+140:1 check_dead_and(Pair,Nil)|142:7 IsA Bool
+140:1 check_dead_and(Pair,Nil)|142:7 Var Pair
+140:1 check_dead_and(Pair,Nil)|142:18 Path Pair
+140:1 check_dead_and(Pair,Nil)|143:5 NumberLiteral Int32
+140:1 check_dead_and(Pair,Nil)|145:3 Var Nil
+149:1 check_dead_or(Pair,Nil)|150:3 Expressions Nil
+149:1 check_dead_or(Pair,Nil)|150:3 Assign Nil
+149:1 check_dead_or(Pair,Nil)|150:3 Var Nil
+149:1 check_dead_or(Pair,Nil)|150:10 Var Nil
+149:1 check_dead_or(Pair,Nil)|151:3 If (Int32 | Nil)
+149:1 check_dead_or(Pair,Nil)|151:6 Or Bool
+149:1 check_dead_or(Pair,Nil)|151:6 IsA Bool
+149:1 check_dead_or(Pair,Nil)|151:6 Var Pair
+149:1 check_dead_or(Pair,Nil)|151:17 Path Pair
+149:1 check_dead_or(Pair,Nil)|152:5 NumberLiteral Int32
+149:1 check_dead_or(Pair,Nil)|154:3 Var Nil
+158:1 check_dead_nested(Pair,Nil)|159:3 Expressions Nil
+158:1 check_dead_nested(Pair,Nil)|159:3 Assign Nil
+158:1 check_dead_nested(Pair,Nil)|159:3 Var Nil
+158:1 check_dead_nested(Pair,Nil)|159:10 Var Nil
+158:1 check_dead_nested(Pair,Nil)|160:3 Assign Nil
+158:1 check_dead_nested(Pair,Nil)|160:3 Var Nil
+158:1 check_dead_nested(Pair,Nil)|160:10 Var Nil
+158:1 check_dead_nested(Pair,Nil)|161:3 If Nil
+158:1 check_dead_nested(Pair,Nil)|161:10 IsA Bool
+158:1 check_dead_nested(Pair,Nil)|161:10 Var Pair
+158:1 check_dead_nested(Pair,Nil)|161:21 Path Pair
+158:1 check_dead_nested(Pair,Nil)|164:3 Var Nil
+158:1 check_dead_nested(Pair,Nil)|165:3 Var Nil
+169:1 check_dead_block(Pair,Nil)|170:3 Expressions Nil
+169:1 check_dead_block(Pair,Nil)|170:3 Assign Nil
+169:1 check_dead_block(Pair,Nil)|170:3 Var Nil
+169:1 check_dead_block(Pair,Nil)|170:10 Var Nil
+169:1 check_dead_block(Pair,Nil)|171:3 Call Nil
+169:1 check_dead_block(Pair,Nil)|171:13 Block Nil
+169:1 check_dead_block(Pair,Nil)|171:17 Var Int32
+169:1 check_dead_block(Pair,Nil)|172:5 If Nil
+169:1 check_dead_block(Pair,Nil)|172:12 IsA Bool
+169:1 check_dead_block(Pair,Nil)|172:12 Var Pair
+169:1 check_dead_block(Pair,Nil)|172:23 Path Pair
+169:1 check_dead_block(Pair,Nil)|176:3 Var Nil
+101:1 each_once()|102:3 Yield Nil
+101:1 each_once()|102:9 NumberLiteral Int32
+180:1 check_dead_value(Pair,Nil)|181:3 Expressions Leaf
+180:1 check_dead_value(Pair,Nil)|181:3 Assign Nil
+180:1 check_dead_value(Pair,Nil)|181:3 Var Nil
+180:1 check_dead_value(Pair,Nil)|181:10 Var Nil
+180:1 check_dead_value(Pair,Nil)|182:3 Assign Leaf
+180:1 check_dead_value(Pair,Nil)|182:3 Var Leaf
+180:1 check_dead_value(Pair,Nil)|182:10 If Leaf
+180:1 check_dead_value(Pair,Nil)|182:13 IsA Bool
+180:1 check_dead_value(Pair,Nil)|182:13 Var Pair
+180:1 check_dead_value(Pair,Nil)|182:24 Path Pair
+180:1 check_dead_value(Pair,Nil)|183:12 Call Leaf
+180:1 check_dead_value(Pair,Nil)|183:12 Path Leaf.class
+180:1 check_dead_value(Pair,Nil)|187:3 Var Leaf
+191:1 check_dead_again(Pair,Nil)|192:3 Expressions (Leaf | Nil)
+191:1 check_dead_again(Pair,Nil)|192:3 Assign Nil
+191:1 check_dead_again(Pair,Nil)|192:3 Var Nil
+191:1 check_dead_again(Pair,Nil)|192:10 Var Nil
+191:1 check_dead_again(Pair,Nil)|193:3 If (Leaf | Nil)
+191:1 check_dead_again(Pair,Nil)|193:10 IsA Bool
+191:1 check_dead_again(Pair,Nil)|193:10 Var Pair
+191:1 check_dead_again(Pair,Nil)|193:21 Path Pair
+191:1 check_dead_again(Pair,Nil)|194:5 Expressions Leaf
+191:1 check_dead_again(Pair,Nil)|196:5 Assign Leaf
+191:1 check_dead_again(Pair,Nil)|196:5 Var Leaf
+191:1 check_dead_again(Pair,Nil)|196:12 Call Leaf
+191:1 check_dead_again(Pair,Nil)|196:12 Path Leaf.class
+191:1 check_dead_again(Pair,Nil)|198:3 Var (Leaf | Nil)
+202:1 check_dead_forms(Pair,Nil)|203:3 Expressions Nil
+202:1 check_dead_forms(Pair,Nil)|203:3 Assign Nil
+202:1 check_dead_forms(Pair,Nil)|203:3 Var Nil
+202:1 check_dead_forms(Pair,Nil)|203:10 Var Nil
+202:1 check_dead_forms(Pair,Nil)|204:3 If Nil
+202:1 check_dead_forms(Pair,Nil)|204:10 IsA Bool
+202:1 check_dead_forms(Pair,Nil)|204:10 Var Pair
+202:1 check_dead_forms(Pair,Nil)|204:21 Path Pair
+202:1 check_dead_forms(Pair,Nil)|205:5 Var Nil
+202:1 check_dead_forms(Pair,Nil)|207:3 Var Nil
+212:1 check_dead_other(Pair,Leaf)|213:3 Expressions (Leaf | Nil)
+212:1 check_dead_other(Pair,Leaf)|213:3 If Leaf
+212:1 check_dead_other(Pair,Leaf)|213:6 IsA Bool
+212:1 check_dead_other(Pair,Leaf)|213:6 Var Pair
+212:1 check_dead_other(Pair,Leaf)|213:17 Path Pair
+212:1 check_dead_other(Pair,Leaf)|214:5 Assign Leaf
+212:1 check_dead_other(Pair,Leaf)|214:5 Var Leaf
+212:1 check_dead_other(Pair,Leaf)|214:13 Var Leaf
+212:1 check_dead_other(Pair,Leaf)|218:3 Var (Leaf | Nil)
+230:1 check_block_arm(Int32)|231:3 Expressions Int32
+230:1 check_block_arm(Int32)|231:3 Assign Int32
+230:1 check_block_arm(Int32)|231:3 Var Int32
+230:1 check_block_arm(Int32)|231:12 Call Int32
+230:1 check_block_arm(Int32)|231:21 Var Int32
+230:1 check_block_arm(Int32)|232:3 Var Int32
+226:1 pick_arm(Int32)|227:3 NumberLiteral Int32

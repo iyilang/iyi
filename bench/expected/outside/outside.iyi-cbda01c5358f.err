@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_unit/outside.iyi:8:15
+
+ 8 | puts App::Dep.helper
+                   ^-----
+Error: App::Dep does not export 'helper'. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2

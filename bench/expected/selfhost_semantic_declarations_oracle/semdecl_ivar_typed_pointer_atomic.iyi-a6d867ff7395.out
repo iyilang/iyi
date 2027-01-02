@@ -1,0 +1,37 @@
+Type: Lock (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Lock#@word
+    type: Pointer(ProbeAtomic(UInt64))
+  IvarOrder: [@word]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [word : Pointer(ProbeAtomic(UInt64))]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [word : Pointer(ProbeAtomic(UInt64))]
+    return_type: nil
+Type: ProbeAtomic (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: ProbeAtomic#@value
+    type: T
+  IvarOrder: [@value]
+  parents: [Struct]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil

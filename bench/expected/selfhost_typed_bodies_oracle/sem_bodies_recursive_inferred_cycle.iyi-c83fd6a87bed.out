@@ -1,0 +1,18 @@
+1:1 recursive_inferred_even(Bool)|2:3 If (Bool | Nil)
+1:1 recursive_inferred_even(Bool)|2:6 Var Bool
+1:1 recursive_inferred_even(Bool)|3:5 Call (Bool | Nil)
+1:1 recursive_inferred_even(Bool)|3:28 BoolLiteral Bool
+1:1 recursive_inferred_even(Bool)|5:5 NilLiteral Nil
+9:1 recursive_inferred_odd(Bool)|10:3 If (Bool | Nil)
+9:1 recursive_inferred_odd(Bool)|10:6 Var Bool
+9:1 recursive_inferred_odd(Bool)|11:5 BoolLiteral Bool
+9:1 recursive_inferred_odd(Bool)|13:5 Call (Bool | Nil)
+9:1 recursive_inferred_odd(Bool)|13:29 BoolLiteral Bool
+17:1 recursive_inferred_loop(Bool)|18:3 Expressions Bool
+17:1 recursive_inferred_loop(Bool)|18:3 While Nil
+17:1 recursive_inferred_loop(Bool)|18:9 Var Bool
+17:1 recursive_inferred_loop(Bool)|19:5 Expressions NoReturn
+17:1 recursive_inferred_loop(Bool)|19:5 Call Bool
+17:1 recursive_inferred_loop(Bool)|19:29 BoolLiteral Bool
+17:1 recursive_inferred_loop(Bool)|20:5 Break NoReturn
+17:1 recursive_inferred_loop(Bool)|22:3 BoolLiteral Bool

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_env_broken.iyi:2:6
+
+ 2 | puts({{ env }})
+          ^
+Error: wrong number of arguments for macro '::env' (given 0, expected 1)

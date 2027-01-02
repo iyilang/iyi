@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In t3n/std/a/std/b.iyi:1:1
+
+ 1 | @[Effect(:clock)]
+     ^
+Error: @[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)

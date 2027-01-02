@@ -1,0 +1,8 @@
+In super_own_overloads.iyi:19:15
+
+ 19 | puts Tile.new.grow('c')
+                    ^---
+Error: expected argument #1 to 'Square#grow' to be String, not Char
+
+Overloads are:
+ - Square#grow(by : String)

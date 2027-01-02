@@ -1,0 +1,1 @@
+cc @TMP0@/obj/hosted_hello.o -o @TMP0@/obj/hosted_hello  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

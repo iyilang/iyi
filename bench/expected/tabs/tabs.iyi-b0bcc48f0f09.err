@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In tabs.iyi:2:18
+
+ 2 | y = "a	b"; x.nope
+           	      ^---
+Error: undefined method 'nope' for Int32

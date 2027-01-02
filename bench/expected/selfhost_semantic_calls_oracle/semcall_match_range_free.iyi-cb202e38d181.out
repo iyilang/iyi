@@ -1,0 +1,4 @@
+make_match_box.take(instance(Range(Int32, Nil))) => B=Int32,E=Nil
+make_match_box.take(instance(Int32)) => none
+make_match_box.take_nested(instance(Array(Range(Int32, Nil)))) => B=Int32,E=Nil
+make_match_box.take_nested(instance(Array(Int32))) => none

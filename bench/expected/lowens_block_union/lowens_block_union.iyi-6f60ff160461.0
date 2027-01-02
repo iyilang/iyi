@@ -1,0 +1,164 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%"(Bool | Int32)" = type { i32, [1 x i64] }
+%landing_pad = type { ptr, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Int32:type_id" = internal constant i32 11
+@"Bool:type_id" = internal constant i32 22
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %result = alloca %"(Bool | Int32)", align 8
+  %0 = alloca %"(Bool | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call %"(Bool | Int32)" @"*work<Bool>:(Bool | Int32)"(i1 true) #4
+  store %"(Bool | Int32)" %1, ptr %0, align 8
+  %2 = load %"(Bool | Int32)", ptr %0, align 8
+  store %"(Bool | Int32)" %2, ptr %result, align 8
+  %3 = getelementptr inbounds i8, ptr %result, i64 4
+  store i32 0, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Bool | Int32)", ptr %result, i32 0, i32 0
+  %5 = load i32, ptr %4, align 4
+  %6 = load i32, ptr @"Int32:type_id", align 4
+  %7 = icmp eq i32 %6, %5
+  br i1 %7, label %then, label %else
+
+then:                                             ; preds = %entry
+  %8 = getelementptr inbounds %"(Bool | Int32)", ptr %result, i32 0, i32 1
+  %9 = load i32, ptr %8, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %10 = phi i32 [ %9, %then ], [ 3, %else ]
+  call void @exit(i32 %10)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define internal i32 @__crystal_personality(i32 %version, i32 %actions, i64 %exception_class, ptr %exception_object, ptr %context) #1 {
+entry:
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i64 @__crystal_get_exception(ptr %exception) #1 {
+entry:
+  ret i64 0
+}
+
+; Function Attrs: noreturn uwtable
+define internal void @__crystal_raise(ptr %exception) #2 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal %"(Bool | Int32)" @"*work<Bool>:(Bool | Int32)"(i1 %flag) #1 personality ptr @__crystal_personality {
+alloca:
+  %value = alloca %"(Bool | Int32)", align 8
+  %0 = alloca %"(Bool | Int32)", align 8
+  %1 = alloca %"(Bool | Int32)", align 8
+  %2 = alloca %"(Bool | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %3 = load i32, ptr @"Int32:type_id", align 4
+  %4 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 0
+  store i32 %3, ptr %4, align 4
+  %5 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 1
+  store i32 72, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %6, align 4
+  %7 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %7, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %8 = load i32, ptr @"Bool:type_id", align 4
+  %9 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 0
+  store i32 %8, ptr %9, align 4
+  %10 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 1
+  store i64 0, ptr %10, align 8
+  %11 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %11, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %12 = phi ptr [ %0, %then ], [ %1, %else ]
+  %13 = load %"(Bool | Int32)", ptr %12, align 8
+  store %"(Bool | Int32)" %13, ptr %value, align 8
+  %14 = getelementptr inbounds i8, ptr %value, i64 4
+  store i32 0, ptr %14, align 4
+  %15 = load %"(Bool | Int32)", ptr %value, align 8
+  store %"(Bool | Int32)" %15, ptr %2, align 8
+  %16 = getelementptr inbounds i8, ptr %2, i64 4
+  store i32 0, ptr %16, align 4
+  %17 = load i32, ptr @"Int32:type_id", align 4
+  %18 = getelementptr inbounds %"(Bool | Int32)", ptr %value, i32 0, i32 0
+  store i32 %17, ptr %18, align 4
+  %19 = getelementptr inbounds %"(Bool | Int32)", ptr %value, i32 0, i32 1
+  store i32 1, ptr %19, align 4
+  %20 = getelementptr inbounds i8, ptr %value, i64 4
+  store i32 0, ptr %20, align 4
+  %21 = getelementptr inbounds i8, ptr %value, i64 12
+  store i32 0, ptr %21, align 4
+  br label %exit1
+
+rescue:                                           ; No predecessors!
+  %22 = landingpad %landing_pad
+          cleanup
+  %23 = extractvalue %landing_pad %22, 0
+  %24 = extractvalue %landing_pad %22, 1
+  %25 = call i64 @__crystal_get_exception(ptr %23)
+  %26 = inttoptr i64 %25 to ptr
+  %27 = load i32, ptr @"Int32:type_id", align 4
+  %28 = getelementptr inbounds %"(Bool | Int32)", ptr %value, i32 0, i32 0
+  store i32 %27, ptr %28, align 4
+  %29 = getelementptr inbounds %"(Bool | Int32)", ptr %value, i32 0, i32 1
+  store i32 1, ptr %29, align 4
+  %30 = getelementptr inbounds i8, ptr %value, i64 4
+  store i32 0, ptr %30, align 4
+  %31 = getelementptr inbounds i8, ptr %value, i64 12
+  store i32 0, ptr %31, align 4
+  call void @__crystal_raise(ptr %23)
+  unreachable
+
+exit1:                                            ; preds = %exit
+  %32 = phi ptr [ %2, %exit ]
+  %33 = load %"(Bool | Int32)", ptr %32, align 8
+  ret %"(Bool | Int32)" %33
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable "probe-stack"="inline-asm" }
+attributes #2 = { noreturn uwtable "probe-stack"="inline-asm" }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

@@ -86,7 +86,7 @@ run_program() {
   return "$rc"
 }
 FIX="$REPO/bench/fixtures/native_cg"
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 if [ -x "$REPO/.build/iyi.exe" ]; then
   IYI_BINARY="$REPO/.build/iyi.exe"
 elif [ -x "$REPO/.build/iyi" ]; then

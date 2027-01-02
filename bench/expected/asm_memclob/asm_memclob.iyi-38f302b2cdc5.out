@@ -1,0 +1,1 @@
+cc @TMP0@/hosted/asm_memclob.o -o @TMP0@/hosted/asm_memclob  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

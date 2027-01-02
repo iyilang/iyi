@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_numeric_autocast_values.o -o @TMP0@/lowcall_numeric_autocast_values  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

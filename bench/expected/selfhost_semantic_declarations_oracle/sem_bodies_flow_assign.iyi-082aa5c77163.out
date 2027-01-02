@@ -1,0 +1,83 @@
+Def: flow_and
+  visibility: public
+  abstract: false
+  args: [item : FlowItem | Nil]
+  return_type: Int32
+Def: flow_assign
+  visibility: public
+  abstract: false
+  args: [item : FlowItem | Nil, holder : FlowHolder]
+  return_type: Int32
+Def: flow_source
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: FlowItem | Nil
+Def: flow_step
+  visibility: public
+  abstract: false
+  args: [item : FlowItem | Nil]
+  return_type: FlowItem | Nil
+Def: flow_take
+  visibility: public
+  abstract: false
+  args: [item : FlowItem]
+  return_type: Int32
+Def: flow_take_nil
+  visibility: public
+  abstract: false
+  args: [item : Nil]
+  return_type: Int32
+Def: flow_unless
+  visibility: public
+  abstract: false
+  args: [item : FlowItem | Nil]
+  return_type: Int32
+Def: flow_while
+  visibility: public
+  abstract: false
+  args: [item : FlowItem | Nil]
+  return_type: Int32
+Type: FlowHolder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: FlowHolder#@item
+    type: (FlowItem | Nil)
+  IvarOrder: [@item]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [item : FlowItem | Nil]
+    return_type: nil
+  Def: item
+    visibility: public
+    abstract: false
+    args: []
+    return_type: FlowItem | Nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [item : FlowItem | Nil]
+    return_type: nil
+  Def: read_ivar
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+Type: FlowItem (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: ready?
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Bool
+  Def: score
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32

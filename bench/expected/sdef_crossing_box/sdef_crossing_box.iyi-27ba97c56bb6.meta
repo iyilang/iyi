@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_crossing_serial_box.iyi",
+   "sdef_crossing_box.iyi-27ba97c56bb6.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_serial_one.iyi",
+   "sdef_crossing_box.iyi-27ba97c56bb6.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_share.iyi",
+   "sdef_crossing_box.iyi-27ba97c56bb6.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_serial_positional_one.native-boundary-compiler",
+   "sdef_crossing_box.iyi-27ba97c56bb6.3.gz"
+  ]
+ ]
+}

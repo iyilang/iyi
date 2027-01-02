@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_cond_int.cross.x86_64-pc-windows-msvc.ll",
+   "lower_cond_int.iyi-1b79ba810c59.0"
+  ],
+  [
+   "@TMP0@/lower_cond_int.cross.x86_64-pc-windows-msvc.o",
+   "lower_cond_int.iyi-1b79ba810c59.1"
+  ]
+ ]
+}

@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_case_retyped_broken.iyi:46:3
+
+ 46 | case E.new(7)
+      ^
+Error: case is not exhaustive for enum E.
+
+Missing members:
+ - B

@@ -1,0 +1,51 @@
+In several.iyi:1:1
+
+ 1 | def one(a : Int32) : Int32
+     ^--
+Error: instantiating 'one(Int32)'
+
+
+In several.iyi:2:5
+
+ 2 | a.first_name
+       ^---------
+Error: undefined method 'first_name' for Int32
+
+Int32 trace:
+
+  several.iyi:2
+
+      a.first_name
+
+
+  several.iyi:1
+
+    def one(a : Int32) : Int32
+
+
+In several.iyi:5:1
+
+ 5 | def two(a : Int32) : Int32
+     ^--
+Error: instantiating 'two(Int32)'
+
+
+In several.iyi:6:5
+
+ 6 | a.second_name
+       ^----------
+Error: undefined method 'second_name' for Int32
+
+Int32 trace:
+
+  several.iyi:6
+
+      a.second_name
+
+
+  several.iyi:5
+
+    def two(a : Int32) : Int32
+
+
+2 errors, one per definition that does not type

@@ -1,0 +1,221 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Node = type { i32 }
+%Counter = type { i32, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Node:type_id" = internal constant i32 6
+@"Counter:type_id" = internal constant i32 7
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %spare = alloca ptr, align 8
+  %counter = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.Node.5E.Reference.3A..3A.new.3A.Node() #3
+  store ptr %0, ptr %spare, align 8
+  %1 = call ptr @.2A.Counter.3A..3A.new.3C.Int32.3E..3A.Counter(i32 0) #3
+  store ptr %1, ptr %counter, align 8
+  %2 = load ptr, ptr %counter, align 8
+  %3 = load ptr, ptr %spare, align 8
+  %4 = call i32 @.2A.as_condition.3C.Counter.2C..20.Node.3E..3A.Int32(ptr %2, ptr %3) #3
+  %5 = load ptr, ptr %counter, align 8
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.2C..20.Counter.2C..20.Int32.3E..3A.Nil(i32 1, i32 %4, i32 2, ptr %5, i32 1) #3
+  %6 = load ptr, ptr %counter, align 8
+  %7 = load ptr, ptr %spare, align 8
+  %8 = call i32 @.2A.as_missing_condition.3C.Counter.2C..20.Node.3E..3A.Int32(ptr %6, ptr %7) #3
+  %9 = load ptr, ptr %counter, align 8
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.2C..20.Counter.2C..20.Int32.3E..3A.Nil(i32 2, i32 %8, i32 2, ptr %9, i32 2) #3
+  %10 = load ptr, ptr %counter, align 8
+  %11 = call i32 @.2A.as_value.3C.Counter.3E..3A.Int32(ptr %10) #3
+  %12 = load ptr, ptr %counter, align 8
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.2C..20.Counter.2C..20.Int32.3E..3A.Nil(i32 3, i32 %11, i32 1, ptr %12, i32 3) #3
+  %13 = load ptr, ptr %counter, align 8
+  %14 = call i32 @.2A.as_statement.3C.Counter.3E..3A.Int32(ptr %13) #3
+  %15 = load ptr, ptr %counter, align 8
+  call void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.2C..20.Counter.2C..20.Int32.3E..3A.Nil(i32 4, i32 %14, i32 3, ptr %15, i32 4) #3
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Node.5E.Reference.3A..3A.new.3A.Node() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Node, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Node, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Node, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Node:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Counter.3A..3A.new.3C.Int32.3E..3A.Counter(i32 %calls) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Counter, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Counter, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Counter, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Counter:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call i32 @.2A.Counter.23.initialize.3C.Int32.3E..3A.Int32(ptr %3, i32 %calls)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Counter.23.initialize.3C.Int32.3E..3A.Int32(ptr %self, i32 %calls) #0 {
+entry:
+  %0 = getelementptr inbounds %Counter, ptr %self, i32 0, i32 1
+  store i32 %calls, ptr %0, align 4
+  ret i32 %calls
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.as_condition.3C.Counter.2C..20.Node.3E..3A.Int32(ptr %counter, ptr %spare) #0 {
+entry:
+  %0 = call ptr @.2A.Counter.23.node.3A.Node(ptr %counter)
+  %1 = call i32 @.2A.seen.3C..28.Node.20..7C..20.Nil.29..3E..3A.Int32(ptr null)
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Counter.23.node.3A.Node(ptr %self) #0 {
+entry:
+  %0 = getelementptr inbounds %Counter, ptr %self, i32 0, i32 1
+  %1 = load i32, ptr %0, align 4
+  %2 = add i32 %1, 1
+  %3 = getelementptr inbounds %Counter, ptr %self, i32 0, i32 1
+  store i32 %2, ptr %3, align 4
+  %4 = call ptr @.2A.Node.5E.Reference.3A..3A.new.3A.Node()
+  ret ptr %4
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.seen.3C..28.Node.20..7C..20.Nil.29..3E..3A.Int32(ptr %node) #0 {
+entry:
+  %0 = icmp ne ptr %node, null
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %1 = phi i32 [ 1, %then ], [ 2, %else ]
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal void @.2A.expect.3C.Int32.2C..20.Int32.2C..20.Int32.2C..20.Counter.2C..20.Int32.3E..3A.Nil(i32 %code, i32 %got, i32 %want, ptr %counter, i32 %calls) #0 {
+entry:
+  %0 = icmp eq i32 %got, %want
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  call void @exit(i32 %code)
+  unreachable
+
+exit:                                             ; preds = %then
+  %1 = getelementptr inbounds %Counter, ptr %counter, i32 0, i32 1
+  %2 = load i32, ptr %1, align 4
+  %3 = icmp eq i32 %2, %calls
+  br i1 %3, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  %4 = add i32 %code, 100
+  call void @exit(i32 %4)
+  unreachable
+
+exit3:                                            ; preds = %then1
+  ret void
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+; Function Attrs: uwtable
+define internal i32 @.2A.as_missing_condition.3C.Counter.2C..20.Node.3E..3A.Int32(ptr %counter, ptr %spare) #0 {
+entry:
+  %0 = call ptr @.2A.Counter.23.node.3A.Node(ptr %counter)
+  %1 = call i32 @.2A.seen.3C..28.Node.20..7C..20.Nil.29..3E..3A.Int32(ptr null)
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.as_value.3C.Counter.3E..3A.Int32(ptr %counter) #0 {
+alloca:
+  %can = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @.2A.Counter.23.node.3A.Node(ptr %counter)
+  store i1 true, ptr %can, align 1
+  %1 = load i1, ptr %can, align 1
+  br i1 %1, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %2 = phi i32 [ 1, %then ], [ 2, %else ]
+  ret i32 %2
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.as_statement.3C.Counter.3E..3A.Int32(ptr %counter) #0 {
+entry:
+  %0 = call ptr @.2A.Counter.23.node.3A.Node(ptr %counter)
+  ret i32 3
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

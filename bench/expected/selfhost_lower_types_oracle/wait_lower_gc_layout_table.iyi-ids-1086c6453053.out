@@ -1,0 +1,20 @@
+== Leaf
+type_id: 8
+type_range: 8 8
+metaclass_id: 56
+== Base
+type_id: 10
+type_range: 9 10
+metaclass_id: 57
+== Container
+type_id: 9
+type_range: 9 9
+metaclass_id: 58
+== ScalarOnly
+type_id: 11
+type_range: 11 11
+metaclass_id: 59
+== Box(Leaf)
+type_id: 12
+type_range: 12 12
+metaclass_id: 61

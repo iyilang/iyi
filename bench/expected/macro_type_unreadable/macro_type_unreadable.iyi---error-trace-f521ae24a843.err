@@ -1,0 +1,12 @@
+In macro_type_unreadable.iyi:6:1
+
+ 6 | made("Array(")
+     ^---
+Error: expanding macro
+
+
+In macro_type_unreadable.iyi:2:22
+
+ 2 | {% puts parse_type(name).stringify %}
+                        ^---
+Error: Invalid type name: "Array("

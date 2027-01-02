@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In class_var_type.iyi:9:17
+
+ 9 | @@b = given.upcase
+                 ^-----
+Error: class variable '@@b' of Holder(T) must be Int32, not String

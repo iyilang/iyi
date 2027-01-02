@@ -1,0 +1,14 @@
+In missing_in_union.iyi:4:1
+
+ 4 | def read(path : String) : Striing | Gone
+     ^---
+Error: instantiating 'read(String)'
+
+
+In missing_in_union.iyi:4:27
+
+ 4 | def read(path : String) : Striing | Gone
+                               ^------
+Error: undefined constant Striing
+
+Did you mean 'String'?

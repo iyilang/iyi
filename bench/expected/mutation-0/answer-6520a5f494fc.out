@@ -1,0 +1,24 @@
+== base64url without padding
+  RFC 4648's seven values unpadded, RFC 7515 appendix C's, and - and _
+
+== JWK thumbprints: RFC 7638 and RFC 8037
+  RFC 7638's RSA thumbprint, RFC 8037's Ed25519 thumbprint, RFC 7515's P-256 key
+
+== JWS signatures: RFC 7515 appendix A, RFC 8037
+  RS256 and EdDSA byte for byte, ES256 and ES384 as R || S, and the headers' jwk and kid
+
+== certificate requests (PKCS #10) std/x509 writes
+  P-256, P-384, RSA and Ed25519 requests read back and verified; a long name, a bad one and none
+
+== the tls-alpn-01 certificate (RFC 8737)
+  one dNSName, self-signed, the critical extension with the key authorization's digest, a config for acme-tls/1
+
+== http-01's responder, dns-01's name, Retry-After
+  the responder's four answers, the wildcard's TXT name, Retry-After by seconds and by date
+
+== a whole order against a server that holds the client to RFC 8555
+  a problem document, a badNonce sent again, Retry-After honoured, a finalize with its CSR checked,
+  the chain, a key rollover, an invalid challenge, waits ended by their polls and their time,
+  and every http:// URL refused by name
+
+ALL CHECKS PASSED

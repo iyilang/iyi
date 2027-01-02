@@ -1,0 +1,35 @@
+{
+  "module": "synthetic/macros",
+  "interface_hash": "",
+  "functions": [],
+  "types": [
+    {
+      "name": "Owner",
+      "kind": "struct",
+      "visibility": "pub",
+      "macros": [
+        {
+          "name": "field",
+          "doc": "A type macro.",
+          "rendered": "macro field(value)"
+        },
+        {
+          "name": "plain",
+          "rendered": "macro plain"
+        }
+      ]
+    }
+  ],
+  "macros": [
+    {
+      "name": "documented",
+      "doc": "First line.\nSecond line.",
+      "rendered": "pub macro documented(value)"
+    },
+    {
+      "name": "plain",
+      "rendered": "pub macro plain"
+    }
+  ],
+  "impls": []
+}

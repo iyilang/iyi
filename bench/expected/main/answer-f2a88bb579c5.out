@@ -1,0 +1,41 @@
+a or text A
+a or text B
+a or text String
+number Int32
+number Int64
+number (Int32 | Int64)
+named C
+named Nil
+other Bool
+a or text B
+a or text A
+a or text (A | String)
+other 3
+2
+-2
+Int32
+Nil
+A
+B
+C
+number
+A
+takes Int32
+takes Char
+leaves String
+named C
+other A
+box
+other
+other A
+kid B
+other A
+other B
+an a A
+an a B
+an a B
+other C
+object
+value
+Object
+B

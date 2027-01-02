@@ -1,0 +1,1 @@
+ERROR: can't implement a trait for Pointer(Int32), it's a struct

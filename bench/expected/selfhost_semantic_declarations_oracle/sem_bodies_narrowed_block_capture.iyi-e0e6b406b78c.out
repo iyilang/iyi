@@ -1,0 +1,30 @@
+Def: check_shape
+  visibility: public
+  abstract: false
+  args: [other : BlockShape]
+  return_type: Bool
+Def: run_block
+  visibility: public
+  abstract: false
+  args: []
+  return_type: nil
+Type: BlockKindA (class)
+  visibility: public
+  abstract: false
+  superclass: BlockShape
+  parents: [BlockShape]
+Type: BlockKindB (class)
+  visibility: public
+  abstract: false
+  superclass: BlockShape
+  parents: [BlockShape]
+Type: BlockKindC (class)
+  visibility: public
+  abstract: false
+  superclass: BlockShape
+  parents: [BlockShape]
+Type: BlockShape (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]

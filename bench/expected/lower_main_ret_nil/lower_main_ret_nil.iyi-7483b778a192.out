@@ -1,0 +1,1 @@
+cc @TMP0@/main-ret.lower_main_ret_nil.hosted.o -o @TMP0@/main-ret.lower_main_ret_nil.hosted  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

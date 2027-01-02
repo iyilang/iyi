@@ -1,0 +1,61 @@
+Def name="wait_for"
+  args:
+    Arg name="asks"
+    Arg name="reply"
+    Arg name="limit"
+  body:
+    Expressions keyword=none
+      Assign
+        target:
+          Var name="sent"
+        value:
+          BoolLiteral value=false
+      Select
+        When
+          conds:
+            Call name="send"
+              obj:
+                Var name="asks"
+              args:
+                Var name="limit"
+          body:
+            Assign
+              target:
+                Var name="sent"
+              value:
+                BoolLiteral value=true
+        When
+          conds:
+            Call name="timeout"
+              args:
+                Var name="limit"
+          body:
+            NilLiteral
+      Select
+        When
+          conds:
+            Assign
+              target:
+                Var name="got"
+              value:
+                Call name="receive"
+                  obj:
+                    Var name="reply"
+          body:
+            Assign
+              target:
+                Var name="sent"
+              value:
+                IsA
+                  obj:
+                    Var name="got"
+                  const:
+                    Path names=Int32 global=false
+        When
+          conds:
+            Call name="timeout"
+              args:
+                Var name="limit"
+          body:
+            NilLiteral
+      Var name="sent"

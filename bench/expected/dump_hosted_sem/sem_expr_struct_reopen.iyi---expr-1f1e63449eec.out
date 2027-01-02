@@ -1,0 +1,17 @@
+Expressions: Bool
+  ClassDef: Nil
+    name: Nil
+  Assign: Bool
+    target:
+      Var: Bool
+        name: res
+    value:
+      Call: Bool
+        name: is_nil_marker
+        obj:
+          NilLiteral: Nil
+            value: nil
+        target_def: is_nil_marker: Bool
+        target_body:
+          BoolLiteral: Bool
+            value: true

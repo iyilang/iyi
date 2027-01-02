@@ -1,0 +1,9 @@
+Type: SeminlStringEscape (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Type: SeminlStringEscape::VALUE (constant)
+    visibility: public
+    abstract: false
+    const_value: "line\r\nquoted \"text\"\\end"

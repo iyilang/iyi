@@ -1,0 +1,15 @@
+while (Char | Nil) a character or nothing
+at (Char | String | Nil) any
+at (Char | String | Nil) a character or nothing
+else Nil
+break (Char | Nil) a character or nothing
+block (Char | Nil) a character or nothing
+block (Char | Nil) a character or nothing
+head (Char | Int32 | Nil)
+head (Char | Int32 | Nil)
+head (Char | Int32 | Nil)
+next (Char | Int32 | Nil) a number too
+once (Char | Nil)
+once (Char | Nil) a character or nothing
+nested (Char | Nil)
+nested (Char | Int32 | Nil)

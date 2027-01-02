@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In free_restriction.iyi:12:24
+
+ 12 | puts Bag.new([1, 2]) - 1
+                             ^
+Error: expected argument #1 to 'Bag(Int32)#-' to be Bag(U), not Int32
+
+Overloads are:
+ - Bag(T)#-(other : Bag(U)) forall U

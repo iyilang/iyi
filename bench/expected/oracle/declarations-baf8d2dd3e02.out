@@ -1,0 +1,1220 @@
+module std/format
+
+extend self
+
+# The argument list as one array or tuple, as `sprintf` takes it.
+pub def printf(format_string : String, args : Array) : Nil
+end
+
+# The argument list as one tuple, as `sprintf` takes it.
+pub def printf(format_string : String, args : Tuple) : Nil
+end
+
+# Prints `sprintf(format_string, *args)` to standard output, with no line
+# ending added.
+# 
+# ```iyi
+# import std/format::{printf}
+# 
+# printf("%d + %d = %d\n", 1, 2, 3)
+# ```
+pub def printf(format_string : String, *args : *T) : Nil forall T
+  print(sprintf(format_string, args))
+end
+
+# `sprintf` with the arguments as one array.
+# 
+# ```iyi
+# import std/format::{sprintf}
+# 
+# sprintf("%s-%s", ["a", "b"]) # => "a-b"
+# ```
+pub def sprintf(format_string : String, args : Array) : String
+end
+
+# `sprintf` with the arguments as one tuple.
+pub def sprintf(format_string : String, args : Tuple) : String
+end
+
+# The arguments *args* formatted by *format_string*; the module overview
+# describes the specifiers. Panics on a malformed format string, or when
+# the specifiers and the arguments do not match in number or kind.
+# 
+# ```iyi
+# import std/format::{sprintf}
+# 
+# sprintf("%3d%%", 7)      # => "  7%"
+# sprintf("(%-4s)", "ab")  # => "(ab  )"
+# sprintf("%.3f", 2.0 / 3) # => "0.667"
+# ```
+pub def sprintf(format_string : String, *args : *T) : String forall T
+  sprintf(format_string, args)
+end
+
+private def format_list(format_string : String, args) : String
+  index = 0
+  format_bytesize = format_string.bytesize
+  format_ptr = format_string.to_unsafe
+  arg_index = 0
+  
+  
+  result = String::Builder.new(format_bytesize)
+  
+  while index < format_bytesize
+    byte = format_ptr[index]
+    if byte != 37_u8
+      start = index
+      while index < format_bytesize && (format_ptr[index] != 37_u8)
+        index = index + 1
+      end
+      result.write(format_ptr + start, index - start)
+      next
+    end
+  
+    index = index + 1
+    if index >= format_bytesize
+      raise("incomplete format specifier at end of string")
+    end
+  
+    if format_ptr[index] == 37_u8
+      result << '%'
+      index = index + 1
+      next
+    end
+  
+    minus = false
+    plus = false
+    space = false
+    zero = false
+    hash = false
+  
+    parsing_flags = true
+    while parsing_flags && index < format_bytesize
+      case format_ptr[index]
+      when 45_u8
+        minus = true
+        index = index + 1
+      when 43_u8
+        plus = true
+        index = index + 1
+      when 32_u8
+        space = true
+        index = index + 1
+      when 48_u8
+        zero = true
+        index = index + 1
+      when 35_u8
+        hash = true
+        index = index + 1
+      else
+        parsing_flags = false
+      end
+    end
+  
+    if minus
+      zero = false
+    end
+  
+    width_at = index
+    while (index < format_bytesize && format_ptr[index] >= 48_u8) && format_ptr[index] <= 57_u8
+      index = index + 1
+    end
+    width = IyiFormat.field_number(format_string, width_at, index, "width")
+  
+    precision = -1
+    if index < format_bytesize && (format_ptr[index] == 46_u8)
+      index = index + 1
+      precision_at = index
+      while (index < format_bytesize && format_ptr[index] >= 48_u8) && format_ptr[index] <= 57_u8
+        index = index + 1
+      end
+      precision = IyiFormat.field_number(format_string, precision_at, index, "precision")
+    end
+  
+    if index >= format_bytesize
+      raise("incomplete format specifier at end of string")
+    end
+  
+  
+  
+    if format_ptr[index] >= 128_u8
+      format_string[index, format_bytesize - index].each_char do |char|
+        raise("unknown format specifier '%#{char}'")
+      end
+    end
+    verb = format_ptr[index].unsafe_chr
+    index = index + 1
+  
+  
+  
+  
+    if arg_index >= args.size
+      raise("too few arguments for format string")
+    end
+  
+    val = args[arg_index]
+    arg_index = arg_index + 1
+  
+    result << (IyiFormat.format_arg(val, verb, minus, plus, space, zero, hash, width, precision))
+  end
+  
+  
+  
+  if arg_index < args.size
+    raise("too many arguments for format string: #{args.size} given, #{arg_index} used")
+  end
+  
+  result.to_s
+end
+
+class ::IyiBig
+  # self / small for a `small` under 2^32, self reduced to the quotient,
+  # the remainder answered. A limb is 32 bits in a 64-bit word, so the
+  # running remainder shifted up by a limb still fits the word.
+  def div_small(small : UInt64) : UInt64
+    rem = 0_u64
+    index = @size - 1
+    while index >= 0
+      cur = (rem.unsafe_shl(32_u64)) | @limbs[index]
+      @limbs[index] = cur // small
+      rem = cur % small
+      index = index - 1
+    end
+    while @size > 0 && (@limbs[@size - 1] == 0_u64)
+      @size = @size - 1
+    end
+    rem
+  end
+  # Base ten, most significant digit first, nine digits per division.
+  def to_decimal : String
+    if @size == 0
+      return "0"
+    end
+    work = copy
+    chunks = [] of UInt64
+    while work.size > 0
+      chunks << (work.div_small(1000000000_u64))
+    end
+    text = chunks[chunks.size - 1].to_s
+    index = chunks.size - 2
+    while index >= 0
+      chunk = chunks[index].to_s
+      text = (text + ("0" * (9 - chunk.size))) + chunk
+      index = index - 1
+    end
+    text
+  end
+end
+
+module ::IyiFloatText
+  # Extracts Dragon4 digits for a non-zero, finite double.
+  # Returns {digits_pointer, count, k} where value = 0.d1 d2 ... dn * 10^k.
+  def self.dragon4(value : Float64) : ::Tuple(Pointer(UInt8), Int32, Int32)
+    bits = bits_of(value)
+    exponent_bits = (bits.unsafe_shr(52_u64)) & 2047_u64
+    fraction = bits & 4503599627370495_u64
+    
+    hidden = 4503599627370496_u64
+    f = exponent_bits == 0_u64 ? fraction : fraction | hidden
+    e = exponent_bits == 0_u64 ? -1074 : exponent_bits.to_i64.to_i32 - 1075
+    
+    unequal = (fraction == 0_u64) && exponent_bits > 1_u64
+    r = IyiBig.new(f)
+    s = IyiBig.new(1_u64)
+    if e >= 0
+      r.shl(e + (unequal ? 2 : 1))
+      s.shl(unequal ? 2 : 1)
+      m_plus = IyiBig.new(1_u64)
+      m_plus.shl(unequal ? e + 1 : e)
+      m_minus = IyiBig.new(1_u64)
+      m_minus.shl(e)
+    else
+      r.shl(unequal ? 2 : 1)
+      s.shl((-e) + (unequal ? 2 : 1))
+      m_plus = IyiBig.new(unequal ? 2_u64 : 1_u64)
+      m_minus = IyiBig.new(1_u64)
+    end
+    scratch = IyiBig.new(0_u64)
+    
+    even = (f & 1_u64) == 0_u64
+    
+    length = 0
+    probe = f
+    while probe != 0_u64
+      probe = probe.unsafe_shr(1_u64)
+      length = length + 1
+    end
+    k = (((e + length) - 1) * 1233) // 4096
+    if ((e + length) - 1) < 0 && (((((e + length) - 1) * 1233) % 4096) != 0)
+      k = k - 1
+    end
+    k = k + 1
+    if k >= 0
+      s.mul_pow10(k)
+    else
+      r.mul_pow10(-k)
+      m_plus.mul_pow10(-k)
+      m_minus.mul_pow10(-k)
+    end
+    while (c = r.compare_sum(m_plus, s, scratch)) > 0 || ((c == 0) && even)
+      s.mul_small(10_u64)
+      k = k + 1
+    end
+    while true
+      r_ten = r.copy
+      r_ten.mul_small(10_u64)
+      m_ten = m_plus.copy
+      m_ten.mul_small(10_u64)
+      c = r_ten.compare_sum(m_ten, s, scratch)
+      if c > 0 || ((c == 0) && even)
+        break
+      end
+      r.mul_small(10_u64)
+      m_plus.mul_small(10_u64)
+      m_minus.mul_small(10_u64)
+      k = k - 1
+    end
+    
+    digits = Pointer(UInt8).malloc(24_u64)
+    count = 0
+    while true
+      r.mul_small(10_u64)
+      m_plus.mul_small(10_u64)
+      m_minus.mul_small(10_u64)
+      digit = r.divide_digit(s)
+      low_c = r.compare(m_minus)
+      low = low_c < 0 || ((low_c == 0) && even)
+      high_c = r.compare_sum(m_plus, s, scratch)
+      high = high_c > 0 || ((high_c == 0) && even)
+      if (!low) && (!high)
+        digits[count] = digit.to_u8
+        count = count + 1
+        next
+      end
+      if low && high
+        twice = r.copy
+        twice.shl(1)
+        c = twice.compare(s)
+        if c > 0 || ((c == 0) && ((digit % 2) == 1))
+          digit = digit + 1
+        end
+      elsif high
+        digit = digit + 1
+      end
+      digits[count] = digit.to_u8
+      count = count + 1
+      break
+    end
+    
+    {digits, count, k}
+  end
+  # Scientific notation with exact places, half to even.
+  def self.format_exp(value : Float64, uppercase : Bool, precision : Int32, hash_flag : Bool) : String
+    bits = bits_of(value)
+    exponent_bits = (bits.unsafe_shr(52_u64)) & 2047_u64
+    fraction = bits & 4503599627370495_u64
+    
+    if exponent_bits == 2047_u64
+      return fraction != 0_u64 ? "NaN" : ((bits.unsafe_shr(63_u64)) != 0_u64 ? "-Infinity" : "Infinity")
+    end
+    if precision > MAX_PLACES
+      raise("precision must be at most #{MAX_PLACES}, not #{precision}")
+    end
+    if (exponent_bits == 0_u64) && (fraction == 0_u64)
+      e_tag = uppercase ? "E+00" : "e+00"
+      if precision <= 0
+        return hash_flag ? "0." + e_tag : "0" + e_tag
+      else
+        return ("0." + ("0" * precision)) + e_tag
+      end
+    end
+    
+    hidden = 4503599627370496_u64
+    f = exponent_bits == 0_u64 ? fraction : fraction | hidden
+    e = exponent_bits == 0_u64 ? -1074 : exponent_bits.to_i64.to_i32 - 1075
+    
+    
+    
+    
+    
+    
+    res = dragon4(value.abs)
+    exp = res[2] - 1
+    digits = scaled_digits(f, e, precision - exp)
+    attempts = 0
+    while (digits.size != (precision + 1)) && attempts < 4
+      exp = digits.size > (precision + 1) ? exp + 1 : exp - 1
+      digits = scaled_digits(f, e, precision - exp)
+      attempts = attempts + 1
+    end
+    
+    
+    
+    
+    
+    tail = 1
+    while tail < digits.bytesize && (digits.to_unsafe[tail] == 48_u8)
+      tail = tail + 1
+    end
+    if ((tail == digits.bytesize) && (digits.size == (precision + 1))) && (digits.to_unsafe[0] == 49_u8)
+      lower = scaled_digits(f, e, (precision - exp) + 1)
+      if lower.size == (precision + 1)
+        exp = exp - 1
+        digits = lower
+      end
+    end
+    
+    num = digits[0, 1]
+    if precision > 0
+      num = (num + ".") + digits[1, precision]
+    elsif hash_flag
+      num = num + "."
+    end
+    
+    e_char = uppercase ? "E" : "e"
+    sign_char = exp >= 0 ? "+" : "-"
+    exp_mag = exp < 0 ? 0 - exp : exp
+    exp_str = exp_mag < 10 ? "0" + exp_mag.to_s : exp_mag.to_s
+    ((num + e_char) + sign_char) + exp_str
+  end
+  # Fixed-point decimal format with exact places, half to even.
+  def self.format_fixed(value : Float64, precision : Int32) : String
+    bits = bits_of(value)
+    exponent_bits = (bits.unsafe_shr(52_u64)) & 2047_u64
+    fraction = bits & 4503599627370495_u64
+    
+    if exponent_bits == 2047_u64
+      return fraction != 0_u64 ? "NaN" : ((bits.unsafe_shr(63_u64)) != 0_u64 ? "-Infinity" : "Infinity")
+    end
+    if precision > MAX_PLACES
+      raise("precision must be at most #{MAX_PLACES}, not #{precision}")
+    end
+    if (exponent_bits == 0_u64) && (fraction == 0_u64)
+      if precision <= 0
+        return "0"
+      else
+        return "0." + ("0" * precision)
+      end
+    end
+    
+    hidden = 4503599627370496_u64
+    f = exponent_bits == 0_u64 ? fraction : fraction | hidden
+    e = exponent_bits == 0_u64 ? -1074 : exponent_bits.to_i64.to_i32 - 1075
+    
+    digits = scaled_digits(f, e, precision)
+    if precision <= 0
+      return digits
+    end
+    while digits.size < (precision + 1)
+      digits = "0" + digits
+    end
+    (digits[0, digits.size - precision] + ".") + digits[digits.size - precision, precision]
+  end
+  # a * b as its high and low words, from 32-bit halves.
+  def self.mul_wide(a : UInt64, b : UInt64) : ::Tuple(UInt64, UInt64)
+    mask = 4294967295_u64
+    a_lo = a & mask
+    a_hi = a.unsafe_shr(32_u64)
+    b_lo = b & mask
+    b_hi = b.unsafe_shr(32_u64)
+    low = a_lo &* b_lo
+    cross1 = a_lo &* b_hi
+    cross2 = a_hi &* b_lo
+    high = a_hi &* b_hi
+    middle = ((low.unsafe_shr(32_u64)) &+ (cross1 & mask)) &+ (cross2 & mask)
+    {((high &+ (cross1.unsafe_shr(32_u64))) &+ (cross2.unsafe_shr(32_u64))) &+ (middle.unsafe_shr(32_u64)), (middle.unsafe_shl(32_u64)) | (low & mask)}
+  end
+  # Every digit the double has, not the shortest ones padded with zeros:
+  # `round(f * 2^e * 10^places)`, half to even, as decimal digits. This is
+  # what a fixed or scientific format prints, and what it did not print:
+  # `%.0f` of 1e23 answered 100000000000000000000000 where the double is
+  # 99999999999999991611392, `%.20f` of 0.1 answered twenty zeros where
+  # the value's digits are 0.10000000000000000555, and `%e` of the
+  # smallest denormal answered 5.000000e-324 for 4.940656e-324 - the
+  # shortest digits, which round-trip, are not the value, and past them
+  # there was nothing but zeros. `places` may be negative, a scale down.
+  def self.scaled_digits(f : UInt64, e : Int32, places : Int32) : String
+    if quick = scaled_quick(f, e, places)
+      return quick.to_s
+    end
+    num = IyiBig.new(f)
+    den = IyiBig.new(1_u64)
+    if places > 0
+      num.mul_pow10(places)
+    elsif places < 0
+      den.mul_pow10(0 - places)
+    end
+    if e >= 0
+      num.shl(e)
+    else
+      den.shl(0 - e)
+    end
+    quotient = IyiBig.new(0_u64)
+    num.divide(den, quotient)
+    
+    num.shl(1)
+    c = num.compare(den)
+    if c > 0 || ((c == 0) && (quotient.low_bit == 1_u64))
+      quotient.add_small(1_u64)
+    end
+    quotient.to_decimal
+  end
+  # `scaled_digits` in two words, when they hold it: f * 10^places is
+  # under 2^117 for the places a word of ten's powers reaches, and the
+  # quotient by 2^-e and its half-to-even rounding are shifts and one
+  # comparison of the remainder with the half. The same integer the
+  # bignum's division gives - it is the same arithmetic, exact - where
+  # that division made `%.2f` three times what Go's takes. nil when the
+  # value, the places or the answer do not fit.
+  def self.scaled_quick(f : UInt64, e : Int32, places : Int32) : UInt64 | ::Nil
+    if places < 0 || places > 19
+      return nil
+    end
+    power = 1_u64
+    places.times do power = power &* 10_u64 end
+    if e >= 0
+      if e > 10
+        return nil
+      end
+      hi, lo = mul_wide(f.unsafe_shl(e.to_u64), power)
+      return hi == 0_u64 ? lo : nil
+    end
+    hi, lo = mul_wide(f, power)
+    shift = (0 - e).to_u64
+    
+    if shift > 117_u64
+      return 0_u64
+    end
+    if shift < 64_u64
+      if (hi.unsafe_shr(shift)) != 0_u64
+        return nil
+      end
+      quotient = (lo.unsafe_shr(shift)) | (shift == 0_u64 ? 0_u64 : hi.unsafe_shl(64_u64 - shift))
+      rest_hi = 0_u64
+      rest_lo = lo & ((1_u64.unsafe_shl(shift)) &- 1_u64)
+      half_hi = 0_u64
+      half_lo = 1_u64.unsafe_shl(shift - 1_u64)
+    else
+      quotient = hi.unsafe_shr(shift - 64_u64)
+      rest_hi = shift == 64_u64 ? 0_u64 : hi & ((1_u64.unsafe_shl(shift - 64_u64)) &- 1_u64)
+      rest_lo = lo
+      half_hi = shift == 64_u64 ? 0_u64 : 1_u64.unsafe_shl(shift - 65_u64)
+      half_lo = shift == 64_u64 ? 9223372036854775808_u64 : 0_u64
+    end
+    above = rest_hi > half_hi || ((rest_hi == half_hi) && rest_lo > half_lo)
+    tie = (rest_hi == half_hi) && (rest_lo == half_lo)
+    if above || (tie && ((quotient & 1_u64) == 1_u64))
+      if quotient == 18446744073709551615_u64
+        return nil
+      end
+      quotient = quotient + 1_u64
+    end
+    quotient
+  end
+end
+
+module ::IyiFormat
+  # Any integer: an `Int64` or a `UInt64`, whose top half `to_i64` refuses.
+  def self.code_point(code) : Char
+    if (code < 0 || code > 1114111) || (code >= 55296 && code <= 57343)
+      raise("%c of #{code}: not a Unicode code point")
+    end
+    code.to_i32.unsafe_chr
+  end
+  # A width or a precision, which an `Int32` holds: read into one, the
+  # digits of `%99999999999d` panicked "arithmetic overflow".
+  def self.field_number(format_string : String, start : Int32, stop : Int32, what : String) : Int32
+    value = 0_i64
+    index = start
+    while index < stop
+      value = (value * 10_i64) + (format_string.to_unsafe[index] - 48_u8).to_i64
+      if value > 2147483647_i64
+        raise("#{what} must be at most 2147483647, not #{format_string[start, stop - start]}")
+      end
+      index = index + 1
+    end
+    value.to_i32
+  end
+  # *val* under one specifier with verb *verb*: the text `sprintf` writes
+  # for it. Panics on an unknown verb or a numeric verb given a value that
+  # is not a number.
+  def self.format_arg(val, verb : Char, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
+    case val
+    when Int8
+      return format_arg(verb == 'u' ? val.to_i64 & 255_i64 : val.to_i64, verb, minus, plus, space, zero, hash, width, precision)
+    when Int16
+      return format_arg(verb == 'u' ? val.to_i64 & 65535_i64 : val.to_i64, verb, minus, plus, space, zero, hash, width, precision)
+    when UInt8
+      return format_arg(val.to_i64, verb, minus, plus, space, zero, hash, width, precision)
+    when UInt16, UInt32
+      return format_arg(val.to_u64, verb, minus, plus, space, zero, hash, width, precision)
+    when Float32
+      if (verb == 's') || (verb == 'p')
+      else
+        return format_arg(val.to_f64, verb, minus, plus, space, zero, hash, width, precision)
+      end
+    when Int128, UInt128
+      return format_wide(val, verb, minus, plus, space, zero, hash, width, precision)
+    end
+    case verb
+    when 's'
+      format_string_arg(val.to_s, minus, width, precision)
+    when 'p'
+      format_string_arg(val.inspect, minus, width, precision)
+    when 'c'
+      format_char_arg(val, minus, width)
+    when 'd', 'i'
+      case val
+      when Int32
+        format_int64(val.to_i64, 10, false, true, minus, plus, space, zero, hash, width, precision)
+      when Int64
+        format_int64(val, 10, false, true, minus, plus, space, zero, hash, width, precision)
+      when UInt64
+        format_uint64(val, 10, false, true, minus, plus, space, zero, hash, width, precision)
+      when Float64
+        format_truncated(val, verb, minus, plus, space, zero, hash, width, precision)
+      else
+        not_a_number(val, verb)
+      end
+    when 'u'
+      case val
+      when Int32
+        format_int64(val < 0 ? (val.to_i64 & 4294967295_i64) : val.to_i64, 10, false, false, minus, plus, space, zero, hash, width, precision)
+      when Int64
+        format_uint64(val.unsafe_to_u64, 10, false, false, minus, plus, space, zero, hash, width, precision)
+      when UInt64
+        format_uint64(val, 10, false, false, minus, plus, space, zero, hash, width, precision)
+      when Float64
+        format_truncated(val, verb, minus, plus, space, zero, hash, width, precision)
+      else
+        not_a_number(val, verb)
+      end
+    when 'x'
+      case val
+      when Int32
+        format_int64(val.to_i64, 16, false, true, minus, plus, space, zero, hash, width, precision)
+      when Int64
+        format_int64(val, 16, false, true, minus, plus, space, zero, hash, width, precision)
+      when UInt64
+        format_uint64(val, 16, false, true, minus, plus, space, zero, hash, width, precision)
+      when Float64
+        format_truncated(val, verb, minus, plus, space, zero, hash, width, precision)
+      else
+        not_a_number(val, verb)
+      end
+    when 'X'
+      case val
+      when Int32
+        format_int64(val.to_i64, 16, true, true, minus, plus, space, zero, hash, width, precision)
+      when Int64
+        format_int64(val, 16, true, true, minus, plus, space, zero, hash, width, precision)
+      when UInt64
+        format_uint64(val, 16, true, true, minus, plus, space, zero, hash, width, precision)
+      when Float64
+        format_truncated(val, verb, minus, plus, space, zero, hash, width, precision)
+      else
+        not_a_number(val, verb)
+      end
+    when 'o'
+      case val
+      when Int32
+        format_int64(val.to_i64, 8, false, true, minus, plus, space, zero, hash, width, precision)
+      when Int64
+        format_int64(val, 8, false, true, minus, plus, space, zero, hash, width, precision)
+      when UInt64
+        format_uint64(val, 8, false, true, minus, plus, space, zero, hash, width, precision)
+      when Float64
+        format_truncated(val, verb, minus, plus, space, zero, hash, width, precision)
+      else
+        not_a_number(val, verb)
+      end
+    when 'b'
+      case val
+      when Int32
+        format_int64(val.to_i64, 2, false, true, minus, plus, space, zero, hash, width, precision)
+      when Int64
+        format_int64(val, 2, false, true, minus, plus, space, zero, hash, width, precision)
+      when UInt64
+        format_uint64(val, 2, false, true, minus, plus, space, zero, hash, width, precision)
+      when Float64
+        format_truncated(val, verb, minus, plus, space, zero, hash, width, precision)
+      else
+        not_a_number(val, verb)
+      end
+    when 'f'
+      case val
+      when Float64
+        format_float64(val, minus, plus, space, zero, hash, width, precision)
+      when Int32
+        format_float64(val.to_f64, minus, plus, space, zero, hash, width, precision)
+      when Int64
+        format_float64(val.to_f64, minus, plus, space, zero, hash, width, precision)
+      when UInt64
+        format_float64(val.to_f64, minus, plus, space, zero, hash, width, precision)
+      else
+        not_a_number(val, verb)
+      end
+    when 'e'
+      case val
+      when Float64
+        format_float_exp(val, false, minus, plus, space, zero, hash, width, precision)
+      when Int32
+        format_float_exp(val.to_f64, false, minus, plus, space, zero, hash, width, precision)
+      when Int64
+        format_float_exp(val.to_f64, false, minus, plus, space, zero, hash, width, precision)
+      when UInt64
+        format_float_exp(val.to_f64, false, minus, plus, space, zero, hash, width, precision)
+      else
+        not_a_number(val, verb)
+      end
+    when 'E'
+      case val
+      when Float64
+        format_float_exp(val, true, minus, plus, space, zero, hash, width, precision)
+      when Int32
+        format_float_exp(val.to_f64, true, minus, plus, space, zero, hash, width, precision)
+      when Int64
+        format_float_exp(val.to_f64, true, minus, plus, space, zero, hash, width, precision)
+      when UInt64
+        format_float_exp(val.to_f64, true, minus, plus, space, zero, hash, width, precision)
+      else
+        not_a_number(val, verb)
+      end
+    when 'g', 'G'
+      case val
+      when Float64
+        format_float_general(val, verb == 'G', minus, plus, space, zero, hash, width, precision)
+      when Int32
+        format_float_general(val.to_f64, verb == 'G', minus, plus, space, zero, hash, width, precision)
+      when Int64
+        format_float_general(val.to_f64, verb == 'G', minus, plus, space, zero, hash, width, precision)
+      when UInt64
+        format_float_general(val.to_f64, verb == 'G', minus, plus, space, zero, hash, width, precision)
+      else
+        not_a_number(val, verb)
+      end
+    else
+      raise("unknown format specifier '%#{verb}'")
+    end
+  end
+  # A number is a code point, as Crystal's `%c` has it: `%c` of 233 is
+  # `é`, where it panicked "233 is out of char range" (`chr` is ASCII).
+  # Anything else is its first character, not its first byte, which cut
+  # `é` in half.
+  def self.format_char_arg(val, minus : Bool, width : Int32) : String
+    ch = case val
+    when Char
+      val
+    when Int32
+      code_point(val.to_i64)
+    when Int64
+      code_point(val)
+    when UInt64
+      code_point(val)
+    else
+      first = ' '
+      taken = false
+      val.to_s.each_char do |c|
+        if taken
+        else
+          first = c
+        end
+        taken = true
+      end
+      first
+    end
+    s = ch.to_s
+    if width > 1
+      pad = " " * (width - 1)
+      minus ? s + pad : pad + s
+    else
+      s
+    end
+  end
+  # Digits as `to_s(base)` writes them, a `-` first when negative, given
+  # the verb's sign, prefix, precision and width.
+  def self.format_digits(text : String, verb : Char, base : Int32, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
+    negative = text.starts_with?('-')
+    digits = negative ? text[1, text.bytesize - 1] : text
+    if verb == 'X'
+      digits = digits.upcase
+    end
+    if (digits == "0") && (precision == 0)
+      digits = ""
+    end
+    sign = negative ? "-" : (verb != 'u' ? (plus ? "+" : (space ? " " : "")) : "")
+    prefix = ""
+    if hash && (text != "0")
+      prefix = base == 16 ? (verb == 'X' ? "0X" : "0x") : (base == 8 ? "0o" : (base == 2 ? "0b" : ""))
+    end
+    if precision >= 0
+      zero = false
+      if digits.bytesize < precision
+        digits = ("0" * (precision - digits.bytesize)) + digits
+      end
+    end
+    total_len = (sign.bytesize + prefix.bytesize) + digits.bytesize
+    if total_len >= width
+      return (sign + prefix) + digits
+    end
+    pad_count = width - total_len
+    if minus
+      ((sign + prefix) + digits) + (" " * pad_count)
+    elsif zero
+      ((sign + prefix) + ("0" * pad_count)) + digits
+    else
+      (((" " * pad_count) + sign) + prefix) + digits
+    end
+  end
+  # *val* as `%f` writes it: fixed-point, *precision* places (6 when -1).
+  def self.format_float64(val : Float64, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
+    prec = precision < 0 ? 6 : precision
+    bits = IyiFloatText.bits_of(val)
+    is_nan = (((bits.unsafe_shr(52_u64)) & 2047_u64) == 2047_u64) && ((bits & 4503599627370495_u64) != 0_u64)
+    if is_nan
+      return format_string_arg(plus ? "+NaN" : (space ? " NaN" : "NaN"), minus, width, -1)
+    end
+    
+    is_inf = (((bits.unsafe_shr(52_u64)) & 2047_u64) == 2047_u64) && ((bits & 4503599627370495_u64) == 0_u64)
+    if is_inf
+      str = (bits.unsafe_shr(63_u64)) != 0_u64 ? "-Infinity" : (plus ? "+Infinity" : (space ? " Infinity" : "Infinity"))
+      return format_string_arg(str, minus, width, -1)
+    end
+    
+    is_negative = (bits.unsafe_shr(63_u64)) != 0_u64
+    sign = ""
+    if is_negative
+      sign = "-"
+    elsif plus
+      sign = "+"
+    elsif space
+      sign = " "
+    end
+    
+    num_str = IyiFloatText.format_fixed(val.abs, prec)
+    if hash && (prec == 0)
+      num_str = num_str + "."
+    end
+    
+    total_len = sign.bytesize + num_str.bytesize
+    if total_len < width
+      pad_count = width - total_len
+      if minus
+        (sign + num_str) + (" " * pad_count)
+      elsif zero
+        (sign + ("0" * pad_count)) + num_str
+      else
+        ((" " * pad_count) + sign) + num_str
+      end
+    else
+      sign + num_str
+    end
+  end
+  # *val* as `%e` writes it, or `%E` when *uppercase*.
+  def self.format_float_exp(val : Float64, uppercase : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
+    prec = precision < 0 ? 6 : precision
+    bits = IyiFloatText.bits_of(val)
+    is_nan = (((bits.unsafe_shr(52_u64)) & 2047_u64) == 2047_u64) && ((bits & 4503599627370495_u64) != 0_u64)
+    if is_nan
+      return format_string_arg(plus ? "+NaN" : (space ? " NaN" : "NaN"), minus, width, -1)
+    end
+    
+    is_inf = (((bits.unsafe_shr(52_u64)) & 2047_u64) == 2047_u64) && ((bits & 4503599627370495_u64) == 0_u64)
+    if is_inf
+      str = (bits.unsafe_shr(63_u64)) != 0_u64 ? "-Infinity" : (plus ? "+Infinity" : (space ? " Infinity" : "Infinity"))
+      return format_string_arg(str, minus, width, -1)
+    end
+    
+    is_negative = (bits.unsafe_shr(63_u64)) != 0_u64
+    sign = ""
+    if is_negative
+      sign = "-"
+    elsif plus
+      sign = "+"
+    elsif space
+      sign = " "
+    end
+    
+    num_str = IyiFloatText.format_exp(val.abs, uppercase, prec, hash)
+    
+    total_len = sign.bytesize + num_str.bytesize
+    if total_len < width
+      pad_count = width - total_len
+      if minus
+        (sign + num_str) + (" " * pad_count)
+      elsif zero
+        (sign + ("0" * pad_count)) + num_str
+      else
+        ((" " * pad_count) + sign) + num_str
+      end
+    else
+      sign + num_str
+    end
+  end
+  # `%g`: the shorter of the two notations, C's rule. With P the precision
+  # (6 when none is given, 1 when it is 0) and X the exponent `%e` would
+  # write at P - 1 places, it is `%e` at P - 1 places when X < -4 or X >= P
+  # and `%f` at P - 1 - X places otherwise; either way the trailing zeros
+  # of the fraction go, and its point with them, unless `#` keeps them.
+  # NaN and the infinities are written as `%e` writes them.
+  def self.format_float_general(val : Float64, uppercase : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
+    prec = precision < 0 ? 6 : (precision == 0 ? 1 : precision)
+    bits = IyiFloatText.bits_of(val)
+    if ((bits.unsafe_shr(52_u64)) & 2047_u64) == 2047_u64
+      return format_float_exp(val, uppercase, minus, plus, space, zero, hash, width, precision)
+    end
+    
+    
+    
+    
+    limit = IyiFloatText::MAX_PLACES + 1
+    if prec > limit
+      raise("precision must be at most #{limit}, not #{prec}")
+    end
+    scientific = IyiFloatText.format_exp(val.abs, uppercase, prec - 1, hash)
+    marker = (scientific.index(uppercase ? 'E' : 'e')) || scientific.bytesize
+    exp = scientific[marker + 1, (scientific.bytesize - marker) - 1].to_i
+    if exp < -4 || exp >= prec
+      mantissa = scientific[0, marker]
+      num_str = (hash ? mantissa : IyiFormat.trim_fraction(mantissa)) + scientific[marker, scientific.bytesize - marker]
+    else
+      sig = scientific[0, 1] + (marker > 2 ? scientific[2, marker - 2] : "")
+      if exp >= 0
+        fixed = (exp + 1) < prec ? (sig[0, exp + 1] + ".") + sig[exp + 1, (prec - 1) - exp] : sig
+      else
+        fixed = ("0." + ("0" * ((0 - exp) - 1))) + sig
+      end
+      num_str = hash ? (fixed.index('.') ? fixed : fixed + ".") : IyiFormat.trim_fraction(fixed)
+    end
+    
+    sign = ""
+    if (bits.unsafe_shr(63_u64)) != 0_u64
+      sign = "-"
+    elsif plus
+      sign = "+"
+    elsif space
+      sign = " "
+    end
+    total_len = sign.bytesize + num_str.bytesize
+    if total_len >= width
+      return sign + num_str
+    end
+    pad_count = width - total_len
+    if minus
+      (sign + num_str) + (" " * pad_count)
+    elsif zero
+      (sign + ("0" * pad_count)) + num_str
+    else
+      ((" " * pad_count) + sign) + num_str
+    end
+  end
+  # *val* as an integer verb writes it in *base* (2, 8, 10 or 16), with
+  # upper-case digits when *uppercase*; *signed* false never writes a sign.
+  def self.format_int64(val : Int64, base : Int32, uppercase : Bool, signed : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
+    is_negative = val < 0_i64
+    
+    sign = ""
+    if is_negative
+      sign = "-"
+    elsif signed
+      if plus
+        sign = "+"
+      elsif space
+        sign = " "
+      end
+    end
+    
+    prefix = ""
+    if hash && (val != 0_i64)
+      if base == 16
+        prefix = uppercase ? "0X" : "0x"
+      elsif base == 8
+        prefix = "0o"
+      elsif base == 2
+        prefix = "0b"
+      end
+    end
+    
+    digits = ""
+    if val == 0_i64
+      digits = precision == 0 ? "" : "0"
+    else
+      radix = base.to_i64
+      digit_list = [] of Int32
+      temp = val
+      while temp != 0_i64
+        rem = temp % radix
+        d = rem < 0_i64 ? (0_i64 - rem).to_i32 : rem.to_i32
+        digit_list << d
+        temp = temp // radix
+      end
+      bytesize = digit_list.size
+      hex_base = uppercase ? 55 : 87
+      digits = String.new(bytesize) do |buffer|
+        at = 0
+        rev = bytesize - 1
+        while rev >= 0
+          d = digit_list[rev]
+          buffer[at] = d < 10 ? (48 + d).to_u8 : (hex_base + d).to_u8
+          at = at + 1
+          rev = rev - 1
+        end
+      end
+    end
+    
+    
+    if precision >= 0
+      zero = false
+      if digits.bytesize < precision
+        digits = ("0" * (precision - digits.bytesize)) + digits
+      end
+    end
+    
+    total_len = (sign.bytesize + prefix.bytesize) + digits.bytesize
+    if total_len < width
+      pad_count = width - total_len
+      if minus
+        ((sign + prefix) + digits) + (" " * pad_count)
+      elsif zero
+        ((sign + prefix) + ("0" * pad_count)) + digits
+      else
+        (((" " * pad_count) + sign) + prefix) + digits
+      end
+    else
+      (sign + prefix) + digits
+    end
+  end
+  # Width and precision in characters, because `size` is and because
+  # `%-10s` is a column: counted in bytes, a multi-byte string came out
+  # short by one space per extra byte, and a precision cut a character in
+  # half. The prelude's `ljust`/`rjust` decided the same thing.
+  # 
+  # The characters a precision keeps are written into one buffer, as
+  # `each_char` decodes them and `size` counts them: added one at a time
+  # onto a string of their own, the text was copied once per character,
+  # and `%.800000s` of a megabyte took 12.8 s, four times as long for
+  # every doubling.
+  def self.format_string_arg(str : String, minus : Bool, width : Int32, precision : Int32) : String
+    res = str
+    if precision >= 0 && res.size > precision
+      kept = String::Builder.new
+      taken = 0
+      res.each_char do |c|
+        if taken < precision
+          kept << c
+          taken = taken + 1
+        end
+      end
+      res = kept.to_s
+    end
+    if res.size < width
+      pad = " " * (width - res.size)
+      minus ? res + pad : pad + res
+    else
+      res
+    end
+  end
+  # A float under an integer verb is truncated, which is what Ruby, Python
+  # and the other language answer to it. Past an `Int64` the truncation is
+  # the double's own integer, f * 2^e, written whole as Python writes it:
+  # `%d` of 1e30 is 1000000000000000019884624838656, where `to_i64`
+  # panicked "arithmetic overflow". NaN and the infinities have no
+  # integer, and the refusal says that rather than "arithmetic overflow".
+  def self.format_truncated(val : Float64, verb : Char, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
+    bits = IyiFloatText.bits_of(val)
+    exponent_bits = (bits.unsafe_shr(52_u64)) & 2047_u64
+    if exponent_bits == 2047_u64
+      raise("%#{verb} wants a finite number, and #{val} is not one")
+    end
+    if val >= -9223372036854775808.0 && val < 9223372036854775808.0
+      return format_arg(val.to_i64, verb, minus, plus, space, zero, hash, width, precision)
+    end
+    
+    
+    
+    f = (bits & 4503599627370495_u64) | 4503599627370496_u64
+    e = exponent_bits.to_i64.to_i32 - 1075
+    base = (verb == 'x') || (verb == 'X') ? 16 : (verb == 'o' ? 8 : (verb == 'b' ? 2 : 10))
+    if base == 10
+      whole = IyiBig.new(f)
+      whole.shl(e)
+      digits = whole.to_decimal
+    else
+      step = base == 16 ? 4 : (base == 8 ? 3 : 1)
+      digits = ((f.unsafe_shl((e % step).to_u64)).to_s(base)) + ("0" * (e // step))
+    end
+    format_digits((bits.unsafe_shr(63_u64)) != 0_u64 ? "-" + digits : digits, verb, base, minus, plus, space, zero, hash, width, precision)
+  end
+  # `format_int64` for an unsigned value.
+  def self.format_uint64(val : UInt64, base : Int32, uppercase : Bool, signed : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
+    sign = ""
+    if signed
+      if plus
+        sign = "+"
+      end
+      if space && (!plus)
+        sign = " "
+      end
+    end
+    
+    prefix = ""
+    if hash && (val != 0_u64)
+      if base == 16
+        prefix = uppercase ? "0X" : "0x"
+      elsif base == 8
+        prefix = "0o"
+      elsif base == 2
+        prefix = "0b"
+      end
+    end
+    
+    digits = ""
+    if val == 0_u64
+      digits = precision == 0 ? "" : "0"
+    else
+      radix = base.to_u64
+      digit_list = [] of Int32
+      temp = val
+      while temp > 0_u64
+        rem = (temp % radix).to_i64.to_i32
+        digit_list << rem
+        temp = temp // radix
+      end
+      bytesize = digit_list.size
+      hex_base = uppercase ? 55 : 87
+      digits = String.new(bytesize) do |buffer|
+        at = 0
+        rev = bytesize - 1
+        while rev >= 0
+          d = digit_list[rev]
+          buffer[at] = d < 10 ? (48 + d).to_u8 : (hex_base + d).to_u8
+          at = at + 1
+          rev = rev - 1
+        end
+      end
+    end
+    
+    if precision >= 0
+      zero = false
+      if digits.bytesize < precision
+        digits = ("0" * (precision - digits.bytesize)) + digits
+      end
+    end
+    
+    total_len = (sign.bytesize + prefix.bytesize) + digits.bytesize
+    if total_len < width
+      pad_count = width - total_len
+      if minus
+        ((sign + prefix) + digits) + (" " * pad_count)
+      elsif zero
+        ((sign + prefix) + ("0" * pad_count)) + digits
+      else
+        (((" " * pad_count) + sign) + prefix) + digits
+      end
+    else
+      (sign + prefix) + digits
+    end
+  end
+  # An `Int128` or `UInt128`: an integer verb writes its digits, which may
+  # not fit 64 bits; a float verb its nearest double, as `%f` of an
+  # `Int64` is.
+  def self.format_wide(val, verb : Char, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
+    base = case verb
+    when 'd', 'i', 'u'
+      10
+    when 'x', 'X'
+      16
+    when 'o'
+      8
+    when 'b'
+      2
+    else
+      0
+    end
+    if base == 0
+      if ((((verb == 'f') || (verb == 'e')) || (verb == 'E')) || (verb == 'g')) || (verb == 'G')
+        return format_arg(val.to_f64, verb, minus, plus, space, zero, hash, width, precision)
+      end
+    
+    
+    
+    
+      if (verb == 's') || (verb == 'p')
+        return format_string_arg(verb == 'p' ? val.inspect : val.to_s, minus, width, precision)
+      end
+      if verb == 'c'
+        return format_char_arg(code_point(val), minus, width)
+      end
+      raise("unknown format specifier '%#{verb}'")
+    end
+    
+    
+    text = (verb == 'u') && val < 0 ? val.unsafe_to_u128.to_s(base) : val.to_s(base)
+    format_digits(text, verb, base, minus, plus, space, zero, hash, width, precision)
+  end
+  # A numeric verb is a claim about the argument, and an argument that is
+  # not a number contradicts it: `%d` of "abc" printed abc, `%f` of a
+  # `Char` printed the character, and the caller who had mistyped the
+  # argument order saw their strings where their numbers should be and
+  # nothing said so.
+  def self.not_a_number(val, verb : Char) : NoReturn
+    raise("%#{verb} wants a number, and #{val.inspect} is a #{val.class}")
+  end
+  # A decimal's fraction without its trailing zeros, and without its point
+  # when nothing is left after it: `%g`'s trim.
+  def self.trim_fraction(text : String) : String
+    if text.index('.')
+    else
+      return text
+    end
+    stop = text.bytesize
+    while stop > 0 && (text.to_unsafe[stop - 1] == 48_u8)
+      stop = stop - 1
+    end
+    if stop > 0 && (text.to_unsafe[stop - 1] == 46_u8)
+      stop = stop - 1
+    end
+    text[0, stop]
+  end
+end
+
+class ::String
+  # This string as a format, with the arguments in *args*.
+  # 
+  # ```iyi
+  # import std/format
+  # 
+  # "%d/%d" % {1, 2} # => "1/2"
+  # ```
+  def %(args : Tuple) : String
+    Std::Format.sprintf(self, *args)
+  end
+  # This string as a format with one argument *arg*; an array is the
+  # argument list, as `sprintf(format, array)` takes it.
+  # 
+  # ```iyi
+  # import std/format
+  # 
+  # "%05.1f" % 3.14159   # => "003.1"
+  # "%s|%s" % ["a", "b"] # => "a|b"
+  # ```
+  def %(arg) : String
+    Std::Format.sprintf(self, arg)
+  end
+  # This string as a format, with the arguments *args*.
+  def %(*args : *T) : String forall T
+    Std::Format.sprintf(self, *args)
+  end
+  # `sprintf(format_string, *args)`.
+  # 
+  # ```iyi
+  # import std/format
+  # 
+  # String.format("%s=%d", "x", 1) # => "x=1"
+  # ```
+  def self.format(format_string : String, *args : *T) : String forall T
+    Std::Format.sprintf(format_string, *args)
+  end
+end
+
+::IyiFloatText::MAX_PLACES = 400

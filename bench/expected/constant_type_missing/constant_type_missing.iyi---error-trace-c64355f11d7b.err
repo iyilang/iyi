@@ -1,0 +1,5 @@
+In constant_type_missing.iyi:1:9
+
+ 1 | LIMIT : Missing = 1
+             ^------
+Error: undefined constant Missing

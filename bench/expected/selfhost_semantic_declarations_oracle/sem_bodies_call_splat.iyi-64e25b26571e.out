@@ -1,0 +1,10 @@
+Def: add
+  visibility: public
+  abstract: false
+  args: [a : Int32, b : Int32]
+  return_type: Int32
+Def: forward
+  visibility: public
+  abstract: false
+  args: [values : *T]
+  return_type: Int32

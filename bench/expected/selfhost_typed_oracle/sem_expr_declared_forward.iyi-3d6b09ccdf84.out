@@ -1,0 +1,63 @@
+6:1 ClassDef Nil
+7:3 Def Nil
+11:1 Def Nil
+15:1 Def Nil
+19:1 Def Nil
+23:1 Def Nil
+27:1 Def Nil
+31:1 Def Nil
+35:1 Def Nil
+39:1 Def Nil
+43:1 Def Nil
+47:1 Def Nil
+51:1 Def Nil
+56:1 Def Nil
+60:1 Def Nil
+64:1 Def Nil
+68:1 Def Nil
+72:1 Def Nil
+79:1 Def Nil
+83:1 Def Nil
+87:1 Def Nil
+97:1 TypeDeclaration Int32
+97:1 Var (Int32 | String)
+97:5 Union (Int32 | String)
+97:5 Path Int32
+97:13 Path String
+97:22 NumberLiteral Int32
+98:1 Assign (Int32 | String)
+98:1 Var (Int32 | String)
+98:5 Call (Int32 | String)
+98:9 Block (Int32 | String)
+98:11 Var (Int32 | String)
+99:1 Assign (Int32 | String)
+99:1 Var (Int32 | String)
+99:5 Call (Int32 | String)
+99:9 Block (Int32 | String)
+99:11 Var (Int32 | String)
+100:1 Assign (Int32 | String)
+100:1 Var (Int32 | String)
+100:5 Call (Int32 | String)
+100:9 Block (Int32 | String)
+100:11 Var (Int32 | String)
+101:1 Assign (Int32 | String)
+101:1 Var (Int32 | String)
+101:5 Call (Int32 | String)
+101:9 Block (Int32 | String)
+101:11 Var (Int32 | String)
+102:1 Assign (Int32 | String)
+102:1 Var (Int32 | String)
+102:5 Call (Int32 | String)
+102:9 Block (Int32 | String)
+102:11 Var (Int32 | String)
+103:1 Assign (Int32 | String)
+103:1 Var (Int32 | String)
+103:5 Call (Int32 | String)
+103:9 Block (Int32 | String)
+103:11 Var (Int32 | String)
+104:1 Assign String
+104:1 Var String
+104:5 StringLiteral String
+105:1 Assign (Int32 | String)
+105:1 Var (Int32 | String)
+105:5 Call (Int32 | String)

@@ -1,0 +1,33 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/thread_local_beside_prelude.hosted",
+   "thread_local_struct.iyi-e136d58fbd7b.0"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_beside_prelude.hosted.txt",
+   "thread_local_struct.iyi-e136d58fbd7b.1"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_guessed.hosted",
+   "thread_local_struct.iyi-e136d58fbd7b.2"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_guessed.hosted.txt",
+   "thread_local_struct.iyi-e136d58fbd7b.3"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_values.native-boundary-compiler",
+   "thread_local_struct.iyi-e136d58fbd7b.4.gz"
+  ],
+  [
+   "@TMP0@/boundary/union_lock.iyi",
+   "thread_local_struct.iyi-e136d58fbd7b.5"
+  ],
+  [
+   "@TMP0@/boundary/union_lock_second.iyi",
+   "thread_local_struct.iyi-e136d58fbd7b.6"
+  ]
+ ],
+ "program": "@TMP0@/boundary/thread_local_struct.hosted"
+}

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_private_inherited.iyi:12:26
+
+ 12 | puts VisPrivateChild.new.sec
+                               ^--
+Error: private method 'sec' called for VisPrivateBase

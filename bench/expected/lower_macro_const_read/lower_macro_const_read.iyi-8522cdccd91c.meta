@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_macro_const_read.cross.x86_64-pc-windows-msvc.ll",
+   "lower_macro_const_read.iyi-8522cdccd91c.0"
+  ],
+  [
+   "@TMP0@/lower_macro_const_read.cross.x86_64-pc-windows-msvc.o",
+   "lower_macro_const_read.iyi-8522cdccd91c.1"
+  ]
+ ]
+}

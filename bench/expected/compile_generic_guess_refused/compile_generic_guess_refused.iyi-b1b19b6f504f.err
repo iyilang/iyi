@@ -1,0 +1,15 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_generic_guess_refused.iyi:6:5
+
+ 6 | @value = helper
+     ^-----
+Error: can't infer the type of instance variable '@value' of GuessIncluder
+
+Could you add a type annotation like this
+
+    class GuessIncluder
+      @value : Type
+    end
+
+replacing `Type` with the expected type of `@value`?

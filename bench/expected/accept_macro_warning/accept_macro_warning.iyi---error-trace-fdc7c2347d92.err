@@ -1,0 +1,13 @@
+In accept_macro_warning.iyi:7:14
+
+ 7 | puts checked(1)
+                  ^
+Warning: look at this
+
+In accept_macro_warning.iyi:3:6
+
+ 3 | {% warning "and at the call" %}
+        ^
+Warning: and at the call
+
+A total of 2 warnings were found.

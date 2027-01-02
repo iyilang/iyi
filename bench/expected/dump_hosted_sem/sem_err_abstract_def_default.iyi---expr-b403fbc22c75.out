@@ -1,0 +1,1 @@
+ERROR: abstract `def Counter#step(by = 1)` must be implemented by Plain

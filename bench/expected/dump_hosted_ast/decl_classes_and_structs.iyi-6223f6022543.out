@@ -1,0 +1,89 @@
+Expressions keyword=none
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Animal global=false
+    body:
+      Def name="name"
+        return_type:
+          Path names=String global=false
+        body:
+          StringLiteral value="animal"
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Dog global=false
+    superclass:
+      Path names=Animal global=false
+    body:
+      Def name="name"
+        return_type:
+          Path names=String global=false
+        body:
+          StringLiteral value="dog"
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Container global=false
+    type_vars=[T]
+    body:
+      Def name="item"
+        return_type:
+          Path names=T global=false
+        body:
+          InstanceVar name="@item"
+  ClassDef struct=false abstract=false
+    name:
+      Path names=SubContainer global=false
+    type_vars=[T]
+    superclass:
+      Generic
+        name:
+          Path names=Container global=false
+        type_vars:
+          Path names=T global=false
+    body:
+      Nop
+  ClassDef struct=false abstract=false splat=0
+    name:
+      Path names=VarContainer global=false
+    type_vars=[T]
+    body:
+      Nop
+  ClassDef struct=false abstract=true
+    name:
+      Path names=Shape global=false
+    body:
+      Def name="area" abstract=true
+        return_type:
+          Path names=Float64 global=false
+        body:
+          Nop
+  ClassDef struct=true abstract=false
+    name:
+      Path names=Point global=false
+    body:
+      Def name="x"
+        return_type:
+          Path names=Int32 global=false
+        body:
+          NumberLiteral value="0" kind=i32
+  ClassDef struct=true abstract=false
+    name:
+      Path names=Pair global=false
+    type_vars=[A, B]
+    body:
+      Def name="left"
+        return_type:
+          Path names=A global=false
+        body:
+          InstanceVar name="@left"
+  ClassDef struct=true abstract=true
+    name:
+      Path names=ValueObject global=false
+    body:
+      Nop
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Recursive global=false
+    superclass:
+      Self
+    body:
+      Nop

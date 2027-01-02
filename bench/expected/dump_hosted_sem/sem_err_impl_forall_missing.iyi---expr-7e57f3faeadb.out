@@ -1,0 +1,1 @@
+ERROR: T is not a type here. To implement Show for every Box, introduce the parameters with `forall`: `impl Show for Box(T) forall T`

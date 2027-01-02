@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_block_nest_17_refused.iyi:18:5
+
+ 18 | f(x.nxt) { yield }
+      ^
+Error: recursive block expansion: blocks that yield are always inlined, and this call leads to an infinite inlining

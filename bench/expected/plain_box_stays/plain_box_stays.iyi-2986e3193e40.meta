@@ -1,0 +1,33 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/parallel_int.native-boundary-compiler",
+   "plain_box_stays.iyi-2986e3193e40.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.hosted",
+   "plain_box_stays.iyi-2986e3193e40.1"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.hosted.txt",
+   "plain_box_stays.iyi-2986e3193e40.2"
+  ],
+  [
+   "@TMP0@/boundary/share_crossing_unknown.hosted.txt",
+   "plain_box_stays.iyi-2986e3193e40.3"
+  ],
+  [
+   "@TMP0@/boundary/share_crossing_unknown.iyi",
+   "plain_box_stays.iyi-2986e3193e40.4"
+  ],
+  [
+   "@TMP0@/boundary/share_serial_unknown.hosted.txt",
+   "plain_box_stays.iyi-2986e3193e40.5"
+  ],
+  [
+   "@TMP0@/boundary/share_serial_unknown.iyi",
+   "plain_box_stays.iyi-2986e3193e40.6"
+  ]
+ ],
+ "program": "@TMP0@/boundary/plain_box_stays.hosted"
+}

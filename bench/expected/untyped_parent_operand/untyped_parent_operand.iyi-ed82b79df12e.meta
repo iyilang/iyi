@@ -1,0 +1,29 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/untyped_parent_assign.hosted.txt",
+   "untyped_parent_operand.iyi-ed82b79df12e.0"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block.iyi",
+   "untyped_parent_operand.iyi-ed82b79df12e.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_of_untyped.iyi",
+   "untyped_parent_operand.iyi-ed82b79df12e.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_sig.iyi",
+   "untyped_parent_operand.iyi-ed82b79df12e.3"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_statement.hosted.txt",
+   "untyped_parent_operand.iyi-ed82b79df12e.4"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_tuple.hosted.txt",
+   "untyped_parent_operand.iyi-ed82b79df12e.5"
+  ]
+ ]
+}

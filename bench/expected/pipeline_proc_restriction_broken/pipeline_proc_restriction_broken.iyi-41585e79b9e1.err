@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_proc_restriction_broken.iyi:11:30
+
+ 11 | Sel(Box, Int32).new(Box.new, ->(x : String) { x.empty? })
+                                   ^
+Error: expected argument #2 to 'Sel(Box, Int32).new' to be Proc(Int32, Bool), not Proc(String, Bool)
+
+Overloads are:
+ - Sel(I, T).new(iter : I, func : (T -> Bool))

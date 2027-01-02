@@ -1,0 +1,21 @@
+int32
+int32
+int32
+float32
+Tuple(Int64, Int64)
+Tuple(Int32, Int32)
+Tuple(UInt64, UInt64)
+Tuple(UInt64, UInt64)
+Int8
+Int32
+first
+nested
+abstract
+abstract
+number
+nested
+nested
+nested
+String
+String
+Tuple(Char, Int64)

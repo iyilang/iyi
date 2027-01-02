@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_primitive_parent_refused.iyi:5:8
+
+ 5 | struct Storage(T)
+            ^
+Error: BUG: Expected reference_storage_type to inherit from Value

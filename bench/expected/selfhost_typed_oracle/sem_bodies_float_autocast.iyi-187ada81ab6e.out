@@ -1,0 +1,17 @@
+1:1 Def Nil
+5:1 Def Nil
+9:1 TypeDeclaration Int32
+9:1 Var Int32
+9:5 Path Int32
+9:13 NumberLiteral Int32
+10:1 Assign Int16
+10:1 Var Int16
+10:5 NumberLiteral Int16
+11:1 Assign Float64
+11:1 Var Float64
+11:5 Call Float64
+11:10 Var Int32
+12:1 Assign Float32
+12:1 Var Float32
+12:5 Call Float32
+12:12 Var Int16

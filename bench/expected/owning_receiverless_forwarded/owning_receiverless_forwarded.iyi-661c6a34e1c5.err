@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In owning_receiverless_forwarded.iyi:45:17
+
+ 45 | with_value(&block)
+                  ^----
+Error: the block Cell#with_value runs behind the Cell's lock is given a proc, `&block`, and what a proc captured is not written in its type: give it the block itself, written here, so what it captures is checked (SPEC.md III.4.4)

@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_type_path.o -o @TMP0@/lowglob_type_path  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

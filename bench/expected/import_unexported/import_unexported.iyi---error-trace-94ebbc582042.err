@@ -1,0 +1,5 @@
+In import_unexported.iyi:3:1
+
+ 3 | import shop/stock::{Item, Shelf}
+     ^
+Error: Shop::Stock does not export `Shelf`. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)

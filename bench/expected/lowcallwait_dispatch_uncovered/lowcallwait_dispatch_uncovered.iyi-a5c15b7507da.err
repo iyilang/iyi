@@ -1,0 +1,11 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/lowcallwait_dispatch_uncovered.iyi:13:9
+
+ 13 | consume(choose(true))
+              ^-----
+Error: expected argument #1 to 'consume' to be Int32, not (Bool | Int32)
+
+Overloads are:
+ - consume(value : Int32)
+ - consume(value : String)

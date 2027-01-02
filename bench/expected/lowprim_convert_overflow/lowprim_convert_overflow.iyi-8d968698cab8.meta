@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_convert_overflow.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_convert_overflow.iyi-8d968698cab8.0"
+  ],
+  [
+   "@TMP0@/lowprim_convert_overflow.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_convert_overflow.iyi-8d968698cab8.1"
+  ]
+ ]
+}

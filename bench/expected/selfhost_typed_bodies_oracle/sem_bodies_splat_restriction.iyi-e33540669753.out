@@ -1,0 +1,7 @@
+1:1 plain()|2:3 NumberLiteral Int32
+5:1 take(Int32,Int32)|6:3 Expressions Int32
+5:1 take(Int32,Int32)|5:26 Assign Tuple(Int32)
+5:1 take(Int32,Int32)|5:26 Var Tuple(Int32)
+5:1 take(Int32,Int32)|5:26 TupleLiteral Tuple(Int32)
+5:1 take(Int32,Int32)|5:1 Var Int32
+5:1 take(Int32,Int32)|6:3 Var Int32

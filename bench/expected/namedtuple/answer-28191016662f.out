@@ -1,0 +1,49 @@
+Bool false
+Bool true
+Int32 3
+Nil nil
+Nil nil
+String "ann"
+NamedTuple(x: Int32, y: Int32) {x: 1, y: 2}
+NamedTuple(name: String, n: Int32) {name: "ann", n: 3}
+Nil nil
+Nil nil ["1", "2"]
+Nil nil ["a", "b"]
+Nil nil ["a", "b"]
+Nil nil ["name", "n"]
+(String | Nil) "early" []
+Nil nil
+Nil nil ["1", "2"]
+Nil nil ["1", "2"]
+Nil nil ["name-ann-1", "n-3-2"]
+Nil nil ["a-nil-2", "b-{1, 2}-3"]
+Nil nil
+Bool false
+Bool false
+(Array(String) | Tuple(Int32, Int32) | Nil) nil []
+Int32 1
+(Array(String) | Int32) 1 []
+(Int32 | Tuple(Int32, Int32) | Nil) nil
+(String | Tuple(Int32, Int32) | Nil) "a"
+Bool true
+Bool false
+String "{a: nil, b: {1, 2}}"
+String "{name: \"ann\", n: 3}"
+Tuple(Symbol, Symbol) {:x, :y}
+Tuple(Symbol, Symbol) {:name, :n}
+NamedTuple(x: Int32, y: Int32, name: Int32, other: String) {x: 1, y: 2, name: 1, other: "b"}
+NamedTuple(name: String, n: Int32) {name: "ann", n: 3}
+NamedTuple(name: Int32, other: String, a: Nil, b: Tuple(Int32, Int32)) {name: 1, other: "b", a: nil, b: {1, 2}}
+NamedTuple(x: Int32, y: Int32) {x: 1, y: 2}
+Bool true
+Bool true
+Int32 2
+Int32 2
+Array(Tuple(Symbol, Tuple(Int32, Int32) | Nil)) [{:a, nil}, {:b, {1, 2}}]
+Array(Tuple(Symbol, Int32 | String)) [{:name, "ann"}, {:n, 3}]
+Hash(Symbol, Tuple(Int32, Int32) | Nil) {:a => nil, :b => {1, 2}}
+Hash(Symbol, Int32 | String) {:name => "ann", :n => 3}
+String "{x: 1, y: 2}"
+String "{name: \"ann\", n: 3}"
+Tuple(Int32, Int32) {1, 2}
+Tuple(String, Int32) {"ann", 3}

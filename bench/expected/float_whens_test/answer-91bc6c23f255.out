@@ -1,0 +1,2 @@
+ok - accepts a when on a float literal out of Float64's range
+1 named tests: 1 passed, 0 failed

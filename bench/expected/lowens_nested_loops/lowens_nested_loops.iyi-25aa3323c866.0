@@ -1,0 +1,123 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%landing_pad = type { ptr, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*work:Int32"() #4
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define internal i32 @__crystal_personality(i32 %version, i32 %actions, i64 %exception_class, ptr %exception_object, ptr %context) #1 {
+entry:
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i64 @__crystal_get_exception(ptr %exception) #1 {
+entry:
+  ret i64 0
+}
+
+; Function Attrs: noreturn uwtable
+define internal void @__crystal_raise(ptr %exception) #2 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @"*work:Int32"() #1 personality ptr @__crystal_personality {
+entry:
+  br label %while
+
+rescue:                                           ; preds = %rescue1
+  %0 = landingpad %landing_pad
+          cleanup
+  %1 = extractvalue %landing_pad %0, 0
+  %2 = extractvalue %landing_pad %0, 1
+  %3 = call i64 @__crystal_get_exception(ptr %1)
+  %4 = inttoptr i64 %3 to ptr
+  %5 = call i32 @putchar(i32 97)
+  call void @__crystal_raise(ptr %1)
+  unreachable
+
+while:                                            ; preds = %entry
+  br label %while2
+
+rescue1:                                          ; preds = %rescue3
+  %6 = landingpad %landing_pad
+          cleanup
+  %7 = extractvalue %landing_pad %6, 0
+  %8 = extractvalue %landing_pad %6, 1
+  %9 = call i64 @__crystal_get_exception(ptr %7)
+  %10 = inttoptr i64 %9 to ptr
+  %11 = call i32 @putchar(i32 98)
+  invoke void @__crystal_raise(ptr %7)
+          to label %invoke_out5 unwind label %rescue
+
+while2:                                           ; preds = %while
+  %12 = call i32 @putchar(i32 99)
+  br label %exit
+
+rescue3:                                          ; No predecessors!
+  %13 = landingpad %landing_pad
+          cleanup
+  %14 = extractvalue %landing_pad %13, 0
+  %15 = extractvalue %landing_pad %13, 1
+  %16 = call i64 @__crystal_get_exception(ptr %14)
+  %17 = inttoptr i64 %16 to ptr
+  %18 = call i32 @putchar(i32 99)
+  invoke void @__crystal_raise(ptr %14)
+          to label %invoke_out unwind label %rescue1
+
+exit:                                             ; preds = %while2
+  %19 = call i32 @putchar(i32 100)
+  %20 = call i32 @putchar(i32 98)
+  br label %exit4
+
+invoke_out:                                       ; preds = %rescue3
+  unreachable
+
+exit4:                                            ; preds = %exit
+  %21 = call i32 @putchar(i32 101)
+  br label %exit6
+
+invoke_out5:                                      ; preds = %rescue1
+  unreachable
+
+exit6:                                            ; preds = %exit4
+  %22 = phi i32 [ 7, %exit4 ]
+  %23 = call i32 @putchar(i32 97)
+  ret i32 %22
+}
+
+declare i32 @putchar(i32)
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable "probe-stack"="inline-asm" }
+attributes #2 = { noreturn uwtable "probe-stack"="inline-asm" }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

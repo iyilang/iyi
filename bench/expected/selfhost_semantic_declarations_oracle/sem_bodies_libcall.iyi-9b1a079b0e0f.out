@@ -1,0 +1,17 @@
+Type: LibC (lib)
+  visibility: public
+  abstract: false
+  Def: abs
+    visibility: public
+    real_name: abs
+    varargs: false
+    abstract: false
+    args: [x]
+    return_type: Int32
+  Def: fill
+    visibility: public
+    real_name: fill
+    varargs: false
+    abstract: false
+    args: [v]
+    return_type: Int32

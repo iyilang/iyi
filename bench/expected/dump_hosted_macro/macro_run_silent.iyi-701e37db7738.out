@@ -1,0 +1,2 @@
+error 3:6 message="Error executing run (exit code: 7): ./macro_run/silent \n\nGot no output."
+output text="  "

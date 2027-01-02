@@ -1,0 +1,60 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal i32 @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %x = alloca i32, align 4
+  %y = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i32 3, ptr %x, align 4
+  br label %while
+
+while:                                            ; preds = %body, %entry
+  %0 = load i32, ptr %x, align 4
+  %1 = icmp sgt i32 %0, 0
+  br i1 %1, label %body, label %fail
+
+body:                                             ; preds = %while
+  %2 = load i32, ptr %x, align 4
+  %3 = add i32 48, %2
+  %4 = call i32 @putchar(i32 %3)
+  %5 = load i32, ptr %x, align 4
+  %6 = sub i32 %5, 1
+  store i32 %6, ptr %x, align 4
+  br label %while
+
+fail:                                             ; preds = %while
+  %7 = call i32 @putchar(i32 97)
+  store i32 49, ptr %y, align 4
+  %8 = load i32, ptr %y, align 4
+  %9 = add i32 %8, 1
+  store i32 %9, ptr %y, align 4
+  %10 = load i32, ptr %y, align 4
+  %11 = call i32 @putchar(i32 %10)
+  %12 = call i32 @putchar(i32 90)
+  %13 = call i32 @putchar(i32 10)
+  ret i32 %13
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  %0 = call i32 @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+declare i32 @putchar(i32)
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }

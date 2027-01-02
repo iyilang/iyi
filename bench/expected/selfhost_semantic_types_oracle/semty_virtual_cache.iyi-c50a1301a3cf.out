@@ -1,0 +1,10 @@
+Dog.virtual_type_made? => false
+Animal.virtual_type_made? => false
+Animal.virtual_identical => true
+Animal.virtual_type => Animal+
+Animal.virtual_type_made? => true
+Dog.virtual_identical => true
+Dog.virtual_type_made? => false
+same_merge(Int32, String, String, Int32) => true
+same_merge(Dog, Cat, Cat, Dog) => true
+same_merge(Animal, Dog, Dog, Animal) => true

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_undefined_type.iyi:3:12
+
+ 3 | @thing : UndefinedTypeInGeneric
+              ^---------------------
+Error: undefined constant UndefinedTypeInGeneric

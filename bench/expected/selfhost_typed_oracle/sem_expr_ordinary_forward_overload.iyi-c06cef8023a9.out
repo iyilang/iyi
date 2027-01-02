@@ -1,0 +1,7 @@
+1:1 ClassDef Nil
+4:1 Def Nil
+8:1 Def Nil
+12:1 ClassDef Nil
+15:1 Call String
+15:17 Call OrdinarySpecific
+15:17 Path OrdinarySpecific.class

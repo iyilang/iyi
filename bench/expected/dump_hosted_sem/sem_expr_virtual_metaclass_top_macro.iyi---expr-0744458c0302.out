@@ -1,0 +1,32 @@
+Expressions: Int32
+  Macro: Nil
+  ClassDef: Nil
+    name: User
+  ClassDef: Nil
+    name: Admin
+  Def: Nil
+    name: pick
+  Call: Int32
+    name: own
+    obj:
+      Call: User+.class
+        name: pick
+        args:
+          BoolLiteral: Bool
+            value: true
+        target_def: pick: User+.class
+        target_body:
+          If: User+.class
+            cond:
+              Var: Bool
+                name: flag
+            then:
+              Path: User.class
+                names: [User]
+            else:
+              Path: Admin.class
+                names: [Admin]
+    target_def: own: Int32
+    target_body:
+      NumberLiteral: Int32
+        value: 70

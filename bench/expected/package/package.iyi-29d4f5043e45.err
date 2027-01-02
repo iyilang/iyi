@@ -1,0 +1,7 @@
+In bench/fixtures/link_libraries/package.iyi:3:1
+
+ 3 | @[Link("zork", pkg_config: "zork-package", static: true)]
+     ^
+Warning: specifying static linking for individual libraries is deprecated
+
+A total of 1 warnings were found.

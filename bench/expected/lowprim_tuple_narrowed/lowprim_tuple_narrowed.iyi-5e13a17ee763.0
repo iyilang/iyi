@@ -1,0 +1,309 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(Problem | Tuple(Int32, Int32))" = type { i32, [1 x i64] }
+%"(NamedTuple(left: Int32, right: Int32) | Problem)" = type { i32, [1 x i64] }
+%"Tuple(Int32, Int32)" = type { i32, i32 }
+%"NamedTuple(left: Int32, right: Int32)" = type { i32, i32 }
+%Problem = type { i32 }
+
+@"'left'" = private constant { i32, i32, i32, [5 x i8] } { i32 1, i32 4, i32 4, [5 x i8] c"left\00" }
+@"'right'" = private constant { i32, i32, i32, [6 x i8] } { i32 1, i32 5, i32 5, [6 x i8] c"right\00" }
+@":symbol_table" = internal constant [2 x ptr] [ptr @"'left'", ptr @"'right'"]
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Tuple(Int32, Int32):type_id" = internal constant i32 28
+@"Problem:type_id" = internal constant i32 35
+@"NamedTuple(left: Int32, right: Int32):type_id" = internal constant i32 30
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %pair = alloca %"(Problem | Tuple(Int32, Int32))", align 8
+  %__temp_1 = alloca i1, align 1
+  %named = alloca %"(NamedTuple(left: Int32, right: Int32) | Problem)", align 8
+  %__temp_2 = alloca i1, align 1
+  %plain = alloca %"Tuple(Int32, Int32)", align 8
+  %__temp_3 = alloca i1, align 1
+  %0 = alloca %"(Problem | Tuple(Int32, Int32))", align 8
+  %1 = alloca %"(NamedTuple(left: Int32, right: Int32) | Problem)", align 8
+  %2 = alloca %"Tuple(Int32, Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %3 = call %"(Problem | Tuple(Int32, Int32))" @.2A.tuple_result.3C.Bool.3E..3A..28.Problem.20..7C..20.Tuple.28.Int32.2C..20.Int32.29..29.(i1 true) #3
+  store %"(Problem | Tuple(Int32, Int32))" %3, ptr %0, align 8
+  %4 = load %"(Problem | Tuple(Int32, Int32))", ptr %0, align 8
+  store %"(Problem | Tuple(Int32, Int32))" %4, ptr %pair, align 8
+  %5 = getelementptr inbounds i8, ptr %pair, i64 4
+  store i32 0, ptr %5, align 4
+  %6 = getelementptr inbounds %"(Problem | Tuple(Int32, Int32))", ptr %pair, i32 0, i32 0
+  %7 = load i32, ptr %6, align 4
+  %8 = load i32, ptr @"Problem:type_id", align 4
+  %9 = icmp eq i32 %8, %7
+  br i1 %9, label %then, label %else
+
+then:                                             ; preds = %entry
+  call void @exit(i32 1)
+  unreachable
+
+else:                                             ; preds = %entry
+  %10 = getelementptr inbounds %"(Problem | Tuple(Int32, Int32))", ptr %pair, i32 0, i32 1
+  %11 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %10, i32 0, i32 0
+  %12 = load i32, ptr %11, align 4
+  %13 = icmp eq i32 %12, 123456789
+  store i1 %13, ptr %__temp_1, align 1
+  br i1 %13, label %then3, label %else4
+
+then1:                                            ; preds = %exit
+  br label %exit5
+
+else2:                                            ; preds = %exit
+  call void @exit(i32 2)
+  unreachable
+
+then3:                                            ; preds = %else
+  %14 = getelementptr inbounds %"(Problem | Tuple(Int32, Int32))", ptr %pair, i32 0, i32 1
+  %15 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %14, i32 0, i32 1
+  %16 = load i32, ptr %15, align 4
+  %17 = icmp eq i32 %16, 17
+  br label %exit
+
+else4:                                            ; preds = %else
+  %18 = load i1, ptr %__temp_1, align 1
+  br label %exit
+
+exit:                                             ; preds = %else4, %then3
+  %19 = phi i1 [ %17, %then3 ], [ %18, %else4 ]
+  br i1 %19, label %then1, label %else2
+
+exit5:                                            ; preds = %then1
+  %20 = call %"(NamedTuple(left: Int32, right: Int32) | Problem)" @.2A.named_result.3C.Bool.3E..3A..28.NamedTuple.28.left.3A..20.Int32.2C..20.right.3A..20.Int32.29..20..7C..20.Problem.29.(i1 true) #3
+  store %"(NamedTuple(left: Int32, right: Int32) | Problem)" %20, ptr %1, align 8
+  %21 = load %"(NamedTuple(left: Int32, right: Int32) | Problem)", ptr %1, align 8
+  store %"(NamedTuple(left: Int32, right: Int32) | Problem)" %21, ptr %named, align 8
+  %22 = getelementptr inbounds i8, ptr %named, i64 4
+  store i32 0, ptr %22, align 4
+  %23 = getelementptr inbounds %"(NamedTuple(left: Int32, right: Int32) | Problem)", ptr %named, i32 0, i32 0
+  %24 = load i32, ptr %23, align 4
+  %25 = load i32, ptr @"Problem:type_id", align 4
+  %26 = icmp eq i32 %25, %24
+  br i1 %26, label %then6, label %else7
+
+then6:                                            ; preds = %exit5
+  call void @exit(i32 4)
+  unreachable
+
+else7:                                            ; preds = %exit5
+  %27 = getelementptr inbounds %"(NamedTuple(left: Int32, right: Int32) | Problem)", ptr %named, i32 0, i32 1
+  %28 = getelementptr inbounds %"NamedTuple(left: Int32, right: Int32)", ptr %27, i32 0, i32 0
+  %29 = load i32, ptr %28, align 4
+  %30 = icmp eq i32 %29, 987654321
+  store i1 %30, ptr %__temp_2, align 1
+  br i1 %30, label %then10, label %else11
+
+then8:                                            ; preds = %exit12
+  br label %exit13
+
+else9:                                            ; preds = %exit12
+  call void @exit(i32 5)
+  unreachable
+
+then10:                                           ; preds = %else7
+  %31 = getelementptr inbounds %"(NamedTuple(left: Int32, right: Int32) | Problem)", ptr %named, i32 0, i32 1
+  %32 = getelementptr inbounds %"NamedTuple(left: Int32, right: Int32)", ptr %31, i32 0, i32 1
+  %33 = load i32, ptr %32, align 4
+  %34 = icmp eq i32 %33, 23
+  br label %exit12
+
+else11:                                           ; preds = %else7
+  %35 = load i1, ptr %__temp_2, align 1
+  br label %exit12
+
+exit12:                                           ; preds = %else11, %then10
+  %36 = phi i1 [ %34, %then10 ], [ %35, %else11 ]
+  br i1 %36, label %then8, label %else9
+
+exit13:                                           ; preds = %then8
+  %37 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %2, i32 0, i32 0
+  store i32 31, ptr %37, align 4
+  %38 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %2, i32 0, i32 1
+  store i32 37, ptr %38, align 4
+  %39 = load %"Tuple(Int32, Int32)", ptr %2, align 4
+  store %"Tuple(Int32, Int32)" %39, ptr %plain, align 4
+  %40 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %plain, i32 0, i32 0
+  %41 = load i32, ptr %40, align 4
+  %42 = icmp eq i32 %41, 31
+  store i1 %42, ptr %__temp_3, align 1
+  br i1 %42, label %then16, label %else17
+
+then14:                                           ; preds = %exit18
+  br label %exit19
+
+else15:                                           ; preds = %exit18
+  call void @exit(i32 6)
+  unreachable
+
+then16:                                           ; preds = %exit13
+  %43 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %plain, i32 0, i32 1
+  %44 = load i32, ptr %43, align 4
+  %45 = icmp eq i32 %44, 37
+  br label %exit18
+
+else17:                                           ; preds = %exit13
+  %46 = load i1, ptr %__temp_3, align 1
+  br label %exit18
+
+exit18:                                           ; preds = %else17, %then16
+  %47 = phi i1 [ %45, %then16 ], [ %46, %else17 ]
+  br i1 %47, label %then14, label %else15
+
+exit19:                                           ; preds = %then14
+  call void @exit(i32 7)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal %"(Problem | Tuple(Int32, Int32))" @.2A.tuple_result.3C.Bool.3E..3A..28.Problem.20..7C..20.Tuple.28.Int32.2C..20.Int32.29..29.(i1 %ok) #0 {
+alloca:
+  %0 = alloca %"Tuple(Int32, Int32)", align 8
+  %1 = alloca %"(Problem | Tuple(Int32, Int32))", align 8
+  %2 = alloca %Problem, align 8
+  %3 = alloca %"(Problem | Tuple(Int32, Int32))", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %ok, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %0, i32 0, i32 0
+  store i32 123456789, ptr %4, align 4
+  %5 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %0, i32 0, i32 1
+  store i32 17, ptr %5, align 4
+  %6 = load i32, ptr @"Tuple(Int32, Int32):type_id", align 4
+  %7 = getelementptr inbounds %"(Problem | Tuple(Int32, Int32))", ptr %1, i32 0, i32 0
+  store i32 %6, ptr %7, align 4
+  %8 = getelementptr inbounds %"(Problem | Tuple(Int32, Int32))", ptr %1, i32 0, i32 1
+  %9 = load %"Tuple(Int32, Int32)", ptr %0, align 4
+  store %"Tuple(Int32, Int32)" %9, ptr %8, align 4
+  %10 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %10, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %11 = call %Problem @.2A.Problem.3A..3A.new.3C.Int32.3E..3A.Problem(i32 1)
+  store %Problem %11, ptr %2, align 4
+  %12 = load i32, ptr @"Problem:type_id", align 4
+  %13 = getelementptr inbounds %"(Problem | Tuple(Int32, Int32))", ptr %3, i32 0, i32 0
+  store i32 %12, ptr %13, align 4
+  %14 = getelementptr inbounds %"(Problem | Tuple(Int32, Int32))", ptr %3, i32 0, i32 1
+  %15 = load %Problem, ptr %2, align 4
+  store %Problem %15, ptr %14, align 4
+  %16 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %16, align 4
+  %17 = getelementptr inbounds i8, ptr %3, i64 12
+  store i32 0, ptr %17, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %18 = phi ptr [ %1, %then ], [ %3, %else ]
+  %19 = load %"(Problem | Tuple(Int32, Int32))", ptr %18, align 8
+  ret %"(Problem | Tuple(Int32, Int32))" %19
+}
+
+; Function Attrs: uwtable
+define internal %Problem @.2A.Problem.3A..3A.new.3C.Int32.3E..3A.Problem(i32 %code) #0 {
+alloca:
+  %_ = alloca %Problem, align 8
+  %0 = alloca %Problem, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Problem, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Problem, ptr %0, align 4
+  store %Problem %1, ptr %_, align 4
+  %2 = call i32 @.2A.Problem.23.initialize.3C.Int32.3E..3A.Int32(ptr %_, i32 %code)
+  %3 = load %Problem, ptr %_, align 4
+  ret %Problem %3
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Problem.23.initialize.3C.Int32.3E..3A.Int32(ptr %self, i32 %code) #0 {
+entry:
+  %0 = getelementptr inbounds %Problem, ptr %self, i32 0, i32 0
+  store i32 %code, ptr %0, align 4
+  ret i32 %code
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+; Function Attrs: uwtable
+define internal %"(NamedTuple(left: Int32, right: Int32) | Problem)" @.2A.named_result.3C.Bool.3E..3A..28.NamedTuple.28.left.3A..20.Int32.2C..20.right.3A..20.Int32.29..20..7C..20.Problem.29.(i1 %ok) #0 {
+alloca:
+  %0 = alloca %"NamedTuple(left: Int32, right: Int32)", align 8
+  %1 = alloca %"(NamedTuple(left: Int32, right: Int32) | Problem)", align 8
+  %2 = alloca %Problem, align 8
+  %3 = alloca %"(NamedTuple(left: Int32, right: Int32) | Problem)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %ok, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = getelementptr inbounds %"NamedTuple(left: Int32, right: Int32)", ptr %0, i32 0, i32 0
+  store i32 987654321, ptr %4, align 4
+  %5 = getelementptr inbounds %"NamedTuple(left: Int32, right: Int32)", ptr %0, i32 0, i32 1
+  store i32 23, ptr %5, align 4
+  %6 = load i32, ptr @"NamedTuple(left: Int32, right: Int32):type_id", align 4
+  %7 = getelementptr inbounds %"(NamedTuple(left: Int32, right: Int32) | Problem)", ptr %1, i32 0, i32 0
+  store i32 %6, ptr %7, align 4
+  %8 = getelementptr inbounds %"(NamedTuple(left: Int32, right: Int32) | Problem)", ptr %1, i32 0, i32 1
+  %9 = load %"NamedTuple(left: Int32, right: Int32)", ptr %0, align 4
+  store %"NamedTuple(left: Int32, right: Int32)" %9, ptr %8, align 4
+  %10 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %10, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %11 = call %Problem @.2A.Problem.3A..3A.new.3C.Int32.3E..3A.Problem(i32 2)
+  store %Problem %11, ptr %2, align 4
+  %12 = load i32, ptr @"Problem:type_id", align 4
+  %13 = getelementptr inbounds %"(NamedTuple(left: Int32, right: Int32) | Problem)", ptr %3, i32 0, i32 0
+  store i32 %12, ptr %13, align 4
+  %14 = getelementptr inbounds %"(NamedTuple(left: Int32, right: Int32) | Problem)", ptr %3, i32 0, i32 1
+  %15 = load %Problem, ptr %2, align 4
+  store %Problem %15, ptr %14, align 4
+  %16 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %16, align 4
+  %17 = getelementptr inbounds i8, ptr %3, i64 12
+  store i32 0, ptr %17, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %18 = phi ptr [ %1, %then ], [ %3, %else ]
+  %19 = load %"(NamedTuple(left: Int32, right: Int32) | Problem)", ptr %18, align 8
+  ret %"(NamedTuple(left: Int32, right: Int32) | Problem)" %19
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

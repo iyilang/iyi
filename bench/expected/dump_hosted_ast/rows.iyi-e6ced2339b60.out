@@ -1,0 +1,10 @@
+Call name="each"
+  obj:
+    ArrayLiteral
+      NumberLiteral value="1" kind=i32
+  block:
+    Block args=[x] splat=none:
+      Next
+        TupleLiteral
+          Var name="x"
+          NumberLiteral value="1" kind=i32

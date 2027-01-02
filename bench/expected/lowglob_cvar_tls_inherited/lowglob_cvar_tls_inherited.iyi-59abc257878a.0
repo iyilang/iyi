@@ -1,0 +1,122 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Base::inh" = internal thread_local(localexec) global i32 5
+@"Re::inh" = internal thread_local(localexec) global i32 9
+@"Sub::inh" = internal thread_local(localexec) global i32 5
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*Sub^Base::set<Int32>:Int32"(i32 60) #4
+  %1 = call i32 @"*sub_inh:Int32"() #4
+  %2 = call i32 @"*Base::inh:Int32"() #4
+  %3 = add i32 %1, %2
+  %4 = call i32 @"*Re^Base::inh:Int32"() #4
+  %5 = add i32 %3, %4
+  call void @exit(i32 %5)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Sub^Base::set<Int32>:Int32"(i32 %value) #1 {
+alloca:
+  %0 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @"*Sub::inh"(ptr %0)
+  %1 = load ptr, ptr %0, align 8
+  store i32 %value, ptr %1, align 4
+  ret i32 %value
+}
+
+; Function Attrs: noinline
+define internal void @"*Sub::inh"(ptr %0) #2 {
+entry:
+  store ptr @"Sub::inh", ptr %0, align 8
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*sub_inh:Int32"() #1 {
+entry:
+  %0 = call i32 @"*Sub^Base::inh:Int32"()
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Sub^Base::inh:Int32"() #1 {
+alloca:
+  %0 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @"*Sub::inh"(ptr %0)
+  %1 = load ptr, ptr %0, align 8
+  %2 = load i32, ptr %1, align 4
+  ret i32 %2
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Base::inh:Int32"() #1 {
+alloca:
+  %0 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @"*Base::inh"(ptr %0)
+  %1 = load ptr, ptr %0, align 8
+  %2 = load i32, ptr %1, align 4
+  ret i32 %2
+}
+
+; Function Attrs: noinline
+define internal void @"*Base::inh"(ptr %0) #2 {
+entry:
+  store ptr @"Base::inh", ptr %0, align 8
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Re^Base::inh:Int32"() #1 {
+alloca:
+  %0 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @"*Re::inh"(ptr %0)
+  %1 = load ptr, ptr %0, align 8
+  %2 = load i32, ptr %1, align 4
+  ret i32 %2
+}
+
+; Function Attrs: noinline
+define internal void @"*Re::inh"(ptr %0) #2 {
+entry:
+  store ptr @"Re::inh", ptr %0, align 8
+  ret void
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noinline "probe-stack"="inline-asm" }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

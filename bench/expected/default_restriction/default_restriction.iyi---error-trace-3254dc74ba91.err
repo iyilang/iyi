@@ -1,0 +1,12 @@
+In default_restriction.iyi:6:6
+
+ 6 | puts greet("ada")
+          ^----
+Error: instantiating 'greet(String)'
+
+
+In default_restriction.iyi:1:26
+
+ 1 | def greet(name : String, times : Int32 = "1") : String
+                              ^
+Error: can't restrict String to Int32

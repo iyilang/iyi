@@ -1,0 +1,54 @@
+26:3 new(String)|26:3 Expressions Holder(String)
+26:3 new(String)|26:3 Assign Holder(String)
+26:3 new(String)|26:3 Call Holder(String)
+26:3 new(String)|26:3 Generic Holder(String).class
+26:3 new(String)|26:3 Path String
+26:3 new(String)|26:3 Call String
+26:3 new(String)|26:3 Var String
+26:3 new(String)|26:3 RespondsTo Bool
+26:3 new(String)|26:3 Path GC:Module
+26:3 initialize(String)|27:3 Assign String
+26:3 initialize(String)|26:18 InstanceVar String
+26:3 initialize(String)|26:18 Var String
+6:3 keyed()|7:5 TupleLiteral Tuple(String, Int32)
+6:3 keyed()|7:6 Call String
+6:3 keyed()|7:13 Yield Int32
+6:3 keyed()|7:19 Call String
+29:3 first()|30:5 InstanceVar String
+10:3 maybe()|11:5 TupleLiteral Tuple(Int32, String)
+10:3 maybe()|11:6 Call Int32
+10:3 maybe()|11:13 Yield String
+10:3 maybe()|11:19 Call Int32
+39:3 first()|40:5 NumberLiteral Int32
+38:1 new()|38:1 Expressions Ints
+38:1 new()|38:1 Assign Ints
+38:1 new()|38:1 Var Ints
+38:1 new()|38:1 Call Ints
+38:1 new()|38:1 If Nil
+38:1 new()|38:1 RespondsTo Bool
+38:1 new()|38:1 Var Ints
+38:1 new()|38:1 Path GC:Module
+38:1 new()|38:1 Var Ints
+14:3 pair_with(Ints)|15:5 TupleLiteral Tuple(String, Int32)
+14:3 pair_with(Ints)|15:6 Call String
+14:3 pair_with(Ints)|15:13 Call Int32
+14:3 pair_with(Ints)|15:13 Var Ints
+14:3 pair_with(Holder(String))|15:5 TupleLiteral Tuple(Int32, String)
+14:3 pair_with(Holder(String))|15:6 Call Int32
+14:3 pair_with(Holder(String))|15:13 Call String
+14:3 pair_with(Holder(String))|15:13 Var Holder(String)
+18:3 zip(Holder(String))|19:5 Expressions Array(Tuple(Int32, String))
+18:3 zip(Holder(String))|19:5 Assign Array(Tuple(Int32, String))
+18:3 zip(Holder(String))|19:5 Var Array(Tuple(Int32, String))
+18:3 zip(Holder(String))|19:14 ArrayLiteral Array(Tuple(Int32, String))
+18:3 zip(Holder(String))|19:20 Generic Tuple(Int32, String)
+18:3 zip(Holder(String))|19:20 Path Tuple
+18:3 zip(Holder(String))|19:26 Path Int32
+18:3 zip(Holder(String))|19:32 Path String
+18:3 zip(Holder(String))|20:5 Call Array(Tuple(Int32, String))
+18:3 zip(Holder(String))|20:5 Var Array(Tuple(Int32, String))
+18:3 zip(Holder(String))|20:15 TupleLiteral Tuple(Int32, String)
+18:3 zip(Holder(String))|20:16 Call Int32
+18:3 zip(Holder(String))|20:23 Call String
+18:3 zip(Holder(String))|20:23 Var Holder(String)
+18:3 zip(Holder(String))|21:5 Var Array(Tuple(Int32, String))

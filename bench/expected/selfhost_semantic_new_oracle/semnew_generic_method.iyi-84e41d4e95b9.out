@@ -1,0 +1,4 @@
+def Box.new(v) vis public body [Assign,Call,If,Var] init(v)
+init Box#initialize(v) vis protected
+call 10:5 Generic.new(Int32) -> Box(Int32) target new(v) targets 1
+lookup T on Box(Int32) -> Int32

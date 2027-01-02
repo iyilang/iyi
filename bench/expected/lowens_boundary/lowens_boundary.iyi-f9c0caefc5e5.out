@@ -1,0 +1,1 @@
+cc @TMP0@/boundary.o -o @TMP0@/boundary  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

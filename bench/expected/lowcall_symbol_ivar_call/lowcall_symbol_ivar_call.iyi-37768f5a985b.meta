@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_symbol_ivar_call.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_symbol_ivar_call.iyi-37768f5a985b.0"
+  ],
+  [
+   "@TMP0@/lowcall_symbol_ivar_call.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_symbol_ivar_call.iyi-37768f5a985b.1"
+  ]
+ ]
+}

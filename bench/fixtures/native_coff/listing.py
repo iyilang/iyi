@@ -27,7 +27,8 @@ SPECIAL = {"IMAGE_SYM_UNDEFINED": 0, "IMAGE_SYM_ABSOLUTE": -1, "IMAGE_SYM_DEBUG"
 def blocks(text, head):
     """The brace-balanced bodies of every `head {` in llvm-readobj's output, outermost only."""
     out = []
-    lines = text.splitlines()
+    # Not splitlines: a name can hold any byte.
+    lines = text.split("\n")
     i = 0
     while i < len(lines):
         if lines[i].strip() == head + " {":
@@ -35,9 +36,10 @@ def blocks(text, head):
             i += 1
             while i < len(lines) and depth:
                 stripped = lines[i].strip()
-                if stripped.endswith("{"):
+                # A line of a multi-line name can end in a brace: a block opens with a word and a brace.
+                if re.fullmatch(r"\s+\w+ \{", lines[i]):
                     depth += 1
-                elif stripped == "}":
+                elif stripped == "}" and lines[i].startswith(" "):
                     depth -= 1
                 if depth:
                     body.append(lines[i])
@@ -58,6 +60,16 @@ def field(body, name, default=None):
     return default
 
 
+def symbol_name(body):
+    """A symbol's name. llvm-readobj prints a name's line breaks as they are (a string constant is named by
+    its text), so the name runs to the line that states the value."""
+    for i, line in enumerate(body):
+        if line.lstrip().startswith("Name: "):
+            end = next(j for j in range(i + 1, len(body)) if body[j].startswith("    Value: "))
+            return "\n".join([line.lstrip()[6:], *body[i + 1:end]])
+    raise ValueError("llvm-readobj printed no symbol name")
+
+
 def number(text):
     """`Name (0x2)` or `0x2` or `2`: the number."""
     match = re.search(r"\((-?(?:0x[0-9A-Fa-f]+|\d+))\)\s*$", text)
@@ -67,7 +79,8 @@ def number(text):
 
 def listing(path, readobj):
     data = open(path, "rb").read()
-    text = open(readobj, encoding="utf-8", errors="replace").read()
+    # Latin-1 keeps every byte of a name as it is, and gives it back the same on the way out.
+    text = open(readobj, encoding="latin-1", newline="").read().replace("\r", "")
     lines = []
     sections = {}
     for body in blocks(text, "Section"):
@@ -78,7 +91,7 @@ def listing(path, readobj):
         lines.append(f"section {index} {name} size {field(body, 'RawDataSize')} relocs {field(body, 'RelocationCount')} characteristics {ch}")
     raw = 0
     for body in blocks(text, "Symbol"):
-        name = field(body, "Name")
+        name = symbol_name(body)
         section = field(body, "Section")
         place = SPECIAL.get(section.split(" ")[0])
         if place is None:
@@ -99,12 +112,20 @@ def listing(path, readobj):
         raw += 1 + aux
     relocations = text[text.index("Relocations ["):] if "Relocations [" in text else ""
     current = None
-    for line in relocations.splitlines():
+    rows, open_row = [], None
+    for line in relocations.split("\n"):
+        if open_row is not None:
+            line, open_row = open_row + "\n" + line, None
+        if re.match(r"\s*0x[0-9A-Fa-f]+ IMAGE_REL_\S+ ", line) and not re.search(r" \(\d+\)$", line):
+            open_row = line
+            continue
+        rows.append(line)
+    for line in rows:
         head = re.match(r"\s*Section \((\d+)\) (.*) \{$", line)
         if head:
             current = int(head.group(1))
             continue
-        row = re.match(r"\s*(0x[0-9A-Fa-f]+) (IMAGE_REL_\S+) (.*) \((\d+)\)$", line)
+        row = re.match(r"\s*(0x[0-9A-Fa-f]+) (IMAGE_REL_\S+) (.*) \((\d+)\)$", line, re.S)
         if row and current is not None:
             offset, kind = int(row.group(1), 0), row.group(2)
             name, base = sections[current]
@@ -152,6 +173,7 @@ def main():
         if len(sys.argv) != 3:
             print(__doc__, file=sys.stderr)
             return 2
+        sys.stdout.reconfigure(encoding="latin-1", newline="\n")
         print("\n".join(listing(sys.argv[1], sys.argv[2])))
         return 0
     except (OSError, ValueError, KeyError, AttributeError, struct.error) as error:

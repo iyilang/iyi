@@ -1,0 +1,5 @@
+1:1 count(Bool)|2:3 If Int32
+1:1 count(Bool)|2:6 Var Bool
+1:1 count(Bool)|3:5 Call Int32
+1:1 count(Bool)|3:11 BoolLiteral Bool
+1:1 count(Bool)|5:5 NumberLiteral Int32

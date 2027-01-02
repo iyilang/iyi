@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In block_bare_generic.iyi:6:21
+
+ 6 | def each_box(&blk : Box -> Nil) : Nil
+                         ^--
+Error: can't use Box as a Proc argument type yet, use a more specific type

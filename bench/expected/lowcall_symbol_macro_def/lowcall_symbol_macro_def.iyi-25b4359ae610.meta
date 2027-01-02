@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_symbol_macro_def.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_symbol_macro_def.iyi-25b4359ae610.0"
+  ],
+  [
+   "@TMP0@/lowcall_symbol_macro_def.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_symbol_macro_def.iyi-25b4359ae610.1"
+  ]
+ ]
+}

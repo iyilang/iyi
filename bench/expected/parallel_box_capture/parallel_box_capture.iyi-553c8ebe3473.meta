@@ -1,0 +1,41 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/parallel_box_capture.hosted.txt",
+   "parallel_box_capture.iyi-553c8ebe3473.0"
+  ],
+  [
+   "@TMP0@/boundary/parallel_box_element.hosted.txt",
+   "parallel_box_capture.iyi-553c8ebe3473.1"
+  ],
+  [
+   "@TMP0@/boundary/parallel_forwarded_box.hosted.txt",
+   "parallel_box_capture.iyi-553c8ebe3473.2"
+  ],
+  [
+   "@TMP0@/boundary/parallel_forwarded_box.iyi",
+   "parallel_box_capture.iyi-553c8ebe3473.3"
+  ],
+  [
+   "@TMP0@/boundary/parallel_int.hosted",
+   "parallel_box_capture.iyi-553c8ebe3473.4"
+  ],
+  [
+   "@TMP0@/boundary/parallel_int.hosted.txt",
+   "parallel_box_capture.iyi-553c8ebe3473.5"
+  ],
+  [
+   "@TMP0@/boundary/parallel_int.iyi",
+   "parallel_box_capture.iyi-553c8ebe3473.6"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.iyi",
+   "parallel_box_capture.iyi-553c8ebe3473.7"
+  ],
+  [
+   "@TMP0@/boundary/sdef_trusted_block.native-boundary-compiler",
+   "parallel_box_capture.iyi-553c8ebe3473.8.gz"
+  ]
+ ]
+}

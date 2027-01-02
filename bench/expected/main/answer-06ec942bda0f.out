@@ -1,0 +1,9 @@
+put 1
+2 3 4 8 8 4 105 own 6 2 40 40 6 [2, 3] 16 9 2 3 10
+App::Counts 2 true
+10
+true
+has Int32 1 lent 2 lent 3 App::Lent
+row 2 40
+Wide
+7

@@ -1,0 +1,1 @@
+error 2:4 message="cannot resolve `file_exists?` path \"@TMP0@/confine/layout/app/dangling\" at @TMP0@/confine/layout/app/main.iyi:2: cannot resolve a symbolic link"

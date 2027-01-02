@@ -1,0 +1,5 @@
+In @TMP0@/sentence-num_30_digits.iyi:1:5
+
+ 1 | x = 123456789012345678901234567890
+         ^-----------------------------
+Error: 123456789012345678901234567890 doesn't fit in an UInt64, try using the suffix i128

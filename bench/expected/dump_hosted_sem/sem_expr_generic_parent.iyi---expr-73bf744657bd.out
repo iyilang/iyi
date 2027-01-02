@@ -1,0 +1,61 @@
+Expressions: Int32
+  ClassDef: Nil
+    name: SemGpCell
+  ClassDef: Nil
+    name: SemGpFixed
+  ClassDef: Nil
+    name: SemGpRen
+  Call: Int32
+    name: value
+    obj:
+      Call: SemGpFixed
+        name: new
+        obj:
+          Path: SemGpFixed.class
+            names: [SemGpFixed]
+        args:
+          NumberLiteral: Int32
+            value: 9
+    target_def: value: Int32
+    target_body:
+      InstanceVar: Int32
+        name: @value
+  Call: Int32
+    name: put
+    obj:
+      Call: SemGpFixed
+        name: new
+        obj:
+          Path: SemGpFixed.class
+            names: [SemGpFixed]
+        args:
+          NumberLiteral: Int32
+            value: 1
+    args:
+      NumberLiteral: Int32
+        value: 2
+    target_def: put: Int32
+    target_body:
+      Call: Int32
+        name: super
+        args:
+          Var: Int32
+            name: x
+        target_def: put: Int32
+        target_body:
+          Var: Int32
+            name: x
+  Call: Int32
+    name: value
+    obj:
+      Call: SemGpRen(Int32)
+        name: new
+        obj:
+          Generic: SemGpRen(Int32).class
+        args:
+          NumberLiteral: Int32
+            value: 7
+    target_def: value: Int32
+    target_body:
+      InstanceVar: Int32
+        name: @value

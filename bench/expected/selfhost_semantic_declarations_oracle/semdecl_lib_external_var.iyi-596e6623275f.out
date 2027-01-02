@@ -1,0 +1,17 @@
+Type: L (lib)
+  visibility: public
+  abstract: false
+  Def: v
+    visibility: public
+    real_name: v
+    varargs: false
+    abstract: false
+    args: []
+    return_type: nil
+  Def: v=
+    visibility: public
+    real_name: v
+    varargs: false
+    abstract: false
+    args: [value]
+    return_type: nil

@@ -1,0 +1,46 @@
+In return_type_nested.iyi:1:1
+
+ 1 | def read(path : String) : Striing | Int32
+     ^---
+Error: instantiating 'read(String)'
+
+
+In return_type_nested.iyi:1:27
+
+ 1 | def read(path : String) : Striing | Int32
+                               ^------
+Error: undefined constant Striing
+
+Did you mean 'String'?
+
+In return_type_nested.iyi:5:1
+
+ 5 | def list(path : String) : Array(Striing)
+     ^---
+Error: instantiating 'list(String)'
+
+
+In return_type_nested.iyi:5:33
+
+ 5 | def list(path : String) : Array(Striing)
+                                     ^------
+Error: undefined constant Striing
+
+Did you mean 'String'?
+
+In return_type_nested.iyi:9:1
+
+ 9 | def opt(path : String) : Striing?
+     ^--
+Error: instantiating 'opt(String)'
+
+
+In return_type_nested.iyi:9:26
+
+ 9 | def opt(path : String) : Striing?
+                              ^------
+Error: undefined constant Striing
+
+Did you mean 'String'?
+
+3 errors, one per definition that does not type

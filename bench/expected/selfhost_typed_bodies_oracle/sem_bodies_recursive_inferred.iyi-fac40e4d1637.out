@@ -1,0 +1,9 @@
+1:1 recursive_inferred_count(Bool,Bool)|2:3 If (Bool | Nil)
+1:1 recursive_inferred_count(Bool,Bool)|2:6 Var Bool
+1:1 recursive_inferred_count(Bool,Bool)|3:5 Call (Bool | Nil)
+1:1 recursive_inferred_count(Bool,Bool)|3:30 BoolLiteral Bool
+1:1 recursive_inferred_count(Bool,Bool)|3:37 Var Bool
+1:1 recursive_inferred_count(Bool,Bool)|4:3 If (Bool | Nil)
+1:1 recursive_inferred_count(Bool,Bool)|4:9 Var Bool
+1:1 recursive_inferred_count(Bool,Bool)|5:5 BoolLiteral Bool
+1:1 recursive_inferred_count(Bool,Bool)|7:5 NilLiteral Nil

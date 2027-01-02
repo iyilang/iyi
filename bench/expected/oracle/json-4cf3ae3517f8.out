@@ -1,0 +1,351 @@
+{
+  "module": "std/traits",
+  "doc": "The three traits generic code asks of a type: `Comparable` (ordered),\n`Num` (a number) and `Hashable` (a table key), and their implementations\nfor the built-in types.\n\n```iyi\nimport std/traits::{Comparable, Num, Hashable}\n\ndef largest(items : Array(T)) : T forall T : Comparable\n  best = items[0]\n  items.each { |item| best = item if item > best }\n  best\nend\n\nlargest([3, 7, 2])       # => 7\nlargest([\"pear\", \"fig\"]) # => \"pear\"\n5.clamp(1, 3)            # => 3\nInt64.one                # => 1\n```\n\n* `Comparable`: implement `<=>` and get `<`, `<=`, `>`, `>=`, `==`,\n  `clamp` and `between?`. `Heap`, `sorted`, `min` and `max` ask for it.\n* `Num`: implement `zero`, `one`, `add` and `mul`; `Enumerable#sum` and\n  `#product` ask for it.\n* `Hashable`: implement `hash_key`, a hash that agrees with `==`;\n  `group_by`, `tally`, `tally_by`, `index_by` and `to_h` ask it of their\n  keys.\n\nEvery integer type, `Float32` and `Float64` are all three; `String` and\n`Char` are `Comparable` and `Hashable`; `Bool`, `Nil`, `Symbol`, tuples,\nnamed tuples and arrays are `Hashable`. A type of your own implements a\ntrait with `impl Comparable for MyType ... end` in the module that\ndeclares the type; each trait's entry shows one.\n\nNothing here fails, except `clamp(range)`, which panics on an exclusive\nrange. Integer `add` and `mul` are the checked `+` and `*`, which panic on\noverflow.",
+  "interface_hash": "736d1703a8259b0ec3f15c6fc28a682d",
+  "functions": [],
+  "types": [
+    {
+      "name": "Comparable",
+      "kind": "trait",
+      "doc": "A type whose values are ordered: implement `<=>`, and the comparison\noperators, `clamp` and `between?` come with it.\n\n```iyi\nimport std/traits::{Comparable}\n\nstruct Version\n  getter major : Int32\n  getter minor : Int32\n\n  def initialize(@major : Int32, @minor : Int32)\n  end\nend\n\nimpl Comparable for Version\n  def <=>(other : self) : Int32\n    major == other.major ? minor <=> other.minor : major <=> other.major\n  end\nend\n\nVersion.new(1, 2) < Version.new(1, 10)                           # => true\nVersion.new(2, 0).between?(Version.new(1, 0), Version.new(3, 0)) # => true\n```",
+      "visibility": "pub",
+      "methods": [
+        {
+          "name": "<",
+          "parameters": [
+            "other : self"
+          ],
+          "returns": "Bool",
+          "doc": "Whether this value sorts before *other*, by `<=>`.",
+          "rendered": "def <(other : self) : Bool"
+        },
+        {
+          "name": "<=",
+          "parameters": [
+            "other : self"
+          ],
+          "returns": "Bool",
+          "doc": "Whether this value sorts before or equals *other*, by `<=>`.",
+          "rendered": "def <=(other : self) : Bool"
+        },
+        {
+          "name": "<=>",
+          "parameters": [
+            "other : self"
+          ],
+          "returns": "Int32",
+          "required": true,
+          "doc": "-1 when this value sorts before *other*, 0 when they are equal, 1 when\nit sorts after. The one method an implementation writes.",
+          "rendered": "abstract def <=>(other : self) : Int32"
+        },
+        {
+          "name": "==",
+          "parameters": [
+            "other : self"
+          ],
+          "returns": "Bool",
+          "doc": "Whether `<=>` answers 0.",
+          "rendered": "def ==(other : self) : Bool"
+        },
+        {
+          "name": ">",
+          "parameters": [
+            "other : self"
+          ],
+          "returns": "Bool",
+          "doc": "Whether this value sorts after *other*, by `<=>`.",
+          "rendered": "def >(other : self) : Bool"
+        },
+        {
+          "name": ">=",
+          "parameters": [
+            "other : self"
+          ],
+          "returns": "Bool",
+          "doc": "Whether this value sorts after or equals *other*, by `<=>`.",
+          "rendered": "def >=(other : self) : Bool"
+        },
+        {
+          "name": "between?",
+          "parameters": [
+            "min : self",
+            "max : self"
+          ],
+          "returns": "Bool",
+          "doc": "Whether this value lies in *min*..*max*, both ends included.\n\n```iyi\nimport std/traits::{Comparable}\n\n'm'.between?('a', 'z') # => true\n```",
+          "rendered": "def between?(min : self, max : self) : Bool"
+        },
+        {
+          "name": "clamp",
+          "parameters": [
+            "min : self",
+            "max : self"
+          ],
+          "returns": "self",
+          "doc": "This value, raised to *min* or lowered to *max* when it lies outside\nthem. *max* wins when *min* is greater than *max*.\n\n```iyi\nimport std/traits::{Comparable}\n\n15.clamp(0, 10) # => 10\n-3.clamp(0, 10) # => 0\n4.clamp(0, 10)  # => 4\n```",
+          "rendered": "def clamp(min : self, max : self) : self"
+        },
+        {
+          "name": "clamp",
+          "parameters": [
+            "range : Range"
+          ],
+          "returns": "self",
+          "doc": "This value clamped to *range*'s ends. Panics with\n`Can't clamp an exclusive range` for `a...b`.\n\n```iyi\nimport std/traits::{Comparable}\n\n42.clamp(1..9) # => 9\n```",
+          "rendered": "def clamp(range : Range) : self"
+        }
+      ]
+    },
+    {
+      "name": "Hashable",
+      "kind": "trait",
+      "doc": "A type that can be a key in a table built by `group_by`, `tally`,\n`tally_by`, `index_by` or `to_h`.\n\n```iyi\nimport std/traits::{Hashable}\n\nstruct Point\n  getter x : Int32\n  getter y : Int32\n\n  def initialize(@x : Int32, @y : Int32)\n  end\nend\n\nimpl Hashable for Point\n  def hash_key : Int32\n    {x, y}.hash\n  end\nend\n\nPoint.new(1, 2).hash_key == Point.new(1, 2).hash_key # => true\n```",
+      "visibility": "pub",
+      "methods": [
+        {
+          "name": "hash_key",
+          "parameters": [],
+          "returns": "Int32",
+          "required": true,
+          "doc": "A hash that agrees with `==`: equal values must answer equal numbers.\nUnequal values may collide, at a cost in speed only.",
+          "rendered": "abstract def hash_key : Int32"
+        }
+      ]
+    },
+    {
+      "name": "Num",
+      "kind": "trait",
+      "doc": "A number: `Comparable`, with zero, one, addition and multiplication.\n\n```iyi\nimport std/traits::{Comparable, Num}\n\nstruct Money\n  getter cents : Int64\n\n  def initialize(@cents : Int64)\n  end\nend\n\nimpl Comparable for Money\n  def <=>(other : self) : Int32\n    cents <=> other.cents\n  end\nend\n\nimpl Num for Money\n  def self.zero : self\n    Money.new(0_i64)\n  end\n\n  def self.one : self\n    Money.new(1_i64)\n  end\n\n  def add(other : self) : self\n    Money.new(cents + other.cents)\n  end\n\n  def mul(other : self) : self\n    Money.new(cents * other.cents)\n  end\nend\n\nMoney.new(250_i64).add(Money.new(5_i64)).cents # => 255\nMoney.zero.cents                               # => 0\n```",
+      "visibility": "pub",
+      "supertraits": [
+        "::Std::Traits::Comparable"
+      ],
+      "methods": [
+        {
+          "name": "add",
+          "parameters": [
+            "other : self"
+          ],
+          "returns": "self",
+          "required": true,
+          "doc": "This value plus *other*.",
+          "rendered": "abstract def add(other : self) : self"
+        },
+        {
+          "name": "mul",
+          "parameters": [
+            "other : self"
+          ],
+          "returns": "self",
+          "required": true,
+          "doc": "This value times *other*.",
+          "rendered": "abstract def mul(other : self) : self"
+        },
+        {
+          "name": "one",
+          "receiver": "self",
+          "parameters": [],
+          "returns": "self",
+          "required": true,
+          "doc": "The multiplicative identity: `x.mul(one) == x`. What the product of\nnothing is.",
+          "rendered": "abstract def self.one : self"
+        },
+        {
+          "name": "zero",
+          "receiver": "self",
+          "parameters": [],
+          "returns": "self",
+          "required": true,
+          "doc": "The additive identity: `x.add(zero) == x`. What the sum of nothing is.",
+          "rendered": "abstract def self.zero : self"
+        }
+      ]
+    }
+  ],
+  "impls": [
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "Int32"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "Int32"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Int32"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "Int64"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "Int64"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Int64"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "UInt8"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "UInt8"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "UInt8"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "UInt64"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "UInt64"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "UInt64"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "Float64"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "Float64"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Float64"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "String"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "String"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "Char"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Char"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Bool"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "Int8"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "Int8"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Int8"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "Int16"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "Int16"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Int16"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "UInt16"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "UInt16"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "UInt16"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "UInt32"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "UInt32"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "UInt32"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "Int128"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "Int128"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Int128"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "UInt128"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "UInt128"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "UInt128"
+    },
+    {
+      "trait": "Std::Traits::Comparable",
+      "type": "Float32"
+    },
+    {
+      "trait": "Std::Traits::Num",
+      "type": "Float32"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Float32"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Tuple(*T)"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "NamedTuple(T)"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Array(T)"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Nil"
+    },
+    {
+      "trait": "Std::Traits::Hashable",
+      "type": "Symbol"
+    }
+  ]
+}

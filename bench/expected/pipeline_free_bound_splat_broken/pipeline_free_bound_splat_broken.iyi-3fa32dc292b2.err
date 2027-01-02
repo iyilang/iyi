@@ -1,0 +1,12 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_free_bound_splat_broken.iyi:14:8
+
+ 14 | puts ints(1, v)
+           ^---
+Error: no overload matches 'ints' with types Int32, (Int32 | String)
+
+Overloads are:
+ - ints(*xs : Int32)
+Couldn't find overloads for these types:
+ - ints(xs : Int32, _ : String)

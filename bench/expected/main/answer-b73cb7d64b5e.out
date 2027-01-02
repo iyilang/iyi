@@ -1,0 +1,32 @@
+left Left left true Class
+left Below left false Class/below left
+right Right right false Class
+1
+102
+Right
+left1,left4Left
+left1,left5Below
+left Left Left left left left Below Below left left
+leftLeft
+rightRight
+holderHolder
+hereHeldHere
+left Left left true Class
+6
+left1,left7Left
+left Below left false Class/below left
+106
+left1,left7Below
+right Right right false Class
+6
+right1,right7Right
+left Left Left left left left Below Below left left right Right Right left right
+leftLeft
+leftBelow
+rightRight
+3
+x
+Box(Int32) true
+Box(String) false
+17
+true

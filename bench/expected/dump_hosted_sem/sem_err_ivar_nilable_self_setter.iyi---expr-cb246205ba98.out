@@ -1,0 +1,1 @@
+ERROR: `self.x = x` calls a setter, and does not assign the field, so this 'initialize' leaves '@x' of Point unset: write `@x = x`, or take it as `def initialize(@x : Int32)`

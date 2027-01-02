@@ -1,0 +1,10 @@
+Def: bare_default
+  visibility: public
+  abstract: false
+  args: [size : Int32 = 7, , flag : Bool = false]
+  return_type: Int32
+Def: bare_required
+  visibility: public
+  abstract: false
+  args: [size : Int32, , flag : Bool = false]
+  return_type: Int32

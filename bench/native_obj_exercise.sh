@@ -40,7 +40,7 @@ if [ -z "$PY" ]; then
 fi
 . "$root/bench/floor_base.sh"
 
-iyi=./bin/iyi
+iyi=./bench/lib/hosted
 triple=aarch64-apple-darwin
 tool_src=src/compiler/tools/obj_macho.iyi
 macho_src=src/compiler/native/obj/macho.iyi

@@ -1,0 +1,1 @@
+ERROR: `forall` introduces V, which is never used in Box(U)

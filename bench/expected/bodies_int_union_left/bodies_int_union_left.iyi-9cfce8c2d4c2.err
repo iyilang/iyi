@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_int_union_left.iyi:3:8
+
+ 3 | puts 2 * z
+            ^
+Error: `2 * (Int32 | Int64)`: an integer literal left of a union takes one type, and the union has 2 integer types (Int32, Int64); whichever it takes, another member meets it as integer operands of different types. Narrow the union to one integer type first
+
+iyi does not choose a type for mixed integer arithmetic (SPEC.md, "0.1.0", item 3)

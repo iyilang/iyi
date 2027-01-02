@@ -1,0 +1,163 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="__temp_1"
+    value:
+      Call name="x"
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      IsA
+        obj:
+          Var name="__temp_1"
+        const:
+          Path names=Foo global=false
+    then:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_2"
+          value:
+            Var name="__temp_1"
+        Assign
+          target:
+            Var name="it"
+          value:
+            Var name="__temp_2"
+        Call name="a"
+    else:
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          IsA
+            obj:
+              Var name="__temp_1"
+            const:
+              Path names=Bar global=false
+        then:
+          Expressions keyword=none
+            Assign
+              target:
+                Var name="__temp_2"
+              value:
+                Var name="__temp_1"
+            Assign
+              target:
+                Var name="it"
+              value:
+                Var name="__temp_2"
+            Call name="a"
+        else:
+          If ternary=false and=false or=false truthy=false falsey=false
+            cond:
+              IsA
+                obj:
+                  Var name="__temp_1"
+                const:
+                  Path names=String global=false
+            then:
+              Expressions keyword=none
+                Assign
+                  target:
+                    Var name="__temp_3"
+                  value:
+                    Var name="__temp_1"
+                Assign
+                  target:
+                    Var name="it"
+                  value:
+                    Var name="__temp_3"
+                Call name="b"
+            else:
+              Expressions keyword=none
+                Assign
+                  target:
+                    Var name="__temp_4"
+                  value:
+                    Var name="__temp_1"
+                Assign
+                  target:
+                    Var name="it"
+                  value:
+                    Var name="__temp_4"
+                Call name="c"
+  Assign
+    target:
+      Var name="__temp_5"
+    value:
+      Call name="y"
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      IsA
+        obj:
+          Var name="__temp_5"
+        const:
+          Path names=Nil global=true
+    then:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_6"
+          value:
+            Var name="__temp_5"
+        Assign
+          target:
+            Var name="it"
+          value:
+            Var name="__temp_6"
+        Call name="d"
+    else:
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          IsA
+            obj:
+              Var name="__temp_5"
+            const:
+              Path names=Foo::Baz global=false
+        then:
+          Expressions keyword=none
+            Assign
+              target:
+                Var name="__temp_7"
+              value:
+                Var name="__temp_5"
+            Assign
+              target:
+                Var name="it"
+              value:
+                Var name="__temp_7"
+            Call name="e"
+        else:
+          If ternary=false and=false or=false truthy=false falsey=false
+            cond:
+              IsA
+                obj:
+                  Var name="__temp_5"
+                const:
+                  Metaclass
+                    name:
+                      Path names=Qux global=false
+            then:
+              Expressions keyword=none
+                Assign
+                  target:
+                    Var name="__temp_7"
+                  value:
+                    Var name="__temp_5"
+                Assign
+                  target:
+                    Var name="it"
+                  value:
+                    Var name="__temp_7"
+                Call name="e"
+            else:
+              Expressions keyword=none
+                Assign
+                  target:
+                    Var name="__temp_8"
+                  value:
+                    Var name="__temp_5"
+                Assign
+                  target:
+                    Var name="it"
+                  value:
+                    Var name="__temp_8"
+                Call name="f"

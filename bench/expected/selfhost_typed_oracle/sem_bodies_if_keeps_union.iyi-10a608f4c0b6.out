@@ -1,0 +1,77 @@
+5:1 ClassDef Nil
+6:3 Def Nil
+11:1 ClassDef Nil
+12:3 Def Nil
+17:1 ClassDef Nil
+18:3 Def Nil
+23:1 ClassDef Nil
+24:3 Def Nil
+29:1 Def Nil
+41:1 Def Nil
+45:1 Def Nil
+51:1 Def Nil
+61:1 Def Nil
+68:1 Def Nil
+78:1 Def Nil
+87:1 Def Nil
+94:1 Def Nil
+103:1 Def Nil
+113:1 Def Nil
+128:1 Def Nil
+141:1 Assign (Ty | Nil)
+141:1 Var (Ty | Nil)
+141:5 Call (Ty | Nil)
+141:15 NumberLiteral Int32
+142:1 If (Int32 | Ty | Nil)
+142:4 And Bool
+142:4 IsA Bool
+142:4 Var (Ty | Nil)
+142:12 Path Meta
+142:21 Not Bool
+142:22 IsA Bool
+142:22 Var Meta+
+142:30 Path GMeta
+143:3 Assign Int32
+143:3 Var Int32
+143:7 NumberLiteral Int32
+145:3 Expressions (Ty | Nil)
+145:3 Assign (GMeta | Ty | Nil)
+145:3 Var (GMeta | Ty | Nil)
+145:10 Call (GMeta | Ty | Nil)
+145:20 Var (GMeta | Ty | Nil)
+146:3 Assign (Ty | Nil)
+146:3 Var (Ty | Nil)
+146:12 Call (Ty | Nil)
+146:24 Var (GMeta | Ty | Nil)
+147:3 Assign (Ty | Nil)
+147:3 Var (Ty | Nil)
+147:10 Call (Ty | Nil)
+147:20 Var (GMeta | Ty | Nil)
+148:3 Assign (Ty | Nil)
+148:3 Var (Ty | Nil)
+148:11 Call (Ty | Nil)
+148:22 Var (GMeta | Ty | Nil)
+149:3 Assign (Ty | Nil)
+149:3 Var (Ty | Nil)
+149:11 Call (Ty | Nil)
+149:22 Var (GMeta | Ty | Nil)
+150:3 Assign (GMeta | Ty | Nil)
+150:3 Var (GMeta | Ty | Nil)
+150:10 Call (GMeta | Ty | Nil)
+150:19 Var (GMeta | Ty | Nil)
+150:22 NumberLiteral Int32
+151:3 Assign (GMeta | Ty | Nil)
+151:3 Var (GMeta | Ty | Nil)
+151:10 Call (GMeta | Ty | Nil)
+151:20 Var (GMeta | Ty | Nil)
+152:3 Assign (Ty | Nil)
+152:3 Var (Ty | Nil)
+152:13 Call (Ty | Nil)
+152:26 Var (GMeta | Ty | Nil)
+154:1 Assign (Int32 | String | Nil)
+154:1 Var (Int32 | String | Nil)
+154:8 Call (Int32 | String | Nil)
+154:18 IsA Bool
+154:18 Call (Ty | Nil)
+154:28 NumberLiteral Int32
+154:37 BoolLiteral Bool

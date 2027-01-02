@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowproc_indirect_call.cross.x86_64-pc-windows-msvc.ll",
+   "lowproc_indirect_call.iyi-3e15aaeba617.0"
+  ],
+  [
+   "@TMP0@/lowproc_indirect_call.cross.x86_64-pc-windows-msvc.o",
+   "lowproc_indirect_call.iyi-3e15aaeba617.1"
+  ]
+ ]
+}

@@ -1,0 +1,11 @@
+point
+number false
+off Bool number false
+number false
+number 1.5
+on (Float64 | Int64 | Point) number 3
+on (Float64 | Int64 | Point) number 3
+nothing
+after (Point | Nil) nothing
+after (Point | Nil) point
+quiet

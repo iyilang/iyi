@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_dispatch_virtual_global.o -o @TMP0@/lowcall_dispatch_virtual_global  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

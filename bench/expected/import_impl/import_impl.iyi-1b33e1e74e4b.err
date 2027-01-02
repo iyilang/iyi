@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In geo/shape.iyi:10:6
+
+ 10 | impl T for C
+           ^
+Error: impl Geo::Shape::T for Geo::Shape::C is missing a method required by the trait: area

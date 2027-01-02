@@ -1,0 +1,146 @@
+{
+  "module": "calc/parser",
+  "interface_hash": "ef5ebd3cc4917143dc762e4d0e63f837",
+  "functions": [
+    {
+      "name": "parse",
+      "parameters": [
+        "tokens : Array(Token)"
+      ],
+      "returns": "Array(Statement) | SyntaxError",
+      "rendered": "def parse(tokens : Array(Token)) : Array(Statement) | SyntaxError"
+    }
+  ],
+  "types": [
+    {
+      "name": "Reader",
+      "kind": "class",
+      "doc": "A cursor over the tokens. A struct with an index rather than a shifting array,\nbecause backing up one token is the parser's whole trick.",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@tokens",
+          "type": "::Array(::Calc::Lexer::Token)"
+        },
+        {
+          "name": "@at",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "advance",
+          "parameters": [],
+          "returns": "Token",
+          "rendered": "def advance : Token"
+        },
+        {
+          "name": "at",
+          "parameters": [],
+          "returns": "Int32",
+          "rendered": "def at : Int32"
+        },
+        {
+          "name": "initialize",
+          "parameters": [
+            "tokens : Array(Token)"
+          ],
+          "rendered": "def initialize(tokens : Array(Token))"
+        },
+        {
+          "name": "peek",
+          "parameters": [],
+          "returns": "Token",
+          "rendered": "def peek : Token"
+        },
+        {
+          "name": "tokens",
+          "parameters": [],
+          "returns": "Array(Token)",
+          "rendered": "def tokens : Array(Token)"
+        }
+      ]
+    },
+    {
+      "name": "Statement",
+      "kind": "struct",
+      "doc": "One statement: `name = expression`, or an expression on its own, which the\nrunner prints. Kept as a pair rather than a node type, because a statement is\nnot something this language evaluates twice.",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@target",
+          "type": "::String"
+        },
+        {
+          "name": "@body",
+          "type": "(::Calc::Ast::Binary | ::Calc::Ast::Name | ::Calc::Ast::Number)"
+        }
+      ],
+      "methods": [
+        {
+          "name": "body",
+          "parameters": [],
+          "returns": "Number | Name | Binary",
+          "rendered": "def body : Number | Name | Binary"
+        },
+        {
+          "name": "initialize",
+          "parameters": [
+            "target : String",
+            "body : Number | Name | Binary"
+          ],
+          "rendered": "def initialize(target : String, body : Number | Name | Binary)"
+        },
+        {
+          "name": "target",
+          "parameters": [],
+          "returns": "String",
+          "rendered": "def target : String"
+        }
+      ]
+    },
+    {
+      "name": "SyntaxError",
+      "kind": "struct",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@at",
+          "type": "::Int32"
+        },
+        {
+          "name": "@wanted",
+          "type": "::String"
+        }
+      ],
+      "methods": [
+        {
+          "name": "at",
+          "parameters": [],
+          "returns": "Int32",
+          "rendered": "def at : Int32"
+        },
+        {
+          "name": "initialize",
+          "parameters": [
+            "at : Int32",
+            "wanted : String"
+          ],
+          "rendered": "def initialize(at : Int32, wanted : String)"
+        },
+        {
+          "name": "wanted",
+          "parameters": [],
+          "returns": "String",
+          "rendered": "def wanted : String"
+        }
+      ]
+    }
+  ],
+  "impls": [
+    {
+      "trait": "Error",
+      "type": "Calc::Parser::SyntaxError"
+    }
+  ]
+}

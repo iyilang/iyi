@@ -1,0 +1,164 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(SA | SG(Int32))" = type { i32, [1 x i64] }
+%SA = type {}
+%"SG(Int32)" = type { ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"SA:type_id" = internal constant i32 38
+@"SG(Int32).class:type_id" = internal constant i32 87
+@"Pointer(Int32).class:type_id" = internal constant i32 77
+@"SG(Int32):type_id" = internal constant i32 36
+@"Pointer(SB+).class:type_id" = internal constant i32 78
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %x = alloca %"(SA | SG(Int32))", align 8
+  %0 = alloca %"(SA | SG(Int32))", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call %"(SA | SG(Int32))" @.2A.pick.3C.Bool.3E..3A.SB.2B.(i1 true) #3
+  store %"(SA | SG(Int32))" %1, ptr %0, align 8
+  %2 = load %"(SA | SG(Int32))", ptr %0, align 8
+  store %"(SA | SG(Int32))" %2, ptr %x, align 8
+  %3 = getelementptr inbounds i8, ptr %x, i64 4
+  store i32 0, ptr %3, align 4
+  %4 = load i32, ptr @"Pointer(SB+).class:type_id", align 4
+  %5 = call ptr @__crystal_malloc64(i64 mul (i64 ptrtoint (ptr getelementptr (%"(SA | SG(Int32))", ptr null, i32 1) to i64), i64 2))
+  call void @llvm.memset.p0.i64(ptr align 4 %5, i8 0, i64 mul (i64 ptrtoint (ptr getelementptr (%"(SA | SG(Int32))", ptr null, i32 1) to i64), i64 2), i1 false)
+  call void @exit(i32 7)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define internal ptr @__crystal_malloc64(i64 %size) #0 {
+entry:
+  call void @exit(i32 5)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define internal ptr @__crystal_malloc_atomic64(i64 %size) #0 {
+entry:
+  call void @exit(i32 3)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal %"(SA | SG(Int32))" @.2A.pick.3C.Bool.3E..3A.SB.2B.(i1 %flag) #0 {
+alloca:
+  %0 = alloca %SA, align 8
+  %1 = alloca %"(SA | SG(Int32))", align 8
+  %2 = alloca %"SG(Int32)", align 8
+  %3 = alloca %"(SA | SG(Int32))", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = call %SA @.2A.SA.5E.SB.3A..3A.new.3A.SA()
+  store %SA %4, ptr %0, align 1
+  %5 = load i32, ptr @"SA:type_id", align 4
+  %6 = getelementptr inbounds %"(SA | SG(Int32))", ptr %1, i32 0, i32 0
+  store i32 %5, ptr %6, align 4
+  %7 = getelementptr inbounds %"(SA | SG(Int32))", ptr %1, i32 0, i32 1
+  %8 = load %SA, ptr %0, align 1
+  store %SA %8, ptr %7, align 1
+  %9 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %9, align 4
+  %10 = getelementptr inbounds i8, ptr %1, i64 8
+  store i64 0, ptr %10, align 8
+  br label %exit
+
+else:                                             ; preds = %entry
+  %11 = load i32, ptr @"SG(Int32).class:type_id", align 4
+  %12 = load i32, ptr @"Pointer(Int32).class:type_id", align 4
+  %13 = call ptr @__crystal_malloc_atomic64(i64 ptrtoint (ptr getelementptr (i32, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %13, i8 0, i64 ptrtoint (ptr getelementptr (i32, ptr null, i32 1) to i64), i1 false)
+  %14 = call %"SG(Int32)" @.2A.SG.28.Int32.29..5E.SG.28.T.29..3A..3A.new.3C.Pointer.28.Int32.29..3E..3A.SG.28.Int32.29.(i32 %11, ptr %13)
+  store %"SG(Int32)" %14, ptr %2, align 8
+  %15 = load i32, ptr @"SG(Int32):type_id", align 4
+  %16 = getelementptr inbounds %"(SA | SG(Int32))", ptr %3, i32 0, i32 0
+  store i32 %15, ptr %16, align 4
+  %17 = getelementptr inbounds %"(SA | SG(Int32))", ptr %3, i32 0, i32 1
+  %18 = load %"SG(Int32)", ptr %2, align 8
+  store %"SG(Int32)" %18, ptr %17, align 8
+  %19 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %19, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %20 = phi ptr [ %1, %then ], [ %3, %else ]
+  %21 = load %"(SA | SG(Int32))", ptr %20, align 8
+  ret %"(SA | SG(Int32))" %21
+}
+
+; Function Attrs: uwtable
+define internal %SA @.2A.SA.5E.SB.3A..3A.new.3A.SA() #0 {
+alloca:
+  %x = alloca %SA, align 8
+  %0 = alloca %SA, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%SA, ptr null, i32 1) to i64), i1 false)
+  %1 = load %SA, ptr %0, align 1
+  store %SA %1, ptr %x, align 1
+  %2 = load %SA, ptr %x, align 1
+  ret %SA %2
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal %"SG(Int32)" @.2A.SG.28.Int32.29..5E.SG.28.T.29..3A..3A.new.3C.Pointer.28.Int32.29..3E..3A.SG.28.Int32.29.(i32 %self, ptr %p) #0 {
+alloca:
+  %_ = alloca %"SG(Int32)", align 8
+  %0 = alloca %"SG(Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"SG(Int32).class:type_id", align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%"SG(Int32)", ptr null, i32 1) to i64), i1 false)
+  %2 = load %"SG(Int32)", ptr %0, align 8
+  store %"SG(Int32)" %2, ptr %_, align 8
+  %3 = call ptr @.2A.SG.28.Int32.29..5E.SG.28.T.29..23.initialize.3C.Pointer.28.Int32.29..3E..3A.Pointer.28.Int32.29.(ptr %_, ptr %p)
+  %4 = load %"SG(Int32)", ptr %_, align 8
+  ret %"SG(Int32)" %4
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.SG.28.Int32.29..5E.SG.28.T.29..23.initialize.3C.Pointer.28.Int32.29..3E..3A.Pointer.28.Int32.29.(ptr %self, ptr %p) #0 {
+entry:
+  %0 = getelementptr inbounds %"SG(Int32)", ptr %self, i32 0, i32 0
+  store ptr %p, ptr %0, align 8
+  ret ptr %p
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

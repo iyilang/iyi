@@ -1,0 +1,44 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="10" kind=i32
+  Assign
+    target:
+      Var name="y"
+    value:
+      Var name="x"
+  Assign
+    target:
+      InstanceVar name="@instance_field"
+    value:
+      NumberLiteral value="20" kind=i32
+  InstanceVar name="@instance_field"
+  Assign
+    target:
+      ClassVar name="@@class_field"
+    value:
+      NumberLiteral value="30" kind=i32
+  ClassVar name="@@class_field"
+  Global name="$?"
+  Assign
+    target:
+      Underscore
+    value:
+      NumberLiteral value="50" kind=i32
+  Var name="self"
+  Assign
+    target:
+      Path names=MyConstant global=false
+    value:
+      NumberLiteral value="100" kind=i32
+  Path names=MyConstant global=false
+  Assign
+    target:
+      Path names=Outer::Inner::Target global=false
+    value:
+      NumberLiteral value="200" kind=i32
+  Path names=Outer::Inner::Target global=false
+  Path names=TopLevel::Constant global=true
+  Path names=GlobalConst global=true

@@ -1,0 +1,2 @@
+error 3:6 message="wrong number of arguments for macro '::run' (given 0, expected 1+)"
+output text="  "

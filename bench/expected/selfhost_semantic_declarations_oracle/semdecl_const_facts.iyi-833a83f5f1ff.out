@@ -1,0 +1,17 @@
+Type: A (constant)
+  visibility: public
+  abstract: false
+  const_value: 1
+Type: B (constant)
+  visibility: public
+  abstract: false
+  const_value: "two"
+Type: C (constant)
+  visibility: public
+  abstract: false
+  const_value: A
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]

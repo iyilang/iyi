@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_defer_closure.cross.x86_64-pc-windows-msvc.ll",
+   "lower_defer_closure.iyi-7a8475b45b66.0"
+  ],
+  [
+   "@TMP0@/lower_defer_closure.cross.x86_64-pc-windows-msvc.o",
+   "lower_defer_closure.iyi-7a8475b45b66.1"
+  ]
+ ]
+}

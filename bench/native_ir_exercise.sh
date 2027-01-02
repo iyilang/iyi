@@ -74,7 +74,7 @@ TARGETS=(
 )
 
 build_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" src/compiler/tools/ir_core.iyi >"$WORK/build.log" 2>&1
+  ./bench/lib/hosted build -o "$(native_path "$1")" src/compiler/tools/ir_core.iyi >"$WORK/build.log" 2>&1
 }
 
 # Export all five Linux reference sets, or validate the complete bundle and copy only WASI on Windows.
@@ -285,7 +285,7 @@ PY
 # The oracle's folded probe constants for one target, as sorted "NAME VALUE" lines.
 oracle_values() {
   local oracle_t="$1" out="$2"
-  ./bin/iyi build --cross-compile --target "$oracle_t" --emit llvm-ir -o "$(native_path "$WORK/shapes-$oracle_t")" bench/fixtures/ir/layout/shapes.iyi >"$WORK/shapes.log" 2>&1 || return 1
+  ./bench/lib/hosted build --cross-compile --target "$oracle_t" --emit llvm-ir -o "$(native_path "$WORK/shapes-$oracle_t")" bench/fixtures/ir/layout/shapes.iyi >"$WORK/shapes.log" 2>&1 || return 1
   awk '
     /^define/ && /probe_/ {
       n = $0
@@ -356,7 +356,7 @@ wide_check() {
 # they stand, so a mutation of them is in it; the driver is not asked. What the linker warns of is not
 # the program's answer.
 late_body_check() {
-  ./bin/iyi run "$(native_path "$REPO/bench/fixtures/ir/layout/late_body.iyi")" >"$WORK/late_body.out" 2>"$WORK/late_body.err" || { cat "$WORK/late_body.err"; return 1; }
+  ./bench/lib/hosted run "$(native_path "$REPO/bench/fixtures/ir/layout/late_body.iyi")" >"$WORK/late_body.out" 2>"$WORK/late_body.err" || { cat "$WORK/late_body.err"; return 1; }
   diff - "$WORK/late_body.out" <<'LATE_BODY'
 before: size 1, align 1, field 1 at 1, 1 leaves
 two before: 2, 2 leaves
@@ -615,7 +615,7 @@ elif ! echo "$out" | grep -q 'error\[dominance\]'; then
 fi
 
 echo "== 4b. integer arithmetic folds at its IR width and retains poison-sensitive operations"
-if ./bin/iyi run bench/selfhost_ir_fold_exercise.iyi >"$WORK/folds.out" 2>&1; then
+if ./bench/lib/hosted run bench/selfhost_ir_fold_exercise.iyi >"$WORK/folds.out" 2>&1; then
   cat "$WORK/folds.out"
 else
   cat "$WORK/folds.out"
@@ -731,7 +731,7 @@ for pair in "${TARGETS[@]}"; do
   if [ "$HOST_OS" = windows ] && [ "$oracle_t" = wasm32-wasi ]; then
     reference=" (Windows component execution; Linux LLVM reference)"
   else
-    if ! ./bin/iyi build --cross-compile --target "$oracle_t" --emit llvm-ir -o "$(native_path "$WORK/hello-$oracle_t")" samples/iyi/hello.iyi >"$WORK/hello.log" 2>&1; then
+    if ! ./bench/lib/hosted build --cross-compile --target "$oracle_t" --emit llvm-ir -o "$(native_path "$WORK/hello-$oracle_t")" samples/iyi/hello.iyi >"$WORK/hello.log" 2>&1; then
       fail "the oracle cannot emit $oracle_t: $(tail -n 3 "$WORK/hello.log")"
       continue
     fi
@@ -788,7 +788,7 @@ else
   else
     fail "the LLVM layout probe cannot report its identity"
   fi
-  if ! ./bin/iyi --version >"$WORK/iyi-version.txt" 2>"$WORK/version.log" || ! normalize_oracle "$WORK/iyi-version.txt"; then
+  if ! ./bench/lib/hosted --version >"$WORK/iyi-version.txt" 2>"$WORK/version.log" || ! normalize_oracle "$WORK/iyi-version.txt"; then
     fail "the iyi oracle cannot report its version"
   fi
   if ! ./bin/crystal --version >"$WORK/crystal-version.txt" 2>"$WORK/version.log" || ! normalize_oracle "$WORK/crystal-version.txt"; then
@@ -994,7 +994,7 @@ prove_mutation "verifier: a use of a void instruction's result is accepted" \
 prove_mutation "inst: an instruction with no targets hands out one list that every such instruction shares" \
   src/compiler/ir/inst.iyi \
   $'  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    blocks = [] of Block\n    @targets = blocks\n    blocks\n  end' \
-  $'  @[ThreadLocal]\n  @@no_targets = [] of Block\n\n  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    @@no_targets\n  end' \
+  $'  @[SafeReach("a broken copy: one list that instructions share")]\n  @@no_targets = [] of Block\n\n  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    @@no_targets\n  end' \
   builder_check
 prove_mutation "inst: an operand list made on first use is not kept, so a phi's incoming values are lost" \
   src/compiler/ir/inst.iyi \

@@ -1,0 +1,21 @@
+Expressions: Int32
+  ClassDef: Nil
+    name: DeclaredValue
+  ClassDef: Nil
+    name: DeclaredSpecific
+  Def: Nil
+    name: declared_choose
+  Def: Nil
+    name: declared_choose
+  Call: Int32
+    name: declared_choose
+    args:
+      Call: DeclaredSpecific
+        name: new
+        obj:
+          Path: DeclaredSpecific.class
+            names: [DeclaredSpecific]
+    target_def: declared_choose: Int32
+    target_body:
+      NumberLiteral: Int32
+        value: 42

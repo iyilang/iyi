@@ -1,0 +1,24 @@
+In index_assignment_call.iyi:8:1
+
+ 8 | def fill(t : Table) : Nil
+     ^---
+Error: instantiating 'fill(Table)'
+
+
+In index_assignment_call.iyi:9:10
+
+ 9 | t["a"] ||= 5
+            ^--
+Error: undefined method '[]?' for Table
+
+Table trace:
+
+  index_assignment_call.iyi:9
+
+      t["a"] ||= 5
+
+
+  index_assignment_call.iyi:8
+
+    def fill(t : Table) : Nil
+

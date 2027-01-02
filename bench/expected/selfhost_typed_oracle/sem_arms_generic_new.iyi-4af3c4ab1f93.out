@@ -1,0 +1,11 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Def Nil
+5:3 Def Nil
+10:1 Call Nil
+10:6 Call UInt64
+10:6 Call Box(UInt64)
+10:6 Generic Box(UInt64).class
+10:6 Path Box(T).class
+10:10 Path UInt64
+10:22 NumberLiteral UInt64

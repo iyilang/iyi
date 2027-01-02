@@ -1,0 +1,1 @@
+wide(1) => error: ambiguous call, implicit cast of 1 matches all of Int64, UInt64

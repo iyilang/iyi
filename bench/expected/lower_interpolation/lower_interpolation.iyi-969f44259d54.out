@@ -1,0 +1,1 @@
+cc @TMP0@/lower_interpolation.o -o @TMP0@/lower_interpolation  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

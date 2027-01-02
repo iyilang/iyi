@@ -1,0 +1,21 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_cell_locked.iyi",
+   "new_made_initializer.iyi-e3fbc332418e.0"
+  ],
+  [
+   "@TMP0@/boundary/new_cell_set_before.iyi",
+   "new_made_initializer.iyi-e3fbc332418e.1"
+  ],
+  [
+   "@TMP0@/boundary/new_cell_written.hosted",
+   "new_made_initializer.iyi-e3fbc332418e.2.gz"
+  ],
+  [
+   "@TMP0@/boundary/share_positional.hosted.txt",
+   "new_made_initializer.iyi-e3fbc332418e.3"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_made_initializer.hosted"
+}

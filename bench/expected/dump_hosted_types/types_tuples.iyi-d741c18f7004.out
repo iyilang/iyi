@@ -1,0 +1,8 @@
+Alias: BinaryProc = Proc(Int32, Int32, Bool) (ProcInstanceType)
+Alias: MixedTuple = Tuple(Int32, String, Bool) (TupleInstanceType)
+Alias: NamedPoint = NamedTuple(x: Int32, y: Int32) (NamedTupleInstanceType)
+Alias: NestedTuple = Tuple(Int32, Tuple(String, Bool)) (TupleInstanceType)
+Alias: NoArgProc = Proc(String) (ProcInstanceType)
+Alias: Point = Tuple(Int32, Int32) (TupleInstanceType)
+Alias: SimpleProc = Proc(Int32, String) (ProcInstanceType)
+Alias: UserRecord = NamedTuple(name: String, age: Int32, active: Bool) (NamedTupleInstanceType)

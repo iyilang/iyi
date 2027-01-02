@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_contract.iyi:6:13
+
+ 6 | puts values.unsafe_fetch(1)
+                 ^-----------
+Error: `Array(Int32)#unsafe_fetch` promises "index is in 0...size", and its caller keeps that promise, and `bench/fixtures/pipeline_unsafe_contract.iyi` is not marked unsafe. Use `[]`, which checks the index, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

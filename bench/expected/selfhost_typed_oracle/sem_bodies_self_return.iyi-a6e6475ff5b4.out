@@ -1,0 +1,10 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Def Nil
+5:3 Def Nil
+10:1 Assign Box
+10:1 Var Box
+10:5 Call Box
+10:5 Call Box
+10:5 Path Box.class
+10:13 NumberLiteral Int32

@@ -1,0 +1,6 @@
+site 0 MacroIf 2:3 text="\n    SAME = 1\n  "
+site 1 MacroIf 5:3 text="\n    DIFF = 1\n  "
+site 2 MacroIf 8:3 text="\n    NE = 1\n  "
+site 3 MacroIf 11:3 text="\n    GENEQ = 1\n  "
+site 4 MacroIf 14:3 text=""
+output text="  \n    SAME = 1\n  \n  \n    DIFF = 1\n  \n  \n    NE = 1\n  \n  \n    GENEQ = 1\n  \n  \n"

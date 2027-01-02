@@ -1,0 +1,4 @@
+1:1 apply_block()|2:3 Yield Int32
+1:1 apply_block()|2:9 NumberLiteral Int32
+1:1 apply_block()|2:3 Yield Bool
+1:1 apply_block()|2:9 NumberLiteral Int32

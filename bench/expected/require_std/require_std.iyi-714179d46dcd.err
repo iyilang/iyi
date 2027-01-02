@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In require_std.iyi:2:1
+
+ 2 | require "json"
+     ^
+Error: iyi has no `require`: iyi's own `json` is a module of its standard library, reached with `import std/json` (SPEC.md R-1). `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal

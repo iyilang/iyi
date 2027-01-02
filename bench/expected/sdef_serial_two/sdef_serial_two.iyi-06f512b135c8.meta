@@ -1,0 +1,17 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_assigned_inside.hosted.txt",
+   "sdef_serial_two.iyi-06f512b135c8.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_box.hosted.txt",
+   "sdef_serial_two.iyi-06f512b135c8.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_share.hosted",
+   "sdef_serial_two.iyi-06f512b135c8.2.gz"
+  ]
+ ]
+}

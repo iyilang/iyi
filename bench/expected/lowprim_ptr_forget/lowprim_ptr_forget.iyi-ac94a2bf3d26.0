@@ -1,0 +1,318 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"Tuple(Int32, Pointer(UInt8))" = type { i32, ptr }
+%"(Int32 | Pointer(UInt8))" = type { i32, [1 x i64] }
+%Named = type { ptr, i32 }
+%Leaf = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Pointer(UInt8).class:type_id" = internal constant i32 78
+@"Pointer(Tuple(Int32, Pointer(UInt8))).class:type_id" = internal constant i32 82
+@"Pointer(Int32 | Pointer(UInt8)).class:type_id" = internal constant i32 83
+@"Pointer(StaticArray(Pointer(UInt8), 17)).class:type_id" = internal constant i32 84
+@"Pointer(Pointer(UInt8)).class:type_id" = internal constant i32 79
+@"Pointer(Leaf).class:type_id" = internal constant i32 80
+@"Leaf:type_id" = internal constant i32 6
+@"Pointer(Named).class:type_id" = internal constant i32 81
+@"Pointer(Int32).class:type_id" = internal constant i32 85
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %name = alloca ptr, align 8
+  %found = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = load i32, ptr @"Pointer(UInt8).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (i8, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (i8, ptr null, i32 1) to i64), i1 false)
+  store ptr %1, ptr %name, align 8
+  %2 = load i32, ptr @"Pointer(Tuple(Int32, Pointer(UInt8))).class:type_id", align 4
+  %3 = call ptr @malloc(i64 mul (i64 ptrtoint (ptr getelementptr (%"Tuple(Int32, Pointer(UInt8))", ptr null, i32 1) to i64), i64 2))
+  call void @llvm.memset.p0.i64(ptr align 4 %3, i8 0, i64 mul (i64 ptrtoint (ptr getelementptr (%"Tuple(Int32, Pointer(UInt8))", ptr null, i32 1) to i64), i64 2), i1 false)
+  call void @"*of_tuples<Pointer(Tuple(Int32, Pointer(UInt8))), Int64>:Nil"(ptr %3, i64 2) #4
+  %4 = load i32, ptr @"Pointer(Int32 | Pointer(UInt8)).class:type_id", align 4
+  %5 = call ptr @malloc(i64 mul (i64 ptrtoint (ptr getelementptr (%"(Int32 | Pointer(UInt8))", ptr null, i32 1) to i64), i64 2))
+  call void @llvm.memset.p0.i64(ptr align 4 %5, i8 0, i64 mul (i64 ptrtoint (ptr getelementptr (%"(Int32 | Pointer(UInt8))", ptr null, i32 1) to i64), i64 2), i1 false)
+  call void @"*of_unions<Pointer(Int32 | Pointer(UInt8)), Int64>:Nil"(ptr %5, i64 2) #4
+  %6 = load i32, ptr @"Pointer(StaticArray(Pointer(UInt8), 17)).class:type_id", align 4
+  %7 = call ptr @malloc(i64 mul (i64 ptrtoint (ptr getelementptr ([17 x ptr], ptr null, i32 1) to i64), i64 2))
+  call void @llvm.memset.p0.i64(ptr align 4 %7, i8 0, i64 mul (i64 ptrtoint (ptr getelementptr ([17 x ptr], ptr null, i32 1) to i64), i64 2), i1 false)
+  call void @"*of_rows<Pointer(StaticArray(Pointer(UInt8), 17)), Int64>:Nil"(ptr %7, i64 2) #4
+  %8 = load i32, ptr @"Pointer(Pointer(UInt8)).class:type_id", align 4
+  %9 = call ptr @malloc(i64 mul (i64 ptrtoint (ptr getelementptr (ptr, ptr null, i32 1) to i64), i64 2))
+  call void @llvm.memset.p0.i64(ptr align 4 %9, i8 0, i64 mul (i64 ptrtoint (ptr getelementptr (ptr, ptr null, i32 1) to i64), i64 2), i1 false)
+  %10 = load ptr, ptr %name, align 8
+  %11 = call i32 @"*of_pointers<Pointer(Pointer(UInt8)), Pointer(UInt8)>:Int32"(ptr %9, ptr %10) #4
+  store i32 %11, ptr %found, align 4
+  %12 = load i32, ptr %found, align 4
+  %13 = load i32, ptr @"Pointer(Leaf).class:type_id", align 4
+  %14 = call ptr @malloc(i64 mul (i64 ptrtoint (ptr getelementptr (ptr, ptr null, i32 1) to i64), i64 3))
+  call void @llvm.memset.p0.i64(ptr align 4 %14, i8 0, i64 mul (i64 ptrtoint (ptr getelementptr (ptr, ptr null, i32 1) to i64), i64 3), i1 false)
+  %15 = call ptr @"*Leaf^Reference::new:Leaf"() #4
+  %16 = call i32 @"*of_objects<Pointer(Leaf), Leaf>:Int32"(ptr %14, ptr %15) #4
+  %17 = add i32 %12, %16
+  store i32 %17, ptr %found, align 4
+  %18 = load i32, ptr %found, align 4
+  %19 = load i32, ptr @"Pointer(Named).class:type_id", align 4
+  %20 = call ptr @malloc(i64 mul (i64 ptrtoint (ptr getelementptr (%Named, ptr null, i32 1) to i64), i64 2))
+  call void @llvm.memset.p0.i64(ptr align 4 %20, i8 0, i64 mul (i64 ptrtoint (ptr getelementptr (%Named, ptr null, i32 1) to i64), i64 2), i1 false)
+  %21 = load ptr, ptr %name, align 8
+  %22 = call i32 @"*of_structs<Pointer(Named), Pointer(UInt8), Int64>:Int32"(ptr %20, ptr %21, i64 1) #4
+  %23 = add i32 %18, %22
+  store i32 %23, ptr %found, align 4
+  %24 = load i32, ptr %found, align 4
+  %25 = load i32, ptr @"Pointer(Int32).class:type_id", align 4
+  %26 = call ptr @malloc(i64 mul (i64 ptrtoint (ptr getelementptr (i32, ptr null, i32 1) to i64), i64 2))
+  call void @llvm.memset.p0.i64(ptr align 4 %26, i8 0, i64 mul (i64 ptrtoint (ptr getelementptr (i32, ptr null, i32 1) to i64), i64 2), i1 false)
+  %27 = call i32 @"*of_numbers<Pointer(Int32), Int64>:Int32"(ptr %26, i64 2) #4
+  %28 = add i32 %24, %27
+  call void @exit(i32 %28)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal void @"*of_tuples<Pointer(Tuple(Int32, Pointer(UInt8))), Int64>:Nil"(ptr %p, i64 %count) #1 {
+entry:
+  store %"Tuple(Int32, Pointer(UInt8))" zeroinitializer, ptr %p, align 8
+  %0 = mul i64 ptrtoint (ptr getelementptr (%"Tuple(Int32, Pointer(UInt8))", ptr null, i32 1) to i64), %count
+  call void @llvm.memset.p0.i64(ptr align 4 %p, i8 0, i64 %0, i1 false)
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*of_unions<Pointer(Int32 | Pointer(UInt8)), Int64>:Nil"(ptr %p, i64 %count) #1 {
+entry:
+  store %"(Int32 | Pointer(UInt8))" zeroinitializer, ptr %p, align 8
+  %0 = mul i64 ptrtoint (ptr getelementptr (%"(Int32 | Pointer(UInt8))", ptr null, i32 1) to i64), %count
+  call void @llvm.memset.p0.i64(ptr align 4 %p, i8 0, i64 %0, i1 false)
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*of_rows<Pointer(StaticArray(Pointer(UInt8), 17)), Int64>:Nil"(ptr %p, i64 %count) #1 {
+entry:
+  call void @llvm.memset.p0.i64(ptr align 4 %p, i8 0, i64 ptrtoint (ptr getelementptr ([17 x ptr], ptr null, i32 1) to i64), i1 false)
+  %0 = mul i64 ptrtoint (ptr getelementptr ([17 x ptr], ptr null, i32 1) to i64), %count
+  call void @llvm.memset.p0.i64(ptr align 4 %p, i8 0, i64 %0, i1 false)
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*of_pointers<Pointer(Pointer(UInt8)), Pointer(UInt8)>:Int32"(ptr %p, ptr %name) #1 {
+alloca:
+  %__temp_1 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store ptr %name, ptr %p, align 8
+  %0 = getelementptr inbounds ptr, ptr %p, i64 1
+  store ptr %name, ptr %0, align 8
+  call void @llvm.memset.p0.i64(ptr align 4 %p, i8 0, i64 0, i1 false)
+  %1 = getelementptr inbounds ptr, ptr %p, i64 1
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (ptr, ptr null, i32 1) to i64), i1 false)
+  %2 = load ptr, ptr %p, align 8
+  %3 = ptrtoint ptr %2 to i64
+  %4 = ptrtoint ptr %name to i64
+  %5 = icmp eq i64 %3, %4
+  store i1 %5, ptr %__temp_1, align 1
+  br i1 %5, label %then1, label %else2
+
+then:                                             ; preds = %exit
+  br label %exit3
+
+else:                                             ; preds = %exit
+  br label %exit3
+
+then1:                                            ; preds = %entry
+  %6 = getelementptr inbounds ptr, ptr %p, i64 1
+  %7 = load ptr, ptr %6, align 8
+  %8 = ptrtoint ptr %7 to i64
+  %9 = icmp eq i64 %8, 0
+  br label %exit
+
+else2:                                            ; preds = %entry
+  %10 = load i1, ptr %__temp_1, align 1
+  br label %exit
+
+exit:                                             ; preds = %else2, %then1
+  %11 = phi i1 [ %9, %then1 ], [ %10, %else2 ]
+  br i1 %11, label %then, label %else
+
+exit3:                                            ; preds = %else, %then
+  %12 = phi i32 [ 1, %then ], [ 0, %else ]
+  ret i32 %12
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Leaf^Reference::new:Leaf"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Leaf, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Leaf:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*of_objects<Pointer(Leaf), Leaf>:Int32"(ptr %p, ptr %leaf) #1 {
+alloca:
+  %slots = alloca ptr, align 8
+  %__temp_2 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store ptr %leaf, ptr %p, align 8
+  %0 = getelementptr inbounds ptr, ptr %p, i64 1
+  store ptr %leaf, ptr %0, align 8
+  %1 = getelementptr inbounds ptr, ptr %p, i64 1
+  store ptr null, ptr %1, align 8
+  %2 = load i32, ptr @"Pointer(Pointer(UInt8)).class:type_id", align 4
+  %3 = ptrtoint ptr %p to i64
+  %4 = inttoptr i64 %3 to ptr
+  store ptr %4, ptr %slots, align 8
+  %5 = load ptr, ptr %slots, align 8
+  %6 = load ptr, ptr %5, align 8
+  %7 = ptrtoint ptr %6 to i64
+  %8 = icmp ne i64 %7, 0
+  store i1 %8, ptr %__temp_2, align 1
+  br i1 %8, label %then1, label %else2
+
+then:                                             ; preds = %exit
+  br label %exit3
+
+else:                                             ; preds = %exit
+  br label %exit3
+
+then1:                                            ; preds = %entry
+  %9 = load ptr, ptr %slots, align 8
+  %10 = getelementptr inbounds ptr, ptr %9, i64 1
+  %11 = load ptr, ptr %10, align 8
+  %12 = ptrtoint ptr %11 to i64
+  %13 = icmp eq i64 %12, 0
+  br label %exit
+
+else2:                                            ; preds = %entry
+  %14 = load i1, ptr %__temp_2, align 1
+  br label %exit
+
+exit:                                             ; preds = %else2, %then1
+  %15 = phi i1 [ %13, %then1 ], [ %14, %else2 ]
+  br i1 %15, label %then, label %else
+
+exit3:                                            ; preds = %else, %then
+  %16 = phi i32 [ 1, %then ], [ 0, %else ]
+  ret i32 %16
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*of_structs<Pointer(Named), Pointer(UInt8), Int64>:Int32"(ptr %p, ptr %name, i64 %count) #1 {
+alloca:
+  %0 = alloca %Named, align 8
+  %1 = alloca %Named, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %2 = call %Named @"*Named::new<Pointer(UInt8), Int32>:Named"(ptr %name, i32 4)
+  store %Named %2, ptr %0, align 8
+  %3 = load %Named, ptr %0, align 8
+  store %Named %3, ptr %p, align 8
+  %4 = getelementptr inbounds i8, ptr %p, i64 12
+  store i32 0, ptr %4, align 4
+  %5 = getelementptr inbounds %Named, ptr %p, i64 1
+  %6 = call %Named @"*Named::new<Pointer(UInt8), Int32>:Named"(ptr %name, i32 8)
+  store %Named %6, ptr %1, align 8
+  %7 = load %Named, ptr %1, align 8
+  store %Named %7, ptr %5, align 8
+  %8 = getelementptr inbounds i8, ptr %5, i64 12
+  store i32 0, ptr %8, align 4
+  store %Named zeroinitializer, ptr %p, align 8
+  %9 = getelementptr inbounds %Named, ptr %p, i64 1
+  %10 = mul i64 ptrtoint (ptr getelementptr (%Named, ptr null, i32 1) to i64), %count
+  call void @llvm.memset.p0.i64(ptr align 4 %9, i8 0, i64 %10, i1 false)
+  %11 = getelementptr inbounds %Named, ptr %p, i32 0, i32 1
+  %12 = load i32, ptr %11, align 4
+  %13 = getelementptr inbounds %Named, ptr %p, i64 1
+  %14 = getelementptr inbounds %Named, ptr %13, i32 0, i32 1
+  %15 = load i32, ptr %14, align 4
+  %16 = add i32 %12, %15
+  ret i32 %16
+}
+
+; Function Attrs: uwtable(sync)
+define internal %Named @"*Named::new<Pointer(UInt8), Int32>:Named"(ptr %name, i32 %size) #1 {
+alloca:
+  %_ = alloca %Named, align 8
+  %0 = alloca %Named, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Named, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Named, ptr %0, align 8
+  store %Named %1, ptr %_, align 8
+  %2 = getelementptr inbounds i8, ptr %_, i64 12
+  store i32 0, ptr %2, align 4
+  %3 = call i32 @"*Named#initialize<Pointer(UInt8), Int32>:Int32"(ptr %_, ptr %name, i32 %size)
+  %4 = load %Named, ptr %_, align 8
+  ret %Named %4
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Named#initialize<Pointer(UInt8), Int32>:Int32"(ptr %self, ptr %name, i32 %size) #1 {
+entry:
+  %0 = getelementptr inbounds %Named, ptr %self, i32 0, i32 0
+  store ptr %name, ptr %0, align 8
+  %1 = getelementptr inbounds %Named, ptr %self, i32 0, i32 1
+  store i32 %size, ptr %1, align 4
+  ret i32 %size
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*of_numbers<Pointer(Int32), Int64>:Int32"(ptr %p, i64 %count) #1 {
+entry:
+  store i32 2, ptr %p, align 4
+  %0 = getelementptr inbounds i32, ptr %p, i64 1
+  store i32 3, ptr %0, align 4
+  %1 = getelementptr inbounds i32, ptr %p, i64 1
+  %2 = load i32, ptr %p, align 4
+  %3 = getelementptr inbounds i32, ptr %p, i64 1
+  %4 = load i32, ptr %3, align 4
+  %5 = add i32 %2, %4
+  ret i32 %5
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_indirect_widen.cross.x86_64-pc-windows-msvc.ll",
+   "lower_indirect_widen.iyi-5ff33501275e.0"
+  ],
+  [
+   "@TMP0@/lower_indirect_widen.cross.x86_64-pc-windows-msvc.o",
+   "lower_indirect_widen.iyi-5ff33501275e.1"
+  ]
+ ]
+}

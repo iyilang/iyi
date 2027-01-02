@@ -1,0 +1,55 @@
+Expressions keyword=none
+  Def name="with_default"
+    args:
+      Arg name="node"
+        restriction:
+          Path names=ASTNode global=false
+      Arg name="items"
+        restriction:
+          Generic
+            name:
+              Path names=Array global=false
+            type_vars:
+              Path names=ASTNode global=false
+        default_value:
+          ArrayLiteral
+      Arg name="pair"
+        default_value:
+          HashLiteral
+    return_type:
+      Path names=ASTNode global=false
+    body:
+      Var name="node"
+  Def name="with_named"
+    args:
+      Arg name="node"
+        restriction:
+          Path names=ASTNode global=false
+      Arg name="extra"
+        default_value:
+          ArrayLiteral
+            NumberLiteral value="1" kind=i32
+            NumberLiteral value="2" kind=i32
+      Arg name="flag"
+        default_value:
+          And
+            left:
+              Call name=">"
+                obj:
+                  Call name="size"
+                    obj:
+                      Var name="node"
+                args:
+                  NumberLiteral value="0" kind=i32
+            right:
+              Call name="=="
+                obj:
+                  Call name="name"
+                    obj:
+                      Var name="node"
+                args:
+                  StringLiteral value="x"
+    return_type:
+      Path names=ASTNode global=false
+    body:
+      Var name="node"

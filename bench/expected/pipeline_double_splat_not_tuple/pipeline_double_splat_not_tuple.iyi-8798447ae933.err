@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_double_splat_not_tuple.iyi:6:8
+
+ 6 | puts f(**x)
+            ^
+Error: argument to double splat must be a named tuple, not Int32

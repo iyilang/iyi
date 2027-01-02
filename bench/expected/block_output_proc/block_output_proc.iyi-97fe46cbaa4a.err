@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In block_output_proc.iyi:6:1
+
+ 6 | rows(1, &half)
+     ^---
+Error: expected block to return Int32 | String, not Float64

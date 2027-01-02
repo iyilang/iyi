@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_mul_mixed_inner_overflow.ll",
+   "lowprim_mul_mixed_inner_overflow.iyi-fd92e4c78772.0"
+  ],
+  [
+   "@TMP0@/lowprim_mul_mixed_inner_overflow.o",
+   "lowprim_mul_mixed_inner_overflow.iyi-fd92e4c78772.1"
+  ]
+ ]
+}

@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_local_method.iyi:7:5
+
+ 7 | z
+     ^
+Error: undefined method 'z' for Kk
+
+If you declared 'z' in a suffix if, declare it in a regular if for this to work. If the variable was declared in a macro it's not visible outside it.

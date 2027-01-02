@@ -1,0 +1,64 @@
+Type: Holder (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: Holder#@value
+    type: T
+  IvarOrder: [@value]
+  parents: [Seq(T), Struct]
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: T
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+Type: Ints (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Seq(Int32), Struct]
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+Type: Seq (generic trait)
+  visibility: public
+  abstract: false
+  type_vars: [Elem]
+  assoc_types: [Elem]
+  Def: first
+    visibility: public
+    abstract: true
+    args: []
+    return_type: Elem
+  Def: keyed
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Tuple(Elem, U)
+  Def: maybe
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Tuple(Elem | ::Nil, U | ::Nil)
+  Def: pair_with
+    visibility: public
+    abstract: false
+    args: [other : O]
+    return_type: Tuple(Elem, O::Elem)
+  Def: zip
+    visibility: public
+    abstract: false
+    args: [other : O]
+    return_type: Array(Tuple(Elem, O::Elem))

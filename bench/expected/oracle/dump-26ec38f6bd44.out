@@ -1,0 +1,511 @@
+module        std/time
+source        @REPO@/src/std/time.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           86 line(s)
+initialiser   18 line(s)
+hashes
+  interface      4ac78f2c7999e33e5e6ae34413aaf510
+  implementation 02104f502922fc2734526e478f05b8e3
+  source         b769a5971910d3280384a5b35c09ef8d
+imports
+  std/traits — interface 736d1703a8259b0ec3f15c6fc28a682d, implementation de8a7286f3049ee50e23a60de17e9b80
+  std/env — interface 65e71bacccf3354cb97af3e52dfdf9d1, implementation 2673a5a412ba8e05856c353bed86307b
+  std/lazy — interface 31615ae10dc3b5dfb0b55bdf562013d0, implementation b9218ef5923c5cd5de9099ee15e1fee8
+  std/list — interface 6091c60e6f1a9b03ac3ad24f11021b25, implementation 060115bdd894ae1257e598e3b19faf77
+library       iyi's prelude
+unsafe        times and zone files are parsed by walking their bytes through a raw pointer
+extend self   true
+names imported
+  import std/traits::{Comparable}
+  import std/env::{ENV}
+  import std/lazy::{Lazy}
+  import std/list::{List}
+exports
+  pub struct DayOfWeek
+    @value : ::Int32
+    def ==(other : DayOfWeek) : Bool
+    def ===(other : DayOfWeek) : Bool
+    def friday? : Bool
+    def hash : Int32
+    def initialize(value : Int32)
+    def monday? : Bool
+    def saturday? : Bool
+    def sunday? : Bool
+    def thursday? : Bool
+    def to_s : String
+    def tuesday? : Bool
+    def value : Int32
+    def wednesday? : Bool
+  pub class Location
+    @name : ::String
+    @zones : ::Std::List::List(::Std::Time::Location::Zone)
+    @transitions : ::Std::List::List(::Int64)
+    @transition_zones : ::Std::List::List(::Int32)
+    @rule : (::Std::Time::TzRule | ::Nil)
+    @@local : ::Std::Lazy::Lazy(::Std::Time::Location) = Lazy(Location).new
+    struct Zone
+      @name : ::String
+      @offset : ::Int32
+      @dst : ::Bool
+      def ==(other : Zone) : Bool
+      def dst? : Bool
+      def initialize(name : String, offset : Int32, dst : Bool)
+      def name : String
+      def offset : Int32
+      def to_s : String
+    def ==(other : Location) : Bool
+    private def self.block_size(p : Pointer(UInt8), at : Int32, width : Int32) : Int32 | ::Nil
+    private def self.bytes_at(p : Pointer(UInt8), at : Int32, count : Int32) : String
+    def self.fixed(name : String, offset : Int32) : Location
+    def self.fixed(offset : Int32) : Location
+    def fixed? : Bool
+    def hash : Int32
+    def initialize(name : String, zones : Array(Zone), transitions : Array(Int64), transition_zones : Array(Int32), rule : TzRule | ::Nil)
+    def inspect : String
+    def self.load(name : String) : Location | LocationError
+    def self.local : Location
+    def local? : Bool
+    def lookup(time : Time) : Zone
+    def lookup(unix_seconds : Int64) : Zone
+    private def lookup_range(unix : Int64) : ::Tuple(Zone, Int64, Int64)
+    def name : String
+    private def self.read_file(path : String) : String | ::Nil
+    private def self.read_local : Location
+    def self.read_windows_zone(name : String, data : String) : Location | LocationError
+    def self.read_zoneinfo(name : String, data : String) : Location | LocationError
+    def resolve(wall : Int64) : Int64
+    private def rule_zone(rule : TzRule, unix : Int64) : ::Tuple(Zone, Int64, Int64)
+    private def self.s32(p : Pointer(UInt8), at : Int32) : Int64
+    private def self.s32_le(p : Pointer(UInt8), at : Int32) : Int64
+    def to_s : String
+    private def self.tzif_magic?(p : Pointer(UInt8)) : Bool
+    private def self.u16_le(p : Pointer(UInt8), at : Int32) : Int32
+    private def self.u32(p : Pointer(UInt8), at : Int32) : Int64
+    def utc? : Bool
+    private def self.windows_date(info : Pointer(UInt8), at : Int32) : TzDate | LocationError | Nil
+    private def self.zone_directories : Array(String)
+  pub struct LocationError
+    @message : ::String
+    def initialize(message : String)
+    def to_s : String
+  pub struct Span
+    @seconds : ::Int64
+    @nanoseconds : ::Int32
+    def +(other : Span) : Span
+    def -(other : Span) : Span
+    def - : Span
+    def <(other : Span) : Bool
+    def <=(other : Span) : Bool
+    def <=>(other : Span) : Int32
+    def ==(other : Span) : Bool
+    def >(other : Span) : Bool
+    def >=(other : Span) : Bool
+    def self.add_seconds(a : Int64, b : Int64) : Int64
+    def days : Int64
+    def self.days(n : Int64) : Span
+    def hash : Int32
+    def hours : Int32
+    def self.hours(n : Int64) : Span
+    def initialize(seconds : Int64 = 0_i64, nanoseconds : Int32 = 0)
+    def millisecond : Int32
+    def milliseconds : Int32
+    def self.milliseconds(n : Int64) : Span
+    def minutes : Int32
+    def self.minutes(n : Int64) : Span
+    def self.mul_seconds(n : Int64, unit : Int64) : Int64
+    def nanosecond : Int32
+    def nanoseconds : Int32
+    def self.nanoseconds(n : Int64) : Span
+    def self.new(*, days : Int64 = 0_i64, hours : Int64 = 0_i64, minutes : Int64 = 0_i64, seconds : Int64 = 0_i64, milliseconds : Int64 = 0_i64, nanoseconds : Int64 = 0_i64) : Span
+    def seconds : Int32
+    def self.seconds(n : Int64) : Span
+    def self.sub_seconds(a : Int64, b : Int64) : Int64
+    def to_i : Int64
+    def to_s : String
+    def total_days : Float64
+    def total_hours : Float64
+    def total_milliseconds : Float64
+    def total_minutes : Float64
+    def total_nanoseconds : Float64
+    def total_seconds : Float64
+    def total_seconds_i64 : Int64
+    def self.zero : Span
+  pub struct Time
+    @seconds : ::Int64
+    @nanoseconds : ::Int32
+    @location : ::Std::Time::Location
+    @offset : ::Int32
+    alias DayOfWeek = Std::Time::DayOfWeek
+    struct Format
+      @pattern : ::String
+      @offset : (::Int32 | ::Nil)
+      @location : (::Std::Time::Location | ::Nil)
+      struct Fields
+        @year : ::Int32
+        @month : ::Int32
+        @day : ::Int32
+        @hour : ::Int32
+        @minute : ::Int32
+        @second : ::Int32
+        @nanosecond : ::Int32
+        @day_of_week : ::Int32
+        @day_of_year : ::Int32
+        @offset : ::Int32
+        @unix : ::Int64
+        @zone : (::String | ::Nil)
+        def day : Int32
+        def day_of_week : Int32
+        def day_of_year : Int32
+        def hour : Int32
+        def initialize(time : Time, offset : Int32, zone : String | ::Nil)
+        def minute : Int32
+        def month : Int32
+        def nanosecond : Int32
+        def offset : Int32
+        def second : Int32
+        def unix : Int64
+        def week : ::Tuple(Int64, Int32)
+        def year : Int32
+        def zone : String | ::Nil
+      module HTTP_DATE
+        def self.format(time : Time) : String
+        def self.parse(string : String) : Time | TimeParseError
+      module ISO_8601_DATE
+        def self.format(time : Time, offset : Int32 | ::Nil = nil) : String
+        def self.parse(string : String, offset : Int32 = 0) : Time | TimeParseError
+      module ISO_8601_DATE_TIME
+        def self.format(time : Time, offset : Int32 | ::Nil = nil) : String
+        def self.parse(string : String) : Time | TimeParseError
+      module ISO_8601_TIME
+        def self.format(time : Time, offset : Int32 | ::Nil = nil) : String
+        def self.parse(string : String) : Time | TimeParseError
+      class Parser
+        @bytes : ::Pointer(::UInt8)
+        @len : ::Int32
+        @pos : ::Int32
+        @error : (::Std::Time::TimeParseError | ::Nil)
+        @year : ::Int64
+        @century : (::Int32 | ::Nil)
+        @year_in_century : (::Int32 | ::Nil)
+        @month : ::Int32
+        @day : ::Int32
+        @day_of_year : (::Int32 | ::Nil)
+        @hour : ::Int32
+        @minute : ::Int32
+        @second : ::Int32
+        @nanosecond : ::Int32
+        @nanosecond_offset : ::Int64
+        @pm : ::Bool
+        @hour_is_12 : ::Bool
+        @unix : (::Int64 | ::Nil)
+        @offset : (::Int32 | ::Nil)
+        @week_year : (::Int64 | ::Nil)
+        @week_year_in_century : (::Int32 | ::Nil)
+        @week : (::Int32 | ::Nil)
+        @day_of_week : (::Int32 | ::Nil)
+        @input : ::String
+        def accept(char : Char) : Bool
+        def am_pm : Bool
+        def at_end : Bool
+        def cfws : Bool
+        def day_name : Bool
+        def self.digit?(b : UInt8) : Bool
+        def digits(max : Int32, what : String) : Int64 | ::Nil
+        def directive(letter : Char, flag : Char, digits : Int32, wide : Bool) : Bool
+        def exact(count : Int32) : Int32 | ::Nil
+        def expect(char : Char) : Bool
+        def fail(what : String) : Bool
+        def field(width : Int32, pad : Char, flag : Char, what : String) : Int32 | ::Nil
+        def finish(default_offset : Int32 | ::Nil, location : Location | ::Nil = nil) : Time | TimeParseError
+        def fraction(max : Int32, rest : Bool) : Bool
+        def http_date : Bool
+        def initialize(input : String)
+        def iso_date : Bool
+        def iso_date_time : Bool
+        def iso_time : Bool
+        def self.letter?(b : UInt8) : Bool
+        def literal(b : UInt8) : Bool
+        private def located(seconds : Int64, nanosecond : Int32, location : Location | ::Nil) : Time | TimeParseError
+        def month_name(short : Bool) : Bool
+        def name(names : Array(String), short : Bool, what : String) : Int32 | ::Nil
+        def need_cfws : Bool
+        def number(max : Int32, what : String) : Int32 | ::Nil
+        def offset_number(allow_colon : Bool, force_colon : Bool, allow_seconds : Bool) : Bool
+        def padded_number(max : Int32, what : String) : Int32 | ::Nil
+        def pattern(pattern : String) : Bool
+        def peek(ahead : Int32 = 0) : UInt8
+        def self.recent_year(two_digits : Int64) : Int64
+        def refuse(what : String) : TimeParseError
+        def rfc_2822 : Bool
+        def same_letters?(start : Int32, name : String, size : Int32) : Bool
+        def skip_spaces : Bool
+        def self.space?(b : UInt8) : Bool
+        def text(start : Int32, stop : Int32) : String
+        def time_of_day : Bool
+        def whitespace : Bool
+        def year(wide : Bool) : Int64 | ::Nil
+        def year4 : Bool
+        def zone : Bool
+        def zone_name : Bool
+        def zone_rfc2822 : Bool
+        def zone_z_or_offset : Bool
+      module RFC_2822
+        def self.format(time : Time, offset : Int32 | ::Nil = nil) : String
+        def self.parse(string : String) : Time | TimeParseError
+      module RFC_3339
+        def self.format(time : Time, fraction_digits : Int32 = 0, offset : Int32 | ::Nil = nil) : String
+        def self.parse(str : String) : Time | TimeParseError
+        private def self.parse_int(str : String, start : Int32, count : Int32) : Int32
+      def self.check_offset(offset : Int32) : Nil
+      def format(time : Time, offset : Int32) : String
+      def format(time : Time) : String
+      def initialize(pattern : String, offset : Int32 | ::Nil = nil)
+      def initialize(pattern : String, location : Location)
+      def self.lex(pattern : String, i : Int32) : ::Tuple(Int32, Char, Char, Int32, Int32)
+      def location : Location | ::Nil
+      def self.name(io : String::Builder, text : String, flag : Char) : Nil
+      def self.number(io : String::Builder, value : Int64, width : Int32, pad : Char, flag : Char) : Nil
+      def self.numeric?(letter : Char) : Bool
+      def offset : Int32 | ::Nil
+      def self.offset_text(offset : Int32, colon : Bool, seconds : Int32) : String
+      def parse(string : String, offset : Int32 | ::Nil) : Time | TimeParseError
+      def parse(string : String) : Time | TimeParseError
+      def pattern : String
+      def self.plain?(letter : Char) : Bool
+      def self.textual?(letter : Char) : Bool
+      def self.twelve(hour : Int32) : Int64
+      private def write(fields : Fields) : String
+      def self.write(io : String::Builder, pattern : String, f : Fields) : Nil
+      def self.write_directive(io : String::Builder, letter : Char, flag : Char, colons : Int32, digits : Int32, f : Fields) : Nil
+    alias Location = Std::Time::Location
+    alias Span = Std::Time::Span
+    def +(span : Span) : Time
+    def -(span : Span) : Time
+    def -(other : Time) : Span
+    def <(other : Time) : Bool
+    def <=(other : Time) : Bool
+    def <=>(other : Time) : Int32
+    def ==(other : Time) : Bool
+    def >(other : Time) : Bool
+    def >=(other : Time) : Bool
+    def calendar_week : ::Tuple(Int32, Int32)
+    def self.civil_from_days(z : Int64) : ::Tuple(Int32, Int32, Int32)
+    private def civil_parts : ::Tuple(Int32, Int32, Int32)
+    private def date_and_clock : String
+    def day : Int32
+    def day_of_week : DayOfWeek
+    def day_of_year : Int32
+    def self.days_from_civil(y : Int64, m : Int32, d : Int32) : Int64
+    def self.days_in_month(year : Int32, month : Int32) : Int32
+    def self.days_in_year(year : Int32) : Int32
+    def self.floor_div(a : Int64, b : Int64) : Int64
+    def self.floor_mod(a : Int64, b : Int64) : Int64
+    def self.from_unix(seconds : Int64, nanoseconds : Int32 = 0) : Time
+    def self.from_unix_ms(milliseconds : Int64) : Time
+    def hash : Int32
+    def hour : Int32
+    def in(location : Location) : Time
+    def initialize(seconds : Int64, nanoseconds : Int32 = 0, location : Location = Location::UTC)
+    def inspect : String
+    def self.iso_week(year : Int64, day : Int32, day_of_year : Int32, day_of_week : Int32) : ::Tuple(Int64, Int32)
+    def self.leap_year?(year : Int32) : Bool
+    def self.local(year : Int32, month : Int32, day : Int32, hour : Int32 = 0, minute : Int32 = 0, second : Int32 = 0, millisecond : Int32 = 0, nanosecond : Int32 = 0, location : Location = Location.local) : Time
+    def self.local(location : Location) : Time
+    def self.local : Time
+    def local? : Bool
+    def location : Location
+    def millisecond : Int32
+    def milliseconds : Int32
+    def minute : Int32
+    def self.monotonic : Span
+    def self.monotonic_nanoseconds : UInt64
+    def month : Int32
+    def nanosecond : Int32
+    def nanoseconds : Int32
+    def self.new(year : Int32, month : Int32, day : Int32, hour : Int32 = 0, minute : Int32 = 0, second : Int32 = 0, millisecond : Int32 = 0, nanosecond : Int32 = 0) : Time
+    def offset : Int32
+    def self.pad2(n : Int32) : String
+    def self.pad3(n : Int32) : String
+    def self.pad4(n : Int32) : String
+    def self.pad6(n : Int32) : String
+    def self.pad9(n : Int32) : String
+    def self.parse(string : String, pattern : String, offset : Int32) : Time | TimeParseError
+    def self.parse(string : String, pattern : String, location : Location) : Time | TimeParseError
+    def self.parse_iso8601(string : String) : Time | TimeParseError
+    def self.parse_local(string : String, pattern : String) : Time | TimeParseError
+    def self.parse_rfc1123(string : String) : Time | TimeParseError
+    def self.parse_rfc2822(string : String) : Time | TimeParseError
+    def self.parse_rfc3339(str : String) : Time
+    def self.parse_utc(string : String, pattern : String) : Time | TimeParseError
+    def second : Int32
+    def seconds : Int64
+    def shift(*, years : Int32 = 0, months : Int32 = 0, weeks : Int64 = 0_i64, days : Int64 = 0_i64, hours : Int64 = 0_i64, minutes : Int64 = 0_i64, seconds : Int64 = 0_i64, nanoseconds : Int64 = 0_i64) : Time
+    def to_local : Time
+    def to_rfc1123 : String
+    def to_rfc2822(offset : Int32 | ::Nil = nil) : String
+    def to_rfc3339(fraction_digits : Int32 = 0) : String
+    def to_s(format : String, offset : Int32) : String
+    def to_s(format : String) : String
+    def to_s : String
+    def to_unix : Int64
+    def to_unix_f : Float64
+    def to_unix_ms : Int64
+    def to_utc : Time
+    def self.unix(seconds : Int64, nanoseconds : Int32 = 0) : Time
+    def self.unix_ms(milliseconds : Int64) : Time
+    def self.utc(year : Int32, month : Int32, day : Int32, hour : Int32 = 0, minute : Int32 = 0, second : Int32 = 0, millisecond : Int32 = 0, nanosecond : Int32 = 0) : Time
+    def self.utc : Time
+    def utc? : Bool
+    private def wall : Int64
+    private def self.wall_clock(year : Int32, month : Int32, day : Int32, hour : Int32, minute : Int32, second : Int32, millisecond : Int32, nanosecond : Int32) : ::Tuple(Int64, Int32)
+    def self.wall_clock_nanoseconds : UInt64
+    def self.week_date(year : Int32, week : Int32, day_of_week : Int32, hour : Int32 = 0, minute : Int32 = 0, second : Int32 = 0, nanosecond : Int32 = 0) : Time
+    def self.week_date_days(year : Int32, week : Int32, day_of_week : Int32) : Int64
+    def self.weeks_in_year(year : Int32) : Int32
+    def year : Int32
+    def zone : Location::Zone
+  pub struct TimeParseError
+    @message : ::String
+    @input : ::String
+    @position : ::Int32
+    def initialize(message : String, input : String, position : Int32)
+    def input : String
+    def position : Int32
+    def to_s : String
+  private struct TzDate
+    @kind : ::Int32
+    @month : ::Int32
+    @week : ::Int32
+    @day : ::Int32
+    @time : ::Int32
+    def ==(other : TzDate) : Bool
+    def day : Int32
+    def days_in(year : Int64) : Int64
+    def initialize(kind : Int32, month : Int32, week : Int32, day : Int32, time : Int32)
+    def kind : Int32
+    def month : Int32
+    def time : Int32
+    def week : Int32
+  private struct TzRule
+    @std_name : ::String
+    @std_offset : ::Int32
+    @dst_name : ::String
+    @dst_offset : ::Int32
+    @start : ::Std::Time::TzDate
+    @finish : ::Std::Time::TzDate
+    @summer : ::Bool
+    def ==(other : TzRule) : Bool
+    def dst_name : String
+    def dst_offset : Int32
+    def finish : TzDate
+    def self.fixed(name : String, offset : Int32) : TzRule
+    def initialize(std_name : String, std_offset : Int32, dst_name : String, dst_offset : Int32, start : TzDate, finish : TzDate, summer : Bool)
+    def lookup(unix : Int64) : ::Tuple(Int32, String, Bool, Int64, Int64)
+    def self.offset_name(offset : Int32) : String
+    def self.parse(text : String) : TzRule | ::Nil
+    def start : TzDate
+    def std_name : String
+    def std_offset : Int32
+    def summer? : Bool
+  private class TzText
+    @bytes : ::Pointer(::UInt8)
+    @len : ::Int32
+    @pos : ::Int32
+    def accept(byte : UInt8) : Bool
+    def at_end? : Bool
+    def clock(max_hours : Int32) : Int32 | ::Nil
+    def date : TzDate | ::Nil
+    def initialize(text : String)
+    def name : String | ::Nil
+    private def number(max_digits : Int32) : Int32 | ::Nil
+    def peek : UInt8
+    private def slice(start : Int32, stop : Int32) : String
+  impl ::Error for ::Std::Time::TimeParseError
+    def message : String
+  impl ::Std::Traits::Comparable for ::Std::Time::Span
+    def <=>(other : self) : Int32
+  impl ::Error for ::Std::Time::LocationError
+    def message : String
+  impl ::Std::Traits::Comparable for ::Std::Time::Time
+    def <=>(other : self) : Int32
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies
+  DayOfWeek#hash()
+  DayOfWeek#value()
+  Location#initialize(name : String, zones : Array(Zone), transitions : Array(Int64), transition_zones : Array(Int32), rule : TzRule | ::Nil)
+  Location#name()
+  Location#to_s()
+  Location::Zone#dst?()
+  Location::Zone#name()
+  Location::Zone#offset()
+  Location::Zone#to_s()
+  LocationError#to_s()
+  Span#nanosecond()
+  Span#nanoseconds()
+  Span#self.new(*, days : Int64 = 0_i64, hours : Int64 = 0_i64, minutes : Int64 = 0_i64, seconds : Int64 = 0_i64, milliseconds : Int64 = 0_i64, nanoseconds : Int64 = 0_i64)
+  Span#to_i()
+  Span#total_seconds_i64()
+  Time#location()
+  Time#nanosecond()
+  Time#nanoseconds()
+  Time#offset()
+  Time#seconds()
+  Time#shift(*, years : Int32 = 0, months : Int32 = 0, weeks : Int64 = 0_i64, days : Int64 = 0_i64, hours : Int64 = 0_i64, minutes : Int64 = 0_i64, seconds : Int64 = 0_i64, nanoseconds : Int64 = 0_i64)
+  Time#to_rfc2822(offset : Int32 | ::Nil = nil)
+  Time#to_unix()
+  Time::Format#initialize(pattern : String, offset : Int32 | ::Nil = nil)
+  Time::Format#location()
+  Time::Format#offset()
+  Time::Format#parse(string : String, offset : Int32 | ::Nil)
+  Time::Format#pattern()
+  Time::Format::Fields#day()
+  Time::Format::Fields#day_of_week()
+  Time::Format::Fields#day_of_year()
+  Time::Format::Fields#hour()
+  Time::Format::Fields#initialize(time : Time, offset : Int32, zone : String | ::Nil)
+  Time::Format::Fields#minute()
+  Time::Format::Fields#month()
+  Time::Format::Fields#nanosecond()
+  Time::Format::Fields#offset()
+  Time::Format::Fields#second()
+  Time::Format::Fields#unix()
+  Time::Format::Fields#year()
+  Time::Format::Fields#zone()
+  Time::Format::ISO_8601_DATE#self.format(time : Time, offset : Int32 | ::Nil = nil)
+  Time::Format::ISO_8601_DATE_TIME#self.format(time : Time, offset : Int32 | ::Nil = nil)
+  Time::Format::ISO_8601_TIME#self.format(time : Time, offset : Int32 | ::Nil = nil)
+  Time::Format::Parser#finish(default_offset : Int32 | ::Nil, location : Location | ::Nil = nil)
+  Time::Format::Parser#located(seconds : Int64, nanosecond : Int32, location : Location | ::Nil)
+  Time::Format::RFC_2822#self.format(time : Time, offset : Int32 | ::Nil = nil)
+  Time::Format::RFC_3339#self.format(time : Time, fraction_digits : Int32 = 0, offset : Int32 | ::Nil = nil)
+  TimeParseError#input()
+  TimeParseError#position()
+  TimeParseError#to_s()
+  TzDate#day()
+  TzDate#kind()
+  TzDate#month()
+  TzDate#time()
+  TzDate#week()
+  TzRule#dst_name()
+  TzRule#dst_offset()
+  TzRule#finish()
+  TzRule#start()
+  TzRule#std_name()
+  TzRule#std_offset()
+  TzRule#summer?()
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

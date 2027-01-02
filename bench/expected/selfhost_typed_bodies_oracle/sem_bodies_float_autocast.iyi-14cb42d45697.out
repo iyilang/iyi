@@ -1,0 +1,2 @@
+1:1 half(Float64)|2:3 Var Float64
+5:1 narrow(Float32)|6:3 Var Float32

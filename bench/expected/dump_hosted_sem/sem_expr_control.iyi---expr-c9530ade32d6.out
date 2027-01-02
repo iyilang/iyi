@@ -1,0 +1,49 @@
+Expressions: Nil
+  Assign: Bool
+    target:
+      Var: Bool
+        name: cond
+    value:
+      BoolLiteral: Bool
+        value: true
+  Assign: Int32
+    target:
+      Var: Int32
+        name: v1
+    value:
+      If: Int32
+        cond:
+          Var: Bool
+            name: cond
+        then:
+          NumberLiteral: Int32
+            value: 1
+        else:
+          NumberLiteral: Int32
+            value: 2
+  Assign: (Int32 | Nil)
+    target:
+      Var: (Int32 | Nil)
+        name: v2
+    value:
+      If: (Int32 | Nil)
+        cond:
+          Var: Bool
+            name: cond
+        then:
+          NumberLiteral: Int32
+            value: 3
+        else:
+          Nop: Nil
+  While: Nil
+    cond:
+      Var: Bool
+        name: cond
+    body:
+      Assign: Int32
+        target:
+          Var: Int32
+            name: loop_var
+        value:
+          NumberLiteral: Int32
+            value: 100

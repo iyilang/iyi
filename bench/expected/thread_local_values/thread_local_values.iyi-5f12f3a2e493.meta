@@ -1,0 +1,33 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_constant_between.native-boundary-compiler",
+   "thread_local_values.iyi-5f12f3a2e493.0.gz"
+  ],
+  [
+   "@TMP0@/boundary/new_late_through_def.hosted",
+   "thread_local_values.iyi-5f12f3a2e493.1"
+  ],
+  [
+   "@TMP0@/boundary/new_late_through_def.hosted.txt",
+   "thread_local_values.iyi-5f12f3a2e493.2"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_beside_prelude/prelude.iyi",
+   "thread_local_values.iyi-5f12f3a2e493.3"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_beside_prelude/thread_local_beside_prelude.iyi",
+   "thread_local_values.iyi-5f12f3a2e493.4"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_string.hosted",
+   "thread_local_values.iyi-5f12f3a2e493.5"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_string.hosted.txt",
+   "thread_local_values.iyi-5f12f3a2e493.6"
+  ]
+ ],
+ "program": "@TMP0@/boundary/thread_local_values.hosted"
+}

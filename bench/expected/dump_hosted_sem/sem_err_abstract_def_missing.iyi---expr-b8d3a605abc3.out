@@ -1,0 +1,1 @@
+ERROR: abstract `def Base#visit(&)` must be implemented by One

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_generic_unit.iyi:5:3
+
+ 5 | def initialize(@value : T)
+     ^-------
+Error: `Holder(T).allocate` answers `PipelineUnsafeGenericUnit::Holder(Pointer(Int32))`, raw memory the compiler does not check, and `pipeline_unsafe_generic_unit` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its `module` header: `@[Unsafe("...")]` (SPEC.md III.13)

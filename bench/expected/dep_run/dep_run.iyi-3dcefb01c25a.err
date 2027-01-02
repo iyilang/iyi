@@ -1,0 +1,17 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'r'
+
+Code in bench/fixtures/macro_run_dep/app/dep_run.iyi:3:6
+
+ 3 | puts r.inspect
+          ^
+Called macro defined in bench/fixtures/macro_run_dep/ext/run_r.iyi:3:1
+
+ 3 | macro r
+
+Which expanded to:
+
+ > 1 | {{ run("../app/g") }}
+          ^--
+Error: `run` at @REPO@/bench/fixtures/macro_run_dep/ext/run_r.iyi (reported at @REPO@/bench/fixtures/macro_run_dep/app/dep_run.iyi:3) cannot access "@REPO@/bench/fixtures/macro_run_dep/app/g.iyi": compile-time paths must stay inside the macro's package

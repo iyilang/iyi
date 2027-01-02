@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_ivar_infer.iyi:31:1
+
+ 31 | fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+      ^
+Error: `fun main` is a C function the compiler does not check, and `bench/fixtures/compile_ivar_infer.iyi` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

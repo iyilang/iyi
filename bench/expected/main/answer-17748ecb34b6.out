@@ -1,0 +1,21 @@
+whole 250:(Int32 | UInt8) 4:Int64
+whole 250:(Int32 | UInt8) 4:Int64
+part 1:Int32 NamedTuple(w: Int32)
+whole 250:(Int32 | UInt8) 4:Int64
+whole 250:(Int32 | UInt8) 4:Int64
+part 1:Int32 {4}
+Float64 -3.0 8.0
+Float64 4.0 2.5
+any (Int32 | Int64) 2.5
+named (Int32 | String) 2
+half, any (Int32 | Int64) 2.5
+named (Int32 | String) 2
+desk 1 4
+desk 2 4
+whole 250:(Int32 | UInt8) 4:Int64
+whole 250:(Int32 | UInt8) 4:Int64
+whole 250:(Int32 | UInt8) 4:Int64
+json Int64
+json Int64
+5
+a

@@ -1,0 +1,33 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_header.iyi:9:1
+
+ 9 | lib LibC
+     ^
+Error: `lib LibC` declares C functions the compiler does not check, and `compile_require_header` is not marked unsafe (2 more places in this module do the same). If this module handles raw memory, say why above its `module` header: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_header/a.iyi:4:1
+
+ 4 | lib LibC
+     ^
+Error: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/compile_require_header/a.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_header/c.iyi:1:1
+
+ 1 | lib LibC
+     ^
+Error: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/compile_require_header/c.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_header/e.iyi:1:1
+
+ 1 | lib LibC
+     ^
+Error: `lib LibC` declares C functions the compiler does not check, and `bench/fixtures/compile_require_header/e.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)
+
+4 errors, one per definition that does not type

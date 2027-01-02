@@ -1,0 +1,12 @@
+In import_impl.iyi:2:1
+
+ 2 | import geo/shape::{C}
+     ^
+Error: while importing "geo/shape"
+
+
+In geo/shape.iyi:10:6
+
+ 10 | impl T for C
+           ^
+Error: impl Geo::Shape::T for Geo::Shape::C is missing a method required by the trait: area

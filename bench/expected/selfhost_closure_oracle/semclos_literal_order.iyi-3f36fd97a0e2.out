@@ -1,0 +1,5 @@
+10:13 Block in top#outer(Int32,Int32) closure=- self=- vars=a:Int32,b:Int32 mut=
+11:13 Proc in top#outer(Int32,Int32) closure=1 self=- vars= mut=
+1:1 Def in top#consume(Proc(Int32)) closure=0 self=0 vars= mut=
+5:1 Def in top#each_pair() closure=0 self=0 vars= mut=
+9:1 Def in top#outer(Int32,Int32) closure=0 self=0 vars= mut=

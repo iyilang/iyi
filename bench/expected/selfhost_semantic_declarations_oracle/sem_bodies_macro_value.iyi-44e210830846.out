@@ -1,0 +1,11 @@
+Type: MacroValueBox (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  parents: [Reference]
+  Def: value
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil

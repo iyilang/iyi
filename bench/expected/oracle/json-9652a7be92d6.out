@@ -1,0 +1,601 @@
+{
+  "module": "kemal/router",
+  "doc": "Kemal's modular router, ported to iyi from `kemal/src/kemal/router.cr` (337\nlines). This is the acceptance test the design named: the hardest DSL in the\nCrystal ecosystem for \"no open classes, no global macros\".\n\nWhat is deliberately not ported, and why:\n\n* `HTTP::Server::Context`, WebSocket and SSE — they need the stdlib, and\n  they add no construct the routes do not already exercise. `Context` here\n  is a stub.\n* `Kemal::RouteHandler::INSTANCE` and the other global mutable singletons.\n  `router.cr:270` carries a workaround for them — \"may have been cleared\n  between tests\" — and a clean sheet is the moment to stop. Registration\n  returns a value instead.",
+  "interface_hash": "8047c82223515d1f0a4fe7ce0326e385",
+  "functions": [],
+  "types": [
+    {
+      "name": "Context",
+      "kind": "struct",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@method",
+          "type": "::String"
+        },
+        {
+          "name": "@path",
+          "type": "::String"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "method : String",
+            "path : String"
+          ],
+          "rendered": "def initialize(method : String, path : String)"
+        },
+        {
+          "name": "method",
+          "parameters": [],
+          "returns": "String",
+          "rendered": "def method : String"
+        },
+        {
+          "name": "path",
+          "parameters": [],
+          "returns": "String",
+          "rendered": "def path : String"
+        }
+      ]
+    },
+    {
+      "name": "IntoBody",
+      "kind": "trait",
+      "doc": "The finding the port produced. Kemal types a route block as\n`HTTP::Server::Context -> _` and coerces the result on every request:\n\n    result = block.call(ctx)\n    result.is_a?(String) ? result : \"\"     # router.cr:301\n\nMandatory export signatures forbid `_`, so the block's return type has to be\nnamed — and once it is named, the coercion becomes a bound. The check moves\nfrom every request to compile time, and a user can now make their own type\nreturnable by implementing the trait, which Kemal cannot offer.",
+      "visibility": "pub",
+      "methods": [
+        {
+          "name": "into_body",
+          "parameters": [],
+          "returns": "String",
+          "required": true,
+          "rendered": "abstract def into_body : String"
+        }
+      ]
+    },
+    {
+      "name": "Router",
+      "kind": "class",
+      "visibility": "pub",
+      "fields": [
+        {
+          "name": "@prefix",
+          "type": "::String"
+        },
+        {
+          "name": "@routes",
+          "type": "::Array(::Kemal::Router::Router::RouteDefinition)"
+        },
+        {
+          "name": "@filters",
+          "type": "::Array(::Kemal::Router::Router::FilterDefinition)"
+        },
+        {
+          "name": "@sub_routers",
+          "type": "::Array(::Kemal::Router::Router::SubRouter)"
+        }
+      ],
+      "methods": [
+        {
+          "name": "add_filter",
+          "parameters": [
+            "kind : Symbol",
+            "method : String",
+            "path : String"
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "visibility": "private",
+          "rendered": "private def add_filter(kind : Symbol, method : String, path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "add_route",
+          "parameters": [
+            "method : String",
+            "path : String"
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "visibility": "private",
+          "rendered": "private def add_route(method : String, path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "after",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def after(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "after_delete",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def after_delete(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "after_get",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def after_get(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "after_options",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def after_options(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "after_patch",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def after_patch(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "after_post",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def after_post(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "after_put",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def after_put(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "before",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def before(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "before_delete",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def before_delete(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "before_get",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def before_get(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "before_options",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def before_options(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "before_patch",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def before_patch(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "before_post",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def before_post(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "before_put",
+          "parameters": [
+            "path : String = \"*\""
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def before_put(path : String = \"*\", &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "delete",
+          "parameters": [
+            "path : String"
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def delete(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "dispatch",
+          "parameters": [
+            "ctx : Context"
+          ],
+          "returns": "String",
+          "rendered": "def dispatch(ctx : Context) : String"
+        },
+        {
+          "name": "filters_for",
+          "parameters": [
+            "method : String",
+            "path : String"
+          ],
+          "returns": "Array(Symbol)",
+          "doc": "Ported from `register_filters`, which is the densest code in the file:\n`case` on a symbol, `select` destructuring a tuple, `in?` over a splat,\nand `starts_with?`.",
+          "rendered": "def filters_for(method : String, path : String) : Array(Symbol)"
+        },
+        {
+          "name": "get",
+          "parameters": [
+            "path : String"
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def get(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "head",
+          "parameters": [
+            "path : String"
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def head(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "initialize",
+          "parameters": [
+            "prefix : String = \"\""
+          ],
+          "rendered": "def initialize(prefix : String = \"\")"
+        },
+        {
+          "name": "join_paths",
+          "parameters": [
+            "a : String",
+            "b : String"
+          ],
+          "returns": "String",
+          "visibility": "private",
+          "rendered": "private def join_paths(a : String, b : String) : String"
+        },
+        {
+          "name": "mount",
+          "parameters": [
+            "path : String",
+            "router : Router"
+          ],
+          "returns": "Nil",
+          "rendered": "def mount(path : String, router : Router) : Nil"
+        },
+        {
+          "name": "namespace",
+          "parameters": [
+            "path : String"
+          ],
+          "block": "& : (Router -> Nil)",
+          "returns": "Nil",
+          "doc": "The sub-router arrives as a block parameter, and Kemal's original hands it\nto the block as `self` instead — `with sub_router yield`. That is the one\nthing about this port that reads worse than what it ports, so the reason is\nhere rather than in a commit message.\n\nR-2 asks an exported `def` to say what its block is (SPEC.md IV.2): the\nbody stays in this module, so a consumer reading only the signature has no\n`yield` left to infer from. `& : Router -> Nil` says it. `with sub_router\nyield` cannot be said at all — what makes it a DSL is that the block's\n`self` changes, and `& : … -> …` has nowhere to write that down.\n\nSo this is the rule costing something visible, and it is being paid rather\nthan avoided: a `namespace` that keeps `with` would have to stay unexported,\nwhich is a worse trade for a DSL than one extra `|r|`. Giving `with … yield`\na notation is open (SPEC.md IV.2); until it has one, this is what an\nexported block-taking method looks like.",
+          "rendered": "def namespace(path : String, & : (Router -> Nil)) : Nil"
+        },
+        {
+          "name": "options",
+          "parameters": [
+            "path : String"
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def options(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "patch",
+          "parameters": [
+            "path : String"
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def patch(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "post",
+          "parameters": [
+            "path : String"
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def post(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "prefix",
+          "parameters": [],
+          "returns": "String",
+          "rendered": "def prefix : String"
+        },
+        {
+          "name": "put",
+          "parameters": [
+            "path : String"
+          ],
+          "block": "&block : (Context -> B)",
+          "returns": "Nil",
+          "free_variables": [
+            "B"
+          ],
+          "rendered": "def put(path : String, &block : (Context -> B)) : Nil forall B : IntoBody"
+        },
+        {
+          "name": "routes",
+          "parameters": [
+            "base_prefix : String = \"\""
+          ],
+          "returns": "Array(Tuple(String, String))",
+          "doc": "Kemal's `register_routes` pushed into global singletons. This returns the\nflattened table instead, which is the same walk without the globals.",
+          "rendered": "def routes(base_prefix : String = \"\") : Array(Tuple(String, String))"
+        }
+      ],
+      "types": [
+        {
+          "name": "FilterDefinition",
+          "kind": "struct",
+          "visibility": "private",
+          "fields": [
+            {
+              "name": "@kind",
+              "type": "::Symbol"
+            },
+            {
+              "name": "@method",
+              "type": "::String"
+            },
+            {
+              "name": "@path",
+              "type": "::String"
+            },
+            {
+              "name": "@handler",
+              "type": "::Proc(::Kemal::Router::Context, ::String)"
+            }
+          ],
+          "methods": [
+            {
+              "name": "handler",
+              "parameters": [],
+              "returns": "Handler",
+              "rendered": "def handler : Handler"
+            },
+            {
+              "name": "initialize",
+              "parameters": [
+                "kind : Symbol",
+                "method : String",
+                "path : String",
+                "handler : Handler"
+              ],
+              "rendered": "def initialize(kind : Symbol, method : String, path : String, handler : Handler)"
+            },
+            {
+              "name": "kind",
+              "parameters": [],
+              "returns": "Symbol",
+              "rendered": "def kind : Symbol"
+            },
+            {
+              "name": "method",
+              "parameters": [],
+              "returns": "String",
+              "rendered": "def method : String"
+            },
+            {
+              "name": "path",
+              "parameters": [],
+              "returns": "String",
+              "rendered": "def path : String"
+            }
+          ]
+        },
+        {
+          "name": "Handler",
+          "kind": "alias",
+          "visibility": "",
+          "alias_of": "(Context -> String)"
+        },
+        {
+          "name": "RouteDefinition",
+          "kind": "struct",
+          "visibility": "private",
+          "fields": [
+            {
+              "name": "@method",
+              "type": "::String"
+            },
+            {
+              "name": "@path",
+              "type": "::String"
+            },
+            {
+              "name": "@handler",
+              "type": "::Proc(::Kemal::Router::Context, ::String)"
+            }
+          ],
+          "methods": [
+            {
+              "name": "handler",
+              "parameters": [],
+              "returns": "Handler",
+              "rendered": "def handler : Handler"
+            },
+            {
+              "name": "initialize",
+              "parameters": [
+                "method : String",
+                "path : String",
+                "handler : Handler"
+              ],
+              "rendered": "def initialize(method : String, path : String, handler : Handler)"
+            },
+            {
+              "name": "method",
+              "parameters": [],
+              "returns": "String",
+              "rendered": "def method : String"
+            },
+            {
+              "name": "path",
+              "parameters": [],
+              "returns": "String",
+              "rendered": "def path : String"
+            }
+          ]
+        },
+        {
+          "name": "SubRouter",
+          "kind": "struct",
+          "visibility": "private",
+          "fields": [
+            {
+              "name": "@path",
+              "type": "::String"
+            },
+            {
+              "name": "@router",
+              "type": "::Kemal::Router::Router"
+            }
+          ],
+          "methods": [
+            {
+              "name": "initialize",
+              "parameters": [
+                "path : String",
+                "router : Router"
+              ],
+              "rendered": "def initialize(path : String, router : Router)"
+            },
+            {
+              "name": "path",
+              "parameters": [],
+              "returns": "String",
+              "rendered": "def path : String"
+            },
+            {
+              "name": "router",
+              "parameters": [],
+              "returns": "Router",
+              "rendered": "def router : Router"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "impls": [
+    {
+      "trait": "Kemal::Router::IntoBody",
+      "type": "String"
+    },
+    {
+      "trait": "Kemal::Router::IntoBody",
+      "type": "Nil"
+    },
+    {
+      "trait": "Kemal::Router::IntoBody",
+      "type": "Int32"
+    }
+  ]
+}

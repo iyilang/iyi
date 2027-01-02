@@ -68,7 +68,7 @@ compare() {
 }
 
 echo "== 1. Building stage one"
-if ! "$REPO/bin/iyi" build -o "$WORK/stage1$EXE" "$(native_path "$ENTRY")" >"$WORK/build.log" 2>&1; then
+if ! "$REPO/bench/lib/hosted" build -o "$WORK/stage1$EXE" "$(native_path "$ENTRY")" >"$WORK/build.log" 2>&1; then
   echo "  FAILED: stage one did not build"
   cat "$WORK/build.log"
   exit 1
@@ -197,7 +197,7 @@ echo "== 8. Mutation proofs"
 # asks NAME...: the cases of those names under a stage one built from the source as it stands; 1 when one differs.
 asks() {
   local names=() one
-  if ! "$REPO/bin/iyi" build -o "$WORK/mutant$EXE" "$(native_path "$ENTRY")" >"$WORK/mutant.log" 2>&1; then
+  if ! "$REPO/bench/lib/hosted" build -o "$WORK/mutant$EXE" "$(native_path "$ENTRY")" >"$WORK/mutant.log" 2>&1; then
     echo "  INVALID MUTANT: stage one did not build"
     tail -20 "$WORK/mutant.log"
     return 2

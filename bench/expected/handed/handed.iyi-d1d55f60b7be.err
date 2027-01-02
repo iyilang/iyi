@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In handed.iyi:18:1
+
+ 18 | forwarded(&made)
+      ^--------
+Error: expected block to return C(Int32), not Via

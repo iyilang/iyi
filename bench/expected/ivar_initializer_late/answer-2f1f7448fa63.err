@@ -1,0 +1,2 @@
+iyi: panic: initializer did not run once per allocation
+  at @REPO@/bench/fixtures/ivar_initializer_late.iyi:27

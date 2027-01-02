@@ -1,0 +1,17 @@
+(Int32 | String)
+1
+(Int32 | String)
+false
+meta
+(Int32 | String)
+(Char | Float64)
+7
+true
+false
+true
+0: (Int32 | String)
+1: (Char | Float64)
+2: 7
+(Int32 | String)
+7
+(Char | Float64)

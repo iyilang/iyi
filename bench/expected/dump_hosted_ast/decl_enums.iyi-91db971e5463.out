@@ -1,0 +1,76 @@
+Expressions keyword=none
+  EnumDef
+    name:
+      Path names=Color global=false
+    members:
+      Arg name="Red"
+      Arg name="Green"
+      Arg name="Blue"
+  EnumDef
+    name:
+      Path names=StatusCode global=false
+    base_type:
+      Path names=UInt16 global=false
+    members:
+      Arg name="Ok"
+        default_value:
+          NumberLiteral value="200" kind=i32
+      Arg name="NotFound"
+        default_value:
+          NumberLiteral value="404" kind=i32
+      Arg name="ServerError"
+        default_value:
+          NumberLiteral value="500" kind=i32
+  EnumDef
+    name:
+      Path names=Permissions global=false
+    members:
+      Arg name="None"
+        default_value:
+          NumberLiteral value="0" kind=i32
+      Arg name="Read"
+        default_value:
+          Call name="<<"
+            obj:
+              NumberLiteral value="1" kind=i32
+            args:
+              NumberLiteral value="0" kind=i32
+      Arg name="Write"
+        default_value:
+          Call name="<<"
+            obj:
+              NumberLiteral value="1" kind=i32
+            args:
+              NumberLiteral value="1" kind=i32
+      Arg name="Execute"
+        default_value:
+          Call name="<<"
+            obj:
+              NumberLiteral value="1" kind=i32
+            args:
+              NumberLiteral value="2" kind=i32
+  EnumDef
+    name:
+      Path names=Priority global=false
+    members:
+      Arg name="Low"
+      Arg name="High"
+      Def name="urgent?"
+        return_type:
+          Path names=Bool global=false
+        body:
+          Call name="=="
+            obj:
+              Var name="self"
+            args:
+              Path names=High global=false
+  EnumDef
+    name:
+      Path names=ConfigOption global=false
+    members:
+      Arg name="Default"
+      Assign
+        target:
+          ClassVar name="@@counter"
+        value:
+          NumberLiteral value="0" kind=i32

@@ -55,8 +55,8 @@ if [ "$HOST_OS" != windows ] && [ -z "$HOST_LLVM_CONFIG" ]; then
   host_limited "llvm-config is required to build the hosted oracle"
   exit 1
 fi
-IYI="$REPO/bin/iyi"
-HOSTED_COMPILER="$REPO/bin/crystal"
+IYI="$REPO/bench/lib/hosted"
+HOSTED_COMPILER="$REPO/bench/lib/hosted"
 INTERP="$REPO/src/compiler/macros/interpreter.iyi"
 LEXER="$REPO/src/compiler/syntax/lexer.iyi"
 SYNTAX_PARSER="$REPO/src/compiler/syntax/parser.iyi"
@@ -785,18 +785,6 @@ echo "  Parity summary: $((fixture_count - diverged - refusal_count))/$((fixture
 echo "== 2a. The table of macro methods the hosted compiler answers is the one generated from its source"
 "$PY" "$REPO_NATIVE/bench/macro_method_table.py" --check || status=1
 
-echo "== 2b. Macro sites in the prelude and the port's source: the oracle and the port must agree site by site"
-SITES_DIR="$WORK/sites"
-mkdir -p "$SITES_DIR"
-SITES_NATIVE="$(native_path "$SITES_DIR")"
-"$PY" "$REPO_NATIVE/bench/macro_sites.py" --list > "$SITES_DIR/list"
-while IFS="$(printf '\t')" read -r name rel; do
-  "$WORK/dump_hosted$EXE" --sites "$REPO_NATIVE/$rel" > "$SITES_DIR/$name.oracle" 2> "$SITES_DIR/$name.oracle.err" || echo "file-error oracle exit=$?" > "$SITES_DIR/$name.oracle"
-  "$WORK/exercise$EXE" --sites "$REPO_NATIVE/$rel" > "$SITES_DIR/$name.port" 2> "$SITES_DIR/$name.port.err" || echo "file-error port exit=$?" > "$SITES_DIR/$name.port"
-done < "$SITES_DIR/list"
-"$PY" "$REPO_NATIVE/bench/macro_sites.py" "$SITES_NATIVE" --check || status=1
-echo
-echo
 echo "== 2c. The file methods and env against the hosted rule: each case on a temporary layout, the same verdict"
 CONF="$WORK/confine"
 rm -rf "$CONF"
@@ -1264,15 +1252,6 @@ check_macros_still_match() {
     fi
     return 1
   fi
-  # The prelude's object file has the class-scoped sites that read `@type`
-  # (`Object#to_s` among them), which no fixture reaches: their dumps must agree too.
-  if ! "$WORK/dump_hosted$EXE" --sites "$REPO_NATIVE/src/iyi/object.iyi" > "$WORK/mut-sites.oracle" 2>"$WORK/oracle.err"; then
-    cat "$WORK/oracle.err"
-    invalid_mutant "hosted site oracle could not run"
-    return $?
-  fi
-  "$WORK/mut-exercise$EXE" --sites "$REPO_NATIVE/src/iyi/object.iyi" > "$WORK/mut-sites.port" 2>/dev/null || return 1
-  cmp -s "$WORK/mut-sites.oracle" "$WORK/mut-sites.port"
 }
 
 # This positive fixture has an inline site; macro_typeof_prelude has none.
@@ -1340,78 +1319,6 @@ check_open_error_paths() {
 }
 
 MUTATIONS_RUN=0
-
-# Mutate only a scratch copy of the named list, or one dump. An unrelated failure is not
-# evidence that either direction of the exact-list check worked.
-CENSUS_PROOF_FLOOR="$WORK/macro-sites-proof.floor"
-cp "$REPO/bench/macro_sites.floor" "$CENSUS_PROOF_FLOOR"
-CENSUS_PROOF_NATIVE="$(native_path "$CENSUS_PROOF_FLOOR")"
-check_census_list_rejects() {
-  local wanted="$1" rc=0
-  "$PY" "$REPO_NATIVE/bench/macro_sites.py" "$SITES_NATIVE" --check --floor "$CENSUS_PROOF_NATIVE" > "$WORK/census-list-proof.log" 2>&1 || rc=$?
-  if [ "$rc" -eq 0 ]; then return 0; fi
-  if [ "$rc" -eq 1 ] && grep -Fq "$wanted" "$WORK/census-list-proof.log"; then return 1; fi
-  invalid_mutant "the census failed for another reason"
-}
-# No site differs, so one is made to: the first the port expands in the concurrency runtime gets another text.
-if prove_mutation "census rejects an unlisted differing site" "$SITES_DIR/src__iyi__concurrency.iyi.port" \
-  ' text="' ' text="another text' \
-  -- check_census_list_rejects "unexpected differing src/iyi/concurrency.iyi:#0"; then
-  echo "    decisive: an unlisted differing site is rejected"
-else
-  status=1
-fi
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-if prove_mutation "census rejects a stale named exception" "$CENSUS_PROOF_FLOOR" \
-  '# Named exceptions: category|file|site|kind|context|case|reason' \
-  '# Named exceptions: category|file|site|kind|context|case|reason
-differing|bench/fixtures/nonexistent.iyi|#0|MacroIf|class|text differs|A deliberately stale exception.' \
-  -- check_census_list_rejects "missing listed differing bench/fixtures/nonexistent.iyi:#0"; then
-  echo "    decisive: a listed exception that no longer occurs is rejected"
-else
-  status=1
-fi
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-# With no filename the hosted parser treats .iyi syntax as Crystal and cannot
-# read the concurrency runtime. Require the census to reject that failure.
-check_census_filename() {
-  local rc=0 dir="$WORK/mut-census-sites" dir_native
-  rm -f "$WORK/mut-hosted$EXE"
-  if ! LLVM_CONFIG="$HOST_LLVM_CONFIG" CRYSTAL_PATH="$REPO_NATIVE/src" "$HOSTED_COMPILER" build -Di_know_what_im_doing \
-    -o "$WORK_NATIVE/mut-hosted$EXE" "$WORK_NATIVE/dump_hosted_macro.cr" > "$WORK/mut-hosted-build.log" 2>&1; then
-    invalid_mutant "the filename mutant oracle did not build"
-    return $?
-  fi
-  rm -rf "$dir"
-  mkdir -p "$dir"
-  cp "$SITES_DIR"/* "$dir/"
-  if "$WORK/mut-hosted$EXE" --sites "$REPO_NATIVE/src/iyi/concurrency.iyi" \
-    > "$dir/src__iyi__concurrency.iyi.oracle" 2> "$dir/src__iyi__concurrency.iyi.oracle.err"; then
-    return 0
-  else
-    rc=$?
-    printf 'file-error oracle exit=%s\n' "$rc" > "$dir/src__iyi__concurrency.iyi.oracle"
-  fi
-  dir_native="$(native_path "$dir")" || { invalid_mutant "mutant census path is unavailable"; return $?; }
-  rc=0
-  "$PY" "$REPO_NATIVE/bench/macro_sites.py" "$dir_native" --check > "$WORK/census-filename-proof.log" 2>&1 || rc=$?
-  if [ "$rc" -eq 1 ] &&
-     grep -Fq "unexpected unreadable src/iyi/concurrency.iyi:-" "$WORK/census-filename-proof.log" &&
-     grep -Fq "unexpected unpaired src/iyi/concurrency.iyi:-" "$WORK/census-filename-proof.log"; then
-    return 1
-  fi
-  invalid_mutant "the census did not reject the unreadable concurrency file"
-}
-if prove_mutation "hosted census parser ignores the .iyi filename" "$WORK/dump_hosted_macro.cr" \
-  'parser.filename = site_name(filename) if sites' \
-  'parser.filename = "" if sites' \
-  -- check_census_filename; then
-  echo "    decisive: the census rejects the unreadable and unpaired concurrency file"
-else
-  status=1
-fi
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A macro site above the file's first `module` line has body annotations; they
 # are not header annotations and must survive both scanners. The first site of

@@ -1,0 +1,6 @@
+1:1 EnumDef Nil
+5:3 Def Nil
+14:1 Assign Int32
+14:1 Var Int32
+14:9 Call Int32
+14:9 Path MacroFactsColour.class

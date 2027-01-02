@@ -1,0 +1,2 @@
+error 4:22 message="can't execute ProcLiteral in a macro"
+output text="  "

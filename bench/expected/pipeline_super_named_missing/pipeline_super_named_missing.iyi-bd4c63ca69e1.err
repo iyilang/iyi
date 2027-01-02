@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_super_named_missing.iyi:11:5
+
+ 11 | super(**o)
+      ^----
+Error: missing argument: b
+
+Overloads are:
+ - P#m(a : Int32, b : Int32)

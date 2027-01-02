@@ -1,0 +1,27 @@
+Type: Semdecl (module)
+  visibility: public
+  abstract: false
+  Type: Semdecl::Nested (module)
+    visibility: public
+    abstract: false
+    Type: Semdecl::Nested::Tools (module)
+      visibility: public
+      abstract: false
+      Type: Semdecl::Nested::Tools::Helpers (module)
+        visibility: public
+        abstract: false
+        Def: scale
+          visibility: public
+          abstract: false
+          args: [x : Int32]
+          return_type: Int32
+      Type: Semdecl::Nested::Tools::Tool (class)
+        visibility: public
+        abstract: false
+        superclass: Reference
+        parents: [Reference]
+        Def: run
+          visibility: public
+          abstract: false
+          args: []
+          return_type: Int32

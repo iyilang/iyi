@@ -1,0 +1,6 @@
+7:5 Cast (Int32 | String) upcast=true
+8:5 Cast Int32 upcast=false
+9:5 NilableCast (Int32 | Nil) upcast=false
+10:5 NilableCast (Int32 | String | Nil) upcast=true
+11:5 Cast Foo+ upcast=true
+12:5 Cast Bar upcast=false

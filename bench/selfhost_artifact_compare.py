@@ -61,12 +61,26 @@ def bodies(payload):
     return {read.text(): read.text() for _ in range(read.number())}
 
 
+# The hosted artifacts are recorded ones: they name the files by the directories of the machine that
+# recorded them. A path is read from the gate's scratch directory, or the repository's own trees, on.
+ROOT = re.compile(rb"^.*(/tmp\.\w+/|/(?=(src/iyi|src/std|samples|bench)/))")
+
+
+def relative(path):
+    return ROOT.sub(b"", path)
+
+
+def header(payload):
+    read = Reader(payload)
+    return [relative(read.text()) for _ in range(4)], payload[read.at:]
+
+
 def places(payload):
     """Where each node of each travelling text was written: {body: [(offset, file, line, column)]}."""
     if not payload:
         return {}
     read = Reader(payload)
-    files = [read.text() for _ in range(read.number())]
+    files = [relative(read.text()) for _ in range(read.number())]
 
     def entries():
         return [(read.number(), files[read.number()], read.number(), read.number()) for _ in range(read.number())]
@@ -193,8 +207,13 @@ def main():
             if mended(a, b):
                 better.add(name.replace(os.sep, "/").encode())
 
+    def elsewhere(section, one, other):
+        """Whether two payloads differ in nothing but the directories their paths stand in."""
+        read = {"Header": header, "SourcePositions": places}.get(section)
+        return read is not None and one is not None and other is not None and read(one) == read(other)
+
     def differ(name, section, a, b):
-        if a.get(section) == b.get(section):
+        if a.get(section) == b.get(section) or elsewhere(section, a.get(section), b.get(section)):
             return False
         here = name.replace(os.sep, "/").encode()
         if here in better and section in ("Hashes", "Exports", "MonoBodies", "SourcePositions", "Reopened"):
@@ -221,6 +240,9 @@ def main():
             same += 1
             continue
         found = [section for section in dict.fromkeys([*a, *b]) if differ(name, section, a, b)]
+        if not found and list(a) == list(b) and all(a[section] == b[section] or elsewhere(section, a[section], b[section]) for section in a):
+            same += 1
+            continue
         if not found and list(a) == list(b) and (options.temporaries or options.mended):
             forgiven += name.replace(os.sep, "/").encode() not in better
             continue

@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_block_local_box.hosted",
+   "new_generic_def.iyi-cc2d56962665.0"
+  ],
+  [
+   "@TMP0@/boundary/new_block_local_box.hosted.txt",
+   "new_generic_def.iyi-cc2d56962665.1"
+  ],
+  [
+   "@TMP0@/boundary/new_param_shadow.hosted",
+   "new_generic_def.iyi-cc2d56962665.2"
+  ],
+  [
+   "@TMP0@/boundary/new_param_shadow.hosted.txt",
+   "new_generic_def.iyi-cc2d56962665.3"
+  ]
+ ]
+}

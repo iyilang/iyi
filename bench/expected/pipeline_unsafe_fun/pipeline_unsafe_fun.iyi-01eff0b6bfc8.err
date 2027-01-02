@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_fun.iyi:2:1
+
+ 2 | fun probe_answer : Int32
+     ^
+Error: `fun probe_answer` is a C function the compiler does not check, and `bench/fixtures/pipeline_unsafe_fun.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

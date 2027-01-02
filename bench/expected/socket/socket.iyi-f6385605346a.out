@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/socket.o -o @TMP0@/corpus/socket  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

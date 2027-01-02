@@ -1,0 +1,5 @@
+In forall_bound_module.iyi:5:33
+
+ 5 | def f(x : T) : Int32 forall T : Helpers
+                                     ^------
+Error: can't bound T by Helpers, it's a module. A bound is a trait, and nothing else — see SPEC.md II.7

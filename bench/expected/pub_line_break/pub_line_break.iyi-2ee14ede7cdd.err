@@ -1,0 +1,5 @@
+In pub_line_break.iyi:3:4
+
+ 3 | pub
+        ^
+Error: expected a declaration after `pub`

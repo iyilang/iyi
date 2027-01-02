@@ -1,0 +1,77 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"->" = type { ptr, ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Pointer(UInt64).class:type_id" = internal constant i32 73
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %reader = alloca %"->", align 8
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc(Int32)^bench/fixtures/lower_pointerof_proc_arg.iyi:10", ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  store %"->" %3, ptr %reader, align 8
+  %4 = load %"->", ptr %reader, align 8
+  %5 = call i64 @"*address<Proc(Int32)>:UInt64"(%"->" %4) #3
+  %6 = icmp eq i64 %5, 0
+  br i1 %6, label %then, label %else
+
+then:                                             ; preds = %entry
+  call void @exit(i32 1)
+  unreachable
+
+else:                                             ; preds = %entry
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"~procProc(Int32)^bench/fixtures/lower_pointerof_proc_arg.iyi:10"() #1 {
+entry:
+  ret i32 1
+}
+
+; Function Attrs: uwtable(sync)
+define internal i64 @"*address<Proc(Int32)>:UInt64"(%"->" %reader) #1 {
+alloca:
+  %reader1 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"->" %reader, ptr %reader1, align 8
+  %0 = load i32, ptr @"Pointer(UInt64).class:type_id", align 4
+  %1 = ptrtoint ptr %reader1 to i64
+  %2 = inttoptr i64 %1 to ptr
+  %3 = load i64, ptr %2, align 8
+  ret i64 %3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

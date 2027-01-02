@@ -1,0 +1,12 @@
+In yield_count.iyi:5:1
+
+ 5 | each_pair { |x| nil }
+     ^--------
+Error: instantiating 'each_pair()'
+
+
+In yield_count.iyi:2:3
+
+ 2 | yield 1
+     ^
+Error: wrong number of yield arguments (given 1, expected 2)

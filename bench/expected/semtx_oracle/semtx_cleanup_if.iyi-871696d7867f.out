@@ -1,0 +1,45 @@
+Expressions keyword=none
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      BoolLiteral value=true
+    then:
+      NumberLiteral value="1" kind=i32
+    else:
+      NumberLiteral value="2" kind=i32
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      BoolLiteral value=false
+    then:
+      NumberLiteral value="3" kind=i32
+    else:
+      NumberLiteral value="4" kind=i32
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      NilLiteral
+    then:
+      NumberLiteral value="5" kind=i32
+    else:
+      Nop
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      Not
+        BoolLiteral value=true
+    then:
+      NumberLiteral value="6" kind=i32
+    else:
+      Nop
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      Not
+        NilLiteral
+    then:
+      NumberLiteral value="7" kind=i32
+    else:
+      NumberLiteral value="8" kind=i32
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      NumberLiteral value="9" kind=i32
+    then:
+      NumberLiteral value="10" kind=i32
+    else:
+      Nop

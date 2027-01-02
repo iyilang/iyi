@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_err_reopened_path_macro.iyi:11:5
+
+ 11 | Foo.mac
+          ^--
+Error: macro 'mac' must be defined before this point but is defined later

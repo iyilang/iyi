@@ -1,0 +1,2 @@
+Holder.one().show() => none
+make_int().show() => Box(Int32)::show() -> String [cover all]

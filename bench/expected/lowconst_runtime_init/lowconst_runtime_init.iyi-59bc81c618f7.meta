@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowconst_runtime_init.cross.x86_64-pc-windows-msvc.ll",
+   "lowconst_runtime_init.iyi-59bc81c618f7.0"
+  ],
+  [
+   "@TMP0@/lowconst_runtime_init.cross.x86_64-pc-windows-msvc.o",
+   "lowconst_runtime_init.iyi-59bc81c618f7.1"
+  ]
+ ]
+}

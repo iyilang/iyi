@@ -1,0 +1,5 @@
+In c_struct_includes_int.iyi:6:13
+
+ 6 | include Int32
+             ^----
+Error: can only include C struct, not struct

@@ -1,0 +1,59 @@
+module        kemal/dsl
+source        @REPO@/samples/iyi/kemal/dsl.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           11 line(s)
+initialiser   2 line(s)
+hashes
+  interface      0d4e5bcc5002b0c72a2679bdc30416be
+  implementation 7276e89aba9f98a1822c7b68b92597c2
+  source         e6ed4c17b320d53bb4c9328e678f6df4
+imports
+  kemal/router — interface 8047c82223515d1f0a4fe7ce0326e385, implementation cd0c898dc30bac0d02e7410f2a9c7401
+library       iyi's prelude
+extend self   true
+names imported
+  import kemal/router::{Router, Context, IntoBody}
+exports
+  def after_all(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+  def app : Router
+  def before_all(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+  def delete(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  def get(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  def head(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  def mount(path : String, router : Router) : Nil
+  def options(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  def patch(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  def post(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+  def put(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+reaches
+  Kemal::Dsl#app reaches the constant `APP : Kemal::Router::Router` (module `kemal/dsl`) through `APP`
+  Kemal::Dsl#before_all reaches the constant `APP : Kemal::Router::Router` (module `kemal/dsl`) through `APP.before`
+  Kemal::Dsl#get reaches the constant `APP : Kemal::Router::Router` (module `kemal/dsl`) through `APP.get`
+  Kemal::Dsl#mount reaches the constant `APP : Kemal::Router::Router` (module `kemal/dsl`) through `APP.mount`
+  Kemal::Dsl#post reaches the constant `APP : Kemal::Router::Router` (module `kemal/dsl`) through `APP.post`
+macros        (none)
+mono bodies
+  kemal/dsl#after_all(path : String = "*")&block : (Context -> B)
+  kemal/dsl#before_all(path : String = "*")&block : (Context -> B)
+  kemal/dsl#delete(path : String)&block : (Context -> B)
+  kemal/dsl#get(path : String)&block : (Context -> B)
+  kemal/dsl#head(path : String)&block : (Context -> B)
+  kemal/dsl#options(path : String)&block : (Context -> B)
+  kemal/dsl#patch(path : String)&block : (Context -> B)
+  kemal/dsl#post(path : String)&block : (Context -> B)
+  kemal/dsl#put(path : String)&block : (Context -> B)
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

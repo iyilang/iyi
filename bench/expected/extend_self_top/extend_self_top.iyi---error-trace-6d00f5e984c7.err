@@ -1,0 +1,5 @@
+In extend_self_top.iyi:1:8
+
+ 1 | extend self
+            ^
+Error: there's no self in this scope

@@ -1,0 +1,11 @@
+Showing last frame. Use --error-trace for full trace.
+
+In exported_return.iyi:4:9
+
+ 4 | pub def twice(x : Int32)
+             ^----
+Error: `twice` is exported and does not say what it returns
+
+R-2 asks an exported signature for full types. A consumer types a call to this from the return type alone, since the body stays in this module: without one it infers `Nil`, and the symbol it then asks the linker for is not the symbol this module emitted.
+
+Annotate the return type, or leave the def unexported.

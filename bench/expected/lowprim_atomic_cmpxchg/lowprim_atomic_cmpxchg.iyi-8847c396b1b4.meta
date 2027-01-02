@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_atomic_cmpxchg.ll",
+   "lowprim_atomic_cmpxchg.iyi-8847c396b1b4.0"
+  ],
+  [
+   "@TMP0@/lowprim_atomic_cmpxchg.o",
+   "lowprim_atomic_cmpxchg.iyi-8847c396b1b4.1"
+  ]
+ ]
+}

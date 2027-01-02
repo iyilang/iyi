@@ -1,0 +1,5 @@
+In splat_with_space.iyi:6:10
+
+ 6 | puts sum(* numbers)
+              ^
+Error: unexpected token: "*"

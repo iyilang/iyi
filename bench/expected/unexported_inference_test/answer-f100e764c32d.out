@@ -1,0 +1,2 @@
+ok - leaves an unexported def to infer, which is the point of the mark
+1 named tests: 1 passed, 0 failed

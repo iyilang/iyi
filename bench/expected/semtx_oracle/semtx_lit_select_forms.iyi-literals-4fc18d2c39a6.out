@@ -1,0 +1,190 @@
+Def name="wait_for"
+  args:
+    Arg name="asks"
+    Arg name="reply"
+    Arg name="limit"
+  body:
+    Expressions keyword=none
+      Assign
+        target:
+          Var name="sent"
+        value:
+          BoolLiteral value=false
+      Assign
+        target:
+          Var name="__temp_4"
+        value:
+          Call name="select"
+            obj:
+              Path names=Channel global=true
+            args:
+              TupleLiteral
+                Call name="send_select_action"
+                  obj:
+                    Var name="asks"
+                  args:
+                    Var name="limit"
+                Call name="timeout_select_action"
+                  args:
+                    Var name="limit"
+              NumberLiteral value="-1" kind=i32
+      Assign
+        target:
+          Var name="__temp_1"
+        value:
+          Call name="[]"
+            obj:
+              Var name="__temp_4"
+            args:
+              NumberLiteral value="0" kind=i32
+      Assign
+        target:
+          Var name="__temp_2"
+        value:
+          Call name="[]"
+            obj:
+              Var name="__temp_4"
+            args:
+              NumberLiteral value="1" kind=i32
+      Assign
+        target:
+          Var name="__temp_3"
+        value:
+          Call name="[]"
+            obj:
+              Var name="__temp_4"
+            args:
+              NumberLiteral value="2" kind=i32
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          Call name="==="
+            obj:
+              NumberLiteral value="0" kind=i32
+            args:
+              Var name="__temp_1"
+        then:
+          If ternary=false and=false or=false truthy=false falsey=false
+            cond:
+              Var name="__temp_3"
+            then:
+              Assign
+                target:
+                  Var name="sent"
+                value:
+                  BoolLiteral value=true
+            else:
+              Nop
+        else:
+          If ternary=false and=false or=false truthy=false falsey=false
+            cond:
+              Call name="==="
+                obj:
+                  NumberLiteral value="1" kind=i32
+                args:
+                  Var name="__temp_1"
+            then:
+              If ternary=false and=false or=false truthy=false falsey=false
+                cond:
+                  Var name="__temp_3"
+                then:
+                  NilLiteral
+                else:
+                  Nop
+            else:
+              Call name="raise"
+                args:
+                  StringLiteral value="BUG: invalid select index"
+      Assign
+        target:
+          Var name="__temp_8"
+        value:
+          Call name="select"
+            obj:
+              Path names=Channel global=true
+            args:
+              TupleLiteral
+                Call name="receive_select_action"
+                  obj:
+                    Var name="reply"
+                Call name="timeout_select_action"
+                  args:
+                    Var name="limit"
+              NumberLiteral value="0" kind=i32
+      Assign
+        target:
+          Var name="__temp_5"
+        value:
+          Call name="[]"
+            obj:
+              Var name="__temp_8"
+            args:
+              NumberLiteral value="0" kind=i32
+      Assign
+        target:
+          Var name="__temp_6"
+        value:
+          Call name="[]"
+            obj:
+              Var name="__temp_8"
+            args:
+              NumberLiteral value="1" kind=i32
+      Assign
+        target:
+          Var name="__temp_7"
+        value:
+          Call name="[]"
+            obj:
+              Var name="__temp_8"
+            args:
+              NumberLiteral value="2" kind=i32
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          Call name="==="
+            obj:
+              NumberLiteral value="0" kind=i32
+            args:
+              Var name="__temp_5"
+        then:
+          Expressions keyword=none
+            Assign
+              target:
+                Var name="got"
+              value:
+                Cast
+                  obj:
+                    Var name="__temp_6"
+                  to:
+                    TypeOf
+                      Call name="receive"
+                        obj:
+                          Var name="reply"
+            Assign
+              target:
+                Var name="sent"
+              value:
+                IsA
+                  obj:
+                    Var name="got"
+                  const:
+                    Path names=Int32 global=false
+        else:
+          If ternary=false and=false or=false truthy=false falsey=false
+            cond:
+              Call name="==="
+                obj:
+                  NumberLiteral value="1" kind=i32
+                args:
+                  Var name="__temp_5"
+            then:
+              If ternary=false and=false or=false truthy=false falsey=false
+                cond:
+                  Var name="__temp_7"
+                then:
+                  NilLiteral
+                else:
+                  Nop
+            else:
+              Call name="raise"
+                args:
+                  StringLiteral value="BUG: invalid select index"
+      Var name="sent"

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_dynamic_decl_def_broken.iyi:8:7
+
+ 8 | def inner
+         ^----
+Error: can't declare def dynamically

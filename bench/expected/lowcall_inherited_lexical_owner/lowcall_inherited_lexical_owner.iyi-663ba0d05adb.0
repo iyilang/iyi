@@ -1,0 +1,82 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Reader = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Reader:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*Reader^Scanner::Scanner::relay:Int32"() #4
+  %1 = call ptr @"*Reader^Scanner::Scanner::new:Reader"() #4
+  %2 = call i32 @"*Reader^Scanner::Scanner#direct:Int32"(ptr %1) #4
+  %3 = call ptr @"*Reader^Scanner::Scanner::new:Reader"() #4
+  %4 = call i32 @"*Reader^Scanner::Scanner#run:Int32"(ptr %3) #4
+  call void @exit(i32 %4)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Reader^Scanner::Scanner::relay:Int32"() #1 {
+entry:
+  ret i32 7
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Reader^Scanner::Scanner::new:Reader"() #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Reader, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Reader, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Reader, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Reader:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Reader^Scanner::Scanner#direct:Int32"(ptr %self) #1 {
+entry:
+  ret i32 7
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Reader^Scanner::Scanner#run:Int32"(ptr %self) #1 {
+entry:
+  ret i32 7
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

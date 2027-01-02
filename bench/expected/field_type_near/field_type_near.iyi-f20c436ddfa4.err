@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In field_type_near.iyi:2:14
+
+ 2 | getter x : Int23
+                ^----
+Error: undefined constant Int23
+
+Did you mean 'Int32'?

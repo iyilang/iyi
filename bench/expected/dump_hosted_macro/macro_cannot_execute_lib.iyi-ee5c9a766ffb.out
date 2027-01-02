@@ -1,0 +1,2 @@
+error 4:10 message="can't execute LibDef in a macro"
+output text="  "

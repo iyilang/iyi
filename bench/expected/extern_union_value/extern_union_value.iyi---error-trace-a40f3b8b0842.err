@@ -1,0 +1,5 @@
+In extern_union_value.iyi:4:17
+
+ 4 | @[Extern(union: 1)]
+                     ^
+Error: Extern 'union' annotation must be a boolean, not NumberLiteral

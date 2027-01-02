@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In metaclass_refused.iyi:7:11
+
+ 7 | puts kind(of: 1)
+               ^
+Error: expected argument 'of' to 'kind' to be T.class, not Int32
+
+Overloads are:
+ - kind(of : T.class) forall T

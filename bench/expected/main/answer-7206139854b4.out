@@ -1,0 +1,21 @@
+(Array(Tree) | Int32)
+(Array(Tree) | Int32)
+(Array(Tree) | Int32)
+(Array(Tree) | Int32)
+Tuple(Tree, Int32)
+NamedTuple(a: Tree)
+Tuple(Array(Tree) | Int32, Int32)
+int 1
+array 2
+10
+[1 [2 [3 4]]]
+true
+false
+(Array(Tree) | Int32)
+(Array(Tree) | Int32)
+Array(Tree)
+3
+[1 [2 [3 4]] []]
+3
+0
+2

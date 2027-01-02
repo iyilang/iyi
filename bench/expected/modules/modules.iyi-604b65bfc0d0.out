@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/modules.o -o @TMP0@/corpus/modules  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

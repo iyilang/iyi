@@ -1,0 +1,1 @@
+cc @TMP0@/lower_extend_hook.o -o @TMP0@/lower_extend_hook  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

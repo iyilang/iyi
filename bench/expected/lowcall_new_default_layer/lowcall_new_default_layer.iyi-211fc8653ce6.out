@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_new_default_layer.o -o @TMP0@/lowcall_new_default_layer  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

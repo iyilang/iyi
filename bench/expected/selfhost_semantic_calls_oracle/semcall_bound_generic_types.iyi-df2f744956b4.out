@@ -1,0 +1,10 @@
+bound_type_box.tuple_value(instance(Tuple(Int32, Bool))) => BoundTypeBox(Int32)::tuple_value(Tuple(Int32, Bool)) -> Int32 [cover all]
+bound_type_box.tuple_value(instance(Tuple(String, Bool))) => none
+bound_type_box.pointer_value(instance(Pointer(Int32))) => BoundTypeBox(Int32)::pointer_value(Pointer(Int32)) -> Int32 [cover all]
+bound_type_box.pointer_value(instance(Pointer(String))) => none
+bound_type_box.proc_value(instance(Proc(Int32, Bool))) => BoundTypeBox(Int32)::proc_value(Proc(Int32, Bool)) -> Int32 [cover all]
+bound_type_box.proc_value(instance(Proc(String, Bool))) => none
+bound_type_box.tuple_result(1).size => Tuple(Int32, Bool)::size() -> Int32 [cover all]
+bound_type_box.tuple_result(1).[](0) => Tuple(Int32, Bool)::[](Int32) -> needs body typing [cover all]
+bound_type_box.pointer_result(1).address => Pointer(Int32)::address() -> UInt64 [cover all]
+bound_type_box.proc_result(1).call(instance(Int32)) => matched

@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/boundary/new_initialize_by_another.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "new_initialize_by_another/new_initialize_by_another.iyi-db1531c5eb89" "$@"

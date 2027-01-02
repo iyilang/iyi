@@ -1,0 +1,4 @@
+Point(@x=3 @y=4 )
+Span(@from=1 @to=9 @label=range )
+Tag(@label=Std::Derives::Name @count=2 )
+@label=<hi> 

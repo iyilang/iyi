@@ -1,0 +1,654 @@
+Expressions keyword=none
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Decoded global=false
+    body:
+      Expressions keyword=none
+        Call name="getter"
+          args:
+            TypeDeclaration
+              var:
+                Var name="value"
+              declared_type:
+                Path names=Int64 global=false
+        Call name="getter"
+          args:
+            TypeDeclaration
+              var:
+                Var name="next"
+              declared_type:
+                Path names=Int32 global=false
+        Call name="getter"
+          args:
+            TypeDeclaration
+              var:
+                Var name="break"
+              declared_type:
+                Path names=Bool global=false
+        Call name="getter"
+          args:
+            TypeDeclaration
+              var:
+                Var name="return"
+              declared_type:
+                Path names=Int32 global=false
+        Def name="initialize"
+          args:
+            Arg name="value"
+              restriction:
+                Path names=Int64 global=false
+            Arg name="__arg0" external_name="next"
+              restriction:
+                Path names=Int32 global=false
+            Arg name="__arg1" external_name="break"
+              restriction:
+                Path names=Bool global=false
+            Arg name="__arg2" external_name="return"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            Expressions keyword=none
+              Assign
+                target:
+                  InstanceVar name="@value"
+                value:
+                  Var name="value"
+              Assign
+                target:
+                  InstanceVar name="@next"
+                value:
+                  Var name="__arg0"
+              Assign
+                target:
+                  InstanceVar name="@break"
+                value:
+                  Var name="__arg1"
+              Assign
+                target:
+                  InstanceVar name="@return"
+                value:
+                  Var name="__arg2"
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Words global=false
+    body:
+      Expressions keyword=none
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="abstract"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="alias"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="alignof"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="annotation"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="asm"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="begin"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="break"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="case"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="class"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="def"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="do"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="else"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="elsif"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="end"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="ensure"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="enum"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="extend"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="false"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="for"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="fun"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="if"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="impl"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="import"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="in"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="include"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="instance_alignof"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="instance_sizeof"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="lib"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="macro"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="module"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="next"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="nil"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="of"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="offsetof"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="pointerof"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="private"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="protected"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="pub"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="require"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="rescue"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="return"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="select"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="self"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="sizeof"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="struct"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="super"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="then"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="trait"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="true"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="type"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="typeof"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="uninitialized"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="union"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="unless"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="until"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="using"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="verbatim"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="when"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="while"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="with"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="yield"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="1" kind=i32
+        Call name="getter"
+          args:
+            TypeDeclaration
+              var:
+                Var name="if"
+              declared_type:
+                Union parens=false
+                  types:
+                    Path names=Int32 global=false
+                    Path names=Nil global=true
+            TypeDeclaration
+              var:
+                Var name="end"
+              declared_type:
+                Path names=Int32 global=false
+              value:
+                NumberLiteral value="2" kind=i32
+  Call name="record"
+    args:
+      Path names=Range global=false
+      TypeDeclaration
+        var:
+          Var name="case"
+        declared_type:
+          Path names=Int32 global=false
+      TypeDeclaration
+        var:
+          Var name="while"
+        declared_type:
+          Path names=String global=false

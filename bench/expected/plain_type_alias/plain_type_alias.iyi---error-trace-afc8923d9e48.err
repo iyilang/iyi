@@ -1,0 +1,5 @@
+In plain_type_alias.iyi:4:20
+
+ 4 | alias Rows = Array(Foo(Int32))
+                        ^
+Error: Foo is not a generic type, it's a class

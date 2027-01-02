@@ -25,7 +25,7 @@ if [ "$HOST_OS" = darwin ]; then
   export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:"$PATH"
   export LIBRARY_PATH=${LIBRARY_PATH:-/opt/homebrew/opt/bdw-gc/lib}
 fi
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 if [ -x "$REPO/.build/iyi.exe" ]; then
   IYI_BINARY="$REPO/.build/iyi.exe"
 elif [ -x "$REPO/.build/iyi" ]; then

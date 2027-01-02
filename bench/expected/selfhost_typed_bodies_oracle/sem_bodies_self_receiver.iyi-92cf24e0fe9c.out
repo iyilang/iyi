@@ -1,0 +1,26 @@
+9:3 make()|10:5 Call Array(Sub)
+9:3 make()|10:5 Generic Array(Sub).class
+9:3 make()|10:5 Path Array(T).class
+9:3 make()|10:11 Self Sub
+13:3 keyed()|14:5 Call Hash(String, Sub)
+13:3 keyed()|14:5 Generic Hash(String, Sub).class
+13:3 keyed()|14:5 Path Hash(K, V).class
+13:3 keyed()|14:10 Path String
+13:3 keyed()|14:18 Self Sub
+17:3 maybe()|18:5 NilLiteral Nil
+21:3 pair()|22:5 TupleLiteral Tuple(Sub, Int32)
+21:3 pair()|22:6 Var Sub
+21:3 pair()|22:12 NumberLiteral Int32
+35:3 listed()|36:5 Expressions Array(Level)
+35:3 listed()|36:5 Assign Array(Level)
+35:3 listed()|36:5 Var Array(Level)
+35:3 listed()|36:11 Call Array(Level)
+35:3 listed()|36:11 Generic Array(Level).class
+35:3 listed()|36:11 Path Array(T).class
+35:3 listed()|36:17 Self Level
+35:3 listed()|37:5 Call Array(Level)
+35:3 listed()|37:5 Var Array(Level)
+35:3 listed()|37:12 Call Level
+35:3 listed()|37:12 Var Level.class
+35:3 listed()|37:21 NumberLiteral Int32
+35:3 listed()|38:5 Var Array(Level)

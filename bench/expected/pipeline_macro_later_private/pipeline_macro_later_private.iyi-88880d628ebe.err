@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_macro_later_private.iyi:4:30
+
+ 4 | total = [1, 2].map { |v| v + pm }.sum
+                                  ^-
+Error: macro 'pm' must be defined before this point but is defined later

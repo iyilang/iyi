@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/ivar_initializer_invalid.iyi:2:16
+
+ 2 | @value : T = "wrong"
+                  ^
+Error: instance variable '@value' of Box(Int32) must be Int32, not String

@@ -1,0 +1,5 @@
+In letters_cut.iyi:3:6
+
+ 3 | puts pointerof(çok_uzun_şşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşş).value
+          ^
+Error: `pointerof(çok_uzun_şşşşşşşşşşşşşşşşşşşşşşşşşş...` takes an address, raw memory the compiler does not check, and `letters_cut.iyi` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

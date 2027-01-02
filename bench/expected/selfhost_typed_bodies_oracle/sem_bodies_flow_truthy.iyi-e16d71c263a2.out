@@ -1,0 +1,11 @@
+7:1 maybe(Bool)|8:3 If (Boxed | Nil)
+7:1 maybe(Bool)|8:6 Var Bool
+7:1 maybe(Bool)|9:5 Call Boxed
+7:1 maybe(Bool)|9:5 Path Boxed.class
+7:1 maybe(Bool)|11:5 NilLiteral Nil
+2:3 val()|3:5 NumberLiteral Int32
+15:1 read_val((Boxed | Nil))|16:3 If Int32
+15:1 read_val((Boxed | Nil))|16:6 Var (Boxed | Nil)
+15:1 read_val((Boxed | Nil))|17:5 Call Int32
+15:1 read_val((Boxed | Nil))|17:5 Var Boxed
+15:1 read_val((Boxed | Nil))|19:5 NumberLiteral Int32

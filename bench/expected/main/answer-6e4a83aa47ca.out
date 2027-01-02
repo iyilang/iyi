@@ -1,0 +1,16 @@
+false
+(Array(Int32 | Nil) | Float64 | Int32)
+(Array(Int32 | Nil) | Float64)
+3
+(Array(Int32 | Nil) | Float64 | String)
+(Array(Int32 | Nil) | Float64)
+a
+0
+Int32
+Array(Int32 | Nil)
+Int32
+Array(Int32 | Nil)
+(Array(Int32 | Nil) | Float64 | Int32)
+(Array(Int32 | Nil) | Int32)
+false
+"a"

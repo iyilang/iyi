@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In unread_name.iyi:5:12
+
+ 5 | puts total(1)
+                ^
+Error: expected argument #1 to 'total' to be Array(Int32 | Striing), not Int32
+
+Overloads are:
+ - total(items : Array(Int32 | Striing))

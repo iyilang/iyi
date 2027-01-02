@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_struct_new.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_struct_new.iyi-4404689b87d4.0"
+  ],
+  [
+   "@TMP0@/lowcall_struct_new.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_struct_new.iyi-4404689b87d4.1"
+  ]
+ ]
+}

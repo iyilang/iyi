@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_float_to_int_overflow.ll",
+   "lowprim_float_to_int_overflow.iyi-f689c5e75094.0"
+  ],
+  [
+   "@TMP0@/lowprim_float_to_int_overflow.o",
+   "lowprim_float_to_int_overflow.iyi-f689c5e75094.1"
+  ]
+ ]
+}

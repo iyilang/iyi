@@ -1,0 +1,225 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(Admin | Guest | IyiDefTypeWitness_Named)" = type { i32, [1 x i64] }
+%Slot = type { i32, %"(Admin | Guest | IyiDefTypeWitness_Named)" }
+%Admin = type { i32, i32 }
+%Guest = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Admin:type_id" = internal constant i32 6
+@"Guest:type_id" = internal constant i32 7
+@"IyiDefTypeWitness_Named:type_id" = internal constant i32 36
+@"Slot:type_id" = internal constant i32 8
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %0 = alloca %"(Admin | Guest | IyiDefTypeWitness_Named)", align 8
+  %1 = alloca %"(Admin | Guest | IyiDefTypeWitness_Named)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %2 = call ptr @.2A.Admin.3A..3A.new.3C.Int32.3E..3A.Admin(i32 4) #3
+  %3 = load i32, ptr @"Admin:type_id", align 4
+  %4 = getelementptr inbounds %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %0, i32 0, i32 0
+  store i32 %3, ptr %4, align 4
+  %5 = getelementptr inbounds %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %0, i32 0, i32 1
+  store ptr %2, ptr %5, align 8
+  %6 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %6, align 4
+  %7 = load %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %0, align 8
+  %8 = call i32 @.2A.code_of.3C.Named.3E..3A.Int32(%"(Admin | Guest | IyiDefTypeWitness_Named)" %7) #3
+  %9 = call ptr @.2A.Guest.5E.Reference.3A..3A.new.3A.Guest() #3
+  %10 = load i32, ptr @"Guest:type_id", align 4
+  %11 = getelementptr inbounds %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %1, i32 0, i32 0
+  store i32 %10, ptr %11, align 4
+  %12 = getelementptr inbounds %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %1, i32 0, i32 1
+  store ptr %9, ptr %12, align 8
+  %13 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %13, align 4
+  %14 = load %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %1, align 8
+  %15 = call i32 @.2A.code_of.3C.Named.3E..3A.Int32(%"(Admin | Guest | IyiDefTypeWitness_Named)" %14) #3
+  %16 = add i32 %8, %15
+  %17 = call ptr @.2A.Admin.3A..3A.new.3C.Int32.3E..3A.Admin(i32 20) #3
+  %18 = call ptr @.2A.Slot.3A..3A.new.3C.Admin.3E..3A.Slot(ptr %17) #3
+  %19 = getelementptr inbounds %Slot, ptr %18, i32 0, i32 1
+  %20 = load %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %19, align 8
+  %21 = call i32 @.2A.code_of.3C.Named.3E..3A.Int32(%"(Admin | Guest | IyiDefTypeWitness_Named)" %20) #3
+  %22 = add i32 %16, %21
+  call void @exit(i32 %22)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Admin.3A..3A.new.3C.Int32.3E..3A.Admin(i32 %level) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Admin, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Admin, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Admin, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Admin:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call i32 @.2A.Admin.23.initialize.3C.Int32.3E..3A.Int32(ptr %3, i32 %level)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Admin.23.initialize.3C.Int32.3E..3A.Int32(ptr %self, i32 %level) #0 {
+entry:
+  %0 = getelementptr inbounds %Admin, ptr %self, i32 0, i32 1
+  store i32 %level, ptr %0, align 4
+  ret i32 %level
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.code_of.3C.Named.3E..3A.Int32(%"(Admin | Guest | IyiDefTypeWitness_Named)" %who) #0 {
+alloca:
+  %who1 = alloca %"(Admin | Guest | IyiDefTypeWitness_Named)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"(Admin | Guest | IyiDefTypeWitness_Named)" %who, ptr %who1, align 8
+  %0 = getelementptr inbounds %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %who1, i32 0, i32 0
+  %1 = load i32, ptr %0, align 4
+  %2 = load i32, ptr @"Admin:type_id", align 4
+  %3 = icmp eq i32 %2, %1
+  br i1 %3, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  %4 = getelementptr inbounds %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %who1, i32 0, i32 1
+  %5 = load ptr, ptr %4, align 8
+  %6 = call i32 @.2A.Admin.23.code.3A.Int32(ptr %5)
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %7 = load i32, ptr @"Guest:type_id", align 4
+  %8 = icmp eq i32 %7, %1
+  br i1 %8, label %current_def2, label %next_def3
+
+exit:                                             ; preds = %current_def4, %current_def2, %current_def
+  %9 = phi i32 [ %6, %current_def ], [ 3, %current_def2 ], [ %15, %current_def4 ]
+  ret i32 %9
+
+current_def2:                                     ; preds = %next_def
+  %10 = getelementptr inbounds %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %who1, i32 0, i32 1
+  %11 = load ptr, ptr %10, align 8
+  br label %exit
+
+next_def3:                                        ; preds = %next_def
+  %12 = load i32, ptr @"IyiDefTypeWitness_Named:type_id", align 4
+  %13 = icmp eq i32 %12, %1
+  br i1 %13, label %current_def4, label %next_def5
+
+current_def4:                                     ; preds = %next_def3
+  %14 = getelementptr inbounds %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %who1, i32 0, i32 1
+  %15 = call i32 @.2A.IyiDefTypeWitness_Named.23.code.3A.Int32(ptr %14)
+  br label %exit
+
+next_def5:                                        ; preds = %next_def3
+  unreachable
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Admin.23.code.3A.Int32(ptr %self) #0 {
+entry:
+  %0 = getelementptr inbounds %Admin, ptr %self, i32 0, i32 1
+  %1 = load i32, ptr %0, align 4
+  %2 = add i32 %1, 10
+  ret i32 %2
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.IyiDefTypeWitness_Named.23.code.3A.Int32(ptr %self) #0 {
+alloca:
+  %__iyi_dt_w = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr %__iyi_dt_w, align 4
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Guest.5E.Reference.3A..3A.new.3A.Guest() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Guest, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Guest, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Guest, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Guest:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Slot.3A..3A.new.3C.Admin.3E..3A.Slot(ptr %who) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Slot, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Slot, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Slot, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Slot:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call ptr @.2A.Slot.23.initialize.3C.Admin.3E..3A.Admin(ptr %3, ptr %who)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Slot.23.initialize.3C.Admin.3E..3A.Admin(ptr %self, ptr %who) #0 {
+entry:
+  %0 = getelementptr inbounds %Slot, ptr %self, i32 0, i32 1
+  %1 = load i32, ptr @"Admin:type_id", align 4
+  %2 = getelementptr inbounds %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %0, i32 0, i32 0
+  store i32 %1, ptr %2, align 4
+  %3 = getelementptr inbounds %"(Admin | Guest | IyiDefTypeWitness_Named)", ptr %0, i32 0, i32 1
+  store ptr %who, ptr %3, align 8
+  %4 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %4, align 4
+  ret ptr %who
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

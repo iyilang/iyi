@@ -1,0 +1,8 @@
+"world" | it's "q" | 7 | sym | 
+chosen: yes
+"a" | \ | çay
+"b c" | \ | çay
+pipeline_macro_run.iyi
+3
+top
+puts "inner" / x,y

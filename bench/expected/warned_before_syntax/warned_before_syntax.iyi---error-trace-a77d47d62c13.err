@@ -1,0 +1,12 @@
+In warned_before_syntax.iyi:2:15
+
+ 2 | x = [1, "a", o: 3]
+                   ^
+Warning: space required before colon in type declaration (run `iyi fmt` to fix this)
+
+A total of 1 warnings were found.
+In warned_before_syntax.iyi:2:17
+
+ 2 | x = [1, "a", o: 3]
+                     ^
+Error: unexpected token: "3"

@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_meta_class.o -o @TMP0@/lowcall_meta_class  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

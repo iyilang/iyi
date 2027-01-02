@@ -1,0 +1,47 @@
+7
+LibX::Num
+LibX::Num
+14
+LibX::Num
+{LibX::Num, LibX::Num}
+num
+num
+int
+num
+int
+same
+other
+same
+false
+true
+LibX::Num
+14
+Tuple(LibX::Num, LibX::Num)
+7
+7.0
+[7, 7]
+Int32
+-6
+Int32
+0.25
+LibX::Fl
+LibX::Fl
+0
+5
+6
+LibX::Ptr
+Int32
+Int32
+any
+LibX::Hnd
+any
+3
+4
+LibX::Spt
+true
+[LibX::Num, String, Nil]
+[8, 2]
+[false, true]
+{LibX::Num, LibX::Hnd, LibX::Num}
+{LibX::Num, Nil, LibX::Num}
+LibX::Num

@@ -1,0 +1,38 @@
+Type: Container (generic trait)
+  visibility: public
+  abstract: false
+  type_vars: [Elem]
+  assoc_types: [Elem]
+  Def: first
+    visibility: public
+    abstract: true
+    args: []
+    return_type: Elem
+Type: Ints (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  Ivar: Ints#@value
+    type: Int32
+  IvarOrder: [@value]
+  parents: [Container(Int32), Struct]
+  Def: copy
+    visibility: public
+    abstract: false
+    args: [other : Elem]
+    return_type: Elem
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Elem
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : Int32]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : Int32]
+    return_type: nil

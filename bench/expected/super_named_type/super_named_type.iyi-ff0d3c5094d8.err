@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In super_named_type.iyi:9:11
+
+ 9 | super(by, twice: 1)
+           ^-
+Error: expected argument #1 to 'Shape(Int32)#grow' to be Int32, not Char
+
+Overloads are:
+ - Shape(T)#grow(by : T, twice : T)

@@ -1,0 +1,1 @@
+ERROR: class variable '@@v' of CvarImport::Sub::Sub is already defined as Int32 in CvarImport::Sub::Base

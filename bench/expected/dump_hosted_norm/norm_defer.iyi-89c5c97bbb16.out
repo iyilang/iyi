@@ -1,0 +1,57 @@
+Expressions keyword=none
+  Def name="acquire_lock"
+    return_type:
+      Path names=Nil global=false
+    body:
+      Nop
+  Def name="release_lock"
+    return_type:
+      Path names=Nil global=false
+    body:
+      Nop
+  Def name="perform_work"
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        Call name="acquire_lock"
+        Assign
+          target:
+            Var name="__temp_1"
+          value:
+            BoolLiteral value=true
+        Call name="__iyi_defer_push"
+          args:
+            ProcLiteral
+              Def name="->" iyi_defer=true at=9:3
+                body:
+                  Expressions keyword=none
+                    If ternary=false
+                      cond:
+                        Var name="__temp_1"
+                      then:
+                        Call name="release_lock"
+                      else:
+                        Nop
+                    NilLiteral
+        ExceptionHandler iyi_defer=true
+          body:
+            NumberLiteral value="42" kind=i32
+          ensure:
+            Expressions keyword=none
+              Assign
+                target:
+                  Var name="__temp_1"
+                value:
+                  BoolLiteral value=false
+              Call name="__iyi_defer_pop_run"
+              Call name="release_lock"
+  Def name="standalone_cleanup"
+    return_type:
+      Path names=Nil global=false
+    body:
+      ExceptionHandler iyi_defer=true
+        body:
+          Nop
+        ensure:
+          Call name="release_lock"

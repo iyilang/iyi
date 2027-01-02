@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_dispatch_inherited.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_dispatch_inherited.iyi-63fb9dffcecb.0"
+  ],
+  [
+   "@TMP0@/lowcall_dispatch_inherited.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_dispatch_inherited.iyi-63fb9dffcecb.1"
+  ]
+ ]
+}

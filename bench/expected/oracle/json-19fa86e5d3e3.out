@@ -1,0 +1,1503 @@
+{
+  "module": "std/iterator",
+  "doc": "`Iterator`, lazy sequences: adaptors such as `map`, `select` and `take`\nthat do their work one element at a time as the result is pulled, with\nno array built between the stages.\n\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..).map { |x| x * x }.select { |x| x.odd? }.first(3).to_a # => [1, 9, 25]\n\nit = Iterator.of([1, 2, 3, 4, 5])\nit.next         # => 1\nit.take(2).to_a # => [2, 3]\nit.to_a         # => [4, 5]\nit.next.class   # => Std::Iterator::Stop\n\nIterator.of_keys({\"a\" => 1, \"b\" => 2}).with_index.to_a # => [{\"a\", 0}, {\"b\", 1}]\n```\n\nAn iterator answers its next element from `next`, or `Stop` when there\nare no more. Every adaptor (`map`, `select`, `reject`, `take`, `skip`,\n`take_while`, `skip_while`, `zip`, `chain`, `flat_map`, `compact_map`,\n`each_slice`, `each_cons`, `with_index`, `step`, `cycle`) answers a new\niterator at once and reads nothing; a terminal (`to_a`, `each`, `reduce`,\n`sum`, `count`, `find`, `first`, `max`, `any?`, ...) pulls. Their blocks\nrun as elements are pulled, so an adaptor over an endless source is fine\nas long as something stops the pull.\n\nStart from `Iterator.of(array)`, `Iterator.of(range)` (an endless range\ncounts up for ever), or `Iterator.of_keys`, `of_values`, `of_entries` of\na hash; std/slice, std/list and others give their collections an\niterator too. To make your own, implement `next` and say `impl Iterator`.\n\nAn iterator is used up as it is read, and adaptors share their source:\npulling from one advances the other, as the example shows. Every\nterminal, `size` and `any?` included, consumes what it reads. For eager\nmethods that answer arrays and can be called again, see std/enumerable.\n\n`take`, `skip` refuse a negative count and `each_slice`, `each_cons`,\n`step` a size below 1, with a panic at the call that builds the adaptor.\n`first`, `max` and `min` of an exhausted iterator panic; `first?`,\n`max?` and `min?` answer nil, and `find` answers nil when nothing\nmatches.",
+  "interface_hash": "2d72ef0661d48294fff694d3d1403dd9",
+  "functions": [],
+  "types": [
+    {
+      "name": "ArrayIterator",
+      "kind": "generic class",
+      "doc": "The iterator `Iterator.of(array)` answers. It is a class, so adaptors\nbuilt on it share its position.\n```iyi\nimport std/iterator::{Iterator}\n\nit = Iterator.of([1, 2, 3, 4])\nit.first(2).to_a # => [1, 2]\nit.to_a          # => [3, 4]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@array",
+          "type": "::Array(T)"
+        },
+        {
+          "name": "@index",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "array : Array(T)"
+          ],
+          "doc": "An iterator at the start of *array*.",
+          "rendered": "def initialize(array : Array(T))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "The next element of the array, or `Stop` past its end.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "ChainIterator",
+      "kind": "generic class",
+      "doc": "The iterator `chain` answers: one source's elements, then another's.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1]).chain(Iterator.of([2])).to_a # => [1, 2]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I1",
+        "I2",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter1",
+          "type": "I1"
+        },
+        {
+          "name": "@iter2",
+          "type": "I2"
+        },
+        {
+          "name": "@first_done",
+          "type": "::Bool"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter1 : I1",
+            "iter2 : I2"
+          ],
+          "doc": "An iterator over *iter1* and then *iter2*.",
+          "rendered": "def initialize(iter1 : I1, iter2 : I2)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "The next element of the first source, then of the second, then `Stop`.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "CompactMapIterator",
+      "kind": "generic struct",
+      "doc": "The iterator `compact_map` answers: a block's non-nil results.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2]).compact_map { |x| x.even? ? x : nil }.to_a # => [2]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T",
+        "U"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@func",
+          "type": "::Proc(T, (U | ::Nil))"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "func : (T -> U | ::Nil)"
+          ],
+          "doc": "An iterator over the non-nil results of *func* on *iter*'s elements.",
+          "rendered": "def initialize(iter : I, func : (T -> U | ::Nil))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "U | Stop",
+          "doc": "Pulls until the block answers something other than nil, and answers it.",
+          "rendered": "def next : U | Stop"
+        }
+      ]
+    },
+    {
+      "name": "ConsIterator",
+      "kind": "generic class",
+      "doc": "The iterator `each_cons` answers: overlapping windows of *n* elements.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..3).each_cons(2).to_a # => [[1, 2], [2, 3]]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@n",
+          "type": "::Int32"
+        },
+        {
+          "name": "@window",
+          "type": "::Array(T)"
+        },
+        {
+          "name": "@started",
+          "type": "::Bool"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "n : Int32"
+          ],
+          "doc": "An iterator over the windows of *n* elements of *iter*.",
+          "rendered": "def initialize(iter : I, n : Int32)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "Array(T) | Stop",
+          "doc": "The next window, a new array, or `Stop`.",
+          "rendered": "def next : Array(T) | Stop"
+        }
+      ]
+    },
+    {
+      "name": "CycleIterator",
+      "kind": "generic class",
+      "doc": "The iterator `cycle` answers: the source's elements repeated for ever.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([7]).cycle.first(3).to_a # => [7, 7, 7]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@cache",
+          "type": "::Array(T)"
+        },
+        {
+          "name": "@cached",
+          "type": "::Bool"
+        },
+        {
+          "name": "@idx",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I"
+          ],
+          "doc": "An iterator repeating *iter*'s elements.",
+          "rendered": "def initialize(iter : I)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "The next element, starting again from the first after the last; `Stop` only for an empty source.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "CycleNIterator",
+      "kind": "generic class",
+      "doc": "The iterator `cycle(n)` answers: the source's elements *n* times over.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([7, 8]).cycle(2).to_a # => [7, 8, 7, 8]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@n",
+          "type": "::Int32"
+        },
+        {
+          "name": "@cache",
+          "type": "::Array(T)"
+        },
+        {
+          "name": "@cached",
+          "type": "::Bool"
+        },
+        {
+          "name": "@idx",
+          "type": "::Int32"
+        },
+        {
+          "name": "@cycles_left",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "n : Int32"
+          ],
+          "doc": "An iterator repeating *iter*'s elements *n* times.",
+          "rendered": "def initialize(iter : I, n : Int32)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "The next element of the current pass, or `Stop` after the *n*th pass.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "EndlessRangeIterator",
+      "kind": "generic class",
+      "doc": "The iterator `Iterator.of(range)` answers for an endless range: it\ncounts up by one for ever.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(10..).first(2).to_a # => [10, 11]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "B"
+      ],
+      "fields": [
+        {
+          "name": "@current",
+          "type": "B"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "current : B"
+          ],
+          "doc": "An iterator counting up from *current*.",
+          "rendered": "def initialize(current : B)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "B",
+          "doc": "The current count, then one more next time; never `Stop`.",
+          "rendered": "def next : B"
+        }
+      ]
+    },
+    {
+      "name": "EntryIterator",
+      "kind": "generic class",
+      "doc": "The iterator `Iterator.of_entries` answers: a hash's `{key, value}`\npairs in insertion order, copied when it is built.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of_entries({1 => \"x\"}).to_a # => [{1, \"x\"}]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "K",
+        "V"
+      ],
+      "fields": [
+        {
+          "name": "@keys",
+          "type": "::Array(K)"
+        },
+        {
+          "name": "@values",
+          "type": "::Array(V)"
+        },
+        {
+          "name": "@index",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "hash : Hash(K, V)"
+          ],
+          "doc": "An iterator over a copy of *hash*'s entries.",
+          "rendered": "def initialize(hash : Hash(K, V))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "Tuple(K, V) | Stop",
+          "doc": "The next `{key, value}` pair, or `Stop` after the last.",
+          "rendered": "def next : Tuple(K, V) | Stop"
+        }
+      ]
+    },
+    {
+      "name": "FlatMapIterator",
+      "kind": "generic class",
+      "doc": "The iterator `flat_map` answers: the elements of the array a block\nmakes from each source element.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2]).flat_map { |x| [x] * x }.to_a # => [1, 2, 2]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T",
+        "U"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@func",
+          "type": "::Proc(T, ::Array(U))"
+        },
+        {
+          "name": "@current_sub",
+          "type": "::Array(U)"
+        },
+        {
+          "name": "@current_idx",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "func : (T -> Array(U))"
+          ],
+          "doc": "An iterator over the arrays *func* makes of *iter*'s elements.",
+          "rendered": "def initialize(iter : I, func : (T -> Array(U)))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "U | Stop",
+          "doc": "The next element of the current array, pulling the source for a new array when one runs out.",
+          "rendered": "def next : U | Stop"
+        }
+      ]
+    },
+    {
+      "name": "Iterator",
+      "kind": "generic trait",
+      "doc": "A sequence read one element at a time with `next`. Implement `type Elem`\nand `next`, answering `Stop` after the last element; every adaptor and\nterminal here follows.\n\n```iyi\nimport std/iterator::{Iterator, Stop}\n\nclass Fib\n  def initialize\n    @a = 0\n    @b = 1\n  end\n\n  def next : Int32 | Stop\n    value = @a\n    @a, @b = @b, @a + @b\n    value\n  end\nend\n\nimpl Iterator for Fib\n  type Elem = Int32\nend\n\nFib.new.take(7).to_a                         # => [0, 1, 1, 2, 3, 5, 8]\nFib.new.select { |x| x.even? }.first(3).to_a # => [0, 2, 8]\n```",
+      "visibility": "pub",
+      "assoc_types": [
+        "Elem"
+      ],
+      "methods": [
+        {
+          "name": "all?",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Bool",
+          "doc": "Whether the block answers true for every element; pulls up to the first\nthat fails, or all of them. True for an exhausted iterator.",
+          "rendered": "def all?(& : (Elem -> Bool)) : Bool"
+        },
+        {
+          "name": "any?",
+          "parameters": [],
+          "returns": "Bool",
+          "doc": "Whether some element is truthy (neither nil nor `false`). Pulls until\nit finds one, so the elements it read are gone.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([false, nil]).any? # => false\nit = Iterator.of([1, 2])\nit.any? # => true\nit.to_a # => [2]\n```",
+          "rendered": "def any? : Bool"
+        },
+        {
+          "name": "any?",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Bool",
+          "doc": "Whether the block answers true for some element; pulls up to and\nincluding the first such element.",
+          "rendered": "def any?(& : (Elem -> Bool)) : Bool"
+        },
+        {
+          "name": "chain",
+          "parameters": [
+            "other : O"
+          ],
+          "returns": "ChainIterator(self, O, Elem | O::Elem)",
+          "free_variables": [
+            "O"
+          ],
+          "doc": "A lazy iterator of this iterator's elements and then *other*'s; the two\nmay have different element types.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2]).chain(Iterator.of([\"a\"])).to_a # => [1, 2, \"a\"]\n```",
+          "rendered": "def chain(other : O) : ChainIterator(self, O, Elem | O::Elem) forall O : Iterator"
+        },
+        {
+          "name": "compact_map",
+          "parameters": [],
+          "block": "&func : (Elem -> U | ::Nil)",
+          "returns": "CompactMapIterator(self, Elem, U)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "A lazy iterator of what the block answers for each element, nils left\nout.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([\"1\", \"x\", \"2\"]).compact_map { |s| s.to_i? }.to_a # => [1, 2]\n```",
+          "rendered": "def compact_map(&func : (Elem -> U | ::Nil)) : CompactMapIterator(self, Elem, U) forall U"
+        },
+        {
+          "name": "count",
+          "parameters": [],
+          "returns": "Int32",
+          "doc": "Pulls every remaining element and answers how many there were.",
+          "rendered": "def count : Int32"
+        },
+        {
+          "name": "count",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Int32",
+          "doc": "Pulls every remaining element and answers how many the block answered\ntrue for.",
+          "rendered": "def count(& : (Elem -> Bool)) : Int32"
+        },
+        {
+          "name": "cycle",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "CycleNIterator(self, Elem)",
+          "doc": "A lazy iterator that yields the source's elements *n* times over;\nnothing when *n* is 0 or less.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2]).cycle(2).to_a # => [1, 2, 1, 2]\n```",
+          "rendered": "def cycle(n : Int32) : CycleNIterator(self, Elem)"
+        },
+        {
+          "name": "cycle",
+          "parameters": [],
+          "returns": "CycleIterator(self, Elem)",
+          "doc": "A lazy iterator that yields the source's elements and then repeats them\nfor ever; empty when the source is. It keeps a copy of every element\nfrom the first pass.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2]).cycle.first(5).to_a # => [1, 2, 1, 2, 1]\n```",
+          "rendered": "def cycle : CycleIterator(self, Elem)"
+        },
+        {
+          "name": "each",
+          "parameters": [],
+          "block": "& : (Elem -> Nil)",
+          "returns": "Nil",
+          "doc": "Pulls every remaining element and yields each; the iterator is used up\nafterwards.",
+          "rendered": "def each(& : (Elem -> Nil)) : Nil"
+        },
+        {
+          "name": "each_cons",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "ConsIterator(self, Elem)",
+          "doc": "A lazy iterator of every run of *n* consecutive elements, sliding by\none, each a new array; nothing when there are fewer than *n*. Panics at\nonce when *n* is below 1.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..4).each_cons(3).to_a # => [[1, 2, 3], [2, 3, 4]]\n```",
+          "rendered": "def each_cons(n : Int32) : ConsIterator(self, Elem)"
+        },
+        {
+          "name": "each_slice",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "SliceIterator(self, Elem)",
+          "doc": "A lazy iterator of consecutive arrays of *n* elements, the last shorter\nwhen the count does not divide. Panics at once when *n* is below 1.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..5).each_slice(2).to_a # => [[1, 2], [3, 4], [5]]\n```",
+          "rendered": "def each_slice(n : Int32) : SliceIterator(self, Elem)"
+        },
+        {
+          "name": "find",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Elem | ::Nil",
+          "doc": "The first element the block answers true for, or nil; pulls up to and\nincluding it.\n```iyi\nimport std/iterator::{Iterator}\n\nit = Iterator.of([1, 4, 5])\nit.find { |x| x.even? } # => 4\nit.next                 # => 5\n```",
+          "rendered": "def find(& : (Elem -> Bool)) : Elem | ::Nil"
+        },
+        {
+          "name": "first",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "TakeIterator(self, Elem)",
+          "doc": "The same as `take(n)`.",
+          "rendered": "def first(n : Int32) : TakeIterator(self, Elem)"
+        },
+        {
+          "name": "first",
+          "parameters": [],
+          "returns": "Elem",
+          "doc": "Pulls one element and answers it. Panics with \"first of an empty\ncollection\" when there are none; `first?` answers nil.",
+          "rendered": "def first : Elem"
+        },
+        {
+          "name": "first?",
+          "parameters": [],
+          "returns": "Elem | ::Nil",
+          "doc": "Pulls one element and answers it, or nil when there are none.",
+          "rendered": "def first? : Elem | ::Nil"
+        },
+        {
+          "name": "flat_map",
+          "parameters": [],
+          "block": "&func : (Elem -> Array(U))",
+          "returns": "FlatMapIterator(self, Elem, U)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "A lazy iterator of the elements of each array the block answers, in\norder; the block runs once per source element, as it is reached.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2]).flat_map { |x| [x, -x] }.to_a # => [1, -1, 2, -2]\n```",
+          "rendered": "def flat_map(&func : (Elem -> Array(U))) : FlatMapIterator(self, Elem, U) forall U"
+        },
+        {
+          "name": "map",
+          "parameters": [],
+          "block": "&func : (Elem -> U)",
+          "returns": "MapIterator(self, Elem, U)",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "A lazy iterator of what the block answers for each element; the block\nruns as elements are pulled. `Enumerable#map` is the eager form.\n```iyi\nimport std/iterator::{Iterator}\n\ncalls = 0\nit = Iterator.of([1, 2, 3]).map { |x| calls += 1; x * 10 }\ncalls   # => 0\nit.next # => 10\ncalls   # => 1\n```",
+          "rendered": "def map(&func : (Elem -> U)) : MapIterator(self, Elem, U) forall U"
+        },
+        {
+          "name": "max",
+          "parameters": [],
+          "returns": "Elem",
+          "doc": "Pulls every element and answers the largest, the first of equals.\nPanics with \"max of an empty collection\" when there are none; `max?`\nanswers nil.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([3, 7, 2]).max # => 7\n```",
+          "rendered": "def max : Elem where Elem : Comparable"
+        },
+        {
+          "name": "max?",
+          "parameters": [],
+          "returns": "Elem | ::Nil",
+          "doc": "Pulls every element and answers the largest, or nil when there are\nnone.",
+          "rendered": "def max? : Elem | ::Nil where Elem : Comparable"
+        },
+        {
+          "name": "min",
+          "parameters": [],
+          "returns": "Elem",
+          "doc": "Pulls every element and answers the smallest, the first of equals.\nPanics with \"min of an empty collection\" when there are none; `min?`\nanswers nil.",
+          "rendered": "def min : Elem where Elem : Comparable"
+        },
+        {
+          "name": "min?",
+          "parameters": [],
+          "returns": "Elem | ::Nil",
+          "doc": "Pulls every element and answers the smallest, or nil when there are\nnone.",
+          "rendered": "def min? : Elem | ::Nil where Elem : Comparable"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "Elem | Stop",
+          "required": true,
+          "doc": "The next element, or `Stop` when there are no more. Once it has\nanswered `Stop`, an iterator keeps answering `Stop`. Every\nimplementation provides it.",
+          "rendered": "abstract def next : Elem | Stop"
+        },
+        {
+          "name": "none?",
+          "parameters": [],
+          "block": "& : (Elem -> Bool)",
+          "returns": "Bool",
+          "doc": "Whether the block answers false for every element; pulls up to the\nfirst match, or all of them.",
+          "rendered": "def none?(& : (Elem -> Bool)) : Bool"
+        },
+        {
+          "name": "of",
+          "receiver": "self",
+          "parameters": [
+            "array : Array(T)"
+          ],
+          "returns": "ArrayIterator(T)",
+          "free_variables": [
+            "T"
+          ],
+          "doc": "An iterator over *array*'s elements, in order. It reads the array as it\ngoes, so elements added before the end is reached are yielded too.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([\"a\", \"b\"]).to_a # => [\"a\", \"b\"]\n```",
+          "rendered": "def self.of(array : Array(T)) : ArrayIterator(T) forall T"
+        },
+        {
+          "name": "of",
+          "receiver": "self",
+          "parameters": [
+            "range : Range(B, Nil)"
+          ],
+          "returns": "EndlessRangeIterator(B)",
+          "free_variables": [
+            "B"
+          ],
+          "doc": "An iterator counting up by one from *range*'s beginning without end:\nbound it with `take`, `take_while` or `first`.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(5..).first(3).to_a # => [5, 6, 7]\n```",
+          "rendered": "def self.of(range : Range(B, Nil)) : EndlessRangeIterator(B) forall B"
+        },
+        {
+          "name": "of",
+          "receiver": "self",
+          "parameters": [
+            "range : Range(Nil, E)"
+          ],
+          "returns": "Nil",
+          "free_variables": [
+            "E"
+          ],
+          "doc": "Refused when the program is compiled: a range without a beginning has\nno first element to count from.",
+          "rendered": "def self.of(range : Range(Nil, E)) : Nil forall E"
+        },
+        {
+          "name": "of",
+          "receiver": "self",
+          "parameters": [
+            "range : Range(B, E)"
+          ],
+          "returns": "RangeIterator(B, E)",
+          "free_variables": [
+            "B",
+            "E"
+          ],
+          "doc": "An iterator counting up by one from *range*'s beginning to its end,\nwhich is included unless the range is exclusive.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..3).to_a  # => [1, 2, 3]\nIterator.of(1...3).to_a # => [1, 2]\nIterator.of(3..1).to_a  # => []\n```",
+          "rendered": "def self.of(range : Range(B, E)) : RangeIterator(B, E) forall B, E"
+        },
+        {
+          "name": "of_entries",
+          "receiver": "self",
+          "parameters": [
+            "hash : Hash(K, V)"
+          ],
+          "returns": "EntryIterator(K, V)",
+          "free_variables": [
+            "K",
+            "V"
+          ],
+          "doc": "An iterator over *hash*'s `{key, value}` pairs in insertion order, as\nthey were when it was built.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of_entries({\"a\" => 1}).to_a # => [{\"a\", 1}]\n```",
+          "rendered": "def self.of_entries(hash : Hash(K, V)) : EntryIterator(K, V) forall K, V"
+        },
+        {
+          "name": "of_keys",
+          "receiver": "self",
+          "parameters": [
+            "hash : Hash(K, V)"
+          ],
+          "returns": "KeyIterator(K, V)",
+          "free_variables": [
+            "K",
+            "V"
+          ],
+          "doc": "An iterator over *hash*'s keys in insertion order, as they were when it\nwas built.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of_keys({\"a\" => 1, \"b\" => 2}).to_a # => [\"a\", \"b\"]\n```",
+          "rendered": "def self.of_keys(hash : Hash(K, V)) : KeyIterator(K, V) forall K, V"
+        },
+        {
+          "name": "of_values",
+          "receiver": "self",
+          "parameters": [
+            "hash : Hash(K, V)"
+          ],
+          "returns": "ValueIterator(K, V)",
+          "free_variables": [
+            "K",
+            "V"
+          ],
+          "doc": "An iterator over *hash*'s values in insertion order, as they were when\nit was built.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of_values({\"a\" => 1, \"b\" => 2}).to_a # => [1, 2]\n```",
+          "rendered": "def self.of_values(hash : Hash(K, V)) : ValueIterator(K, V) forall K, V"
+        },
+        {
+          "name": "product",
+          "parameters": [],
+          "returns": "Elem",
+          "doc": "Pulls every element and answers their product; 1 of the element type\nwhen there are none.",
+          "rendered": "def product : Elem where Elem : Num"
+        },
+        {
+          "name": "reduce",
+          "parameters": [
+            "initial : U"
+          ],
+          "block": "& : (U, Elem -> U)",
+          "returns": "U",
+          "free_variables": [
+            "U"
+          ],
+          "doc": "Pulls every element and folds it into *initial*: the block gets the\nresult so far and the element and answers the new result.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..4).reduce(0) { |acc, x| acc + x } # => 10\n```",
+          "rendered": "def reduce(initial : U, & : (U, Elem -> U)) : U forall U"
+        },
+        {
+          "name": "reduce?",
+          "parameters": [],
+          "block": "& : (Elem, Elem -> Elem)",
+          "returns": "Elem | ::Nil",
+          "doc": "Pulls every element and folds them starting from the first; nil when\nthere are none. The first element starts the fold without the block;\nafter that the block gets the result so far and the next element, even\nwhen that result is nil.\n\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([2, 3, 4]).reduce? { |a, b| a * b }   # => 24\nIterator.of([] of Int32).reduce? { |a, b| a * b } # => nil\n```",
+          "rendered": "def reduce?(& : (Elem, Elem -> Elem)) : Elem | ::Nil"
+        },
+        {
+          "name": "reject",
+          "parameters": [],
+          "block": "&func : (Elem -> Bool)",
+          "returns": "RejectIterator(self, Elem)",
+          "doc": "A lazy iterator of the elements the block answers false for.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..4).reject { |x| x.odd? }.to_a # => [2, 4]\n```",
+          "rendered": "def reject(&func : (Elem -> Bool)) : RejectIterator(self, Elem)"
+        },
+        {
+          "name": "select",
+          "parameters": [],
+          "block": "&func : (Elem -> Bool)",
+          "returns": "SelectIterator(self, Elem)",
+          "doc": "A lazy iterator of the elements the block answers true for.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..10).select { |x| x % 4 == 0 }.to_a # => [4, 8]\n```",
+          "rendered": "def select(&func : (Elem -> Bool)) : SelectIterator(self, Elem)"
+        },
+        {
+          "name": "size",
+          "parameters": [],
+          "returns": "Int32",
+          "doc": "The same as `count`: it pulls every remaining element.",
+          "rendered": "def size : Int32"
+        },
+        {
+          "name": "skip",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "SkipIterator(self, Elem)",
+          "doc": "A lazy iterator of the elements after the first *n*, which are pulled\nand dropped at the first `next`. Panics at once when *n* is negative.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..5).skip(3).to_a # => [4, 5]\n```",
+          "rendered": "def skip(n : Int32) : SkipIterator(self, Elem)"
+        },
+        {
+          "name": "skip_while",
+          "parameters": [],
+          "block": "&func : (Elem -> Bool)",
+          "returns": "SkipWhileIterator(self, Elem)",
+          "doc": "A lazy iterator of every element from the first the block answers false\nfor; the block is not asked again after that.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 5, 2]).skip_while { |x| x < 3 }.to_a # => [5, 2]\n```",
+          "rendered": "def skip_while(&func : (Elem -> Bool)) : SkipWhileIterator(self, Elem)"
+        },
+        {
+          "name": "step",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "StepIterator(self, Elem)",
+          "doc": "A lazy iterator of every *n*th element, starting with the first. Panics\nat once when *n* is below 1.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(0..10).step(5).to_a # => [0, 5, 10]\n```",
+          "rendered": "def step(n : Int32) : StepIterator(self, Elem)"
+        },
+        {
+          "name": "sum",
+          "parameters": [],
+          "returns": "Elem",
+          "doc": "Pulls every element and answers their sum; 0 of the element type when\nthere are none.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..100).sum # => 5050\n```",
+          "rendered": "def sum : Elem where Elem : Num"
+        },
+        {
+          "name": "take",
+          "parameters": [
+            "n : Int32"
+          ],
+          "returns": "TakeIterator(self, Elem)",
+          "doc": "A lazy iterator of at most the first *n* elements; it pulls no more than\n*n* from the source. Panics at once when *n* is negative.\n```iyi\nimport std/iterator::{Iterator}\n\nit = Iterator.of([1, 2, 3])\nit.take(2).to_a # => [1, 2]\nit.next         # => 3\n```",
+          "rendered": "def take(n : Int32) : TakeIterator(self, Elem)"
+        },
+        {
+          "name": "take_while",
+          "parameters": [],
+          "block": "&func : (Elem -> Bool)",
+          "returns": "TakeWhileIterator(self, Elem)",
+          "doc": "A lazy iterator of the leading elements the block answers true for. The\nfirst element it answers false for is pulled from the source and\ndropped.\n```iyi\nimport std/iterator::{Iterator}\n\nit = Iterator.of([1, 2, 9, 3])\nit.take_while { |x| x < 5 }.to_a # => [1, 2]\nit.next                          # => 3\n```",
+          "rendered": "def take_while(&func : (Elem -> Bool)) : TakeWhileIterator(self, Elem)"
+        },
+        {
+          "name": "to_a",
+          "parameters": [],
+          "returns": "Array(Elem)",
+          "doc": "Pulls every remaining element into a new array; the iterator is used\nup afterwards.\n```iyi\nimport std/iterator::{Iterator}\n\nit = Iterator.of([1, 2])\nit.to_a # => [1, 2]\nit.to_a # => []\n```",
+          "rendered": "def to_a : Array(Elem)"
+        },
+        {
+          "name": "with_index",
+          "parameters": [
+            "offset : Int32 = 0"
+          ],
+          "returns": "WithIndexIterator(self, Elem)",
+          "doc": "A lazy iterator of `{element, index}` pairs, the index counting from\n*offset*.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([\"a\", \"b\"]).with_index(1).to_a # => [{\"a\", 1}, {\"b\", 2}]\n```",
+          "rendered": "def with_index(offset : Int32 = 0) : WithIndexIterator(self, Elem)"
+        },
+        {
+          "name": "with_index",
+          "parameters": [
+            "offset : Int32 = 0"
+          ],
+          "block": "& : (Elem, Int32 -> Nil)",
+          "returns": "Nil",
+          "doc": "Pulls every element and yields it with its index, counting from\n*offset*.",
+          "rendered": "def with_index(offset : Int32 = 0, & : (Elem, Int32 -> Nil)) : Nil"
+        },
+        {
+          "name": "zip",
+          "parameters": [
+            "other : O"
+          ],
+          "returns": "ZipIterator(self, Elem, O, O::Elem)",
+          "free_variables": [
+            "O"
+          ],
+          "doc": "A lazy iterator of pairs of this iterator's elements and *other*'s,\nending when either ends. *other* is pulled only when this one has an\nelement, so no element of *other* is lost past the end.\n```iyi\nimport std/iterator::{Iterator}\n\na = Iterator.of([1, 2])\nb = Iterator.of([\"x\", \"y\", \"z\"])\na.zip(b).to_a # => [{1, \"x\"}, {2, \"y\"}]\nb.next        # => \"z\"\n```",
+          "rendered": "def zip(other : O) : ZipIterator(self, Elem, O, O::Elem) forall O : Iterator"
+        }
+      ]
+    },
+    {
+      "name": "KeyIterator",
+      "kind": "generic class",
+      "doc": "The iterator `Iterator.of_keys` answers: a hash's keys in insertion\norder, copied when it is built, so later changes to the hash are not\nseen.\n```iyi\nimport std/iterator::{Iterator}\n\nh = {\"a\" => 1}\nit = Iterator.of_keys(h)\nh[\"b\"] = 2\nit.to_a # => [\"a\"]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "K",
+        "V"
+      ],
+      "fields": [
+        {
+          "name": "@keys",
+          "type": "::Array(K)"
+        },
+        {
+          "name": "@index",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "hash : Hash(K, V)"
+          ],
+          "doc": "An iterator over a copy of *hash*'s keys.",
+          "rendered": "def initialize(hash : Hash(K, V))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "K | Stop",
+          "doc": "The next key, or `Stop` after the last.",
+          "rendered": "def next : K | Stop"
+        }
+      ]
+    },
+    {
+      "name": "MapIterator",
+      "kind": "generic struct",
+      "doc": "The iterator `map` answers: each source element passed through a\nblock.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2]).map { |x| x + 1 }.to_a # => [2, 3]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T",
+        "U"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@func",
+          "type": "::Proc(T, U)"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "func : (T -> U)"
+          ],
+          "doc": "An iterator mapping *iter*'s elements through *func*.",
+          "rendered": "def initialize(iter : I, func : (T -> U))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "U | Stop",
+          "doc": "Pulls one element and answers what the block makes of it, or `Stop`.",
+          "rendered": "def next : U | Stop"
+        }
+      ]
+    },
+    {
+      "name": "RangeIterator",
+      "kind": "generic class",
+      "doc": "The iterator `Iterator.of(range)` answers for a range with both ends.\nIt stops at the end without stepping past it, so a range ending at the\ntype's largest value does not overflow.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1_u8..255_u8).count # => 255\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "B",
+        "E"
+      ],
+      "fields": [
+        {
+          "name": "@range",
+          "type": "::Range(B, E)"
+        },
+        {
+          "name": "@current",
+          "type": "B"
+        },
+        {
+          "name": "@done",
+          "type": "::Bool"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "range : Range(B, E)"
+          ],
+          "doc": "An iterator at the beginning of *range*.",
+          "rendered": "def initialize(range : Range(B, E))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "B | Stop",
+          "doc": "The next number in the range, or `Stop` after its end.",
+          "rendered": "def next : B | Stop"
+        }
+      ]
+    },
+    {
+      "name": "RejectIterator",
+      "kind": "generic struct",
+      "doc": "The iterator `reject` answers: the source elements a block refuses.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2, 3]).reject { |x| x > 1 }.to_a # => [1]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@func",
+          "type": "::Proc(T, ::Bool)"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "func : (T -> Bool)"
+          ],
+          "doc": "An iterator over the elements of *iter* that *func* answers false for.",
+          "rendered": "def initialize(iter : I, func : (T -> Bool))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "Pulls until an element fails the block and answers it, or `Stop`.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "SelectIterator",
+      "kind": "generic struct",
+      "doc": "The iterator `select` answers: the source elements a block accepts.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2, 3]).select { |x| x > 1 }.to_a # => [2, 3]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@func",
+          "type": "::Proc(T, ::Bool)"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "func : (T -> Bool)"
+          ],
+          "doc": "An iterator over the elements of *iter* that *func* answers true for.",
+          "rendered": "def initialize(iter : I, func : (T -> Bool))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "Pulls until an element passes and answers it, or `Stop`.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "SkipIterator",
+      "kind": "generic class",
+      "doc": "The iterator `skip` answers: the source after its first *n* elements.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2, 3]).skip(2).to_a # => [3]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@n",
+          "type": "::Int32"
+        },
+        {
+          "name": "@skipped",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "n : Int32"
+          ],
+          "doc": "An iterator over *iter* after its first *n* elements.",
+          "rendered": "def initialize(iter : I, n : Int32)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "Drops the first *n* on the first call, then answers the next element or `Stop`.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "SkipWhileIterator",
+      "kind": "generic class",
+      "doc": "The iterator `skip_while` answers: the source from the first element a\nblock refuses.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2, 0]).skip_while { |x| x < 2 }.to_a # => [2, 0]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@func",
+          "type": "::Proc(T, ::Bool)"
+        },
+        {
+          "name": "@skipping",
+          "type": "::Bool"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "func : (T -> Bool)"
+          ],
+          "doc": "An iterator over *iter* from the first element *func* answers false for.",
+          "rendered": "def initialize(iter : I, func : (T -> Bool))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "Drops elements while the block accepts them, then answers each in turn.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "SliceIterator",
+      "kind": "generic struct",
+      "doc": "The iterator `each_slice` answers: consecutive arrays of up to *n*\nsource elements.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..3).each_slice(2).to_a # => [[1, 2], [3]]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@n",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "n : Int32"
+          ],
+          "doc": "An iterator over *iter* in arrays of *n*.",
+          "rendered": "def initialize(iter : I, n : Int32)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "Array(T) | Stop",
+          "doc": "The next array of up to *n* elements, or `Stop` when the source has none left.",
+          "rendered": "def next : Array(T) | Stop"
+        }
+      ]
+    },
+    {
+      "name": "StepIterator",
+      "kind": "generic class",
+      "doc": "The iterator `step` answers: every *n*th element, from the first.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of(1..7).step(3).to_a # => [1, 4, 7]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@by",
+          "type": "::Int32"
+        },
+        {
+          "name": "@first",
+          "type": "::Bool"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "by : Int32"
+          ],
+          "doc": "An iterator over every *by*th element of *iter*.",
+          "rendered": "def initialize(iter : I, by : Int32)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "The first element, then each one *by* places after the last answered.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "Stop",
+      "kind": "struct",
+      "doc": "What `next` answers when an iterator has no more elements. It is not a\nvalue of any element type, so an iterator can yield nil and still tell\nthe end apart.\n```iyi\nimport std/iterator::{Iterator, Stop}\n\nit = Iterator.of([nil])\nit.next             # => nil\nit.next.is_a?(Stop) # => true\n```",
+      "visibility": "pub",
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [],
+          "rendered": "def initialize"
+        }
+      ]
+    },
+    {
+      "name": "TakeIterator",
+      "kind": "generic class",
+      "doc": "The iterator `take` and `first(n)` answer: at most *n* elements. A class,\nso its count is shared by adaptors built on it.\n```iyi\nimport std/iterator::{Iterator}\n\nt = Iterator.of(1..9).take(3)\nt.first(2).to_a # => [1, 2]\nt.to_a          # => [3]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@n",
+          "type": "::Int32"
+        },
+        {
+          "name": "@count",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "n : Int32"
+          ],
+          "doc": "An iterator over at most *n* elements of *iter*.",
+          "rendered": "def initialize(iter : I, n : Int32)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "The next source element while fewer than *n* have been pulled, then `Stop`.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "TakeWhileIterator",
+      "kind": "generic class",
+      "doc": "The iterator `take_while` answers: the leading elements a block\naccepts.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2, 0]).take_while { |x| x > 0 }.to_a # => [1, 2]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@func",
+          "type": "::Proc(T, ::Bool)"
+        },
+        {
+          "name": "@done",
+          "type": "::Bool"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "func : (T -> Bool)"
+          ],
+          "doc": "An iterator over the leading elements of *iter* that *func* accepts.",
+          "rendered": "def initialize(iter : I, func : (T -> Bool))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "T | Stop",
+          "doc": "The next element while the block accepts them, then `Stop` for good.",
+          "rendered": "def next : T | Stop"
+        }
+      ]
+    },
+    {
+      "name": "ValueIterator",
+      "kind": "generic class",
+      "doc": "The iterator `Iterator.of_values` answers: a hash's values in insertion\norder, copied when it is built.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of_values({1 => \"x\"}).to_a # => [\"x\"]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "K",
+        "V"
+      ],
+      "fields": [
+        {
+          "name": "@values",
+          "type": "::Array(V)"
+        },
+        {
+          "name": "@index",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "hash : Hash(K, V)"
+          ],
+          "doc": "An iterator over a copy of *hash*'s values.",
+          "rendered": "def initialize(hash : Hash(K, V))"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "V | Stop",
+          "doc": "The next value, or `Stop` after the last.",
+          "rendered": "def next : V | Stop"
+        }
+      ]
+    },
+    {
+      "name": "WithIndexIterator",
+      "kind": "generic class",
+      "doc": "The iterator `with_index` answers: `{element, index}` pairs.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([\"a\"]).with_index.to_a # => [{\"a\", 0}]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I",
+        "T"
+      ],
+      "fields": [
+        {
+          "name": "@iter",
+          "type": "I"
+        },
+        {
+          "name": "@offset",
+          "type": "::Int32"
+        },
+        {
+          "name": "@index",
+          "type": "::Int32"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter : I",
+            "offset : Int32"
+          ],
+          "doc": "An iterator over *iter*'s elements with indices counting from *offset*.",
+          "rendered": "def initialize(iter : I, offset : Int32)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "Tuple(T, Int32) | Stop",
+          "doc": "The next `{element, index}` pair, or `Stop`.",
+          "rendered": "def next : Tuple(T, Int32) | Stop"
+        }
+      ]
+    },
+    {
+      "name": "ZipIterator",
+      "kind": "generic struct",
+      "doc": "The iterator `zip` answers: pairs of two sources' elements, ending with\nthe shorter.\n```iyi\nimport std/iterator::{Iterator}\n\nIterator.of([1, 2]).zip(Iterator.of([\"a\"])).to_a # => [{1, \"a\"}]\n```",
+      "visibility": "pub",
+      "type_parameters": [
+        "I1",
+        "T1",
+        "I2",
+        "T2"
+      ],
+      "fields": [
+        {
+          "name": "@iter1",
+          "type": "I1"
+        },
+        {
+          "name": "@iter2",
+          "type": "I2"
+        }
+      ],
+      "methods": [
+        {
+          "name": "initialize",
+          "parameters": [
+            "iter1 : I1",
+            "iter2 : I2"
+          ],
+          "doc": "An iterator pairing *iter1*'s elements with *iter2*'s.",
+          "rendered": "def initialize(iter1 : I1, iter2 : I2)"
+        },
+        {
+          "name": "next",
+          "parameters": [],
+          "returns": "Tuple(T1, T2) | Stop",
+          "doc": "The next pair, or `Stop` when either source ends.",
+          "rendered": "def next : Tuple(T1, T2) | Stop"
+        }
+      ]
+    }
+  ],
+  "impls": [
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::EndlessRangeIterator(B)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::ArrayIterator(T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::RangeIterator(B, E)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::KeyIterator(K, V)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::ValueIterator(K, V)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::EntryIterator(K, V)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::MapIterator(I, T, U)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::SelectIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::RejectIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::TakeIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::TakeWhileIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::SkipIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::SkipWhileIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::ZipIterator(I1, T1, I2, T2)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::ChainIterator(I1, I2, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::FlatMapIterator(I, T, U)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::SliceIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::ConsIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::WithIndexIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::CycleIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::CycleNIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::StepIterator(I, T)"
+    },
+    {
+      "trait": "Std::Iterator::Iterator",
+      "type": "Std::Iterator::CompactMapIterator(I, T, U)"
+    }
+  ]
+}

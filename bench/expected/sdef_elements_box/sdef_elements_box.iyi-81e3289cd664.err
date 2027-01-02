@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In sdef_elements_box.iyi:39:1
+
+ 39 | each_el([Box.new(1)]) { |b| nil }
+      ^------
+Error: each_el hands its block `Box` on other threads, several at once, and it is not Share: Box's field @n is given a setter `n=`. Make the elements Share (SPEC.md III.4.4)

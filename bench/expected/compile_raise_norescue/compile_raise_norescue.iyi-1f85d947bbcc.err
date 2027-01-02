@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_raise_norescue.iyi:5:11
+
+ 5 | class E < Exception
+               ^--------
+Error: iyi has no exception hierarchy: an error is a type of its own, `struct E` with a `def message : String` and `impl Error for E`, returned as a member of the result's union, `Int32 | E` (SPEC.md III.1)

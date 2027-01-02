@@ -1,0 +1,1 @@
+ERROR: abstract `def Greeter#greet(name : String)` must be implemented by Quiet

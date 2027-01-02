@@ -1,0 +1,18 @@
+Type: Walk (trait)
+  visibility: public
+  abstract: false
+  Def: walk
+    visibility: public
+    abstract: true
+    args: []
+    return_type: Nil
+Type: Y (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Struct, Walk]
+  Def: walk
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Nil

@@ -37,7 +37,7 @@ if [ -z "$PY" ]; then
 fi
 export IYI_PATH="$(native_path "$root/src")"
 
-HOSTED_COMPILER="$root/bin/iyi"
+HOSTED_COMPILER="$root/bench/lib/hosted"
 obj_src=src/compiler/tools/obj_coff.iyi
 coff_src=src/compiler/native/obj/coff.iyi
 listing=bench/fixtures/native_coff/listing.py
@@ -59,11 +59,11 @@ if [ -x "$root/.build/iyi.exe" ]; then
 elif [ -x "$root/.build/iyi" ]; then
   iyi_binary="$root/.build/iyi"
 else
-  echo "the hosted compiler is not built in .build" >&2
+  echo "iyi is not built in .build" >&2
   exit 1
 fi
-printf 'revision: %s\nhosted compiler binary: %s\n' "$head" "$(native_path "$iyi_binary")"
-"$PY" -c 'import hashlib, pathlib, sys; print("hosted compiler sha256:", hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$(native_path "$iyi_binary")" || exit 1
+printf 'revision: %s\ncompiler binary: %s\n' "$head" "$(native_path "$iyi_binary")"
+"$PY" -c 'import hashlib, pathlib, sys; print("compiler sha256:", hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$(native_path "$iyi_binary")" || exit 1
 pe_find_tools
 [ -n "$clang_tool" ] || host_limited "clang is unavailable; the objects it writes from C are not read"
 
@@ -324,8 +324,12 @@ mutate "the writer drops the addend it stores in a relocation's field" \
   'poke(@sec_off[k] + reloc.offset, stored, width)' 'poke(@sec_off[k] + reloc.offset, 0_i64, width)' "$work/obj/hello.obj"
 mutate "the writer numbers a relocation's symbol without counting auxiliary records" \
   'poke(at + 4_i64, @raw_index[reloc.symbol], 4)' 'poke(at + 4_i64, reloc.symbol.to_i64, 4)' "$work/obj/hello.obj"
+# The port's objects state no section checksum: the hosted compiler's object of hello does.
+"$HOSTED_COMPILER" build --cross-compile --target "$PE_TARGET" -o "$(native_path "$work/obj/hosted_hello.obj")" \
+  "$(native_path "$root/samples/iyi/hello.iyi")" >"$work/obj/hosted_hello.log" 2>&1 ||
+  fail "no recorded hosted object of hello: $(head -n 1 "$work/obj/hosted_hello.log")"
 mutate "the writer leaves a section definition's checksum out" \
-  'poke(aux + 8_i64, sym.desc.unsafe_shr(CoffConst::DESC_AUX_SHIFT) & CoffConst::WORD_MASK, 4)' 'poke(aux + 8_i64, 0_i64, 4)' "$work/obj/hello.obj"
+  'poke(aux + 8_i64, sym.desc.unsafe_shr(CoffConst::DESC_AUX_SHIFT) & CoffConst::WORD_MASK, 4)' 'poke(aux + 8_i64, 0_i64, 4)' "$work/obj/hosted_hello.obj"
 mutate "the writer states a section's alignment one power of two too high" \
   'return n.unsafe_shl(CoffConst::SCN_ALIGN_SHIFT) if a == align' 'return (n + 1_i64).unsafe_shl(CoffConst::SCN_ALIGN_SHIFT) if a == align' "$work/obj/hello.obj"
 mutate "the writer numbers a symbol's section one too high" \

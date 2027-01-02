@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_malloc_virtual_struct_full.ll",
+   "lowprim_malloc_virtual_struct_full.iyi-7bbc94417b18.0"
+  ],
+  [
+   "@TMP0@/lowprim_malloc_virtual_struct_full.o",
+   "lowprim_malloc_virtual_struct_full.iyi-7bbc94417b18.1"
+  ]
+ ]
+}

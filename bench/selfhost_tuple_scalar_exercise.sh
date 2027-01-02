@@ -11,8 +11,8 @@ trap 'rm -rf "$WORK"' EXIT
 REPO_NATIVE="$(native_path "$REPO")"
 WORK_NATIVE="$(native_path "$WORK")"
 export IYI_CACHE_DIR="$WORK_NATIVE/cache" IYI_PATH="$REPO_NATIVE/src"
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
-HOSTED_COMPILER="$REPO/bin/crystal"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
+HOSTED_COMPILER="$REPO/bench/lib/hosted"
 LLVM_CONFIG="${LLVM_CONFIG:-$(command -v llvm-config || true)}" CRYSTAL_PATH="$REPO_NATIVE/src" IYI_CONFIG_PATH="$REPO_NATIVE/src" "$HOSTED_COMPILER" build -Di_know_what_im_doing -o "$WORK_NATIVE/oracle$EXE" "$REPO_NATIVE/bench/selfhost_typed_oracle.cr" > "$WORK/oracle.build" 2>&1 || { cat "$WORK/oracle.build"; exit 1; }
 "$IYI" build -o "$WORK_NATIVE/typed$EXE" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/typed.build" 2>&1 || { cat "$WORK/typed.build"; exit 1; }
 fixture="$REPO_NATIVE/bench/fixtures/sem_bodies_tuple_scalar.iyi"

@@ -1,0 +1,14 @@
+In missing_alternative.iyi:5:6
+
+ 5 | puts area(3)
+          ^---
+Error: instantiating 'area(Int32)'
+
+
+In missing_alternative.iyi:1:25
+
+ 1 | def area(side : Int32 | Flaot64) : Int32
+                             ^------
+Error: undefined constant Flaot64
+
+Did you mean 'Float64'?

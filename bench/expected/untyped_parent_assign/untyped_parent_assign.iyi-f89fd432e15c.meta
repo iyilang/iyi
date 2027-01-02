@@ -1,0 +1,17 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/untyped_parent_operand.iyi",
+   "untyped_parent_assign.iyi-f89fd432e15c.0"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_statement.hosted.txt",
+   "untyped_parent_assign.iyi-f89fd432e15c.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_while_cond.hosted.txt",
+   "untyped_parent_assign.iyi-f89fd432e15c.2"
+  ]
+ ]
+}

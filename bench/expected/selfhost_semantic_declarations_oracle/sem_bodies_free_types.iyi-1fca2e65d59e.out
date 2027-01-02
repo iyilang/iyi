@@ -1,0 +1,5 @@
+Def: identity_free
+  visibility: public
+  abstract: false
+  args: [value : T]
+  return_type: T

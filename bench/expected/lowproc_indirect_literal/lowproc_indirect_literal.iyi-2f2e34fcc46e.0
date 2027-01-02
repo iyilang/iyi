@@ -1,0 +1,71 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"->" = type { ptr, ptr }
+%Large = type { i8, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %f = alloca %"->", align 8
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @.7E.procProc.28.Large.2C..20.Int64.29..5E.bench.2F.fixtures.2F.lowproc_indirect_literal.2E.iyi.3A.62, ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  store %"->" %3, ptr %f, align 8
+  call void @exit(i32 7)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable
+define internal void @__crystal_raise_overflow() #0 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i64 @.7E.procProc.28.Large.2C..20.Int64.29..5E.bench.2F.fixtures.2F.lowproc_indirect_literal.2E.iyi.3A.62(ptr %l) #1 {
+alloca:
+  %l1 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %l1, ptr align 8 %l, i64 144, i1 false)
+  %0 = getelementptr inbounds %Large, ptr %l1, i32 0, i32 17
+  %1 = load i64, ptr %0, align 8
+  ret i64 %1
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg) #2
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { noreturn uwtable }
+attributes #1 = { uwtable }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: readwrite) }
+attributes #3 = { noreturn }

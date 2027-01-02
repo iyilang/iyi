@@ -1,0 +1,1 @@
+cc @TMP0@/lower_name_splat_owner.o -o @TMP0@/lower_name_splat_owner  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

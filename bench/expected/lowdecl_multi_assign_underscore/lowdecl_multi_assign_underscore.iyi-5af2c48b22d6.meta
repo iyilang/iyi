@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowdecl_multi_assign_underscore.cross.x86_64-pc-windows-msvc.ll",
+   "lowdecl_multi_assign_underscore.iyi-5af2c48b22d6.0"
+  ],
+  [
+   "@TMP0@/lowdecl_multi_assign_underscore.cross.x86_64-pc-windows-msvc.o",
+   "lowdecl_multi_assign_underscore.iyi-5af2c48b22d6.1"
+  ]
+ ]
+}

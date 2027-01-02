@@ -1,0 +1,7 @@
+1:1 Def Nil
+9:1 Def Nil
+13:1 Def Nil
+17:1 Call Nil
+17:6 Call Int32
+17:14 Call (Int32 | String)
+17:21 BoolLiteral Bool

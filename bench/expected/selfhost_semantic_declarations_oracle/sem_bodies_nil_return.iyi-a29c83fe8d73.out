@@ -1,0 +1,20 @@
+Def: discard
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Nil
+Def: number
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Int32
+Type: Writer (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: self.write
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Nil

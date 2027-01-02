@@ -1,0 +1,18 @@
+Expressions keyword=none
+  Macro name="notes"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  def note : String\n    <<-TXT\n    it's the end\n    TXT\n  "
+        MacroLiteral value="end\n\n  def pair : String\n    <<-A + <<-'B'\n    don't\n    A\n    if \"open\n    B\n  "
+        MacroLiteral value="end\n\n  def shout : String\n    <<-LOUD.upcase\n    while\n    LOUD\n  "
+        MacroLiteral value="end\n\n  def less(a : Int32, b : Int32) : Bool\n    a < b || (a << 1) < b\n  "
+        MacroLiteral value="end\n"
+  MacroIf
+    cond:
+      BoolLiteral value=true
+    then:
+      Expressions keyword=none
+        MacroLiteral value="\n  def other_note : String\n    <<-TXT\n    can't end here\n    TXT\n  "
+        MacroLiteral value="end\n"
+    else:
+      Nop

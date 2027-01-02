@@ -1,0 +1,69 @@
+Type: Buffer (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  Ivar: Buffer#@size
+    type: Int32
+  Ivar: Buffer#@capacity
+    type: Int32
+  Ivar: Buffer#@buffer
+    type: Pointer(T)
+  IvarOrder: [@size, @capacity, @buffer]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@strings
+    type: Buffer(String)
+  Ivar: Holder#@bytes
+    type: Buffer(UInt8)
+  Ivar: Holder#@rows
+    type: Buffer(Array(UInt8))
+  IvarOrder: [@strings, @bytes, @rows]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [strings : Buffer(String), bytes : Buffer(UInt8), rows : Buffer(Array(UInt8))]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [strings : Buffer(String), bytes : Buffer(UInt8), rows : Buffer(Array(UInt8))]
+    return_type: nil
+Type: Buffer(Array(UInt8)) (instance)
+  Ivar: Buffer(Array(UInt8))#@size
+    type: Int32
+  Ivar: Buffer(Array(UInt8))#@capacity
+    type: Int32
+  Ivar: Buffer(Array(UInt8))#@buffer
+    type: Pointer(Array(UInt8))
+  IvarOrder: [@size, @capacity, @buffer]
+Type: Buffer(String) (instance)
+  Ivar: Buffer(String)#@size
+    type: Int32
+  Ivar: Buffer(String)#@capacity
+    type: Int32
+  Ivar: Buffer(String)#@buffer
+    type: Pointer(String)
+  IvarOrder: [@size, @capacity, @buffer]
+Type: Buffer(UInt8) (instance)
+  Ivar: Buffer(UInt8)#@size
+    type: Int32
+  Ivar: Buffer(UInt8)#@capacity
+    type: Int32
+  Ivar: Buffer(UInt8)#@buffer
+    type: Pointer(UInt8)
+  IvarOrder: [@size, @capacity, @buffer]

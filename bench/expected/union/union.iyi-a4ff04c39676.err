@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In union.iyi:3:8
+
+ 3 | puts x != 1_u32
+            ^
+Error: `==` of Int32 and UInt32 is in `std/int`: `import std/int`

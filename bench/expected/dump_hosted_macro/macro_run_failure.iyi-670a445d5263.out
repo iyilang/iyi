@@ -1,0 +1,2 @@
+error 4:6 message="Error executing run (exit code: 3): ./macro_run/fail 'a b' 'it'\"'\"'s' ''\n\nstdout:\n\n    partial\n\n\nstderr:\n\n    bad\n    thing\n    \n    fourth\n\n"
+output text="  "

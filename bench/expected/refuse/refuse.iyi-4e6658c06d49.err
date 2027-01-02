@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In refuse.iyi:1:1
+
+ 1 | import github.com/x/y
+     ^
+Error: no requirement covers 'github.com/x/y'. A dotted path is a package (SPEC.md III.7); the file that declares one is `iyi.mod`, at the root the entry's `module` header names or beside the entry, as `require github.com/x/y v1.2.3`, or the package the module is inside (`github.com/x`) - `iyi mod tidy` finds which

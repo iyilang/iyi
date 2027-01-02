@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/pre-aarch64-apple-darwin/lowpre_fib.ll",
+   "lowpre_fib.iyi-0335a8afcb4f.0"
+  ],
+  [
+   "@TMP0@/pre-aarch64-apple-darwin/lowpre_fib.o",
+   "lowpre_fib.iyi-0335a8afcb4f.1"
+  ]
+ ]
+}

@@ -1,0 +1,1 @@
+cc @TMP0@/bodies_block_local_init_hosted.o -o @TMP0@/bodies_block_local_init_hosted  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

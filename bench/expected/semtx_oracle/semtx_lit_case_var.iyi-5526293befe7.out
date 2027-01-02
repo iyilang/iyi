@@ -1,0 +1,37 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="it"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="v"
+    value:
+      NumberLiteral value="1" kind=i32
+  Case exhaustive=false
+    cond:
+      Var name="v"
+    whens:
+      When
+        conds:
+          NumberLiteral value="1" kind=i32
+        body:
+          Call name="+"
+            obj:
+              Var name="it"
+            args:
+              NumberLiteral value="1" kind=i32
+    else:
+      Var name="it"
+  Case exhaustive=false
+    cond:
+      InstanceVar name="@i"
+    whens:
+      When
+        conds:
+          NumberLiteral value="2" kind=i32
+        body:
+          Call name="c"
+    else:
+      Call name="d"

@@ -1,0 +1,205 @@
+Def name="check_and"
+  args:
+    Arg name="node"
+      restriction:
+        Path names=ASTNode global=false
+    Arg name="other"
+      restriction:
+        Path names=ASTNode global=false
+  return_type:
+    Path names=Bool global=false
+  body:
+    Expressions keyword=none
+      And
+        left:
+          IsA
+            obj:
+              Var name="node"
+            const:
+              Path names=Var global=false
+        right:
+          IsA
+            obj:
+              Var name="other"
+            const:
+              Path names=Var global=false
+      And
+        left:
+          And
+            left:
+              IsA
+                obj:
+                  Var name="node"
+                const:
+                  Path names=IsA global=false
+            right:
+              IsA
+                obj:
+                  Call name="obj"
+                    obj:
+                      Var name="node"
+                const:
+                  Path names=Var global=false
+        right:
+          Call name="=="
+            obj:
+              Call name="name"
+                obj:
+                  Var name="other"
+            args:
+              StringLiteral value="it"
+      Assign
+        target:
+          Var name="flag"
+        value:
+          And
+            left:
+              IsA
+                obj:
+                  Var name="node"
+                const:
+                  Path names=Var global=false
+            right:
+              IsA
+                obj:
+                  Var name="other"
+                const:
+                  Path names=Var global=false
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          And
+            left:
+              Expressions keyword=paren
+                Assign
+                  target:
+                    Var name="sum"
+                  value:
+                    Call name="size"
+                      obj:
+                        Var name="node"
+            right:
+              Call name=">"
+                obj:
+                  Var name="sum"
+                args:
+                  NumberLiteral value="0" kind=i32
+        then:
+          Var name="sum"
+        else:
+          Nop
+      And
+        left:
+          And
+            left:
+              Not
+                IsA
+                  obj:
+                    Var name="node"
+                  const:
+                    Path names=Var global=false
+            right:
+              IsA
+                obj:
+                  Var name="other"
+                const:
+                  Path names=IsA global=false
+        right:
+          IsA
+            obj:
+              Call name="obj"
+                obj:
+                  Var name="other"
+            const:
+              Path names=Var global=false
+      And
+        left:
+          Not
+            IsA
+              obj:
+                Var name="other"
+              const:
+                Path names=Var global=false
+        right:
+          Call name=">"
+            obj:
+              Call name="size"
+                obj:
+                  Var name="node"
+            args:
+              NumberLiteral value="0" kind=i32
+      And
+        left:
+          And
+            left:
+              IsA
+                obj:
+                  Var name="node"
+                const:
+                  Path names=Var global=false
+            right:
+              Call name=">"
+                obj:
+                  Call name="size"
+                    obj:
+                      Call name="name"
+                        obj:
+                          Var name="node"
+                args:
+                  NumberLiteral value="0" kind=i32
+        right:
+          IsA
+            obj:
+              Var name="other"
+            const:
+              Path names=Var global=false
+      And
+        left:
+          And
+            left:
+              Call name=">"
+                obj:
+                  Call name="size"
+                    obj:
+                      Var name="node"
+                args:
+                  NumberLiteral value="0" kind=i32
+            right:
+              Call name=">"
+                obj:
+                  Call name="size"
+                    obj:
+                      Var name="other"
+                args:
+                  NumberLiteral value="0" kind=i32
+        right:
+          Call name="=="
+            obj:
+              Call name="name"
+                obj:
+                  Var name="node"
+            args:
+              Call name="name"
+                obj:
+                  Var name="other"
+      Assign
+        target:
+          Var name="found"
+        value:
+          And
+            left:
+              Call name=">"
+                obj:
+                  Call name="size"
+                    obj:
+                      Var name="node"
+                args:
+                  NumberLiteral value="0" kind=i32
+            right:
+              Call name=">"
+                obj:
+                  Call name="size"
+                    obj:
+                      Var name="other"
+                args:
+                  NumberLiteral value="0" kind=i32
+      Var name="found"

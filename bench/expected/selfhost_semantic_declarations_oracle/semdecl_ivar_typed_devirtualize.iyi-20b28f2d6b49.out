@@ -1,0 +1,34 @@
+Type: Animal (class)
+  visibility: public
+  abstract: true
+  superclass: Reference
+  parents: [Reference]
+Type: Cat (class)
+  visibility: public
+  abstract: false
+  superclass: Animal
+  parents: [Animal]
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@items
+    type: Array(Animal)
+  Ivar: Holder#@pair
+    type: Tuple(Animal, Int32)
+  Ivar: Holder#@fn
+    type: Proc(Animal, Bool)
+  Ivar: Holder#@either
+    type: Animal+
+  IvarOrder: [@items, @pair, @fn, @either]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [items : Array(Animal), pair : Tuple(Animal, Int32), fn : Proc(Animal, Bool), either : Animal | Cat]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [items : Array(Animal), pair : Tuple(Animal, Int32), fn : Proc(Animal, Bool), either : Animal | Cat]
+    return_type: nil

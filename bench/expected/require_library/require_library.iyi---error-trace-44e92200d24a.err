@@ -1,0 +1,5 @@
+In require_library.iyi:2:1
+
+ 2 | require "nothing_here"
+     ^
+Error: iyi has no `require`. A module is reached with `import nothing_here`, and it is a path to a file rather than a library name (SPEC.md R-1). There is no standard library to require: the prelude is what a program gets, and README.md says what is in it. `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal

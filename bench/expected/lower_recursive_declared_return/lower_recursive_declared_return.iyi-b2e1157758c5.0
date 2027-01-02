@@ -1,0 +1,187 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Parser = type { i32, i1 }
+%Lit = type { i32 }
+%If = type { i32, ptr, ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Parser:type_id" = internal constant i32 9
+@"Lit:type_id" = internal constant i32 7
+@"If:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %parser = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.Parser.3A..3A.new.3C.Bool.3E..3A.Parser(i1 true) #3
+  store ptr %0, ptr %parser, align 8
+  %1 = load ptr, ptr %parser, align 8
+  %2 = call ptr @.2A.Lit.5E.Reference.3A..3A.new.3A.Lit() #3
+  %3 = call ptr @.2A.Parser.23.parse_after.3C.Lit.3E..3A.If(ptr %1, ptr %2) #3
+  %4 = load ptr, ptr %parser, align 8
+  %5 = call ptr @.2A.Parser.23.parse_if.3A.If(ptr %4) #3
+  %6 = load ptr, ptr %parser, align 8
+  %7 = call ptr @.2A.Lit.5E.Reference.3A..3A.new.3A.Lit() #3
+  %8 = call ptr @.2A.Parser.23.depth.3C.Lit.3E..3A.Node.2B.(ptr %6, ptr %7) #3
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Parser.3A..3A.new.3C.Bool.3E..3A.Parser(i1 %more) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Parser, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Parser, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Parser, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Parser:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call i1 @.2A.Parser.23.initialize.3C.Bool.3E..3A.Bool(ptr %3, i1 %more)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Parser.23.initialize.3C.Bool.3E..3A.Bool(ptr %self, i1 %more) #0 {
+entry:
+  %0 = getelementptr inbounds %Parser, ptr %self, i32 0, i32 1
+  store i1 %more, ptr %0, align 1
+  ret i1 %more
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Lit.5E.Reference.3A..3A.new.3A.Lit() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Lit, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Lit, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Lit, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Lit:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Parser.23.parse_after.3C.Lit.3E..3A.If(ptr %self, ptr %cond) #0 {
+alloca:
+  %tail = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store ptr null, ptr %tail, align 8
+  %0 = getelementptr inbounds %Parser, ptr %self, i32 0, i32 1
+  %1 = load i1, ptr %0, align 1
+  br i1 %1, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = getelementptr inbounds %Parser, ptr %self, i32 0, i32 1
+  store i1 false, ptr %2, align 1
+  %3 = call ptr @.2A.Parser.23.parse_if.3A.If(ptr %self)
+  store ptr %3, ptr %tail, align 8
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %4 = load ptr, ptr %tail, align 8
+  %5 = call ptr @.2A.If.3A..3A.new.3C.Lit.2C..20..28.If.20..7C..20.Nil.29..3E..3A.If(ptr %cond, ptr %4)
+  ret ptr %5
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Parser.23.parse_if.3A.If(ptr %self) #0 {
+entry:
+  %0 = call ptr @.2A.Lit.5E.Reference.3A..3A.new.3A.Lit()
+  %1 = call ptr @.2A.Parser.23.parse_after.3C.Lit.3E..3A.If(ptr %self, ptr %0)
+  ret ptr %1
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.If.3A..3A.new.3C.Lit.2C..20..28.If.20..7C..20.Nil.29..3E..3A.If(ptr %cond, ptr %tail) #0 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%If, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%If, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %If, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"If:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  %4 = call ptr @.2A.If.23.initialize.3C.Lit.2C..20..28.If.20..7C..20.Nil.29..3E..3A..28.If.20..7C..20.Nil.29.(ptr %3, ptr %cond, ptr %tail)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.If.23.initialize.3C.Lit.2C..20..28.If.20..7C..20.Nil.29..3E..3A..28.If.20..7C..20.Nil.29.(ptr %self, ptr %cond, ptr %tail) #0 {
+entry:
+  %0 = getelementptr inbounds %If, ptr %self, i32 0, i32 1
+  store ptr %cond, ptr %0, align 8
+  %1 = getelementptr inbounds %If, ptr %self, i32 0, i32 2
+  store ptr %tail, ptr %1, align 8
+  ret ptr %tail
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Parser.23.depth.3C.Lit.3E..3A.Node.2B.(ptr %self, ptr %node) #0 {
+entry:
+  %0 = getelementptr inbounds %Parser, ptr %self, i32 0, i32 1
+  %1 = load i1, ptr %0, align 1
+  br i1 %1, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = getelementptr inbounds %Parser, ptr %self, i32 0, i32 1
+  store i1 false, ptr %2, align 1
+  %3 = call ptr @.2A.Parser.23.depth.3C.Lit.3E..3A.Node.2B.(ptr %self, ptr %node)
+  ret ptr %3
+
+else:                                             ; preds = %entry
+  %4 = call ptr @.2A.Lit.5E.Reference.3A..3A.new.3A.Lit()
+  ret ptr %4
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

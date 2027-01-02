@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_cast_unread_block_broken.iyi:7:20
+
+ 7 | never_yields { |a| a.as(String); 3 }
+                        ^
+Error: can't cast Int32 to String

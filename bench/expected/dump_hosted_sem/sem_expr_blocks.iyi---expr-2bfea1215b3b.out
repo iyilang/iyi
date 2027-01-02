@@ -1,0 +1,22 @@
+Expressions: Int32
+  Def: Nil
+    name: yield_num
+  Assign: Int32
+    target:
+      Var: Int32
+        name: res
+    value:
+      Call: Int32
+        name: yield_num
+        block:
+          Block: Int32
+            block_args: [n: Int32]
+            body:
+              Var: Int32
+                name: n
+        target_def: yield_num: Int32
+        target_body:
+          Yield: Int32
+            yield_exps:
+              NumberLiteral: Int32
+                value: 42

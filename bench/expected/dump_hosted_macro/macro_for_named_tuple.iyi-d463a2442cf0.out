@@ -1,0 +1,2 @@
+site 0 MacroFor 0:0 text="0 x=10; 1 y=20; "
+output text="  0 x=10; 1 y=20; \n"

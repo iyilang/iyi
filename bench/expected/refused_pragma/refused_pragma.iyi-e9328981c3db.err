@@ -1,0 +1,4 @@
+Showing last frame. Use --error-trace for full trace.
+
+error in line 51
+Error: `read_file` at @REPO@/bench/fixtures/magic_names/refused_pragma.iyi (reported at magic_names/virtual/r.iyi:51) cannot access "nothere/x.txt": compile-time paths must stay inside the macro's package or the standard library

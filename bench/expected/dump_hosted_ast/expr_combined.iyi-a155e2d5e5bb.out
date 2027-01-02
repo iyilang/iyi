@@ -1,0 +1,147 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="total"
+    value:
+      NumberLiteral value="0" kind=i32
+  Assign
+    target:
+      Var name="items"
+    value:
+      ArrayLiteral
+        NumberLiteral value="10" kind=i32
+        NumberLiteral value="20" kind=i32
+        NumberLiteral value="30" kind=i32
+        NumberLiteral value="40" kind=i32
+        NumberLiteral value="50" kind=i32
+  Assign
+    target:
+      Var name="threshold"
+    value:
+      NumberLiteral value="25" kind=i32
+  Assign
+    target:
+      Var name="processed"
+    value:
+      Call name="map"
+        obj:
+          Var name="items"
+        block:
+          Block args=[val] splat=none:
+            If ternary=false
+              cond:
+                Call name=">"
+                  obj:
+                    Var name="val"
+                  args:
+                    Var name="threshold"
+              then:
+                Call name="*"
+                  obj:
+                    Var name="val"
+                  args:
+                    NumberLiteral value="2" kind=i32
+              else:
+                Call name="+"
+                  obj:
+                    Var name="val"
+                  args:
+                    NumberLiteral value="5" kind=i32
+  Assign
+    target:
+      Var name="summary"
+    value:
+      NamedTupleLiteral
+        entry key="count":
+          Call name="size"
+            obj:
+              Var name="items"
+        entry key="active":
+          BoolLiteral value=true
+        entry key="scale":
+          NumberLiteral value="1.5" kind=f64
+        entry key="name":
+          StringLiteral value="dataset_alpha"
+  Assign
+    target:
+      Var name="mode"
+    value:
+      StringLiteral value="fast"
+  Assign
+    target:
+      Var name="rate"
+    value:
+      Case exhaustive=false
+        cond:
+          Var name="mode"
+        whens:
+          When
+            conds:
+              StringLiteral value="fast"
+            body:
+              NumberLiteral value="100" kind=i32
+          When
+            conds:
+              StringLiteral value="normal"
+            body:
+              NumberLiteral value="50" kind=i32
+        else:
+          NumberLiteral value="10" kind=i32
+  Assign
+    target:
+      Var name="counter"
+    value:
+      NumberLiteral value="3" kind=i32
+  While
+    cond:
+      Call name=">"
+        obj:
+          Var name="counter"
+        args:
+          NumberLiteral value="0" kind=i32
+    body:
+      Expressions keyword=none
+        OpAssign op="+"
+          target:
+            Var name="total"
+          value:
+            Call name="*"
+              obj:
+                Var name="counter"
+              args:
+                Var name="rate"
+        OpAssign op="-"
+          target:
+            Var name="counter"
+          value:
+            NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="final_result"
+    value:
+      If ternary=true
+        cond:
+          Call name=">"
+            obj:
+              Var name="total"
+            args:
+              NumberLiteral value="500" kind=i32
+        then:
+          Var name="total"
+        else:
+          NumberLiteral value="500" kind=i32
+  If ternary=false
+    cond:
+      Call name="[]"
+        obj:
+          Var name="summary"
+        args:
+          SymbolLiteral value="active"
+    then:
+      OpAssign op="+"
+        target:
+          Var name="final_result"
+        value:
+          NumberLiteral value="50" kind=i32
+    else:
+      Nop

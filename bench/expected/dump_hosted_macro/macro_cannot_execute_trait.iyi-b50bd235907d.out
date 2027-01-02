@@ -1,0 +1,2 @@
+error 4:12 message="can't execute TraitDef in a macro"
+output text="  "

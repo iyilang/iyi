@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/generics.o -o @TMP0@/corpus/generics  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

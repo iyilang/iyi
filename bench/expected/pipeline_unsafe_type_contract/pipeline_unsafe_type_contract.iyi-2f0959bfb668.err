@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_type_contract.iyi:2:1
+
+ 2 | @[Unsafe(call: "the box is filled before it is read")]
+     ^
+Error: @[Unsafe(call: "...")] is the promise a def's caller keeps, and `Box` is a type: write it on the def, or mark the module with `@[Unsafe("why")]` above its header (SPEC.md III.13)

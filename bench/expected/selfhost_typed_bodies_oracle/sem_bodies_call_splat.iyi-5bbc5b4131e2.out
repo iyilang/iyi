@@ -1,0 +1,10 @@
+1:1 add(Int32,Int32)|2:3 Var Int32
+5:1 forward(Int32,Int32)|6:3 Expressions Int32
+5:1 forward(Int32,Int32)|5:14 Assign Tuple(Int32, Int32)
+5:1 forward(Int32,Int32)|5:14 Var Tuple(Int32, Int32)
+5:1 forward(Int32,Int32)|5:14 TupleLiteral Tuple(Int32, Int32)
+5:1 forward(Int32,Int32)|5:1 Var Int32
+5:1 forward(Int32,Int32)|5:1 Var Int32
+5:1 forward(Int32,Int32)|6:3 Call Int32
+5:1 forward(Int32,Int32)|6:7 Splat Tuple(Int32, Int32)
+5:1 forward(Int32,Int32)|6:8 Var Tuple(Int32, Int32)

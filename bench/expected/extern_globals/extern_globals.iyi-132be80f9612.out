@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/extern_globals.o -o @TMP0@/corpus/extern_globals  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

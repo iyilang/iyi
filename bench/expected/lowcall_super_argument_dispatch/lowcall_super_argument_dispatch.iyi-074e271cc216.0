@@ -1,0 +1,152 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(Int32 | String)" = type { i32, [1 x i64] }
+%Child = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Child:type_id" = internal constant i32 6
+@"Int32:type_id" = internal constant i32 13
+@"'value'" = private constant { i32, i32, i32, [6 x i8] } { i32 1, i32 5, i32 5, [6 x i8] c"value\00" }
+@"String:type_id" = internal constant i32 1
+
+define internal i32 @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %0 = alloca %"(Int32 | String)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call ptr @.2A.Child.5E.Reference.3A..3A.new.3A.Child() #2
+  %2 = call %"(Int32 | String)" @.2A.choose.3C.Bool.3E..3A..28.Int32.20..7C..20.String.29.(i1 true) #2
+  store %"(Int32 | String)" %2, ptr %0, align 8
+  %3 = load %"(Int32 | String)", ptr %0, align 8
+  %4 = call i32 @.2A.Child.23.m.3C..28.Int32.20..7C..20.String.29..3E..3A.Int32(ptr %1, %"(Int32 | String)" %3) #2
+  ret i32 %4
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  %0 = call i32 @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Child.5E.Reference.3A..3A.new.3A.Child() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Child, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Child, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Child, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Child:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal %"(Int32 | String)" @.2A.choose.3C.Bool.3E..3A..28.Int32.20..7C..20.String.29.(i1 %flag) #0 {
+alloca:
+  %0 = alloca %"(Int32 | String)", align 8
+  %1 = alloca %"(Int32 | String)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = load i32, ptr @"Int32:type_id", align 4
+  %3 = getelementptr inbounds %"(Int32 | String)", ptr %0, i32 0, i32 0
+  store i32 %2, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Int32 | String)", ptr %0, i32 0, i32 1
+  store i32 42, ptr %4, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %6, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %7 = load i32, ptr @"String:type_id", align 4
+  %8 = getelementptr inbounds %"(Int32 | String)", ptr %1, i32 0, i32 0
+  store i32 %7, ptr %8, align 4
+  %9 = getelementptr inbounds %"(Int32 | String)", ptr %1, i32 0, i32 1
+  store ptr @"'value'", ptr %9, align 8
+  %10 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %10, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %11 = phi ptr [ %0, %then ], [ %1, %else ]
+  %12 = load %"(Int32 | String)", ptr %11, align 8
+  ret %"(Int32 | String)" %12
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Child.23.m.3C..28.Int32.20..7C..20.String.29..3E..3A.Int32(ptr %self, %"(Int32 | String)" %x) #0 {
+alloca:
+  %x1 = alloca %"(Int32 | String)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"(Int32 | String)" %x, ptr %x1, align 8
+  %0 = load i32, ptr @"Child:type_id", align 4
+  %1 = getelementptr inbounds %"(Int32 | String)", ptr %x1, i32 0, i32 0
+  %2 = load i32, ptr %1, align 4
+  %3 = load i32, ptr @"Int32:type_id", align 4
+  %4 = icmp eq i32 %3, %2
+  %5 = and i1 true, %4
+  br i1 %5, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  %6 = getelementptr inbounds %"(Int32 | String)", ptr %x1, i32 0, i32 1
+  %7 = load i32, ptr %6, align 4
+  %8 = call i32 @.2A.Child.5E.Base.23.m.3C.Int32.3E..3A.Int32(ptr %self, i32 %7)
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %9 = load i32, ptr @"String:type_id", align 4
+  %10 = icmp eq i32 %9, %2
+  %11 = and i1 true, %10
+  br i1 %11, label %current_def2, label %next_def3
+
+exit:                                             ; preds = %current_def2, %current_def
+  %12 = phi i32 [ %8, %current_def ], [ 7, %current_def2 ]
+  ret i32 %12
+
+current_def2:                                     ; preds = %next_def
+  %13 = getelementptr inbounds %"(Int32 | String)", ptr %x1, i32 0, i32 1
+  %14 = load ptr, ptr %13, align 8
+  br label %exit
+
+next_def3:                                        ; preds = %next_def
+  unreachable
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Child.5E.Base.23.m.3C.Int32.3E..3A.Int32(ptr %self, i32 %x) #0 {
+entry:
+  ret i32 %x
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noinline }

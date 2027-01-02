@@ -1,0 +1,1 @@
+error 2:4 message="`read_file` at @TMP0@/confine/layout/app/main.iyi:2 cannot access \"@TMP0@/confine/layout/app/escape/secret.txt\": compile-time paths must stay inside the macro's package or the standard library"

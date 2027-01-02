@@ -1,0 +1,6 @@
+2
+Proc(Int32, Int32)
+3
+Proc(Item, Int32)
+5
+Proc((Int32 | Int64), Int32)

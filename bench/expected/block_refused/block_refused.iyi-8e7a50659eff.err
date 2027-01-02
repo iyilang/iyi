@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_late_apart/block_refused.iyi:10:36
+
+ 10 | [1, 2].each { |item| puts name.zork(item) }
+                                     ^---
+Error: undefined method 'zork' for String
+
+iyi's prelude has no `zork` on String: it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc String` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, "The library a program has").

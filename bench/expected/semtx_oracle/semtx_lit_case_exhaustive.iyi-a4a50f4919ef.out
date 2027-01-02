@@ -1,0 +1,14 @@
+Case exhaustive=true
+  cond:
+    Call name="x"
+  whens:
+    When
+      conds:
+        Path names=Int32 global=false
+      body:
+        Call name="a"
+    When
+      conds:
+        Path names=String global=false
+      body:
+        Call name="b"

@@ -1,0 +1,17 @@
+In spawn_parallel_retired.iyi:2:5
+
+ 2 | g.spawn_parallel { puts 1 }
+       ^-------------
+Error: `spawn_parallel` is gone: one verb starts a task now. Write `g.spawn(unit: :new) { }`, which runs the task in a unit of its own and refuses a capture that is not Share, as `spawn_parallel` did; `g.spawn { }` lets the compiler place it (SPEC.md III.4.16)
+
+IyiGroup trace:
+
+  spawn_parallel_retired.iyi:2
+
+      g.spawn_parallel { puts 1 }
+
+
+  spawn_parallel_retired.iyi:1
+
+    group do |g|
+

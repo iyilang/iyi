@@ -1,0 +1,20 @@
+{1, nil, [1], "s", Nil}
+{"a", nil, ["a"], "s", Nil}
+{1, nil}
+{"a", 2}
+NamedTuple(a: Int32)
+NamedTuple(a: String)
+{ NamedTuple(a: Int32), [{1, 1}], (Fixed | Nil) }
+Cell(Char)
+"1"
+2
+{5, Int64}
+{5.0, Float64}
+{Int32, [1], Array(Int32), "Int32"}
+{String, ["a"], Array(String), "String"}
+{3, ['c'], {3, 'c'}}
+{2.5, ["k"], {2.5, "k"}}
+{Int32, Array(Int32), 1}
+{Array(Char), Array(Array(Char)), ['a']}
+[4, 4, 4]
+['c', 'c']

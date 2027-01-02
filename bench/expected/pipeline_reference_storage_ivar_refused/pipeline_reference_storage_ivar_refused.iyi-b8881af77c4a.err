@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_reference_storage_ivar_refused.iyi:9:12
+
+ 9 | @store : ReferenceStorage(Int32)?
+              ^
+Error: Can't instantiate ReferenceStorage(T) with T = Int32 (T must be a reference type)

@@ -1,0 +1,17 @@
+If ternary=false and=false or=false truthy=false falsey=false
+  cond:
+    Call name=">"
+      obj:
+        Call name="x"
+      args:
+        NumberLiteral value="1" kind=i32
+  then:
+    Call name="a"
+  else:
+    If ternary=false and=false or=false truthy=false falsey=false
+      cond:
+        Call name="y"
+      then:
+        Call name="b"
+      else:
+        Call name="c"

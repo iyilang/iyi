@@ -1,0 +1,33 @@
+Def name="poll"
+  args:
+    Arg name="done"
+  body:
+    Expressions keyword=none
+      Assign
+        target:
+          Var name="answer"
+        value:
+          NumberLiteral value="0" kind=i32
+      Select
+        When
+          conds:
+            Assign
+              target:
+                Var name="got"
+              value:
+                Call name="receive"
+                  obj:
+                    Var name="done"
+          body:
+            Assign
+              target:
+                Var name="answer"
+              value:
+                Var name="got"
+        else:
+          Assign
+            target:
+              Var name="answer"
+            value:
+              NumberLiteral value="2" kind=i32
+      Var name="answer"

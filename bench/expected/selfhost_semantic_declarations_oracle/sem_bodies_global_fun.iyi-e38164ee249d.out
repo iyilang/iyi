@@ -1,0 +1,7 @@
+Def: scope_enter
+  visibility: public
+  real_name: scope_enter
+  varargs: false
+  abstract: false
+  args: [argc]
+  return_type: Int32

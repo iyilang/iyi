@@ -1,0 +1,7 @@
+cleaned line: 'GET /api/v1/users HTTP/1.1'
+HTTP method: GET, path: /api/v1/users, version: HTTP/1.1
+Header 'Authorization' = 'Bearer token123'
+slug: hello-world-this-is-iyi-std-text-
+greeting size: 11 characters, 12 bytes
+reversed greeting: dlrow olléh
+hex 'ff' to decimal: 255

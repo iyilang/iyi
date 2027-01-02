@@ -1,0 +1,123 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="10" kind=i32
+  Assign
+    target:
+      Var name="val1"
+    value:
+      If ternary=false
+        cond:
+          Call name=">"
+            obj:
+              Var name="x"
+            args:
+              NumberLiteral value="5" kind=i32
+        then:
+          NumberLiteral value="100" kind=i32
+        else:
+          NumberLiteral value="200" kind=i32
+  Assign
+    target:
+      Var name="val2"
+    value:
+      If ternary=false
+        cond:
+          Call name="<"
+            obj:
+              Var name="x"
+            args:
+              NumberLiteral value="0" kind=i32
+        then:
+          NumberLiteral value="-1" kind=i32
+        else:
+          If ternary=false
+            cond:
+              Call name="=="
+                obj:
+                  Var name="x"
+                args:
+                  NumberLiteral value="0" kind=i32
+            then:
+              NumberLiteral value="0" kind=i32
+            else:
+              NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="val3"
+    value:
+      Unless
+        cond:
+          Call name="=="
+            obj:
+              Var name="x"
+            args:
+              NumberLiteral value="10" kind=i32
+        then:
+          StringLiteral value="not ten"
+        else:
+          StringLiteral value="is ten"
+  Assign
+    target:
+      Var name="i"
+    value:
+      NumberLiteral value="0" kind=i32
+  While
+    cond:
+      Call name="<"
+        obj:
+          Var name="i"
+        args:
+          NumberLiteral value="10" kind=i32
+    body:
+      OpAssign op="+"
+        target:
+          Var name="i"
+        value:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="count"
+    value:
+      NumberLiteral value="5" kind=i32
+  Until
+    cond:
+      Call name="=="
+        obj:
+          Var name="count"
+        args:
+          NumberLiteral value="0" kind=i32
+    body:
+      OpAssign op="-"
+        target:
+          Var name="count"
+        value:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="matched"
+    value:
+      Case exhaustive=false
+        cond:
+          Var name="x"
+        whens:
+          When
+            conds:
+              NumberLiteral value="1" kind=i32
+            body:
+              StringLiteral value="one"
+          When
+            conds:
+              NumberLiteral value="2" kind=i32
+              NumberLiteral value="3" kind=i32
+            body:
+              StringLiteral value="two or three"
+          When
+            conds:
+              NumberLiteral value="10" kind=i32
+            body:
+              StringLiteral value="ten"
+        else:
+          StringLiteral value="unknown"

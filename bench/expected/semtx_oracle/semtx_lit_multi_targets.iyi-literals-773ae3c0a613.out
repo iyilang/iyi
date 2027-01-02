@@ -1,0 +1,87 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="obj"
+    value:
+      Call name="new"
+        obj:
+          Path names=Box global=false
+  Assign
+    target:
+      Var name="box"
+    value:
+      Call name="new"
+        obj:
+          Path names=Box global=false
+  Assign
+    target:
+      Var name="pair"
+    value:
+      TupleLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="__temp_1"
+    value:
+      NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="__temp_2"
+    value:
+      NumberLiteral value="4" kind=i32
+  Call name="first="
+    obj:
+      Var name="obj"
+    args:
+      Var name="__temp_1"
+  Call name="[]="
+    obj:
+      Var name="box"
+    args:
+      NumberLiteral value="0" kind=i32
+      Var name="__temp_2"
+  Assign
+    target:
+      Var name="__temp_3"
+    value:
+      Var name="pair"
+  Call name="first="
+    obj:
+      Var name="obj"
+    args:
+      Call name="[]"
+        obj:
+          Var name="__temp_3"
+        args:
+          NumberLiteral value="0" kind=i32
+  Call name="[]="
+    obj:
+      Var name="box"
+    args:
+      NumberLiteral value="0" kind=i32
+      Call name="[]"
+        obj:
+          Var name="__temp_3"
+        args:
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="__temp_4"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="__temp_5"
+    value:
+      NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      InstanceVar name="@left"
+    value:
+      Var name="__temp_4"
+  Assign
+    target:
+      InstanceVar name="@right"
+    value:
+      Var name="__temp_5"

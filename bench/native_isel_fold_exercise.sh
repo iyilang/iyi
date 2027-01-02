@@ -35,7 +35,7 @@ if ! "$PY" "$(native_path "$FIX/division_table.py")" "$(native_path "$WORK")"; t
 fi
 
 build_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path src/compiler/tools/native_cg.iyi)" >"$WORK/build.$(basename "$1").log" 2>&1
+  ./bench/lib/hosted build -o "$(native_path "$1")" "$(native_path src/compiler/tools/native_cg.iyi)" >"$WORK/build.$(basename "$1").log" 2>&1
 }
 
 emit_obj() {
@@ -156,7 +156,7 @@ check_relaxation
 puts "far branch relaxation: 5 forward forms and 1 backward form checked"
 puts "branch displacement bounds: 10 checked"
 IYI
-if ! ./bin/iyi build -o "$(native_path "$WORK/branch_bounds$EXE")" "$(native_path "$WORK/branch_bounds.iyi")" >"$WORK/branch_bounds.log" 2>&1; then
+if ! ./bench/lib/hosted build -o "$(native_path "$WORK/branch_bounds$EXE")" "$(native_path "$WORK/branch_bounds.iyi")" >"$WORK/branch_bounds.log" 2>&1; then
   cat "$WORK/branch_bounds.log"
   fail "branch displacement check did not build"
 elif ! "$WORK/branch_bounds$EXE"; then
@@ -437,7 +437,7 @@ if ! check_unsigned_shift_shape "$DRV"; then
 fi
 
 if [ "$HOST_ID" = darwin-arm64 ]; then
-  if ! ./bin/iyi build -o "$(native_path "$WORK/unsigned_shift.hosted$EXE")" \
+  if ! ./bench/lib/hosted build -o "$(native_path "$WORK/unsigned_shift.hosted$EXE")" \
       "$(native_path "$FIX/unsigned_shift.iyi")" >"$WORK/unsigned_shift.hosted.log" 2>&1; then
     cat "$WORK/unsigned_shift.hosted.log"
     fail "unsigned_shift: hosted twin did not build"
@@ -468,7 +468,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   for key in branches memory immediates overflow deferred indexed division mulacc rotate select pairs leaf zload incr n1_imm_checked n1_nsw_imm n1_ldpsw n1_movn n1_pow2 n1_sign_branch n1_sign_branch_i1 float_branch; do
     source="$FIX/$key.iyi"
     [ "$key" != division ] || source="$WORK/division.iyi"
-    if ! ./bin/iyi build -o "$(native_path "$WORK/$key.hosted$EXE")" "$(native_path "$source")" >"$WORK/$key.hosted.log" 2>&1; then
+    if ! ./bench/lib/hosted build -o "$(native_path "$WORK/$key.hosted$EXE")" "$(native_path "$source")" >"$WORK/$key.hosted.log" 2>&1; then
       cat "$WORK/$key.hosted.log"
       fail "$key: hosted twin did not build"
       continue
@@ -497,7 +497,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     [ "$parity_ok" -eq 0 ] || echo "parity: $key (clean=0,1)"
   done
   # R6: narrow overflow, wrap, nsw and unsigned constant division, against the hosted twin.
-  if ! ./bin/iyi build -o "$(native_path "$WORK/narrow.hosted$EXE")" "$(native_path "$FIX/narrow.iyi")" >"$WORK/narrow.hosted.log" 2>&1; then
+  if ! ./bench/lib/hosted build -o "$(native_path "$WORK/narrow.hosted$EXE")" "$(native_path "$FIX/narrow.iyi")" >"$WORK/narrow.hosted.log" 2>&1; then
     cat "$WORK/narrow.hosted.log"
     fail "narrow: hosted twin did not build"
   elif ! bounded_run 20 "$WORK/narrow.hosted$EXE" "$WORK/expected.narrow"; then

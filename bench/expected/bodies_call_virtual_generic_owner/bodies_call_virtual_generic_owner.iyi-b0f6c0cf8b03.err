@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_call_virtual_generic_owner.iyi:29:10
+
+ 29 | puts(x.try(&.tag) || "none")
+             ^--
+Error: undefined method 'try' for OwnerA (compile-time type is (OwnerBase | Nil))
+
+There is no `try`: narrow the nil first (`if x = a[0]?`) or give it an answer (`x || default`).

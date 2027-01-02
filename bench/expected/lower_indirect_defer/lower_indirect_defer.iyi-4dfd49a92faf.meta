@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_indirect_defer_win64.ll",
+   "lower_indirect_defer.iyi-4dfd49a92faf.0"
+  ],
+  [
+   "@TMP0@/lower_indirect_defer_win64.o",
+   "lower_indirect_defer.iyi-4dfd49a92faf.1"
+  ]
+ ]
+}

@@ -1,0 +1,6 @@
+15:1 contract(Int32)|16:3 Call NoReturn
+15:1 contract(Int32)|16:3 Path LibC
+15:1 contract(Int32)|16:13 Var Int32
+19:1 plain(Int32)|20:3 Call NoReturn
+19:1 plain(Int32)|20:3 Path LibC
+19:1 plain(Int32)|20:13 Var Int32

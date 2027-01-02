@@ -1,0 +1,15 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Assign Nil
+2:3 Path Int32
+2:10 NumberLiteral Int32
+4:3 Def Nil
+8:3 Def Nil
+12:3 Def Nil
+17:1 Call Int32
+17:1 Path Hdr.class
+18:1 Call String
+18:1 Path Hdr.class
+19:1 Call Int32
+19:1 Call Hdr
+19:1 Path Hdr.class

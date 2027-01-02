@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_pointers.iyi:1:1
+
+ 1 | fun mutate_via_ptr(v : Int32) : Int32
+     ^
+Error: `fun mutate_via_ptr` is a C function the compiler does not check, and `bench/fixtures/compile_pointers.iyi` is not marked unsafe (6 more places in this module do the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

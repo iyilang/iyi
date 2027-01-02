@@ -1,0 +1,21 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_block_local_box.hosted",
+   "new_param_shadow.iyi-7c06f08a1fce.0"
+  ],
+  [
+   "@TMP0@/boundary/new_block_local_box.hosted.txt",
+   "new_param_shadow.iyi-7c06f08a1fce.1"
+  ],
+  [
+   "@TMP0@/boundary/new_dead_untyped_branch.iyi",
+   "new_param_shadow.iyi-7c06f08a1fce.2"
+  ],
+  [
+   "@TMP0@/boundary/new_generic_def.iyi",
+   "new_param_shadow.iyi-7c06f08a1fce.3"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_param_shadow.hosted"
+}

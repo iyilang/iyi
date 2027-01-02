@@ -1,0 +1,17 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/owning_module_helper.iyi",
+   "macro_sibling_in_folded_branch.iyi-f5281c2930d6.0"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param.hosted",
+   "macro_sibling_in_folded_branch.iyi-f5281c2930d6.1"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param.hosted.txt",
+   "macro_sibling_in_folded_branch.iyi-f5281c2930d6.2"
+  ]
+ ]
+}

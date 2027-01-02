@@ -1,0 +1,8 @@
+Array(Int64) [1, 2]
+Array(String) ["c=[1, 2]", "d=x"]
+Int64 1
+String "x"
+String "a = 1\n\n[b]\nc = [1, 2]\nd = \"x\"\n"
+Hash(String, Int32) {"a" => 1}
+Bool true
+String "a = 1\nb = 2\n"

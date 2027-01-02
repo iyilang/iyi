@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_noreturn_class_refused.iyi:3:15
+
+ 3 | puts NoReturn.zork
+                   ^---
+Error: undefined method 'zork' for NoReturn.class
+
+iyi's prelude has no `zork` on NoReturn.class: it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc NoReturn` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, "The library a program has").

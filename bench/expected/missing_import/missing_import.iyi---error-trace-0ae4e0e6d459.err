@@ -1,0 +1,5 @@
+In missing_import.iyi:1:1
+
+ 1 | import std/nothere
+     ^
+Error: can't find module 'std/nothere'. A module's path is its file's path, so this one is `std/nothere.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`

@@ -1,0 +1,37 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/in_answer_array.iyi",
+   "in_share_local.iyi-f16fc306504d.0"
+  ],
+  [
+   "@TMP0@/boundary/in_answer_int.iyi",
+   "in_share_local.iyi-f16fc306504d.1"
+  ],
+  [
+   "@TMP0@/boundary/in_box_local.hosted.txt",
+   "in_share_local.iyi-f16fc306504d.2"
+  ],
+  [
+   "@TMP0@/boundary/in_forwarded_proc.iyi",
+   "in_share_local.iyi-f16fc306504d.3"
+  ],
+  [
+   "@TMP0@/boundary/module_function_name.hosted.txt",
+   "in_share_local.iyi-f16fc306504d.4"
+  ],
+  [
+   "@TMP0@/boundary/owning_module_helper.hosted",
+   "in_share_local.iyi-f16fc306504d.5"
+  ],
+  [
+   "@TMP0@/boundary/owning_module_helper.hosted.txt",
+   "in_share_local.iyi-f16fc306504d.6"
+  ],
+  [
+   "@TMP0@/boundary/owning_module_helper.native-boundary-compiler",
+   "in_share_local.iyi-f16fc306504d.7.gz"
+  ]
+ ],
+ "program": "@TMP0@/boundary/in_share_local.hosted"
+}

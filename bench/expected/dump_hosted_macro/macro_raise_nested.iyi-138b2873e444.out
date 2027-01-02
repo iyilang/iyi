@@ -1,0 +1,2 @@
+error 4:8 message="too big 5"
+output text="  ok\n  \n    "

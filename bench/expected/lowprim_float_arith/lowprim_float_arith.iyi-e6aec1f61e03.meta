@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_float_arith.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_float_arith.iyi-e6aec1f61e03.0"
+  ],
+  [
+   "@TMP0@/lowprim_float_arith.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_float_arith.iyi-e6aec1f61e03.1"
+  ]
+ ]
+}

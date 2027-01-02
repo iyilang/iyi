@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/hello-aarch64-apple-darwin.ll",
+   "hello.iyi-bcb9f92a28e3.0.gz"
+  ],
+  [
+   "@TMP0@/hello-aarch64-apple-darwin.o",
+   "hello.iyi-bcb9f92a28e3.1.gz"
+  ]
+ ]
+}

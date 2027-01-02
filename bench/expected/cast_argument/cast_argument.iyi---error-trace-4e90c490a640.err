@@ -1,0 +1,9 @@
+In cast_argument.iyi:7:1
+
+ 7 | scale(nil, 1)
+     ^----
+Error: no overload matches 'scale' with types Nil, Int32
+
+Overloads are:
+ - scale(by : Int64, from : Float64)
+ - scale(by : Nil, from : Nil)

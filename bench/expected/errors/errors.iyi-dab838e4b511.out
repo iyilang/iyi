@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/errors.o -o @TMP0@/corpus/errors  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

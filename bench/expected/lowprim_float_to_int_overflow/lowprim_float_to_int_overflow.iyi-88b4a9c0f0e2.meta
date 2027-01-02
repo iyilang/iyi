@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_float_to_int_overflow.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_float_to_int_overflow.iyi-88b4a9c0f0e2.0"
+  ],
+  [
+   "@TMP0@/lowprim_float_to_int_overflow.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_float_to_int_overflow.iyi-88b4a9c0f0e2.1"
+  ]
+ ]
+}

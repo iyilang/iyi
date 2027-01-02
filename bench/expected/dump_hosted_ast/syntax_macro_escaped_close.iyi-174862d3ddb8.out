@@ -1,0 +1,13 @@
+Expressions keyword=none
+  Macro name="escaped_close"
+    args:
+      Arg name="word"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  %(a\\) end "
+        MacroExpression output=true
+          Var name="word"
+        MacroLiteral value=")\n"
+  Call name="escaped_close"
+    args:
+      Call name="b"

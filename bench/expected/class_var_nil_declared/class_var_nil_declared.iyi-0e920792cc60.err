@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In class_var_nil_declared.iyi:6:3
+
+ 6 | @@b : UInt8 = nil
+     ^--
+Error: class variable '@@b' of Holder is not nilable (it's UInt8) so it must have an initializer

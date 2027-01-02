@@ -1,0 +1,19 @@
+x + 1
+{2, "k"}
+"x + 1"
+1
+"a"
+:b
+nil
+x
+line
+b
+[1, "a"]
+{a: 1}
+a1x + 1puts(1)
+puts(2)
+
+do
+  puts(1)
+  puts(2)
+end

@@ -1,0 +1,2 @@
+lib LibBytes.raw: Pointer(Pointer(UInt8)) -> Pointer(Pointer(UInt8))
+lib LibBytes.wrapped: Pointer(Pointer(UInt8)) -> Pointer(Pointer(UInt8))

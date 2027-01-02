@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_bare_splat_new.o -o @TMP0@/lowcall_bare_splat_new  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

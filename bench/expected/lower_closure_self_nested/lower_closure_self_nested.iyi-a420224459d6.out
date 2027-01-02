@@ -1,0 +1,1 @@
+cc @TMP0@/lower_closure_self_nested.o -o @TMP0@/lower_closure_self_nested  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

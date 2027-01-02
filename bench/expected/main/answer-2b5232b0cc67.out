@@ -1,0 +1,106 @@
+union Int32 Int32
+both Int32
+other (Int32 | Nil)
+neither (Int32 | Nil)
+union Nil (String | Nil)
+both String
+union Nil (String | Nil)
+neither (String | Nil)
+union Int32 (Int32 | String)
+both (Int32 | String)
+union Int32 (Int32 | String)
+both (Int32 | String)
+pet Pet
+kid Dog
+union Pet Pet
+pet Pet
+no kid Pet
+union Pet Pet
+String (Int32 | String)
+String (Array(Int32) | String)
+String (Holder(Int32) | String)
+Int32 String (Int32.class | String)
+Char String (Proc(Int32, Char) | String)
+Int32 Animal (Animal | Tabby)
+Int32 Tabby
+Int32 Array(Int32)
+String (Array(Int32) | Array(String))
+unbound Nil
+unbound Array(Int32)
+no list Int32
+list Int32
+table Int32 Char
+no alias NamedTuple(a: Int32)
+no alias Int32
+json Int32
+json Array(Int32)
+json Array(Array(Int32))
+no json Array(String)
+json Array(Int32)
+no json (Array(Int32) | Array(String))
+no json list Array(Json)
+json list Int32 Array(Int32 | Nil)
+class Class
+proc Int32
+number
+constant
+Ring(Int32, 3)
+alias
+alias
+alias
+Ring(Int32, 3)
+Ring(Int32, 3)
+true
+3
+three
+three
+Array(Sized(Int32, 3))
+Vector(Int32, 4)
+fits Char
+too long
+no ring
+no sum
+no sum
+no sum
+no sum
+tree Hash(String, String)
+tree Hash(String, Hash(String, String))
+no tree Hash(String, Int32)
+tree Nil
+tree (Hash(String, String) | Nil)
+no tree (Hash(String, Int32) | Hash(String, String) | Nil)
+tree (Hash(String, String) | Nil)
+Named(Int32)
+Named(Int32)
+Named(Int32)
+pid LibRare::Pid
+no pid Int32
+LibRare::Pid
+pid LibRare::Pid
+true
+(LibRare::Pid | Nil)
+true
+Tuple(Int32, Int32)
+Int32
+Char
+Tuple(Stray | Toe) Stray
+Tuple(Toe) Toe
+Tuple(Char) Char
+Tuple(Int32) Int32
+(Stray | Toe) Stray
+Char Char
+NamedTuple(x: Stray | Toe) Stray
+NamedTuple(x: Int32) Int32
+Tuple(Barn | Mule) Barn
+T Int32 NamedTuple(a: Int32.class)
+T Int32 NamedTuple(a: Int32.class, b: Int32.class)
+any NamedTuple(a: Int32.class, b: String.class)
+any NamedTuple(a: Int32)
+Nil Nil
+Nil Nil
+Mule Mule
+rest (Int32 | Nil)
+rest (Paw | Nil)
+rest (Mule | Nil)
+rest (Mule | Paw)
+Int32 Int32

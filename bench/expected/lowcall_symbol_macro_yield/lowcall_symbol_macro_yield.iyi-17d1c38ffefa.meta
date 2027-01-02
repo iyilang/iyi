@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_symbol_macro_yield.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_symbol_macro_yield.iyi-17d1c38ffefa.0"
+  ],
+  [
+   "@TMP0@/lowcall_symbol_macro_yield.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_symbol_macro_yield.iyi-17d1c38ffefa.1"
+  ]
+ ]
+}

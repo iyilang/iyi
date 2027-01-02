@@ -1,0 +1,8 @@
+1:1 EnumDef Nil
+6:1 Assign FiberState
+6:1 Var FiberState
+6:9 Path FiberState
+7:1 Assign UInt8
+7:1 Var UInt8
+7:9 Call UInt8
+7:9 Var FiberState

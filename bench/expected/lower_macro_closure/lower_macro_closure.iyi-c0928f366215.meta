@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_macro_closure.cross.x86_64-pc-windows-msvc.ll",
+   "lower_macro_closure.iyi-c0928f366215.0"
+  ],
+  [
+   "@TMP0@/lower_macro_closure.cross.x86_64-pc-windows-msvc.o",
+   "lower_macro_closure.iyi-c0928f366215.1"
+  ]
+ ]
+}

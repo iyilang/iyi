@@ -1,0 +1,57 @@
+Type: Holder (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  Ivar: Holder#@value
+    type: T
+  IvarOrder: [@value]
+  parents: [Mapper(Array(T)), Struct]
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Array(T)
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+Type: Mapper (generic module)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  Def: best
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Tuple(T, U)
+Type: Other (struct)
+  visibility: public
+  abstract: false
+  type_vars: [V]
+  superclass: Struct
+  Ivar: Other#@value
+    type: V
+  IvarOrder: [@value]
+  parents: [Mapper(V), Struct]
+  Def: first
+    visibility: public
+    abstract: false
+    args: []
+    return_type: V
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : V]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : V]
+    return_type: nil

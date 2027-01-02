@@ -1,0 +1,4 @@
+site 0 MacroExpression 2:13 text="\"bench\""
+site 1 MacroExpression 3:3 text="begin\nrun_task end"
+site 2 MacroExpression 4:11 text="\"bench\""
+output text="  start_log(\"bench\");\n  begin\nrun_task end;\n  end_log(\"bench\")\n"

@@ -1,0 +1,1 @@
+site 0 MacroIf 2:1 top text="\n@[NoInline]\n@[Naked]\nfun body_annotations_fixture : Nil\nend\n"

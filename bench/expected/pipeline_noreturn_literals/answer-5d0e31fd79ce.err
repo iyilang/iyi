@@ -1,0 +1,12 @@
+iyi: panic: x0
+  at @REPO@/bench/fixtures/pipeline_noreturn_literals.iyi:9
+iyi: panic: x1
+  at @REPO@/bench/fixtures/pipeline_noreturn_literals.iyi:10
+iyi: panic: x2
+  at @REPO@/bench/fixtures/pipeline_noreturn_literals.iyi:11
+iyi: panic: x3
+  at @REPO@/bench/fixtures/pipeline_noreturn_literals.iyi:12
+iyi: panic: x4
+  at @REPO@/bench/fixtures/pipeline_noreturn_literals.iyi:14
+iyi: panic: x5
+  at @REPO@/bench/fixtures/pipeline_noreturn_literals.iyi:15

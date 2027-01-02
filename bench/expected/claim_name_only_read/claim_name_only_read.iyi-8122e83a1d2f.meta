@@ -1,0 +1,29 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/claim_class_var_name.hosted",
+   "claim_name_only_read.iyi-8122e83a1d2f.0"
+  ],
+  [
+   "@TMP0@/boundary/claim_class_var_name.hosted.txt",
+   "claim_name_only_read.iyi-8122e83a1d2f.1"
+  ],
+  [
+   "@TMP0@/boundary/claim_other_name.hosted",
+   "claim_name_only_read.iyi-8122e83a1d2f.2"
+  ],
+  [
+   "@TMP0@/boundary/claim_other_name.hosted.txt",
+   "claim_name_only_read.iyi-8122e83a1d2f.3"
+  ],
+  [
+   "@TMP0@/boundary/new_cell_pointer.hosted",
+   "claim_name_only_read.iyi-8122e83a1d2f.4"
+  ],
+  [
+   "@TMP0@/boundary/new_cell_pointer.hosted.txt",
+   "claim_name_only_read.iyi-8122e83a1d2f.5"
+  ]
+ ],
+ "program": "@TMP0@/boundary/claim_name_only_read.hosted"
+}

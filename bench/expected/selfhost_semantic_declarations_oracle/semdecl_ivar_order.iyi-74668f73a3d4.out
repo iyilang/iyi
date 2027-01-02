@@ -1,0 +1,40 @@
+Type: Bar (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: Foo (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@doc
+    type: (String | Nil)
+  Ivar: Holder#@v
+    type: (Visibility | Nil)
+  Ivar: Holder#@n
+    type: (Int32 | Nil)
+  Ivar: Holder#@m
+    type: (Foo | Nil)
+  Ivar: Holder#@w
+    type: (Bar | Foo | Nil)
+  Ivar: Holder#@x
+    type: (Bar | Foo | Nil)
+  Ivar: Holder#@y
+    type: (Foo | Visibility | Nil)
+  IvarOrder: [@doc, @v, @n, @m, @w, @x, @y]
+  parents: [Reference]
+Type: Visibility (enum)
+  visibility: public
+  abstract: false
+  parents: [Enum]
+  enum_members: [Public=0]
+  Def: public?
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Bool

@@ -1,0 +1,1 @@
+Error: example.test/user/liba v1.1.0 is not what it was: @TMP0@/mp_h/proj/app/iyi.sum says h2:0000f55c5b21f6255cc8c14b11a302742a4d9fd479deae6c2ab102bc10604119, the checkout hashes to h2:9f69f55c5b21f6255cc8c14b11a302742a4d9fd479deae6c2ab102bc10604119. Something between the tag and this machine changed; that is the one thing this file exists to notice (SPEC.md III.7)

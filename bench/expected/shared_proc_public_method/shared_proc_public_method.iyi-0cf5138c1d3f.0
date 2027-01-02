@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/boundary/array_size_assigned.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "array_size_assigned/array_size_assigned.iyi-92b6f5cac9fa" "$@"

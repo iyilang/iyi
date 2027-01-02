@@ -1,0 +1,62 @@
+4:1 Def Nil
+8:1 Def Nil
+12:1 TypeDeclaration Int32
+12:1 Var (Int32 | String)
+12:5 Union (Int32 | String)
+12:5 Path Int32
+12:13 Path String
+12:22 NumberLiteral Int32
+13:1 Assign (Int32 | String)
+13:1 Var (Int32 | String)
+13:5 Call (Int32 | String)
+13:7 Var (Int32 | String)
+14:1 Assign String
+14:1 Var String
+14:5 StringLiteral String
+15:1 TypeDeclaration Int32
+15:1 Var (Bool | Int32)
+15:5 Union (Bool | Int32)
+15:5 Path Int32
+15:13 Path Bool
+15:20 NumberLiteral Int32
+16:1 Assign (Bool | Int32)
+16:1 Var (Bool | Int32)
+16:5 Call (Bool | Int32)
+16:7 Var (Bool | Int32)
+17:1 While Nil
+17:7 BoolLiteral Bool
+18:3 Expressions NoReturn
+18:3 Assign Bool
+18:3 Var Bool
+18:7 BoolLiteral Bool
+19:3 Break NoReturn
+21:1 TypeDeclaration Int32
+21:1 Var (Int32 | Nil)
+21:5 Union (Int32 | Nil)
+21:5 Path Int32
+21:13 Path Nil
+21:19 NumberLiteral Int32
+22:1 Assign (Int32 | Nil)
+22:1 Var (Int32 | Nil)
+22:5 Call (Int32 | Nil)
+22:7 Var (Int32 | Nil)
+23:1 Call Nil
+23:5 Block Nil
+24:3 Assign Nil
+24:3 Var Nil
+24:7 NilLiteral Nil
+27:1 Def Nil
+34:1 Call (Char | Int32)
+34:8 NumberLiteral Int32
+35:1 TypeDeclaration Nil
+35:1 Var Float64
+35:5 Path Float64
+36:1 Call Float64
+36:5 Block Float64
+37:3 Expressions Float64
+37:3 Assign Float64
+37:3 Var Float64
+37:7 NumberLiteral Float64
+38:3 Assign Float64
+38:3 Var Float64
+38:7 Var Float64

@@ -1,0 +1,13 @@
+1:1 ClassDef Nil
+4:1 ClassDef Nil
+7:1 ClassDef Nil
+8:3 Def Nil
+13:1 ClassDef Nil
+14:3 Def Nil
+19:1 ClassDef Nil
+20:3 Def Nil
+25:1 Call String
+25:1 Call InheritedChild
+25:1 Path InheritedChild.class
+25:27 Call InheritedSpecific
+25:27 Path InheritedSpecific.class

@@ -1,0 +1,1 @@
+cc @TMP0@/lower_macro_proc_pasted.o -o @TMP0@/lower_macro_proc_pasted  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,18 @@
+1:1 Def Nil
+5:1 Assign (Int32 | Nil)
+5:1 Var (Int32 | Nil)
+5:10 Call (Int32 | Nil)
+5:21 Block (Int32 | Nil)
+6:3 Expressions (Int32 | Nil)
+6:3 TypeDeclaration Nil
+6:3 Var (Int32 | Nil)
+6:11 Union (Int32 | Nil)
+6:11 Path Int32
+6:19 Path Nil
+6:25 NilLiteral Nil
+7:3 If (Int32 | Nil)
+7:6 BoolLiteral Bool
+8:5 Assign Int32
+8:5 Var Int32
+8:13 NumberLiteral Int32
+10:3 Var (Int32 | Nil)

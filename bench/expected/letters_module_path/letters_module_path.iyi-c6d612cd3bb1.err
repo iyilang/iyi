@@ -1,0 +1,5 @@
+In letters_module_path.iyi:2:1
+
+ 2 | import Çay::ŞekerKamış
+     ^---------------------
+Error: an import names the module's path, and `Çay::ŞekerKamış` is how the module is named after it: `import çay/şeker_kamış`

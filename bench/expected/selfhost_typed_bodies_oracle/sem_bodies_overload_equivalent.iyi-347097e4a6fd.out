@@ -1,0 +1,6 @@
+8:3 same(Int32)|9:5 NumberLiteral Int32
+18:3 same(Int32)|19:5 StringLiteral String
+28:3 same(Int32)|29:5 NumberLiteral Int32
+38:3 same(Int32)|39:5 StringLiteral String
+48:3 pick(Int32)|49:5 NumberLiteral Int32
+58:3 same(Int32)|59:5 StringLiteral String

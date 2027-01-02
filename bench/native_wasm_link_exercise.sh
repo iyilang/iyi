@@ -25,7 +25,7 @@ require_test_host || exit 1
 if [ -z "$PY" ]; then echo "a working Python interpreter is required" >&2; exit 1; fi
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 if [ "$HOST_OS" = windows ]; then PSEP=';'; else PSEP=':'; fi
-IYI="${IYI:-$REPO/bin/iyi}"
+IYI="${IYI:-$REPO/bench/lib/hosted}"
 FIX="$REPO_NATIVE/bench/fixtures/native_wasm"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/native-wasm-link.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT

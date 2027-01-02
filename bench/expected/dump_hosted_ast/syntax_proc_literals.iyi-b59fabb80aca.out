@@ -1,0 +1,132 @@
+Expressions keyword=none
+  Def name="shared_source"
+    args:
+      Arg name="shared"
+        restriction:
+          Generic
+            name:
+              Path names=Proc global=false
+            type_vars:
+              Union parens=false
+                types:
+                  Path names=String global=false
+                  Path names=Nil global=true
+              Union parens=false
+                types:
+                  Path names=Int32 global=false
+                  Path names=Nil global=true
+              Path names=Int32 global=false
+    return_type:
+      Generic
+        name:
+          Path names=Proc global=false
+        type_vars:
+          Union parens=false
+            types:
+              Path names=String global=false
+              Path names=Nil global=true
+          Union parens=false
+            types:
+              Path names=Int32 global=false
+              Path names=Nil global=true
+          Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        If ternary=false
+          cond:
+            Assign
+              target:
+                Var name="s"
+              value:
+                Var name="shared"
+          then:
+            Return
+              ProcLiteral
+                Def name="->"
+                  args:
+                    Arg name="name"
+                      restriction:
+                        Union parens=false
+                          types:
+                            Path names=String global=false
+                            Path names=Nil global=true
+                    Arg name="left"
+                      restriction:
+                        Union parens=false
+                          types:
+                            Path names=Int32 global=false
+                            Path names=Nil global=true
+                  body:
+                    Call name="call"
+                      obj:
+                        Var name="s"
+                      args:
+                        TupleLiteral
+                          Var name="name"
+                          Var name="left"
+          else:
+            Nop
+        ProcLiteral
+          Def name="->"
+            args:
+              Arg name="name"
+                restriction:
+                  Union parens=false
+                    types:
+                      Path names=String global=false
+                      Path names=Nil global=true
+              Arg name="left"
+                restriction:
+                  Union parens=false
+                    types:
+                      Path names=Int32 global=false
+                      Path names=Nil global=true
+            body:
+              NumberLiteral value="0" kind=i32
+  Assign
+    target:
+      Var name="x"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="a"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            Var name="a"
+  Assign
+    target:
+      Var name="y"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="a"
+          body:
+            Call name="+"
+              obj:
+                Var name="a"
+              args:
+                NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="z"
+    value:
+      ProcLiteral
+        Def name="->"
+          body:
+            NumberLiteral value="1" kind=i32
+  Call name="foo"
+    args:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="a"
+              restriction:
+                Union parens=false
+                  types:
+                    Path names=Int32 global=false
+                    Path names=Nil global=true
+          body:
+            Var name="a"

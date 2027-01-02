@@ -1,0 +1,147 @@
+Expressions keyword=none
+  Def name="greet"
+    body:
+      StringLiteral value="hello"
+  Def name="add"
+    args:
+      Arg name="x"
+        restriction:
+          Path names=Int32 global=false
+      Arg name="y"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Call name="+"
+        obj:
+          Var name="x"
+        args:
+          Var name="y"
+  Def name="compute"
+    args:
+      Arg name="base"
+        restriction:
+          Path names=Float64 global=false
+      Arg name="multiplier"
+        restriction:
+          Path names=Float64 global=false
+        default_value:
+          NumberLiteral value="1.0" kind=f64
+    return_type:
+      Path names=Float64 global=false
+    body:
+      Call name="*"
+        obj:
+          Var name="base"
+        args:
+          Var name="multiplier"
+  Def name="gather" splat=0
+    args:
+      Arg name="items"
+        restriction:
+          Path names=String global=false
+    double_splat:
+      Arg name="options"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Generic
+        name:
+          Path names=Array global=false
+        type_vars:
+          Path names=String global=false
+    body:
+      Var name="items"
+  Def name="process"
+    block_arg:
+      Arg name="block"
+        restriction:
+          ProcNotation
+            inputs:
+              Path names=Int32 global=false
+            output:
+              Path names=String global=false
+    return_type:
+      Path names=String global=false
+    body:
+      Yield
+        NumberLiteral value="42" kind=i32
+  Def name="run_simple"
+    block_arg:
+      Arg name=""
+    body:
+      Yield
+  Def name="configured" splat=1
+    args:
+      Arg name="mode"
+      Arg name=""
+      Arg name="verbose"
+        restriction:
+          Path names=Bool global=false
+        default_value:
+          BoolLiteral value=false
+      Arg name="retries"
+        restriction:
+          Path names=Int32 global=false
+        default_value:
+          NumberLiteral value="3" kind=i32
+    body:
+      Var name="mode"
+  Def name="transfer"
+    args:
+      Arg name="src" external_name="from"
+        restriction:
+          Path names=String global=false
+      Arg name="dst" external_name="to"
+        restriction:
+          Path names=String global=false
+    body:
+      Var name="src"
+  Def name="factory" receiver
+    receiver:
+      Var name="self"
+    return_type:
+      Path names=String global=false
+    body:
+      StringLiteral value="created"
+  Def name="empty?"
+    return_type:
+      Path names=Bool global=false
+    body:
+      BoolLiteral value=true
+  Def name="count="
+    args:
+      Arg name="val"
+        restriction:
+          Path names=Int32 global=false
+    body:
+      Var name="val"
+  Def name="serialize" abstract=true
+    return_type:
+      Path names=String global=false
+    body:
+      Nop
+  Def name="category" receiver abstract=true
+    receiver:
+      Var name="self"
+    return_type:
+      Path names=String global=false
+    body:
+      Nop
+  Def name="identity"
+    args:
+      Arg name="x"
+        restriction:
+          Path names=T global=false
+    return_type:
+      Path names=T global=false
+    free_vars=[T]
+    body:
+      Var name="x"
+  Def name="min_elem"
+    return_type:
+      Path names=Elem global=false
+    free_vars=[Elem]
+    body:
+      Path names=Elem global=false

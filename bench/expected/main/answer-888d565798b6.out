@@ -1,0 +1,24 @@
+ints
+any
+row
+wide
+nilable
+pair
+wide
+ints
+named
+named
+self
+ints
+array
+string
+union
+union
+seat
+last
+union
+union
+any
+Crate(Array(Nest) | Int32)
+false
+Crate(Nest)

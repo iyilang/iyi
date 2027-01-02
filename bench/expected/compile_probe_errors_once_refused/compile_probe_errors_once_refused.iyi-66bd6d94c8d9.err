@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_probe_errors_once_refused.iyi:3:19
+
+ 3 | def first_value : Int32
+                       ^----
+Error: method ::first_value must return Int32 but it is returning Nil
+
+Nil is not in the declared type

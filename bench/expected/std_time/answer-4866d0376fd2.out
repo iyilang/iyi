@@ -1,0 +1,14 @@
+Reference time (UTC): 2024-02-29 12:30:45 UTC
+RFC 3339:             2024-02-29T12:30:45.123Z
+Unix timestamp:       1709209845 s (1709209845123 ms)
+Year:                 2024
+Month:                2
+Day:                  29
+Day of week:          Thursday
+Day of year:          60
+Tomorrow:             2024-03-01T12:30:45Z
+Yesterday:            2024-02-28T12:30:45Z
+Live wall clock valid: true
+Monotonic duration >= 0: true
+Leap day event:       2024-02-29 12:00:00 UTC
+Is leap year:         true

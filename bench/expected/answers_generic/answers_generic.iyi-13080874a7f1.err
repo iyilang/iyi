@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In answers_generic.iyi:5:27
+
+ 5 | def self.twice(a : T) : Pair(T)
+                             ^
+Error: method Pair(T).twice must return Pair(Int32) but it is returning Nil
+
+Nil is not in the declared type

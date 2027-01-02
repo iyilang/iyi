@@ -1,0 +1,19 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'emit_escaped_raise'
+
+Code in bench/fixtures/seminl_reach/type_const_raise_escaped.iyi:19:1
+
+ 19 | emit_escaped_raise
+      ^
+Called macro defined in bench/fixtures/seminl_reach/type_const_raise_escaped.iyi:6:1
+
+ 6 | macro emit_escaped_raise
+
+Which expanded to:
+
+   6 | 
+   7 |     {% if TAKEN * 8 < REC_HEAP || (TAKEN + CLASSES) * 8 > PARTITION_BYTES %}
+ > 8 |       {% raise "escaped type guard caught invalid layout" %}
+                ^----
+Error: escaped type guard caught invalid layout

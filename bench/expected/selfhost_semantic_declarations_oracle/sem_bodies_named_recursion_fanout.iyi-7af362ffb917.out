@@ -1,0 +1,5 @@
+Def: fanout
+  visibility: public
+  abstract: false
+  args: [value, flag : Bool = false]
+  return_type: Bool

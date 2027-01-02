@@ -1,0 +1,26 @@
+Type: Column (trait)
+  visibility: public
+  abstract: false
+  Def: label
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+Type: Named (trait)
+  visibility: public
+  abstract: false
+  Def: label
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+Type: User (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Column, Named, Struct]
+  Def: label
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String

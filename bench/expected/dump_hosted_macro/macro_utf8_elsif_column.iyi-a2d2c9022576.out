@@ -1,0 +1,2 @@
+error 3:32 message="undefined macro variable 'nope'"
+output text="  \"Ã©\"; "

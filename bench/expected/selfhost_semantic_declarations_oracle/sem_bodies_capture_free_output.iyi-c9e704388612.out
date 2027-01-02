@@ -1,0 +1,5 @@
+Def: captured_free_output
+  visibility: public
+  abstract: false
+  args: []
+  return_type: T

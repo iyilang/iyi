@@ -1,0 +1,33 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/untyped_nested_block_param.iyi",
+   "untyped_parent_block_param_closured_yield.iyi-494875dd48d7.0"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_of_untyped.native-boundary-compiler",
+   "untyped_parent_block_param_closured_yield.iyi-494875dd48d7.1.gz"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param.hosted",
+   "untyped_parent_block_param_closured_yield.iyi-494875dd48d7.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param.hosted.txt",
+   "untyped_parent_block_param_closured_yield.iyi-494875dd48d7.3"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param.native-boundary-compiler",
+   "untyped_parent_block_param_closured_yield.iyi-494875dd48d7.4.gz"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param_closured.iyi",
+   "untyped_parent_block_param_closured_yield.iyi-494875dd48d7.5"
+  ],
+  [
+   "@TMP0@/boundary/untyped_parent_block_param_sig.hosted",
+   "untyped_parent_block_param_closured_yield.iyi-494875dd48d7.6.gz"
+  ]
+ ]
+}

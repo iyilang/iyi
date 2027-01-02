@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In ensure_suffix.iyi:2:10
+
+ 2 | n &+ 1 ensure puts "told"
+            ^-----
+Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic

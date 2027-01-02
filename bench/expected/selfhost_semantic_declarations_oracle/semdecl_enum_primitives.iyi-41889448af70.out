@@ -1,0 +1,4 @@
+SmallEnum value enum_value Int32 -
+SmallEnum new enum_new SmallEnum ::Int32
+WideEnum value enum_value Int64 -
+WideEnum new enum_new WideEnum ::Int64

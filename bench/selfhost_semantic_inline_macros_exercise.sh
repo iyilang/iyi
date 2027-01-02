@@ -46,8 +46,8 @@ cd "$REPO" || exit 1
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export PWD="$REPO"
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
-CRYSTAL="${CRYSTAL:-$REPO/bin/crystal}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
+CRYSTAL="$REPO/bench/lib/hosted"
 FLOOR_FILE="${SEMINL_FLOOR:-$REPO/bench/selfhost_semantic_inline_macros.floor}"
 RAISE="${SEMINL_RAISE:-0}"
 FILES_LIST="${SEMINL_FILES:-}"
@@ -208,11 +208,8 @@ if [ -n "$FILES_LIST" ]; then
     measure subset "$rel"
   done < "$FILES_LIST"
 else
-  echo "== 3. Measuring the port's source, the prelude, std and the samples"
-  find "$REPO/src/compiler" -name '*.iyi' | sort | while IFS= read -r f; do measure compiler "${f#$REPO/}"; done
-  for f in "$REPO"/src/iyi/*.iyi; do measure prelude "${f#$REPO/}"; done
-  for f in "$REPO"/src/std/*.iyi; do measure std "${f#$REPO/}"; done
-  for f in "$REPO"/samples/iyi/*.iyi; do measure samples "${f#$REPO/}"; done
+  echo "== 3. Measuring the fixtures"
+  for f in "$REPO"/bench/fixtures/seminl_*.iyi; do measure fixtures "${f#$REPO/}"; done
 fi
 echo "  $(wc -l < "$RESULTS" | tr -d ' ') files measured"
 

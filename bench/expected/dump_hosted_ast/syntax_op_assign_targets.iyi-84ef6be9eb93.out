@@ -1,0 +1,205 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="1" kind=i32
+  OpAssign op="+"
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="1" kind=i32
+  OpAssign op="-"
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="1" kind=i32
+  OpAssign op="*"
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="2" kind=i32
+  OpAssign op="||"
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="3" kind=i32
+  OpAssign op="&&"
+    target:
+      Var name="x"
+    value:
+      NumberLiteral value="4" kind=i32
+  Assign
+    target:
+      InstanceVar name="@count"
+    value:
+      NumberLiteral value="1" kind=i32
+  OpAssign op="+"
+    target:
+      InstanceVar name="@count"
+    value:
+      NumberLiteral value="1" kind=i32
+  OpAssign op="||"
+    target:
+      InstanceVar name="@count"
+    value:
+      NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      ClassVar name="@@total"
+    value:
+      NumberLiteral value="1" kind=i32
+  OpAssign op="+"
+    target:
+      ClassVar name="@@total"
+    value:
+      NumberLiteral value="1" kind=i32
+  OpAssign op="&&"
+    target:
+      ClassVar name="@@total"
+    value:
+      NumberLiteral value="2" kind=i32
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Config global=false
+    body:
+      Def name="apply"
+        args:
+          Arg name="cfg"
+            restriction:
+              Path names=Config global=false
+          Arg name="table"
+            restriction:
+              Generic
+                name:
+                  Path names=Hash global=false
+                type_vars:
+                  Path names=String global=false
+                  Path names=Int32 global=false
+          Arg name="key"
+            restriction:
+              Path names=String global=false
+          Arg name="grid"
+            restriction:
+              Generic
+                name:
+                  Path names=Array global=false
+                type_vars:
+                  Generic
+                    name:
+                      Path names=Array global=false
+                    type_vars:
+                      Path names=Int32 global=false
+          Arg name="other"
+            restriction:
+              Path names=Config global=false
+        return_type:
+          Path names=Nil global=false
+        body:
+          Expressions keyword=none
+            OpAssign op="+"
+              target:
+                Call name="limit"
+                  obj:
+                    Var name="cfg"
+              value:
+                NumberLiteral value="10" kind=i32
+            OpAssign op="||"
+              target:
+                Call name="fallback"
+                  obj:
+                    Var name="cfg"
+              value:
+                NumberLiteral value="100" kind=i32
+            OpAssign op="&&"
+              target:
+                Call name="active"
+                  obj:
+                    Var name="cfg"
+              value:
+                BoolLiteral value=true
+            OpAssign op="+"
+              target:
+                Call name="limit?"
+                  obj:
+                    Var name="cfg"
+              value:
+                NumberLiteral value="1" kind=i32
+            OpAssign op="+"
+              target:
+                Call name="other"
+                  obj:
+                    Call name="limit"
+                      obj:
+                        Var name="cfg"
+              value:
+                NumberLiteral value="1" kind=i32
+            OpAssign op="+"
+              target:
+                Call name="name"
+                  obj:
+                    Var name="self"
+              value:
+                NumberLiteral value="1" kind=i32
+            OpAssign op="+"
+              target:
+                Call name="count"
+                  obj:
+                    Path names=Config global=false
+              value:
+                NumberLiteral value="1" kind=i32
+            OpAssign op="+"
+              target:
+                Call name="[]"
+                  obj:
+                    Call name="values"
+                      obj:
+                        Var name="other"
+                  args:
+                    Var name="key"
+              value:
+                NumberLiteral value="1" kind=i32
+            OpAssign op="+"
+              target:
+                Call name="[]"
+                  obj:
+                    Var name="table"
+                  args:
+                    Var name="key"
+              value:
+                NumberLiteral value="1" kind=i32
+            OpAssign op="||"
+              target:
+                Call name="[]"
+                  obj:
+                    Var name="table"
+                  args:
+                    Var name="key"
+              value:
+                NumberLiteral value="0" kind=i32
+            OpAssign op="&&"
+              target:
+                Call name="[]"
+                  obj:
+                    Var name="table"
+                  args:
+                    Var name="key"
+              value:
+                NumberLiteral value="2" kind=i32
+            OpAssign op="+"
+              target:
+                Call name="[]"
+                  obj:
+                    Var name="grid"
+                  args:
+                    NumberLiteral value="0" kind=i32
+                    NumberLiteral value="1" kind=i32
+              value:
+                NumberLiteral value="3" kind=i32
+            OpAssign op="+"
+              target:
+                Call name="[]"
+                  obj:
+                    Var name="table"
+              value:
+                NumberLiteral value="1" kind=i32

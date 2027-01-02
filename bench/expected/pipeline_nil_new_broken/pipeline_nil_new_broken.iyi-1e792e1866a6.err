@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_nil_new_broken.iyi:2:10
+
+ 2 | puts Nil.new
+              ^--
+Error: undefined method 'new' for Nil.class
+
+iyi's prelude has no `new` on Nil.class: it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc Nil` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, "The library a program has").

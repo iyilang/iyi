@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In share_serial_unknown.iyi:35:9
+
+ 35 | @[Share(serial: nope)]
+              ^
+Error: Share's 'serial' names a parameter of `each_shared`, as `serial: workers`: a call that passes it the literal 1 keeps the def on one thread

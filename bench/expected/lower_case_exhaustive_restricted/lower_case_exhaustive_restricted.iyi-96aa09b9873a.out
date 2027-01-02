@@ -1,0 +1,1 @@
+cc @TMP0@/lower_case_exhaustive_restricted.o -o @TMP0@/lower_case_exhaustive_restricted  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

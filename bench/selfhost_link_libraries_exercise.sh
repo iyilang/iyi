@@ -29,7 +29,7 @@ WORK_NATIVE="$(native_path "$WORK")" || exit 1
 trap 'rm -rf "$WORK"' EXIT INT TERM
 cd "$REPO" || exit 1
 
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 FX="$REPO_NATIVE/bench/fixtures/link_libraries"
 LIBS="$WORK/own libraries"
 export IYI_PATH="$REPO_NATIVE/src"

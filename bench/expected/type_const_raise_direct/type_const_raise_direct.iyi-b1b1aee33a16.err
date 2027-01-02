@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/seminl_reach/type_const_raise_direct.iyi:6:7
+
+ 6 | class DirectRaise
+           ^
+Error: direct type guard caught invalid layout

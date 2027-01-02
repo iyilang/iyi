@@ -1,0 +1,21 @@
+Expressions keyword=none
+  Call name="//"
+    obj:
+      NumberLiteral value="100" kind=i8
+    args:
+      NumberLiteral value="300" kind=u16
+  Call name="%"
+    obj:
+      NumberLiteral value="100" kind=i8
+    args:
+      NumberLiteral value="300" kind=u16
+  Call name="//"
+    obj:
+      NumberLiteral value="200" kind=u8
+    args:
+      NumberLiteral value="-56" kind=i16
+  Call name="%"
+    obj:
+      NumberLiteral value="200" kind=u8
+    args:
+      NumberLiteral value="-56" kind=i16

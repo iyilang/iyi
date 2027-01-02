@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_malloc_program_atomic.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_malloc_program_atomic.iyi-613f4625cc7f.0"
+  ],
+  [
+   "@TMP0@/lowprim_malloc_program_atomic.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_malloc_program_atomic.iyi-613f4625cc7f.1"
+  ]
+ ]
+}

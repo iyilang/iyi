@@ -1,0 +1,16 @@
+one Tag
+one Tag
+many 2
+pairs NamedTuple(a: Tag)
+Array(Dog)
+Array(Int32)
+Array(Dog)
+Int32
+String
+left
+right
+Tuple(Int32, String) Int32
+Int32 Proc(Int32, Nil)
+Int32
+Tuple(Int32, Char) String
+Tuple() Int32

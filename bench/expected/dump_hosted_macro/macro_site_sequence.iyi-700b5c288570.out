@@ -1,0 +1,5 @@
+site 0 MacroExpression 2:8 text="alpha"
+site 1 MacroIf 3:3 text="\n    many\n  "
+site 2 MacroFor 0:0 text="1 2 "
+site 3 MacroExpression 7:8 text="2"
+output text="  head alpha\n  \n    many\n  \n  1 2 \n  tail 2\n"

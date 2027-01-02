@@ -1,0 +1,81 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="it"
+    value:
+      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="v"
+    value:
+      NumberLiteral value="1" kind=i32
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      Call name="==="
+        obj:
+          NumberLiteral value="1" kind=i32
+        args:
+          Var name="v"
+    then:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_1"
+          value:
+            Var name="v"
+        Assign
+          target:
+            Var name="it"
+          value:
+            Var name="__temp_1"
+        Call name="+"
+          obj:
+            Var name="__temp_1"
+          args:
+            NumberLiteral value="1" kind=i32
+    else:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_2"
+          value:
+            Var name="v"
+        Assign
+          target:
+            Var name="it"
+          value:
+            Var name="__temp_2"
+        Var name="__temp_2"
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      Call name="==="
+        obj:
+          NumberLiteral value="2" kind=i32
+        args:
+          InstanceVar name="@i"
+    then:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_3"
+          value:
+            InstanceVar name="@i"
+        Assign
+          target:
+            Var name="it"
+          value:
+            Var name="__temp_3"
+        Call name="c"
+    else:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_4"
+          value:
+            InstanceVar name="@i"
+        Assign
+          target:
+            Var name="it"
+          value:
+            Var name="__temp_4"
+        Call name="d"

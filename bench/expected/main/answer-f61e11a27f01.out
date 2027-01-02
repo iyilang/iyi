@@ -1,0 +1,11 @@
+[1]
+not a number: bad
+refused
+(Int32 | String)
+Array(Int32 | Shop::Errors::Bad | Shop::Errors::Refused | String)
+(Char | Int32)
+(String | Nil)
+Int32
+(Int32 | String)
+1
+2

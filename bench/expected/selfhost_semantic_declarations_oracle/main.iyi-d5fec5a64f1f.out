@@ -1,0 +1,11 @@
+Type: X (module)
+  visibility: public
+  abstract: false
+  Type: X::Main (module)
+    visibility: public
+    abstract: false
+    Type: X::Main::Caller (class)
+      visibility: public
+      abstract: false
+      superclass: Helper::Only
+      parents: [Helper::Only]

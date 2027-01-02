@@ -1,0 +1,33 @@
+3: value=3 kind=i32
+4: value=-3 kind=i32
+5: value=-3 kind=i32
+6: value=3 kind=i32
+7: value=1 kind=i32
+8: value=-1 kind=i32
+9: value=-1 kind=i32
+10: error=Division by 0
+11: error=Division by 0
+12: error=Division by 0
+13: error=Division by 0
+14: value=-1 kind=i8
+15: value=0 kind=u8
+16: value=0 kind=i8
+17: value=-1 kind=i8
+21: value=1 kind=i8
+22: value=0 kind=i8
+23: value=1 kind=u8
+24: value=0 kind=i32
+25: value=0 kind=u8
+26: error=Overflow: Int8::MIN / -1
+27: value=0 kind=i8
+28: error=Overflow: Int8::MIN / -1
+29: error=Overflow: Int16::MIN / -1
+30: error=Overflow: Int32::MIN / -1
+31: error=Overflow: Int64::MIN / -1
+32: error=Overflow: Int128::MIN / -1
+33: value=0 kind=i128
+34: value=-85070591730234615865843651857942052864 kind=i128
+35: value=-170141183460469231731687303715884105727 kind=i128
+36: value=0 kind=i8
+37: value=1 kind=i8
+38: value=7 kind=u8

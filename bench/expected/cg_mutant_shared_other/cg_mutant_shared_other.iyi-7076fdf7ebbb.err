@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/cg_mutant_shared_other.iyi:7:7
+
+ 7 | def to_unsafe : UInt8*
+         ^--------
+Error: String#to_unsafe is the prelude's method, and this replaces it (@REPO@/src/iyi/string.iyi:225). A `.iyi` file may add a method to a type it did not declare — `def blank?` on `::String` is an addition — and may not redefine one it has: the definition that goes is one other code calls, so every program built with it gets this one instead. Give it a name the prelude does not use, or add the method to the prelude itself, where one definition answers for every program (SPEC.md R-3)

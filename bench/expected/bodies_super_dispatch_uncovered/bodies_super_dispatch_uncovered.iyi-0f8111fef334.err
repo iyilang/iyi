@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_super_dispatch_uncovered.iyi:11:11
+
+ 11 | super(x)
+            ^
+Error: expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
+
+Overloads are:
+ - SgBase#m(x : Int32)

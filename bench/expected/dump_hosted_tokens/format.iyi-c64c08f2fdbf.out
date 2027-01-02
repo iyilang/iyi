@@ -1,0 +1,375 @@
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+IDENT Keyword::MODULE
+SPACE nil
+IDENT "samples"
+/ nil
+IDENT "format"
+NEWLINE nil
+IDENT Keyword::IMPORT
+SPACE nil
+IDENT "std"
+/ nil
+IDENT "format"
+:: nil
+{ nil
+IDENT "sprintf"
+, nil
+SPACE nil
+IDENT "printf"
+} nil
+NEWLINE nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "hello %s"
+DELIMITER_END nil
+, nil
+SPACE nil
+DELIMITER_START nil
+STRING "world"
+DELIMITER_END nil
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "char '%c' (ascii %d)"
+DELIMITER_END nil
+, nil
+SPACE nil
+CHAR "A"
+, nil
+SPACE nil
+NUMBER "65" i32
+) nil
+NEWLINE nil
+NEWLINE nil
+IDENT "cell"
+SPACE nil
+= nil
+SPACE nil
+DELIMITER_START nil
+STRING "hi"
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "right '%5s'"
+DELIMITER_END nil
+, nil
+SPACE nil
+IDENT "cell"
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "left  '%-5s'"
+DELIMITER_END nil
+, nil
+SPACE nil
+IDENT "cell"
+) nil
+NEWLINE nil
+NEWLINE nil
+IDENT "n"
+SPACE nil
+= nil
+SPACE nil
+NUMBER "255" i32
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "dec: %d"
+DELIMITER_END nil
+, nil
+SPACE nil
+IDENT "n"
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "hex: %x"
+DELIMITER_END nil
+, nil
+SPACE nil
+IDENT "n"
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "HEX: %"
+STRING "#"
+STRING "X"
+DELIMITER_END nil
+, nil
+SPACE nil
+IDENT "n"
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "oct: %"
+STRING "#"
+STRING "o"
+DELIMITER_END nil
+, nil
+SPACE nil
+IDENT "n"
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "bin: %"
+STRING "#"
+STRING "b"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "5" i32
+) nil
+NEWLINE nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "plus: %+d"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "42" i32
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "zero: %06d"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "42" i32
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "sign zero: %+06d"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "42" i32
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "negative zero: %06d"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "-42" i32
+) nil
+NEWLINE nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "int precision: %.4d"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "7" i32
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "float precision: %.2f"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "3.14159" f64
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "float precision: %.4f"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "3.14159" f64
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "string precision: %.3s"
+DELIMITER_END nil
+, nil
+SPACE nil
+DELIMITER_START nil
+STRING "cinnabar"
+DELIMITER_END nil
+) nil
+NEWLINE nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "wider than field: %3d"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "12345" i32
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "zero precision float: %.0f"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "3.6" f64
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "zero precision zero int: '%5.0d'"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "0" i32
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "min int64: %d"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "-9223372036854775808" i64
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+IDENT "sprintf"
+( nil
+DELIMITER_START nil
+STRING "max int64: %d"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "9223372036854775807" i64
+) nil
+NEWLINE nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+CONST "String"
+. nil
+IDENT "format"
+( nil
+DELIMITER_START nil
+STRING "String.format: %s = %d"
+DELIMITER_END nil
+, nil
+SPACE nil
+DELIMITER_START nil
+STRING "answer"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "42" i32
+) nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "percent tuple: %s = %04d"
+DELIMITER_END nil
+SPACE nil
+% nil
+SPACE nil
+{ nil
+DELIMITER_START nil
+STRING "score"
+DELIMITER_END nil
+, nil
+SPACE nil
+NUMBER "99" i32
+} nil
+NEWLINE nil
+IDENT "printf"
+( nil
+DELIMITER_START nil
+STRING "printf: %s completed"
+STRING "\n"
+DELIMITER_END nil
+, nil
+SPACE nil
+DELIMITER_START nil
+STRING "run"
+DELIMITER_END nil
+) nil
+NEWLINE nil
+EOF nil

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_macro_number_overflow_refused.iyi:2:16
+
+ 2 | puts({{ 100_i8 + 100_i8 }})
+                    ^
+Error: Arithmetic overflow

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_nest_runaway_splat_refused.iyi:4:5
+
+ 4 | def f(*a)
+         ^
+Error: recursive splat expansion: Int32, Tuple(Int32), Tuple(Tuple(Int32)), Tuple(Tuple(Tuple(Int32))), Tuple(Tuple(Tuple(Tuple(Int32)))), ...

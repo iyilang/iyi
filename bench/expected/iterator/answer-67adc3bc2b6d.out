@@ -1,0 +1,90 @@
+Bool false
+Bool false
+Bool true
+Bool true
+Bool true
+Bool true
+Bool true
+Bool true
+Array(Int32 | String) ["pear", "fig", "apple", 1, 2]
+Array(Int32) [3, 1, 2, 1, 2]
+Array(String) ["k", "k", "k"]
+Array(String) ["pear"]
+Array(String) []
+Int32 1
+(Int32 | String) "early"
+Int32 0
+Int32 3
+Int32 3
+Array(Shape) [Sq, Ci, Sq, Sq, Ci, Sq, Sq]
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3), Item(b, 2), Item(a, 1), Item(c, 3), Item(b, 2)]
+Array(Int32 | Nil) [3, nil, 1, 3, nil, 1, 3]
+Array(Int32 | String) [3, "pear", 2]
+Nil nil ["3", "pear", "2"]
+(String | Nil) "early" ["pear"]
+Nil nil ["nil"]
+Array(Array(Array(Int32))) [[[3, 1, 2], [3, 1], [2]]]
+Array(Array(Int32 | String)) [[3, "pear"], ["pear", 2]]
+Array(Array(Array(Int32))) [[[3, 1, 2], [3, 1], [2]]]
+Array(Array(Array(Int32))) [[[3, 1, 2]], [[3, 1]], [[2]]]
+(Int32 | Nil) nil
+(Array(Int32) | Nil) [3, 1, 2]
+(NamedTuple(name: String, n: Int32) | Nil) {name: "pear", n: 3}
+(Int32 | String) 3
+Int32 3
+Array(Array(Int32)) [[3, 1, 2], [3, 1], [2]]
+Array(Int32 | Nil) [3]
+(NamedTuple(name: String, n: Int32) | Nil) {name: "pear", n: 3}
+(Tuple(String, Int32) | Nil) {"pear", 3}
+Array(Int32) [7, 7, 7, 7, 7, 7]
+Array(String) ["pear", "pear", "fig", "fig", "apple", "apple"]
+Array(Int32 | String) [3, 3, "pear", "pear", 2, 2]
+Array(String) ["3", "nil", "1"]
+Array(Array(Int32 | String)) [[3], ["pear"], [2]]
+Array(String) ["3", "pear", "2"]
+Int32 3
+(Int32 | Nil) 3
+Bool false
+Bool false
+Bool true
+Array(Tuple(Symbol, Tuple(String, Int32))) [{:b, {"pear", 3}}, {:a, {"fig", 1}}, {:c, {"apple", 2}}]
+Int32 3
+Int32 3
+Array(Symbol) [:b, :a, :c]
+Int32 3
+String "pear"
+Int32 1
+Int32 3
+String "pear"
+(NamedTuple(name: String, n: Int32) | Nil) {name: "pear", n: 3}
+(Int32 | String | Nil) 2
+(Array(Int32) | Nil) [3, 1, 2]
+Array(NamedTuple(name: String, n: Int32)) [{name: "fig", n: 1}, {name: "apple", n: 2}]
+Array(NamedTuple(name: String, n: Int32)) [{name: "fig", n: 1}, {name: "apple", n: 2}]
+Array(Array(Int32)) [[3, 1], [2]]
+Array(Int32 | String) ["pear"]
+Array(Array(Int32)) []
+Array(Int32) [2]
+Int32 3
+Int32 3
+Array(Int32 | Nil) [1]
+Array(Int32 | Nil) []
+Array(Array(Int32)) []
+Array(String) []
+Array(NamedTuple(name: String, n: Int32)) [{name: "fig", n: 1}, {name: "apple", n: 2}]
+Array(NamedTuple(name: String, n: Int32)) [{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]
+Array(Int32 | Nil) [3]
+Array(Int32 | String) [3, "pear"]
+Array(NamedTuple(name: String, n: Int32)) [{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]
+Array(Int32 | Nil) []
+Array(Array(Int32)) [[3, 1, 2]]
+Array(Array(Int32)) [[3, 1, 2]]
+Array(Int32 | String) [3, "pear", 2]
+Array(Item) [Item(b, 2), Item(a, 1), Item(c, 3)]
+Nil nil ["3-3", "pear-4", "2-5"]
+Nil nil ["pear-2", "fig-3", "apple-4"]
+Nil nil ["[3, 1, 2]", "[3, 1]", "[2]"]
+Array(Tuple(NamedTuple(name: String, n: Int32), Int32)) [{ {name: "pear", n: 3}, 2 }, { {name: "fig", n: 1}, 3 }, { {name: "apple", n: 2}, 4 }]
+Array(Tuple(Int32 | Nil, Int32)) [{3, 3}, {nil, 4}, {1, 5}]
+Array(Tuple(Int32, String)) [{3, "u"}, {1, "v"}]
+Array(Tuple(Tuple(String, Int32), Int32)) [{ {"pear", 3}, 1 }, { {"fig", 1}, 2 }]

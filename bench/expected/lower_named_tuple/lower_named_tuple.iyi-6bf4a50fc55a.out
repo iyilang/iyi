@@ -1,0 +1,1 @@
+cc @TMP0@/lower_named_tuple.o -o @TMP0@/lower_named_tuple  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

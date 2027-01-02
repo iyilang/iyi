@@ -1,0 +1,1 @@
+cc @TMP0@/lower_declared_local_autocast.o -o @TMP0@/lower_declared_local_autocast  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

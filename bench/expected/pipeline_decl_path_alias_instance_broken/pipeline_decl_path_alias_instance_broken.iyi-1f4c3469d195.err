@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_decl_path_alias_instance_broken.iyi:8:7
+
+ 8 | class Cont::X
+           ^---
+Error: Real(Int32) can't be used as a namespace

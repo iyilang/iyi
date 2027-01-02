@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unread_typed_block_splat_broken.iyi:6:6
+
+ 6 | puts spread { |*r| r[1] }
+          ^-----
+Error: expected block to return Int32, not String

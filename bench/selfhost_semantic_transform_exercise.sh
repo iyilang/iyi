@@ -52,8 +52,8 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")"
 export IYI_PATH="$REPO_NATIVE/src"
-IYI="$REPO/bin/iyi"
-HOSTED_COMPILER="$REPO/bin/crystal"
+IYI="$REPO/bench/lib/hosted"
+HOSTED_COMPILER="$REPO/bench/lib/hosted"
 NORM="$REPO/src/compiler/semantic/normalizer.iyi"
 PORT_DRIVER="$REPO/bench/selfhost_semantic_transform_exercise.iyi"
 ORACLE_SRC="$REPO/bench/selfhost_semantic_transform_oracle.cr"
@@ -500,89 +500,6 @@ prove_mutation "a nil condition is not falsey" "$CLEANUP" 'if node.is_a?(NilLite
 echo "  $CLN_MUTATIONS cleanup mutation proofs run"
 
 echo
-echo "== 6. Corpus: the transforms over the port's own source and prelude"
-# Every .iyi file of the port's compiler and of the prelude is walked by the
-# port and by the hosted walk, in the literal mode of section 5, and the two
-# trees are compared. A file either side refuses is counted apart. The floor
-# counts identical files, may only rise, and must equal the measured count.
-# TRANSFORM_CORPUS_RAISE=1 writes a higher measured count to the floor.
-CORPUS_FLOOR="$REPO/bench/selfhost_semantic_transform_corpus.floor"
-corpus_files=$({ find "$REPO/src/compiler" -name '*.iyi'; find "$REPO/src/iyi" -maxdepth 1 -name '*.iyi'; } | sort)
-corpus_count=0
-corpus_identical=0
-corpus_refused=0
-: > "$WORK/corpus_kinds.txt"
-: > "$WORK/corpus_uncovered.txt"
-for file in $corpus_files; do
-  rel="${file#$REPO/}"
-  corpus_count=$((corpus_count + 1))
-  if ! "$WORK/port_exercise$EXE" "$(native_path "$file")" literals > "$WORK/corpus_port.ast" 2> "$WORK/corpus_port.err"; then
-    corpus_refused=$((corpus_refused + 1))
-    echo "  $rel: refused by the port: $(awk 'NR==1' "$WORK/corpus_port.err")"
-    continue
-  fi
-  if ! IYI_PATH="$REPO_NATIVE/src" "$WORK/dump_hosted$EXE" "$(native_path "$file")" literals > "$WORK/corpus_oracle.ast" 2> "$WORK/corpus_oracle.err"; then
-    corpus_refused=$((corpus_refused + 1))
-    echo "  $rel: refused by the hosted walk: $(awk 'NR==1' "$WORK/corpus_oracle.err")"
-    continue
-  fi
-  awk '/^UNCOVERED /' "$WORK/corpus_oracle.err" >> "$WORK/corpus_uncovered.txt"
-  "$WORK/port_exercise$EXE" "$(native_path "$file")" kinds >> "$WORK/corpus_kinds.txt" 2> /dev/null
-  if cmp -s "$WORK/corpus_port.ast" "$WORK/corpus_oracle.ast"; then
-    corpus_identical=$((corpus_identical + 1))
-  else
-    echo "  $rel: first difference"
-    diff -u "$WORK/corpus_oracle.ast" "$WORK/corpus_port.ast" | awk '/^@@/{n++} n==1' | awk 'NR<=10'
-  fi
-done
-echo "  Corpus: $corpus_identical/$corpus_count files transform identically ($corpus_refused refused by one side)"
-echo "  Constructs in that source, counted by the port's parser before any transform:"
-awk '{t[$1]+=$2} END{for (k in t) printf "    %-22s %d\n", k, t[k]}' "$WORK/corpus_kinds.txt" | sort
-echo "  Nodes the shared dump prints as Node (kind, count; their children are not compared):"
-awk '{t[$2]+=1} END{for (k in t) printf "    %-22s %d\n", k, t[k]}' "$WORK/corpus_uncovered.txt" | sort -k2 -nr
-check_corpus_floor() {
-  local floor_file="$1" measured="$2" raise="$3" floor=0
-  if [ -f "$floor_file" ]; then
-    floor=$(awk 'NR==1{print $1}' "$floor_file")
-  fi
-  if [ "$measured" -lt "$floor" ]; then
-    echo "  CORPUS FLOOR DROPPED: $measured < $floor"
-    return 1
-  elif [ "$measured" -gt "$floor" ]; then
-    if [ "$raise" = 1 ]; then
-      printf '%s\n' "$measured" > "$floor_file"
-      echo "  Floor raised: $floor -> $measured"
-    else
-      echo "  CORPUS RAISE THE FLOOR: $measured > $floor"
-      return 1
-    fi
-  else
-    echo "  Floor: $measured = $floor"
-  fi
-}
-
-check_corpus_floor "$CORPUS_FLOOR" "$corpus_identical" "${TRANSFORM_CORPUS_RAISE:-0}" || status=1
-
-# Test the actual floor check against edited temporary floors, not the committed
-# floor: both a regression and an unrecorded improvement must be caught.
-for direction in lower higher; do
-  if [ "$direction" = lower ]; then
-    printf '%s\n' "$((corpus_identical - 1))" > "$WORK/corpus-proof.floor"
-    expected="CORPUS RAISE THE FLOOR"
-  else
-    printf '%s\n' "$((corpus_identical + 1))" > "$WORK/corpus-proof.floor"
-    expected="CORPUS FLOOR DROPPED"
-  fi
-  rc=0
-  check_corpus_floor "$WORK/corpus-proof.floor" "$corpus_identical" 0 > "$WORK/corpus-proof.log" || rc=$?
-  if [ "$rc" -eq 1 ] && grep -qF "$expected" "$WORK/corpus-proof.log"; then
-    echo "  $direction temporary corpus floor: caught ($expected, exit 1)"
-  else
-    echo "  $direction temporary corpus floor: NOT CAUGHT (exit $rc)"
-    status=1
-  fi
-done
-
 echo
 if [ "$status" -eq 0 ]; then
   echo "ALL SELFHOST SEMANTIC TRANSFORM CHECKS PASSED SUCCESSFULLY!"

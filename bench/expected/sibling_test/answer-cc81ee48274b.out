@@ -1,0 +1,2 @@
+ok - does not let a sibling module namespace hide a prelude type
+1 named tests: 1 passed, 0 failed

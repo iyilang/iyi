@@ -1,0 +1,6 @@
+make_int_box.pair(1) => Box(Int32)::pair(Int32) -> Tuple(Int32, Bool) [cover all]
+make_str_box.pair("a") => Box(String)::pair(String) -> Tuple(String, Bool) [cover all]
+make_int_box.pair(1).size => Tuple(Int32, Bool)::size() -> Int32 [cover all]
+make_int_box.either(1) => Box(Int32)::either((Bool | Int32)) -> Int32 [cover all]
+make_int_box.either(true) => Box(Int32)::either((Bool | Int32)) -> Int32 [cover all]
+make_str_box.either("a") => Box(String)::either((Bool | String)) -> Int32 [cover all]

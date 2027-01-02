@@ -1,0 +1,170 @@
+Expressions keyword=none
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Holder global=false
+    body:
+      Expressions keyword=none
+        Call name="property"
+          args:
+            TypeDeclaration
+              var:
+                Var name="on_drop"
+              declared_type:
+                Union parens=false
+                  types:
+                    Union parens=true
+                      types:
+                        ProcNotation
+                          inputs:
+                            Path names=String global=false
+                            Path names=Int32 global=false
+                          output:
+                            Path names=Nil global=false
+                    Path names=Nil global=true
+              value:
+                NilLiteral
+        TypeDeclaration
+          var:
+            InstanceVar name="@pair"
+          declared_type:
+            Union parens=false
+              types:
+                Union parens=true
+                  types:
+                    Path names=Int32 global=false
+                    Path names=String global=false
+                Path names=Nil global=true
+          value:
+            NilLiteral
+        TypeDeclaration
+          var:
+            InstanceVar name="@one"
+          declared_type:
+            Union parens=true
+              types:
+                Path names=Int32 global=false
+          value:
+            NumberLiteral value="1" kind=i32
+        TypeDeclaration
+          var:
+            InstanceVar name="@meta"
+          declared_type:
+            Metaclass
+              name:
+                Union parens=true
+                  types:
+                    Path names=Int32 global=false
+                    Path names=Nil global=false
+          value:
+            Path names=Int32 global=false
+        TypeDeclaration
+          var:
+            InstanceVar name="@plain"
+          declared_type:
+            Union parens=false
+              types:
+                Path names=Int32 global=false
+                Path names=Nil global=true
+          value:
+            NilLiteral
+        Def name="take"
+          args:
+            Arg name="x"
+              restriction:
+                Union parens=true
+                  types:
+                    Path names=Int32 global=false
+                    Path names=String global=false
+            Arg name="cb"
+              restriction:
+                Union parens=false
+                  types:
+                    Union parens=true
+                      types:
+                        ProcNotation
+                          inputs:
+                            Path names=Int32 global=false
+                          output:
+                            Path names=Int32 global=false
+                    Path names=Nil global=true
+          block_arg:
+            Arg name="block"
+              restriction:
+                Union parens=true
+                  types:
+                    ProcNotation
+                      inputs:
+                        Path names=String global=false
+                      output:
+                        Path names=Nil global=false
+          return_type:
+            Union parens=true
+              types:
+                Path names=Int32 global=false
+                Path names=Nil global=false
+          body:
+            NilLiteral
+        Def name="pick"
+          args:
+            Arg name="list"
+              restriction:
+                Generic
+                  name:
+                    Path names=Array global=false
+                  type_vars:
+                    Union parens=true
+                      types:
+                        Path names=Int32 global=false
+                        Path names=String global=false
+            Arg name="fn"
+              restriction:
+                Union parens=true
+                  types:
+                    Union parens=true
+                      types:
+                        ProcNotation
+                          inputs:
+                            Path names=Int32 global=false
+                          output:
+                            Path names=Int32 global=false
+                    Path names=Nil global=false
+          return_type:
+            Generic
+              name:
+                Path names=Hash global=false
+              type_vars:
+                Path names=String global=false
+                Union parens=false
+                  types:
+                    Union parens=true
+                      types:
+                        ProcNotation
+                          inputs:
+                            Path names=Int32 global=false
+                          output:
+                            Path names=Int32 global=false
+                    Path names=Nil global=true
+          body:
+            HashLiteral
+  Alias
+    name:
+      Path names=Fn global=false
+    value:
+      Union parens=false
+        types:
+          Union parens=true
+            types:
+              ProcNotation
+                inputs:
+                  Path names=Int32 global=false
+                output:
+                  Path names=Int32 global=false
+          Path names=Nil global=false
+  Alias
+    name:
+      Path names=Pair global=false
+    value:
+      Union parens=true
+        types:
+          Path names=Int32 global=false
+          Path names=String global=false

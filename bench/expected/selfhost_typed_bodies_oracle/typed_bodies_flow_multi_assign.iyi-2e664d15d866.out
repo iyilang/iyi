@@ -1,0 +1,65 @@
+22:1 check_multi_typed(Bool)|23:3 Expressions Int32
+22:1 check_multi_typed(Bool)|23:3 MultiAssign Bool
+22:1 check_multi_typed(Bool)|23:3 Var Int32
+22:1 check_multi_typed(Bool)|23:10 Var Bool
+22:1 check_multi_typed(Bool)|23:19 NumberLiteral Int32
+22:1 check_multi_typed(Bool)|23:22 Var Bool
+22:1 check_multi_typed(Bool)|24:3 MultiAssign Int32
+22:1 check_multi_typed(Bool)|24:3 Var Bool
+22:1 check_multi_typed(Bool)|24:10 Var Int32
+22:1 check_multi_typed(Bool)|24:19 Var Bool
+22:1 check_multi_typed(Bool)|24:27 Var Int32
+22:1 check_multi_typed(Bool)|25:3 Var Bool
+22:1 check_multi_typed(Bool)|26:3 Var Int32
+32:1 check_multi_dead(Pair,Nil)|33:3 Expressions (Bool | Int32)
+32:1 check_multi_dead(Pair,Nil)|33:3 Assign Nil
+32:1 check_multi_dead(Pair,Nil)|33:3 Var Nil
+32:1 check_multi_dead(Pair,Nil)|33:10 Var Nil
+32:1 check_multi_dead(Pair,Nil)|34:3 Assign Int32
+32:1 check_multi_dead(Pair,Nil)|34:3 Var Int32
+32:1 check_multi_dead(Pair,Nil)|34:11 NumberLiteral Int32
+32:1 check_multi_dead(Pair,Nil)|35:3 If (Bool | Nil)
+32:1 check_multi_dead(Pair,Nil)|35:10 IsA Bool
+32:1 check_multi_dead(Pair,Nil)|35:10 Var Pair
+32:1 check_multi_dead(Pair,Nil)|35:21 Path Pair
+32:1 check_multi_dead(Pair,Nil)|36:5 MultiAssign Bool
+32:1 check_multi_dead(Pair,Nil)|36:11 Var Bool
+32:1 check_multi_dead(Pair,Nil)|36:31 BoolLiteral Bool
+32:1 check_multi_dead(Pair,Nil)|38:3 Var Nil
+32:1 check_multi_dead(Pair,Nil)|39:3 Var (Bool | Int32)
+43:1 check_multi_merge(Leaf,Bool)|44:3 Expressions (Int32 | Nil)
+43:1 check_multi_merge(Leaf,Bool)|44:3 If (Int32 | Nil)
+43:1 check_multi_merge(Leaf,Bool)|44:6 Var Bool
+43:1 check_multi_merge(Leaf,Bool)|45:5 MultiAssign Int32
+43:1 check_multi_merge(Leaf,Bool)|45:5 Var Leaf
+43:1 check_multi_merge(Leaf,Bool)|45:11 Var Int32
+43:1 check_multi_merge(Leaf,Bool)|45:19 Call Leaf
+43:1 check_multi_merge(Leaf,Bool)|45:19 Path Leaf.class
+43:1 check_multi_merge(Leaf,Bool)|45:29 NumberLiteral Int32
+43:1 check_multi_merge(Leaf,Bool)|47:5 MultiAssign Nil
+43:1 check_multi_merge(Leaf,Bool)|47:5 Var Leaf
+43:1 check_multi_merge(Leaf,Bool)|47:11 Var Nil
+43:1 check_multi_merge(Leaf,Bool)|47:19 Var Leaf
+43:1 check_multi_merge(Leaf,Bool)|47:25 NilLiteral Nil
+43:1 check_multi_merge(Leaf,Bool)|49:3 Var Leaf
+43:1 check_multi_merge(Leaf,Bool)|50:3 Var (Int32 | Nil)
+55:1 check_multi_dead_merge(Pair)|56:3 Expressions (Int32 | Nil)
+55:1 check_multi_dead_merge(Pair)|56:3 If (Int32 | Nil)
+55:1 check_multi_dead_merge(Pair)|56:6 IsA Bool
+55:1 check_multi_dead_merge(Pair)|56:6 Var Pair
+55:1 check_multi_dead_merge(Pair)|56:17 Path Pair
+55:1 check_multi_dead_merge(Pair)|57:5 MultiAssign Int32
+55:1 check_multi_dead_merge(Pair)|57:5 Var Leaf
+55:1 check_multi_dead_merge(Pair)|57:11 Var Int32
+55:1 check_multi_dead_merge(Pair)|57:19 Call Leaf
+55:1 check_multi_dead_merge(Pair)|57:31 Cast Pair
+55:1 check_multi_dead_merge(Pair)|57:31 Var Pair
+55:1 check_multi_dead_merge(Pair)|57:39 Path Pair
+55:1 check_multi_dead_merge(Pair)|57:47 NumberLiteral Int32
+55:1 check_multi_dead_merge(Pair)|59:5 MultiAssign Nil
+55:1 check_multi_dead_merge(Pair)|59:11 Var Nil
+55:1 check_multi_dead_merge(Pair)|59:31 NilLiteral Nil
+55:1 check_multi_dead_merge(Pair)|61:3 Var Leaf
+55:1 check_multi_dead_merge(Pair)|62:3 Var (Int32 | Nil)
+16:1 expand_pair(Pair)|17:3 Call Leaf
+16:1 expand_pair(Pair)|17:3 Path Leaf.class

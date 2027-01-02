@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/narrow_wrap-cd313839.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "narrow_wrap/narrow_wrap.iyi--o-c6e667a61b90" "$@"

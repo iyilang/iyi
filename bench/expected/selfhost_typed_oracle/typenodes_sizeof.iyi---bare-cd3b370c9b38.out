@@ -1,0 +1,17 @@
+1:1 ClassDef Nil
+4:1 Assign Int32
+4:1 Var Int32
+4:5 SizeOf Int32
+4:12 Path Int32
+5:1 Assign Int32
+5:1 Var Int32
+5:5 AlignOf Int32
+5:13 Path Int64
+6:1 Assign Int32
+6:1 Var Int32
+6:5 InstanceSizeOf Int32
+6:21 Path Box
+7:1 Assign Int32
+7:1 Var Int32
+7:5 InstanceAlignOf Int32
+7:22 Path Box

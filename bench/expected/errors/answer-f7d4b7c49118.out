@@ -1,0 +1,22 @@
+read 12
+io:    no such file: missing
+parse: not a number: twelve
+or:    12
+or:    0
+or:    0
+or:    -1
+panic: 12
+success:
+  open outer
+  open inner
+  close inner
+  close outer
+12
+propagating:
+  open outer
+  close outer
+-1
+  iteration 0
+  iteration 0 closed
+  iteration 1
+  iteration 1 closed

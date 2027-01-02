@@ -1,0 +1,10 @@
+intersect(Walkable, Crate(Int32)) => Crate(Int32)
+intersect(Walkable, Crate(String)) => Crate(String)
+intersect(Walkable, Plain) => Plain
+intersect(Walkable, Other) => nil
+intersect(Crate(Int32), Walkable) => Crate(Int32)
+intersect(Crate(Int32), Crate(Int32)) => Crate(Int32)
+intersect(Crate(Int32), Crate(String)) => nil
+intersect(Plain, Walkable) => Plain
+Walkable.including_types => (Crate(Int32) | Crate(String) | Plain)
+Walker.simple? => true

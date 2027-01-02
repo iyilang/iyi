@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_ambiguous_dispatch_refused.iyi:15:54
+
+ 15 | [Meter.new, Dial.new].each { |meter| puts meter.read(2_u8) }
+                                                           ^
+Error: ambiguous call, implicit cast of 2_u8 matches all of Int64, Int32

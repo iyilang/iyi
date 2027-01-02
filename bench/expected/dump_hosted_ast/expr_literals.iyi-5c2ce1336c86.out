@@ -1,0 +1,47 @@
+Expressions keyword=none
+  NumberLiteral value="42" kind=i32
+  NumberLiteral value="-17" kind=i32
+  NumberLiteral value="42" kind=i32
+  NumberLiteral value="493" kind=i32
+  NumberLiteral value="42" kind=i32
+  NumberLiteral value="123456789" kind=i32
+  NumberLiteral value="10" kind=i64
+  NumberLiteral value="20" kind=u8
+  NumberLiteral value="30" kind=u16
+  NumberLiteral value="40" kind=u32
+  NumberLiteral value="50" kind=u64
+  NumberLiteral value="60" kind=i8
+  NumberLiteral value="70" kind=i16
+  NumberLiteral value="80" kind=i32
+  NumberLiteral value="3.14159" kind=f64
+  NumberLiteral value="-0.001" kind=f64
+  NumberLiteral value="1e10" kind=f64
+  NumberLiteral value="2.5e-3" kind=f64
+  NumberLiteral value="1.0" kind=f32
+  NumberLiteral value="2.0" kind=f64
+  CharLiteral value=97
+  CharLiteral value=90
+  CharLiteral value=10
+  CharLiteral value=9
+  StringLiteral value="hello world"
+  StringLiteral value="escaped \"quotes\" and \n newlines"
+  SymbolLiteral value="my_symbol"
+  SymbolLiteral value="another_symbol"
+  BoolLiteral value=true
+  BoolLiteral value=false
+  NilLiteral
+  RangeLiteral exclusive=false
+    from:
+      NumberLiteral value="1" kind=i32
+    to:
+      NumberLiteral value="10" kind=i32
+  RangeLiteral exclusive=true
+    from:
+      NumberLiteral value="1" kind=i32
+    to:
+      NumberLiteral value="100" kind=i32
+  RangeLiteral exclusive=false
+    from:
+      NumberLiteral value="0" kind=i32
+    to:
+      NumberLiteral value="-1" kind=i32

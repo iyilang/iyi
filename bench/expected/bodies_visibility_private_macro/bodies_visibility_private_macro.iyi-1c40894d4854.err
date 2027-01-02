@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_private_macro.iyi:18:8
+
+ 18 | puts a.hid
+             ^--
+Error: private method 'hid' called for VisMacroHidden

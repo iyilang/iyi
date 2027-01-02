@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_return_top_dead.iyi:4:18
+
+ 4 | [1].each { |x| return x } if false
+                    ^
+Error: can't return from top level

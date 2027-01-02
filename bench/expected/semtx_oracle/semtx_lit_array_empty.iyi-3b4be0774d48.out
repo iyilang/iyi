@@ -1,0 +1,16 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      ArrayLiteral
+  Assign
+    target:
+      Var name="c"
+    value:
+      ArrayLiteral
+  Assign
+    target:
+      Var name="d"
+    value:
+      ArrayLiteral

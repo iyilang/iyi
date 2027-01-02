@@ -1,0 +1,29 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_module_field.hosted",
+   "new_initialize_again.iyi-fd0c29b4652e.0"
+  ],
+  [
+   "@TMP0@/boundary/new_module_field.hosted.txt",
+   "new_initialize_again.iyi-fd0c29b4652e.1"
+  ],
+  [
+   "@TMP0@/boundary/new_module_frozen.hosted",
+   "new_initialize_again.iyi-fd0c29b4652e.2"
+  ],
+  [
+   "@TMP0@/boundary/new_module_frozen.hosted.txt",
+   "new_initialize_again.iyi-fd0c29b4652e.3"
+  ],
+  [
+   "@TMP0@/boundary/new_trait_channel.hosted",
+   "new_initialize_again.iyi-fd0c29b4652e.4"
+  ],
+  [
+   "@TMP0@/boundary/new_trait_channel.hosted.txt",
+   "new_initialize_again.iyi-fd0c29b4652e.5"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_initialize_again.hosted"
+}

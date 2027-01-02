@@ -1,0 +1,100 @@
+Expressions keyword=none
+  TraitDef
+    name:
+      Path names=Greet global=false
+    body:
+      Def name="message" abstract=true
+        return_type:
+          Path names=String global=false
+        body:
+          Nop
+  TraitDef
+    name:
+      Path names=Converter global=false
+    type_vars=[From, To]
+    body:
+      Def name="convert" abstract=true
+        args:
+          Arg name="value"
+            restriction:
+              Path names=From global=false
+        return_type:
+          Path names=To global=false
+        body:
+          Nop
+  TraitDef
+    name:
+      Path names=Ordered global=false
+    supertraits:
+      Path names=Comparable global=false
+    body:
+      Def name="order" abstract=true
+        return_type:
+          Path names=Int32 global=false
+        body:
+          Nop
+  TraitDef
+    name:
+      Path names=Iterator global=false
+    assoc_types=[Item]
+    body:
+      Expressions keyword=none
+        AssocTypeDecl name="Item"
+        Def name="next" abstract=true
+          return_type:
+            Union parens=false
+              types:
+                Path names=Item global=false
+                Path names=Nil global=true
+          body:
+            Nop
+  ImplDef
+    trait:
+      Path names=Greet global=false
+    target:
+      Path names=User global=false
+    body:
+      Def name="message"
+        return_type:
+          Path names=String global=false
+        body:
+          StringLiteral value="hello"
+  ImplDef
+    trait:
+      Path names=Greet global=false
+    target:
+      Path names=Box global=false
+    type_vars=[T]
+    body:
+      Def name="message"
+        return_type:
+          Path names=String global=false
+        body:
+          StringLiteral value="box"
+  ImplDef
+    trait:
+      Path names=Printable global=false
+    target:
+      Path names=Box global=false
+    type_vars=[T]
+    body:
+      Nop
+  ImplDef
+    trait:
+      Path names=Converter global=false
+    trait_args:
+      Path names=Int32 global=false
+      Path names=String global=false
+    target:
+      Path names=User global=false
+    body:
+      Nop
+  ImplDef
+    trait:
+      Path names=Iterator global=false
+    target:
+      Path names=Sequence global=false
+    body:
+      AssocTypeDecl name="Item"
+        value:
+          Path names=Int32 global=false

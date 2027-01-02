@@ -1,0 +1,1 @@
+ERROR: type must be Proc(Int32, Nil), not Proc(String, Int32)

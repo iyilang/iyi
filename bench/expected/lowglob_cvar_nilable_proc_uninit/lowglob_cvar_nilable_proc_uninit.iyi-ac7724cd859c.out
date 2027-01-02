@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_cvar_nilable_proc_uninit.o -o @TMP0@/lowglob_cvar_nilable_proc_uninit  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

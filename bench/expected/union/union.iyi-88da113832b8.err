@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In union.iyi:2:8
+
+ 2 | puts n + 5_u64
+            ^
+Error: `(Int32 | Int64) + UInt64`: integer operands of different types; narrow the union to one integer type first, then convert one where they differ
+
+iyi does not choose a type for mixed integer arithmetic, and a union reaches each of its members' methods (SPEC.md, "0.1.0", item 3)

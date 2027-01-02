@@ -1,0 +1,5 @@
+In safe_reach_reason.iyi:2:3
+
+ 2 | @[SafeReach]
+     ^
+Error: SafeReach takes one string, the reason every thread may reach this class variable through a call: `@[SafeReach("set once at startup, then only read")]`

@@ -1,0 +1,8 @@
+Type: Entry (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Struct]
+Type: Here (trait)
+  visibility: public
+  abstract: false

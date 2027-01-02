@@ -1,0 +1,4 @@
+site 0 MacroExpression 4:4 text="true"
+site 1 MacroExpression 4:28 text="true"
+site 2 MacroExpression 4:47 text="false"
+output text="  [true, true, false]\n"

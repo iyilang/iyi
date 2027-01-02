@@ -1,0 +1,38 @@
+EnumDef
+  name:
+    Path names=Kind global=false
+  members:
+    Arg name="Plain"
+    Arg name="Named"
+    Def name="label"
+      return_type:
+        Path names=String global=false
+      body:
+        Case exhaustive=false
+          cond:
+            Var name="self"
+          whens:
+            When
+              conds:
+                Path names=Plain global=false
+              body:
+                StringLiteral value="plain"
+          else:
+            StringLiteral value="named"
+    Def name="wild?"
+      return_type:
+        Path names=Bool global=false
+      body:
+        And
+          left:
+            Call name="=="
+              obj:
+                Var name="self"
+              args:
+                Path names=Plain global=false
+          right:
+            Call name="=="
+              obj:
+                Path names=Kind::Named global=false
+              args:
+                Path names=Kind::Named global=false

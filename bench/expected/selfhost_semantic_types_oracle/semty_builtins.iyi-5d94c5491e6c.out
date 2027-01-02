@@ -1,0 +1,15 @@
+Nil.nil_type? => true
+Int32.nil_type? => false
+Nil.reference_like? => true
+Nil.struct? => true
+NoReturn.no_return? => true
+Int32.no_return? => false
+Void.void? => true
+Int32.void? => false
+Pointer.pointer? => false
+Array.reference_like? => true
+Array.splat_index => nil
+Tuple.splat_index => 0
+Tuple.reference_like? => false
+Proc.proc? => false
+Proc.struct? => true

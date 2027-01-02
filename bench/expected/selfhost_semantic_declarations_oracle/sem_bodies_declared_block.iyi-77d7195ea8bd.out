@@ -1,0 +1,5 @@
+Def: with_value
+  visibility: public
+  abstract: false
+  args: []
+  return_type: nil

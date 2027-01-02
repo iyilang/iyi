@@ -1,0 +1,33 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_initialize_child.hosted",
+   "new_constant_between.iyi-b0f4a0ef5a40.0"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_child.hosted.txt",
+   "new_constant_between.iyi-b0f4a0ef5a40.1"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_child_handed_on.hosted",
+   "new_constant_between.iyi-b0f4a0ef5a40.2"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_child_handed_on.hosted.txt",
+   "new_constant_between.iyi-b0f4a0ef5a40.3"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_shared_proc.hosted",
+   "new_constant_between.iyi-b0f4a0ef5a40.4"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_shared_proc.hosted.txt",
+   "new_constant_between.iyi-b0f4a0ef5a40.5"
+  ],
+  [
+   "@TMP0@/boundary/new_late_through_def.iyi",
+   "new_constant_between.iyi-b0f4a0ef5a40.6"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_constant_between.hosted"
+}

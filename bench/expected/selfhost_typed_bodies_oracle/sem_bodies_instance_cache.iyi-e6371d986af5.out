@@ -1,0 +1,3 @@
+4:1 pick(Int32)|5:3 Var Int32
+4:1 pick(String)|5:3 Var String
+4:1 pick(Float64)|5:3 Var Float64

@@ -1,0 +1,70 @@
+Expressions keyword=none
+  Def name="check_status"
+    args:
+      Arg name="code"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=String global=false
+    body:
+      If ternary=false
+        cond:
+          Call name="=="
+            obj:
+              Var name="code"
+            args:
+              NumberLiteral value="200" kind=i32
+        then:
+          StringLiteral value="ok"
+        else:
+          StringLiteral value="error"
+  Def name="validate_port"
+    args:
+      Arg name="port"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        If ternary=false
+          cond:
+            Call name=">"
+              obj:
+                Var name="port"
+              args:
+                NumberLiteral value="0" kind=i32
+          then:
+            Nop
+          else:
+            Assign
+              target:
+                Var name="port"
+              value:
+                NumberLiteral value="8080" kind=i32
+        Var name="port"
+  Def name="ensure_positive"
+    args:
+      Arg name="val"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      Expressions keyword=none
+        If ternary=false
+          cond:
+            Call name=">"
+              obj:
+                Var name="val"
+              args:
+                NumberLiteral value="0" kind=i32
+          then:
+            Nop
+          else:
+            Assign
+              target:
+                Var name="val"
+              value:
+                NumberLiteral value="1" kind=i32
+        Var name="val"

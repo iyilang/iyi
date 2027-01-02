@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unyielded_block_new_broken.iyi:8:7
+
+ 8 | Needs.new
+           ^--
+Error: 'Needs.new' is expected to be invoked with a block, but no block was given

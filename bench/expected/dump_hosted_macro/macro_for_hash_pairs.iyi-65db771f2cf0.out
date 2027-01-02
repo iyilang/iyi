@@ -1,0 +1,2 @@
+site 0 MacroFor 0:0 text="\n    \"a\"=1;\n  \n    \"b\"=2;\n  "
+output text="  \n    \"a\"=1;\n  \n    \"b\"=2;\n  \n"

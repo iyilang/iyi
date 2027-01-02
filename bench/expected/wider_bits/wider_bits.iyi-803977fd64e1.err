@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In wider_bits.iyi:3:8
+
+ 3 | puts n | big
+            ^
+Error: `Int32 | Int64`: integer operands of different types; convert one: `n.to_i64 | big`, or `n | big.to_i32`
+
+iyi does not choose a type for mixed integer arithmetic (SPEC.md, "0.1.0", item 3)

@@ -1,0 +1,66 @@
+EnumDef
+  name:
+    Path names=Kind global=false
+  members:
+    Arg name="Plain"
+    Arg name="Named"
+    Def name="label"
+      return_type:
+        Path names=String global=false
+      body:
+        If ternary=false and=false or=false truthy=false falsey=false
+          cond:
+            IsA
+              obj:
+                Var name="self"
+              const:
+                Path names=Plain global=false
+          then:
+            Expressions keyword=none
+              Assign
+                target:
+                  Var name="__temp_1"
+                value:
+                  Var name="self"
+              Assign
+                target:
+                  Var name="it"
+                value:
+                  Var name="__temp_1"
+              StringLiteral value="plain"
+          else:
+            Expressions keyword=none
+              Assign
+                target:
+                  Var name="__temp_2"
+                value:
+                  Var name="self"
+              Assign
+                target:
+                  Var name="it"
+                value:
+                  Var name="__temp_2"
+              StringLiteral value="named"
+    Def name="wild?"
+      return_type:
+        Path names=Bool global=false
+      body:
+        If ternary=false and=true or=false truthy=false falsey=false
+          cond:
+            Assign
+              target:
+                Var name="__temp_3"
+              value:
+                Call name="=="
+                  obj:
+                    Var name="self"
+                  args:
+                    Path names=Plain global=false
+          then:
+            Call name="=="
+              obj:
+                Path names=Kind::Named global=false
+              args:
+                Path names=Kind::Named global=false
+          else:
+            Var name="__temp_3"

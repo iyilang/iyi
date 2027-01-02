@@ -1,0 +1,3 @@
+site 0 MacroExpression 2:3 text="config"
+site 1 MacroFor 0:0 text=" timeout: 5000,  retries: 3, "
+output text="  config = {  timeout: 5000,  retries: 3,  }\n"

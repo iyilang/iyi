@@ -1,0 +1,6 @@
+mixin_host.mixed(1) => none
+mixin_host.mixed(instance(T)) => MixinHost(Int32)::mixed(T) -> Int32 [cover all]
+mixin_host.mixed_pointer(instance(Pointer(Int32))) => none
+mixin_host.mixed_pointer(instance(Pointer(T))) => MixinHost(Int32)::mixed_pointer(Pointer(T)) -> Int32 [cover all]
+mixin_child.based(instance(Pointer(Int32))) => none
+mixin_child.based(instance(Pointer(T))) => MixinChild(Int32)::based(Pointer(T)) -> Int32 [cover all]

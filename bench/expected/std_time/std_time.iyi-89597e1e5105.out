@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/std_time.o -o @TMP0@/corpus/std_time  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

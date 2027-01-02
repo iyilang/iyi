@@ -1,0 +1,64 @@
+== Lonely?
+llvm_type: %"(Lonely | Nil)"
+llvm_type(wants_size): %"(Lonely | Nil).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Lonely | Nil)"
+size: 16
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Lonely | Nil)"
+intrinsic_return_type: %"(Lonely | Nil)"
+passed_indirectly: false
+== Shaped?
+llvm_type: %"(Shaped | Nil)"
+llvm_type(wants_size): %"(Shaped | Nil).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Shaped | Nil)"
+size: 32
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Shaped | Nil)"
+intrinsic_return_type: %"(Shaped | Nil)"
+passed_indirectly: false
+== Drawable?
+llvm_type: %"(Drawable | Nil)"
+llvm_type(wants_size): %"(Drawable | Nil).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Drawable | Nil)"
+size: 32
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Drawable | Nil)"
+intrinsic_return_type: %"(Drawable | Nil)"
+passed_indirectly: false
+== Drawable | Shaped
+llvm_type: %"(Drawable | Shaped)"
+llvm_type(wants_size): %"(Drawable | Shaped).wants_size"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"(Drawable | Shaped)"
+size: 32
+align: 8
+passed_by_value: true
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %"(Drawable | Shaped)"
+intrinsic_return_type: %"(Drawable | Shaped)"
+passed_indirectly: false

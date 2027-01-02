@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_ivarinit_return_early.iyi:5:5
+
+ 5 | return if skip
+     ^
+Error: `return` can't leave `initialize` before @count is assigned
+
+`new` answers the object whatever `initialize` returns, so the object would be built with that field uninitialized. Assign it first, or decide before building with a constructor `def self.build(...) : Counter | E` that calls `new` only once it can — see SPEC.md III.1.2.

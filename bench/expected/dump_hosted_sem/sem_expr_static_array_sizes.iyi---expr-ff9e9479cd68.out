@@ -1,0 +1,12 @@
+Expressions: StaticArray(UInt8, 2147483647)
+  Annotation: nil
+  Assign: Nil
+    target:
+      Path: Int32
+        names: [SA_MAX]
+    value:
+      NumberLiteral: Int32
+        value: 2147483647
+  UninitializedVar: StaticArray(Int32, 0)
+  UninitializedVar: StaticArray(UInt8, 2147483647)
+  UninitializedVar: StaticArray(UInt8, 2147483647)

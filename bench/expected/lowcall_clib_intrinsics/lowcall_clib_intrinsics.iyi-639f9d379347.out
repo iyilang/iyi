@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_clib_intrinsics.o -o @TMP0@/lowcall_clib_intrinsics  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

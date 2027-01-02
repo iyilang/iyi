@@ -1,0 +1,22 @@
+In lost_pass_case_below.iyi:20:6
+
+ 20 | puts line(Level::Low), y
+           ^---
+Error: instantiating 'line(Level)'
+
+
+In lost_pass_case_below.iyi:14:13
+
+ 14 | "level: #{word(level)}"
+                ^---
+Error: instantiating 'word(Level)'
+
+
+In lost_pass_case_below.iyi:7:3
+
+ 7 | case level
+     ^
+Error: case is not exhaustive for enum Level.
+
+Missing members:
+ - High

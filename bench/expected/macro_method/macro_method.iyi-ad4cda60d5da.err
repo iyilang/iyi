@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In macro_method.iyi:6:5
+
+ 6 | m "ab"
+       ^
+Error: wrong number of arguments for macro 'StringLiteral#size' (given 1, expected 0)

@@ -1,0 +1,15 @@
+String "3x[3]{3, 3}"
+String "abcabcd"
+Char 'c'
+String "ab"
+Array(String) ["a", "b", "c"]
+String "ab"
+String "z"
+String "012"
+String "a3c1.5"
+String "1,2,"
+Array(Int32) [104, 233, 108, 108, 111]
+ABCNil nil
+Array(String) ["a", "bb", "ccc"]
+Array(String) ["a", "b,c"]
+Array(String) ["A", "B"]

@@ -1,0 +1,21 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'count'
+
+Code in bench/fixtures/pipeline_closure_macro_broken.iyi:11:1
+
+ 11 | count(1, "s")
+      ^
+Called macro defined in bench/fixtures/pipeline_closure_macro_broken.iyi:3:1
+
+ 3 | macro count(first, later)
+
+Which expanded to:
+
+   1 | __temp_7 = 1
+   2 | __temp_8 = -> { __temp_7 }
+ > 3 | puts __temp_7 &+ 1
+                     ^-
+Error: undefined method '&+' for String (compile-time type is (Int32 | String))
+
+iyi's prelude has no `&+` on String: it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc String` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, "The library a program has").

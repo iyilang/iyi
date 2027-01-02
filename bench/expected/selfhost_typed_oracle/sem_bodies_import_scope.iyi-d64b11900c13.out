@@ -1,0 +1,14 @@
+1:1 ImportDecl Nil
+1:1 UsingDecl Nil
+3:1 ClassDef Nil
+4:3 Expressions Nil
+4:3 Def Nil
+8:3 Def Nil
+13:1 Assign Holder
+13:1 Var Holder
+13:5 Call Holder
+13:5 Path Holder.class
+14:1 Call Int32
+14:1 Var Holder
+15:1 Call Int32
+15:1 Var Holder

@@ -1,0 +1,1 @@
+iyi: panic: Cast from Int32 to String failed, at @REPO@/bench/fixtures/magic_names/cast_site.iyi:3:1:3

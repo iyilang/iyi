@@ -1,0 +1,5 @@
+In type_argument_count.iyi:1:8
+
+ 1 | stop = Channel(Int32, 1).new(1)
+            ^
+Error: wrong number of type vars for Channel(T) (given 2, expected 1)

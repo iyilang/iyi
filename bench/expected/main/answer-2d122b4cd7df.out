@@ -1,0 +1,10 @@
+number, int 1
+other, text a
+other, bool true
+other, nothing
+then (Int32 | Nil)
+else (Int32 | Nil)
+int 7
+bool false
+7
+8

@@ -1,0 +1,110 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_1"
+          value:
+            Call name="x"
+        Assign
+          target:
+            Var name="__temp_2"
+          value:
+            Call name="new"
+              obj:
+                Generic
+                  name:
+                    Path names=Hash global=true
+                  type_vars:
+                    TypeOf
+                      NumberLiteral value="1" kind=i32
+                      StringLiteral value="k"
+                    TypeOf
+                      NumberLiteral value="2" kind=i32
+                      Var name="__temp_1"
+        Call name="[]="
+          obj:
+            Var name="__temp_2"
+          args:
+            NumberLiteral value="1" kind=i32
+            NumberLiteral value="2" kind=i32
+        Call name="[]="
+          obj:
+            Var name="__temp_2"
+          args:
+            StringLiteral value="k"
+            Var name="__temp_1"
+        Var name="__temp_2"
+  Assign
+    target:
+      Var name="b"
+    value:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_3"
+          value:
+            Call name="x"
+        Assign
+          target:
+            Var name="__temp_4"
+          value:
+            Call name="y"
+        Assign
+          target:
+            Var name="__temp_5"
+          value:
+            Call name="new"
+              obj:
+                Generic
+                  name:
+                    Path names=Hash global=true
+                  type_vars:
+                    TypeOf
+                      Var name="__temp_3"
+                    TypeOf
+                      Var name="__temp_4"
+        Call name="[]="
+          obj:
+            Var name="__temp_5"
+          args:
+            Var name="__temp_3"
+            Var name="__temp_4"
+        Var name="__temp_5"
+  Assign
+    target:
+      Var name="c"
+    value:
+      Expressions keyword=none
+        Assign
+          target:
+            Var name="__temp_6"
+          value:
+            Call name="new"
+              obj:
+                Generic
+                  name:
+                    Path names=Hash global=true
+                  type_vars:
+                    TypeOf
+                      InstanceVar name="@i"
+                      SymbolLiteral value="s"
+                    TypeOf
+                      ClassVar name="@@c"
+                      NilLiteral
+        Call name="[]="
+          obj:
+            Var name="__temp_6"
+          args:
+            InstanceVar name="@i"
+            ClassVar name="@@c"
+        Call name="[]="
+          obj:
+            Var name="__temp_6"
+          args:
+            SymbolLiteral value="s"
+            NilLiteral
+        Var name="__temp_6"

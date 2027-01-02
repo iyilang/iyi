@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_atomic_load.o -o @TMP0@/lowprim_atomic_load  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

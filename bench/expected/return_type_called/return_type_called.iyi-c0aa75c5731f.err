@@ -1,0 +1,19 @@
+Showing last frame. Use --error-trace for full trace.
+
+In return_type_called.iyi:4:34
+
+ 4 | pub def address(name : String) : Strng
+                                      ^----
+Error: undefined constant Strng
+
+Did you mean 'String'?
+
+Showing last frame. Use --error-trace for full trace.
+
+In return_type_called.iyi:8:33
+
+ 8 | pub def parcel(name : String) : Boxx
+                                     ^---
+Error: undefined constant Boxx
+
+2 errors, one per definition that does not type

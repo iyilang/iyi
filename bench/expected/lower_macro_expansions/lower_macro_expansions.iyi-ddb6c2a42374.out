@@ -1,0 +1,1 @@
+cc @TMP0@/lower_macro_expansions.o -o @TMP0@/lower_macro_expansions  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

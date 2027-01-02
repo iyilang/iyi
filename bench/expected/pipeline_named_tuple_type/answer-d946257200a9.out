@@ -1,0 +1,14 @@
+2
+one-two,origin
+2
+4
+seven
+NamedTuple(a: Int32, b: String)
+Array(NamedTuple(x: Int32, y: Int32))
+Class
+1,nil
+1,2
+1
+2
+3
+1

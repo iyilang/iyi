@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/flag_tests-36367073.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "flag_tests/flag_tests.iyi--o-f20ee82d5fc2" "$@"

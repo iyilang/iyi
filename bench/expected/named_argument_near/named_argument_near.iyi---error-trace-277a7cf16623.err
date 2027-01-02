@@ -1,0 +1,10 @@
+In named_argument_near.iyi:4:1
+
+ 4 | row(1, widht: 2)
+     ^--
+Error: no parameter named 'widht'
+
+Did you mean 'width'?
+
+Overloads are:
+ - row(id : Int32, width : Int32 = 1)

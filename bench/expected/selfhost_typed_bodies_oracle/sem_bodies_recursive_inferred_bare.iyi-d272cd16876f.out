@@ -1,0 +1,5 @@
+1:1 recursive_inferred_bare(Bool)|2:3 If Int32
+1:1 recursive_inferred_bare(Bool)|2:6 Var Bool
+1:1 recursive_inferred_bare(Bool)|3:5 Call Int32
+1:1 recursive_inferred_bare(Bool)|3:29 BoolLiteral Bool
+1:1 recursive_inferred_bare(Bool)|5:5 NumberLiteral Int32

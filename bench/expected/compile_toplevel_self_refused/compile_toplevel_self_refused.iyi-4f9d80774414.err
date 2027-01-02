@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_toplevel_self_refused.iyi:5:3
+
+ 5 | responds_to?(:ask)
+     ^---
+Error: there's no self in this scope

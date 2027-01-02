@@ -1,0 +1,4 @@
+Array(UInt64 | Nil)
+Array(Array(Nil) | Nil)
+[[8, nil]]
+42

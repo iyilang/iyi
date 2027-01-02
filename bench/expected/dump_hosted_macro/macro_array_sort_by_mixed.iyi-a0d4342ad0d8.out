@@ -1,0 +1,2 @@
+error 2:20 message="can't compare \"a\" to 1"
+output text="  puts("

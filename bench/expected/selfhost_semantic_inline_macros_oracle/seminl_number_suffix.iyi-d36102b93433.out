@@ -1,0 +1,4 @@
+Type: VALUES (constant)
+  visibility: public
+  abstract: false
+  const_value: [1_u32, 2_i64, 1.0, 1_f64, 3.5_f32, 4]

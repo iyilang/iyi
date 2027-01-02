@@ -1,0 +1,7 @@
+def InferBox.new(v) vis public body [Assign,Call,If,Var] init(v)
+def InferPair.new(a, b) vis public body [Assign,Call,If,Var] init(a,b)
+init InferBox#initialize(v) vis protected
+init InferPair#initialize(a, b) vis protected
+call 11:7 InferBox.new(Int32) -> InferBox(Int32) target new(v) targets 1
+lookup T on InferBox(Int32) -> Int32
+call 12:8 InferPair.new(Int32, String) -> InferPair(Int32, String) target new(a, b) targets 1

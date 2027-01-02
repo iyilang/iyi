@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_unbound_return_refused.iyi:2:30
+
+ 2 | def consume(value : Int32) : V forall V
+                                  ^
+Error: undefined constant V

@@ -1,0 +1,145 @@
+module        kemal/router
+source        @REPO@/samples/iyi/kemal/router.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           13 line(s)
+initialiser   2 line(s)
+hashes
+  interface      8047c82223515d1f0a4fe7ce0326e385
+  implementation cd0c898dc30bac0d02e7410f2a9c7401
+  source         5544d01ee9020ef3a9d559eb27b9c7f8
+imports       (none)
+library       iyi's prelude
+extend self   true
+exports
+  pub struct Context
+    @method : ::String
+    @path : ::String
+    def initialize(method : String, path : String)
+    def method : String
+    def path : String
+  pub trait IntoBody
+    abstract def into_body : String
+  pub class Router
+    @prefix : ::String
+    @routes : ::Array(::Kemal::Router::Router::RouteDefinition)
+    @filters : ::Array(::Kemal::Router::Router::FilterDefinition)
+    @sub_routers : ::Array(::Kemal::Router::Router::SubRouter)
+    private struct FilterDefinition
+      @kind : ::Symbol
+      @method : ::String
+      @path : ::String
+      @handler : ::Proc(::Kemal::Router::Context, ::String)
+      def handler : Handler
+      def initialize(kind : Symbol, method : String, path : String, handler : Handler)
+      def kind : Symbol
+      def method : String
+      def path : String
+    alias Handler = (Context -> String)
+    private struct RouteDefinition
+      @method : ::String
+      @path : ::String
+      @handler : ::Proc(::Kemal::Router::Context, ::String)
+      def handler : Handler
+      def initialize(method : String, path : String, handler : Handler)
+      def method : String
+      def path : String
+    private struct SubRouter
+      @path : ::String
+      @router : ::Kemal::Router::Router
+      def initialize(path : String, router : Router)
+      def path : String
+      def router : Router
+    private def add_filter(kind : Symbol, method : String, path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    private def add_route(method : String, path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    def after(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def after_delete(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def after_get(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def after_options(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def after_patch(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def after_post(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def after_put(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def before(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def before_delete(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def before_get(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def before_options(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def before_patch(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def before_post(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def before_put(path : String = "*", &block : (Context -> B)) : Nil forall B : IntoBody
+    def delete(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    def dispatch(ctx : Context) : String
+    def filters_for(method : String, path : String) : Array(Symbol)
+    def get(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    def head(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    def initialize(prefix : String = "")
+    private def join_paths(a : String, b : String) : String
+    def mount(path : String, router : Router) : Nil
+    def namespace(path : String, & : (Router -> Nil)) : Nil
+    def options(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    def patch(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    def post(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    def prefix : String
+    def put(path : String, &block : (Context -> B)) : Nil forall B : IntoBody
+    def routes(base_prefix : String = "") : Array(Tuple(String, String))
+  impl ::Kemal::Router::IntoBody for ::String
+    def into_body : String
+  impl ::Kemal::Router::IntoBody for ::Nil
+    def into_body : String
+  impl ::Kemal::Router::IntoBody for ::Int32
+    def into_body : String
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies
+  Context#method()
+  Context#path()
+  Kemal::Router::IntoBody for Int32#into_body()
+  Kemal::Router::IntoBody for Nil#into_body()
+  Kemal::Router::IntoBody for String#into_body()
+  Router#add_filter(kind : Symbol, method : String, path : String)&block : (Context -> B)
+  Router#add_route(method : String, path : String)&block : (Context -> B)
+  Router#after(path : String = "*")&block : (Context -> B)
+  Router#after_delete(path : String = "*")&block : (Context -> B)
+  Router#after_get(path : String = "*")&block : (Context -> B)
+  Router#after_options(path : String = "*")&block : (Context -> B)
+  Router#after_patch(path : String = "*")&block : (Context -> B)
+  Router#after_post(path : String = "*")&block : (Context -> B)
+  Router#after_put(path : String = "*")&block : (Context -> B)
+  Router#before(path : String = "*")&block : (Context -> B)
+  Router#before_delete(path : String = "*")&block : (Context -> B)
+  Router#before_get(path : String = "*")&block : (Context -> B)
+  Router#before_options(path : String = "*")&block : (Context -> B)
+  Router#before_patch(path : String = "*")&block : (Context -> B)
+  Router#before_post(path : String = "*")&block : (Context -> B)
+  Router#before_put(path : String = "*")&block : (Context -> B)
+  Router#delete(path : String)&block : (Context -> B)
+  Router#get(path : String)&block : (Context -> B)
+  Router#head(path : String)&block : (Context -> B)
+  Router#namespace(path : String)& : (Router -> Nil)
+  Router#options(path : String)&block : (Context -> B)
+  Router#patch(path : String)&block : (Context -> B)
+  Router#post(path : String)&block : (Context -> B)
+  Router#prefix()
+  Router#put(path : String)&block : (Context -> B)
+  Router::FilterDefinition#handler()
+  Router::FilterDefinition#kind()
+  Router::FilterDefinition#method()
+  Router::FilterDefinition#path()
+  Router::RouteDefinition#handler()
+  Router::RouteDefinition#method()
+  Router::RouteDefinition#path()
+  Router::SubRouter#path()
+  Router::SubRouter#router()
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

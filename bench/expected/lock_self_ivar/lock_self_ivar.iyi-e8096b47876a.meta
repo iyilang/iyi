@@ -1,0 +1,25 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/get_answer_int.hosted",
+   "lock_self_ivar.iyi-e8096b47876a.0"
+  ],
+  [
+   "@TMP0@/boundary/get_answer_int.hosted.txt",
+   "lock_self_ivar.iyi-e8096b47876a.1"
+  ],
+  [
+   "@TMP0@/boundary/mutex_array_value.hosted",
+   "lock_self_ivar.iyi-e8096b47876a.2"
+  ],
+  [
+   "@TMP0@/boundary/mutex_array_value.hosted.txt",
+   "lock_self_ivar.iyi-e8096b47876a.3"
+  ],
+  [
+   "@TMP0@/boundary/mutex_new_array.hosted.txt",
+   "lock_self_ivar.iyi-e8096b47876a.4"
+  ]
+ ]
+}

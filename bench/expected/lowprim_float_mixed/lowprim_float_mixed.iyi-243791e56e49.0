@@ -1,0 +1,136 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.mixed.3C.Float32.2C..20.Float64.2C..20.Int32.2C..20.UInt32.3E..3A.Int32(float 4.000000e+00, double 2.000000e+00, i32 4, i32 2) #2
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.mixed.3C.Float32.2C..20.Float64.2C..20.Int32.2C..20.UInt32.3E..3A.Int32(float %a, double %b, i32 %n, i32 %u) #0 {
+alloca:
+  %__temp_5 = alloca i1, align 1
+  %__temp_4 = alloca i1, align 1
+  %__temp_3 = alloca i1, align 1
+  %__temp_2 = alloca i1, align 1
+  %__temp_1 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = fpext float %a to double
+  %1 = fadd double %0, %b
+  %2 = fptrunc double %1 to float
+  %3 = fpext float %2 to double
+  %4 = fcmp oeq double %3, 6.000000e+00
+  store i1 %4, ptr %__temp_5, align 1
+  br i1 %4, label %then9, label %else10
+
+then:                                             ; preds = %exit14
+  br label %exit15
+
+else:                                             ; preds = %exit14
+  br label %exit15
+
+then1:                                            ; preds = %exit13
+  %5 = fpext float %a to double
+  %6 = fcmp oeq double %5, 4.000000e+00
+  br label %exit14
+
+else2:                                            ; preds = %exit13
+  %7 = load i1, ptr %__temp_1, align 1
+  br label %exit14
+
+then3:                                            ; preds = %exit12
+  %8 = uitofp i32 %u to double
+  %9 = fcmp oeq double %8, 2.000000e+00
+  br label %exit13
+
+else4:                                            ; preds = %exit12
+  %10 = load i1, ptr %__temp_2, align 1
+  br label %exit13
+
+then5:                                            ; preds = %exit11
+  %11 = sitofp i32 %n to double
+  %12 = fadd double %b, %11
+  %13 = fcmp oeq double %12, 6.000000e+00
+  br label %exit12
+
+else6:                                            ; preds = %exit11
+  %14 = load i1, ptr %__temp_3, align 1
+  br label %exit12
+
+then7:                                            ; preds = %exit
+  %15 = sitofp i32 %n to double
+  %16 = fadd double %15, %b
+  %17 = fcmp oeq double %16, 6.000000e+00
+  br label %exit11
+
+else8:                                            ; preds = %exit
+  %18 = load i1, ptr %__temp_4, align 1
+  br label %exit11
+
+then9:                                            ; preds = %entry
+  %19 = fpext float %a to double
+  %20 = fadd double %b, %19
+  %21 = fcmp oeq double %20, 6.000000e+00
+  br label %exit
+
+else10:                                           ; preds = %entry
+  %22 = load i1, ptr %__temp_5, align 1
+  br label %exit
+
+exit:                                             ; preds = %else10, %then9
+  %23 = phi i1 [ %21, %then9 ], [ %22, %else10 ]
+  store i1 %23, ptr %__temp_4, align 1
+  br i1 %23, label %then7, label %else8
+
+exit11:                                           ; preds = %else8, %then7
+  %24 = phi i1 [ %17, %then7 ], [ %18, %else8 ]
+  store i1 %24, ptr %__temp_3, align 1
+  br i1 %24, label %then5, label %else6
+
+exit12:                                           ; preds = %else6, %then5
+  %25 = phi i1 [ %13, %then5 ], [ %14, %else6 ]
+  store i1 %25, ptr %__temp_2, align 1
+  br i1 %25, label %then3, label %else4
+
+exit13:                                           ; preds = %else4, %then3
+  %26 = phi i1 [ %9, %then3 ], [ %10, %else4 ]
+  store i1 %26, ptr %__temp_1, align 1
+  br i1 %26, label %then1, label %else2
+
+exit14:                                           ; preds = %else2, %then1
+  %27 = phi i1 [ %6, %then1 ], [ %7, %else2 ]
+  br i1 %27, label %then, label %else
+
+exit15:                                           ; preds = %else, %then
+  %28 = phi i32 [ 7, %then ], [ 0, %else ]
+  ret i32 %28
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

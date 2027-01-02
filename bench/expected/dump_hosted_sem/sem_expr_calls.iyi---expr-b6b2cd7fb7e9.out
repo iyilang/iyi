@@ -1,0 +1,53 @@
+Expressions: Int32
+  Def: Nil
+    name: helper
+  ClassDef: Nil
+    name: Box
+  Assign: Int32
+    target:
+      Var: Int32
+        name: r1
+    value:
+      Call: Int32
+        name: helper
+        args:
+          NumberLiteral: Int32
+            value: 1
+          NumberLiteral: Int32
+            value: 2
+        target_def: helper: Int32
+        target_body:
+          If: Int32
+            cond:
+              BoolLiteral: Bool
+                value: true
+            then:
+              Var: Int32
+                name: a
+            else:
+              Var: Int32
+                name: b
+  Assign: Box
+    target:
+      Var: Box
+        name: box
+    value:
+      Call: Box
+        name: new
+        obj:
+          Path: Box.class
+            names: [Box]
+  Assign: Int32
+    target:
+      Var: Int32
+        name: r2
+    value:
+      Call: Int32
+        name: get_val
+        obj:
+          Var: Box
+            name: box
+        target_def: get_val: Int32
+        target_body:
+          NumberLiteral: Int32
+            value: 99

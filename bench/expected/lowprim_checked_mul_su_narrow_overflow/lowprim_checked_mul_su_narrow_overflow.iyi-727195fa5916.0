@@ -1,0 +1,88 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i8 @"*multiply<Int8, UInt64>:Int8"(i8 2, i64 4294967296) #6
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable(sync)
+define internal void @__crystal_raise_overflow() #1 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #2 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i8 @"*multiply<Int8, UInt64>:Int8"(i8 %a, i64 %b) #2 {
+entry:
+  %0 = icmp slt i8 %a, 0
+  %1 = sub i8 0, %a
+  %2 = select i1 %0, i8 %1, i8 %a
+  %3 = zext i8 %2 to i64
+  %4 = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %3, i64 %b)
+  %5 = extractvalue { i64, i1 } %4, 0
+  %6 = extractvalue { i64, i1 } %4, 1
+  %7 = trunc i64 %5 to i8
+  %8 = zext i8 %7 to i64
+  %9 = icmp ne i64 %5, %8
+  %10 = or i1 %6, %9
+  %11 = call i1 @llvm.expect.i1(i1 %10, i1 false)
+  br i1 %11, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %12 = trunc i64 %5 to i8
+  %13 = zext i1 %0 to i8
+  %14 = add i8 127, %13
+  %15 = icmp ugt i8 %12, %14
+  %16 = call i1 @llvm.expect.i1(i1 %15, i1 false)
+  br i1 %16, label %overflow1, label %normal2
+
+overflow1:                                        ; preds = %normal
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal2:                                          ; preds = %normal
+  %17 = sub i8 0, %12
+  %18 = select i1 %0, i8 %17, i8 %12
+  ret i8 %18
+}
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64) #3
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(none)
+declare i1 @llvm.expect.i1(i1, i1) #4
+
+; Function Attrs: noreturn
+declare void @exit(i32) #5
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { noreturn uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #3 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #4 = { nocallback nofree nosync nounwind willreturn memory(none) }
+attributes #5 = { noreturn }
+attributes #6 = { noinline }

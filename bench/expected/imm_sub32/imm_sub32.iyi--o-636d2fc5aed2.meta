@@ -1,0 +1,13 @@
+{
+ "files": [
+  [
+   "@TMP0@/diff/exe/imm_add32-e3ad6d73.hosted",
+   "imm_sub32.iyi--o-636d2fc5aed2.0"
+  ],
+  [
+   "@TMP0@/diff/exe/spill_rotate-edc9c056.hosted",
+   "imm_sub32.iyi--o-636d2fc5aed2.1"
+  ]
+ ],
+ "program": "@TMP0@/diff/exe/imm_sub32-2c996970.hosted"
+}

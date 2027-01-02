@@ -1,0 +1,1 @@
+cc @TMP0@/pre-aarch64-apple-darwin/lowpre_fib.o -o @TMP0@/pre-aarch64-apple-darwin/lowpre_fib  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

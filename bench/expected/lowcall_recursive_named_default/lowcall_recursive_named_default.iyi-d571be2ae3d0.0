@@ -1,0 +1,130 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"Tuple(Int32, Bool)" = type { i32, i1 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %result = alloca %"Tuple(Int32, Bool)", align 8
+  %0 = alloca %"Tuple(Int32, Bool)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call %"Tuple(Int32, Bool)" @"*recursive_named_default<Int32>:Tuple(Int32, Bool)"(i32 3) #3
+  store %"Tuple(Int32, Bool)" %1, ptr %0, align 4
+  %2 = load %"Tuple(Int32, Bool)", ptr %0, align 4
+  store %"Tuple(Int32, Bool)" %2, ptr %result, align 4
+  %3 = getelementptr inbounds i8, ptr %result, i64 5
+  store i8 0, ptr %3, align 1
+  %4 = getelementptr inbounds i8, ptr %result, i64 6
+  store i16 0, ptr %4, align 2
+  %5 = getelementptr inbounds %"Tuple(Int32, Bool)", ptr %result, i32 0, i32 0
+  %6 = load i32, ptr %5, align 4
+  %7 = add i32 %6, 48
+  %8 = call i32 @putchar(i32 %7)
+  %9 = getelementptr inbounds %"Tuple(Int32, Bool)", ptr %result, i32 0, i32 1
+  %10 = load i1, ptr %9, align 1
+  br i1 %10, label %then, label %else
+
+then:                                             ; preds = %entry
+  %11 = call i32 @putchar(i32 116)
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %12 = getelementptr inbounds %"Tuple(Int32, Bool)", ptr %result, i32 0, i32 0
+  %13 = load i32, ptr %12, align 4
+  call void @exit(i32 %13)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"Tuple(Int32, Bool)" @"*recursive_named_default<Int32>:Tuple(Int32, Bool)"(i32 %n) #1 {
+alloca:
+  %flag = alloca i1, align 1
+  %0 = alloca %"Tuple(Int32, Bool)", align 8
+  %1 = alloca %"Tuple(Int32, Bool)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i1 false, ptr %flag, align 1
+  %2 = icmp eq i32 %n, 0
+  br i1 %2, label %then, label %else
+
+then:                                             ; preds = %entry
+  %3 = getelementptr inbounds %"Tuple(Int32, Bool)", ptr %0, i32 0, i32 0
+  store i32 %n, ptr %3, align 4
+  %4 = load i1, ptr %flag, align 1
+  %5 = getelementptr inbounds %"Tuple(Int32, Bool)", ptr %0, i32 0, i32 1
+  store i1 %4, ptr %5, align 1
+  br label %exit
+
+else:                                             ; preds = %entry
+  %6 = sub i32 %n, 1
+  %7 = call %"Tuple(Int32, Bool)" @"*recursive_named_default<Int32, Bool>:Tuple(Int32, Bool)"(i32 %6, i1 true)
+  store %"Tuple(Int32, Bool)" %7, ptr %1, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %8 = phi ptr [ %0, %then ], [ %1, %else ]
+  %9 = load %"Tuple(Int32, Bool)", ptr %8, align 4
+  ret %"Tuple(Int32, Bool)" %9
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"Tuple(Int32, Bool)" @"*recursive_named_default<Int32, Bool>:Tuple(Int32, Bool)"(i32 %n, i1 %flag) #1 {
+alloca:
+  %0 = alloca %"Tuple(Int32, Bool)", align 8
+  %1 = alloca %"Tuple(Int32, Bool)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %2 = icmp eq i32 %n, 0
+  br i1 %2, label %then, label %else
+
+then:                                             ; preds = %entry
+  %3 = getelementptr inbounds %"Tuple(Int32, Bool)", ptr %0, i32 0, i32 0
+  store i32 %n, ptr %3, align 4
+  %4 = getelementptr inbounds %"Tuple(Int32, Bool)", ptr %0, i32 0, i32 1
+  store i1 %flag, ptr %4, align 1
+  br label %exit
+
+else:                                             ; preds = %entry
+  %5 = sub i32 %n, 1
+  %6 = call %"Tuple(Int32, Bool)" @"*recursive_named_default<Int32, Bool>:Tuple(Int32, Bool)"(i32 %5, i1 true)
+  store %"Tuple(Int32, Bool)" %6, ptr %1, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %7 = phi ptr [ %0, %then ], [ %1, %else ]
+  %8 = load %"Tuple(Int32, Bool)", ptr %7, align 4
+  ret %"Tuple(Int32, Bool)" %8
+}
+
+declare i32 @putchar(i32)
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

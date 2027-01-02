@@ -1,0 +1,5 @@
+In superclass.iyi:1:15
+
+ 1 | class Child < Nope
+                   ^---
+Error: undefined constant Nope

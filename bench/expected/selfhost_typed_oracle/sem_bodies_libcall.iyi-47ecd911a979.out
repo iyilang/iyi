@@ -1,0 +1,17 @@
+2:1 LibDef Nil
+3:3 FunDef Nil
+4:3 FunDef Nil
+7:1 Assign Int32
+7:1 Var Int32
+7:5 Call Int32
+7:5 Path LibC
+7:14 NumberLiteral Int32
+8:1 Assign Int32
+8:1 Var Int32
+8:5 Call Int32
+8:5 Path LibC
+8:15 Out Int32
+8:19 Var Int32
+9:1 Assign Int32
+9:1 Var Int32
+9:5 Var Int32

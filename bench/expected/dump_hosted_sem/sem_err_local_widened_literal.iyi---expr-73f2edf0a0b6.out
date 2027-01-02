@@ -1,0 +1,1 @@
+ERROR: type must be Int8, not (Int32 | Int8)

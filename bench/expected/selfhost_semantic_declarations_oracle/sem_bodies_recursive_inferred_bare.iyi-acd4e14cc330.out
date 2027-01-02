@@ -1,0 +1,5 @@
+Def: recursive_inferred_bare
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: nil

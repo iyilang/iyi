@@ -1,0 +1,5 @@
+In macro_syntax.iyi:1:7
+
+ 1 | macro half(name)
+           ^
+Error: unterminated macro

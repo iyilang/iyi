@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In yield_in_block.iyi:7:1
+
+ 7 | each_pair { |x| x + 1 }
+     ^--------
+Error: expected block to return Bool, not Int32

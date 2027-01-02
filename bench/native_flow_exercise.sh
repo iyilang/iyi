@@ -21,7 +21,7 @@ LOOPS=801
 failed=0
 fail() { echo "FAIL: $*"; failed=1; }
 
-build_tool() { ./bin/iyi build -o "$(native_path "$2")" "$(native_path "src/compiler/tools/$1.iyi")" >"$WORK/build.log" 2>&1; }
+build_tool() { ./bench/lib/hosted build -o "$(native_path "$2")" "$(native_path "src/compiler/tools/$1.iyi")" >"$WORK/build.log" 2>&1; }
 flow() { "$PY" bench/native_opt_flow.py "$(native_path "$1")" "$2" 0 4000; }
 code_flow() { "$PY" bench/native_code_flow.py "$WORK/code" "$1" "$2" none 1 "$FUNCTIONS" --known "$KNOWN/known.txt" --passes "$3" --jobs 2; }
 # The code the rules of the passes and of the back end look for, at every width (bench/lib/native_rule_flow.py).

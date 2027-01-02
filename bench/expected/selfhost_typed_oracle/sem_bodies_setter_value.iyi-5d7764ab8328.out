@@ -1,0 +1,27 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Def Nil
+5:3 Def Nil
+10:1 Assign Fiber
+10:1 Var Fiber
+10:5 Call Fiber
+10:5 Path Fiber.class
+10:15 NilLiteral Nil
+11:1 Assign Fiber
+11:1 Var Fiber
+11:5 Call Fiber
+11:5 Path Fiber.class
+11:15 Var Fiber
+12:1 Call Nil
+12:1 Var Fiber
+12:14 NilLiteral Nil
+13:1 Call Fiber
+13:1 Var Fiber
+13:14 Var Fiber
+14:1 Call (Fiber | Nil)
+14:1 Var Fiber
+14:14 Cast (Fiber | Nil)
+14:14 Var Fiber
+14:19 Union (Fiber | Nil)
+14:19 Path Fiber
+14:19 Path Nil

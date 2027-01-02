@@ -1,0 +1,54 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="obj"
+    value:
+      Call name="new"
+        obj:
+          Path names=Box global=false
+  Assign
+    target:
+      Var name="box"
+    value:
+      Call name="new"
+        obj:
+          Path names=Box global=false
+  Assign
+    target:
+      Var name="pair"
+    value:
+      TupleLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+  MultiAssign
+    targets:
+      Call name="first"
+        obj:
+          Var name="obj"
+      Call name="[]"
+        obj:
+          Var name="box"
+        args:
+          NumberLiteral value="0" kind=i32
+    values:
+      NumberLiteral value="3" kind=i32
+      NumberLiteral value="4" kind=i32
+  MultiAssign
+    targets:
+      Call name="first"
+        obj:
+          Var name="obj"
+      Call name="[]"
+        obj:
+          Var name="box"
+        args:
+          NumberLiteral value="0" kind=i32
+    values:
+      Var name="pair"
+  MultiAssign
+    targets:
+      InstanceVar name="@left"
+      InstanceVar name="@right"
+    values:
+      NumberLiteral value="1" kind=i32
+      NumberLiteral value="2" kind=i32

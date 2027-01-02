@@ -1,0 +1,1 @@
+cc @TMP0@/lower_fun_unused.o -o @TMP0@/lower_fun_unused  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

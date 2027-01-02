@@ -1,0 +1,13 @@
+In main.iyi:5:6
+
+ 5 | puts Codec::Codec.name
+          ^----
+Warning: `Codec::Codec` is `Appx::Codec::Codec`: the package's own modules live under its name in its own build, as they do in a consumer's (SPEC.md III.7). The old spelling still resolves here and nowhere else - a build that requires this package has no `Codec` - so write `Appx::Codec::Codec`; `iyi fix` makes the edit
+
+In main.iyi:6:6
+
+ 6 | puts ::Codec::Codec.name
+          ^------
+Warning: `::Codec::Codec` is `::Appx::Codec::Codec`: the package's own modules live under its name in its own build, as they do in a consumer's (SPEC.md III.7). The old spelling still resolves here and nowhere else - a build that requires this package has no `::Codec` - so write `::Appx::Codec::Codec`; `iyi fix` makes the edit
+
+A total of 2 warnings were found.

@@ -1,0 +1,5 @@
+In ivar_in_value.iyi:4:19
+
+ 4 | @last : Int32 = @start + 1
+                     ^-----
+Error: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead

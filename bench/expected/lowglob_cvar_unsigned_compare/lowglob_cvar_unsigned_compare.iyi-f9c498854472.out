@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_cvar_unsigned_compare.o -o @TMP0@/lowglob_cvar_unsigned_compare  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

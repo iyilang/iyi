@@ -1,0 +1,33 @@
+In expansion_top.iyi:4:6
+
+ 4 | puts m("abc")
+          ^
+Error: expanding macro
+
+
+In expansion_top.iyi:4:6
+
+ 4 | puts m("abc")
+          ^
+Error: expanding macro
+
+
+There was a problem expanding macro 'm'
+
+Called macro defined in expansion_top.iyi:1:1
+
+ 1 | macro m(x)
+
+Which expanded to:
+
+ > 1 | "abc".upcse
+Error: undefined method 'upcse' for String
+
+Did you mean 'upcase'?
+
+String trace:
+
+  expansion_top.iyi:4
+
+    puts m("abc")
+

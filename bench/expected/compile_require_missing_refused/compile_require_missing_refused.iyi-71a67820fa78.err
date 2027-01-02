@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_require_missing_refused.iyi:2:1
+
+ 2 | require "./compile_require_missing_nothing_here"
+     ^
+Error: can't find file './compile_require_missing_nothing_here' relative to '@REPO@/bench/fixtures/compile_require_missing_refused.iyi'
+
+

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In claim_reopened_read.iyi:2:1
+
+ 2 | @[SafeReach("built in its initializer and only read")]
+     ^
+Error: @[SafeReach] on `CODES` is refused: nothing proves every thread may reach it safely. `CODES.count(4, 2)` in `codes` at claim_reopened_read.iyi:13:9 writes it (`Array#count` → `Array#<<` assigns `@size`, in `@size = @size + 1`), and it may run once a parallel task has started, behind no lock the compiler can name: the block `spawn_pooled` runs as a parallel task, at claim_reopened_read.iyi:17:5, which calls `codes`. SafeReach is proven when the state's type is Share (a `Mutex`, an `Atomic`, a `List`, a value nothing writes), when every write - and every read once a parallel task may run - is behind one lock the compiler can name (a `Mutex#lock` on a constant or a class variable), or when every write comes before the first parallel task can start: in its initializer, at module init, or in top-level code before the first spawn (SPEC.md III.4.4)

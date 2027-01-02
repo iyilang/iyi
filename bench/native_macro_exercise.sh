@@ -20,7 +20,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 NATIVE_SRC="$REPO/src/compiler/tools/compile_native.iyi"
 COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
 TARGET_FIX="$REPO/bench/fixtures/macro_target_flag.iyi"
@@ -54,9 +54,9 @@ except (OSError, subprocess.TimeoutExpired) as error:
 PY
 }
 
-echo "== 1. build the native tool (compile_native.iyi) with ./bin/iyi"
+echo "== 1. build the native tool (compile_native.iyi) with ./bench/lib/hosted"
 if ! "$IYI" build -o "$WORK_NATIVE/bin/native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/bin/native.build.log" 2>&1; then
-  echo "FAIL: ./bin/iyi could not build $NATIVE_SRC; the build said:"
+  echo "FAIL: ./bench/lib/hosted could not build $NATIVE_SRC; the build said:"
   cat "$WORK/bin/native.build.log"
   exit 1
 fi

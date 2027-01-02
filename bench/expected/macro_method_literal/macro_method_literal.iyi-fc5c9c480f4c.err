@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In macro_method_literal.iyi:2:10
+
+ 2 | {{ "a".foo }}
+            ^--
+Error: undefined macro method 'StringLiteral#foo'

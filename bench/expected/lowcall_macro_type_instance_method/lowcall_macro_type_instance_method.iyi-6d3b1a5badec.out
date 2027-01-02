@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_macro_type_instance_method.o -o @TMP0@/lowcall_macro_type_instance_method  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

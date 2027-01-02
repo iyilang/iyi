@@ -1,0 +1,20 @@
+In ivar_parameter_place.iyi:6:11
+
+ 6 | Meter.new.set(1)
+               ^--
+Error: instantiating 'Meter#set(Int32)'
+
+
+In ivar_parameter_place.iyi:2:11
+
+ 2 | def set(@start)
+             ^-----
+Error: can't infer the type of instance variable '@start' of Meter
+
+Could you add a type annotation like this
+
+    class Meter
+      @start : Type
+    end
+
+replacing `Type` with the expected type of `@start`?

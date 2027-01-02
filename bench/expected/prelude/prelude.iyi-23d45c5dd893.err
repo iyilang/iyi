@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In src/iyi/primitives.iyi:37:7
+
+ 37 | def class
+          ^----
+Error: Object#class is the library's method, and this replaces it (@REPO@/src/primitives.cr:27). A `.iyi` file may add a method to a type it did not declare — `def blank?` on `::String` is an addition — and may not redefine one it has: the definition that goes is one other code calls, so every program built with it gets this one instead. Give it a name the library does not use, or build without `--crystal`, where the type is the prelude's (SPEC.md R-3)

@@ -1,0 +1,5 @@
+In extern_unknown_argument.iyi:4:10
+
+ 4 | @[Extern(packed: true)]
+              ^
+Error: unknown Extern named argument, valid arguments are: 'union'

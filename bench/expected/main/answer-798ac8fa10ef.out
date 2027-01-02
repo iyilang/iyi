@@ -1,0 +1,8 @@
+[Wrap(T), Gen(T)]
+[Branch(T)]
+[Branch(T), Twig(T)]
+[] of ::NoReturn
+[Wrap(T), Gen(T), Own]
+[Wrap(T), Gen(T), Own]
+[Item]
+Holder(Item).class

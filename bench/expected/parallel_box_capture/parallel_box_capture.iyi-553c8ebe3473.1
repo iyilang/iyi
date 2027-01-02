@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In parallel_box_element.iyi:36:7
+
+ 36 | items.map_parallel { |b| b.n }
+            ^-----------
+Error: Array#map_parallel hands its block `Box` on other threads, several at once, and it is not Share: Box's field @n is given a setter `n=`. Make the elements Share - every field assigned only in `initialize`, what changes behind a `Mutex` (std/mutex) - or use `map`, which stays on one thread (SPEC.md III.4.4)

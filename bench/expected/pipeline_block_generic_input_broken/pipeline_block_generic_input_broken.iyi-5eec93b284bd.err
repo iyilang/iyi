@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_block_generic_input_broken.iyi:10:23
+
+ 10 | def f(a : Box, &blk : Box -> String) : String
+                            ^--
+Error: can't use Box as a Proc argument type yet, use a more specific type

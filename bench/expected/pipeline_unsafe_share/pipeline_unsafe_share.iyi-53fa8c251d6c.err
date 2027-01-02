@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_share.iyi:2:1
+
+ 2 | @[Share]
+     ^
+Error: @[Share] on `Counter` is a claim the compiler takes on trust, and `bench/fixtures/pipeline_unsafe_share.iyi` is not marked unsafe. Make its fields Share (`Atomic`, `Mutex`, `List`) and `Counter` is Share without it (SPEC.md III.4.4), or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

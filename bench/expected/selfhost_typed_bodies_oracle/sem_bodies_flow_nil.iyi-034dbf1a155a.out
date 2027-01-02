@@ -1,0 +1,23 @@
+7:1 maybe_item(Bool)|8:3 If (Item | Nil)
+7:1 maybe_item(Bool)|8:6 Var Bool
+7:1 maybe_item(Bool)|9:5 Call Item
+7:1 maybe_item(Bool)|9:5 Path Item.class
+7:1 maybe_item(Bool)|11:5 NilLiteral Nil
+2:3 score()|3:5 NumberLiteral Int32
+15:1 check_nil((Item | Nil))|16:3 If Int32
+15:1 check_nil((Item | Nil))|16:6 IsA Bool
+15:1 check_nil((Item | Nil))|16:6 Var (Item | Nil)
+15:1 check_nil((Item | Nil))|17:5 NumberLiteral Int32
+15:1 check_nil((Item | Nil))|19:5 Call Int32
+15:1 check_nil((Item | Nil))|19:5 Var Item
+23:1 check_unless((Item | Nil))|24:3 If Int32
+23:1 check_unless((Item | Nil))|24:10 Var (Item | Nil)
+23:1 check_unless((Item | Nil))|27:5 Call Int32
+23:1 check_unless((Item | Nil))|27:5 Var Item
+23:1 check_unless((Item | Nil))|25:5 NumberLiteral Int32
+31:1 check_not((Item | Nil))|32:3 If Int32
+31:1 check_not((Item | Nil))|32:6 Not Bool
+31:1 check_not((Item | Nil))|32:7 Var (Item | Nil)
+31:1 check_not((Item | Nil))|33:5 NumberLiteral Int32
+31:1 check_not((Item | Nil))|35:5 Call Int32
+31:1 check_not((Item | Nil))|35:5 Var Item

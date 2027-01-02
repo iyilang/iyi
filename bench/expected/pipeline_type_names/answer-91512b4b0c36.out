@@ -1,0 +1,16 @@
+TnBox(Int32)
+Array(Int32)
+Tuple(Int32, String)
+TnA
+0
+Array(Int32)
+TnMod
+Array(TnLeaf.class | TnMod:Module)
+Tuple(TnLeaf.class | TnMod:Module, Int32)
+Array(TnMod:Module)
+false
+NamedTuple("+": Int32)
+NamedTuple("a b": Int32, c: String)
+Array(NamedTuple("x-y": Int32, "9z": Char))
+Array(TnK | Nil)
+Tuple(Int32 | TnK, Int32)

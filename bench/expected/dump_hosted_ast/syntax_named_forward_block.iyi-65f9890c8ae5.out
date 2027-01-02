@@ -1,0 +1,63 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="handler"
+    value:
+      ProcLiteral
+        Def name="->"
+          args:
+            Arg name="n"
+              restriction:
+                Path names=Int32 global=false
+          body:
+            Var name="n"
+  Call name="named"
+    named_args:
+      NamedArgument name="value":
+        NumberLiteral value="1" kind=i32
+    block_arg:
+      Var name="handler"
+  Call name="mixed"
+    args:
+      NumberLiteral value="2" kind=i32
+    named_args:
+      NamedArgument name="value":
+        NumberLiteral value="1" kind=i32
+      NamedArgument name="extra":
+        BoolLiteral value=true
+    block_arg:
+      Var name="handler"
+  Call name="named"
+    named_args:
+      NamedArgument name="value":
+        NumberLiteral value="1" kind=i32
+    block_arg:
+      Var name="handler"
+  Call name="mixed"
+    args:
+      NumberLiteral value="2" kind=i32
+    named_args:
+      NamedArgument name="value":
+        NumberLiteral value="1" kind=i32
+      NamedArgument name="extra":
+        BoolLiteral value=true
+    block_arg:
+      Var name="handler"
+  Call name="named"
+    named_args:
+      NamedArgument name="value":
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[__arg0] splat=none:
+        Call name="to_s"
+          obj:
+            Var name="__arg0"
+  Call name="named"
+    named_args:
+      NamedArgument name="value":
+        NumberLiteral value="1" kind=i32
+    block:
+      Block args=[__arg1] splat=none:
+        Call name="to_s"
+          obj:
+            Var name="__arg1"

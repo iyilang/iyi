@@ -1,0 +1,259 @@
+module        std/traits
+source        @REPO@/src/std/traits.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           36 line(s)
+initialiser   none
+hashes
+  interface      736d1703a8259b0ec3f15c6fc28a682d
+  implementation de8a7286f3049ee50e23a60de17e9b80
+  source         9753c471e9c9fbae2265c6cda4468fd3
+imports
+  std/int — interface 81684c2e68ade2cd4bf9f2e8a67dd4fe, implementation 6390f867d72c84ca733a88ed6cc89831
+  std/float — interface 0fde96534d1f88739c5fd2fd97a0a199, implementation d9c7f1e29bdd3885ecb260be10f6ed21
+  std/tuple — interface 81684c2e68ade2cd4bf9f2e8a67dd4fe, implementation 3dbc274cf028a7388b5da9b58c1c1ce2
+library       iyi's prelude
+extend self   true
+exports
+  pub trait Comparable
+    def <(other : self) : Bool
+    def <=(other : self) : Bool
+    abstract def <=>(other : self) : Int32
+    def ==(other : self) : Bool
+    def >(other : self) : Bool
+    def >=(other : self) : Bool
+    def between?(min : self, max : self) : Bool
+    def clamp(min : self, max : self) : self
+    def clamp(range : Range) : self
+  pub trait Hashable
+    abstract def hash_key : Int32
+  pub trait Num : ::Std::Traits::Comparable
+    abstract def add(other : self) : self
+    abstract def mul(other : self) : self
+    abstract def self.one : self
+    abstract def self.zero : self
+  impl ::Std::Traits::Comparable for ::Int32
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::Int32
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::Int32
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::Int64
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::Int64
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::Int64
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::UInt8
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::UInt8
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::UInt8
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::UInt64
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::UInt64
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::UInt64
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::Float64
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::Float64
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::Float64
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::String
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Hashable for ::String
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::Char
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Hashable for ::Char
+    def hash_key : Int32
+  impl ::Std::Traits::Hashable for ::Bool
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::Int8
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::Int8
+    def self.zero : self
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::Int8
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::Int16
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::Int16
+    def self.zero : self
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::Int16
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::UInt16
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::UInt16
+    def self.zero : self
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::UInt16
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::UInt32
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::UInt32
+    def self.zero : self
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::UInt32
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::Int128
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::Int128
+    def self.zero : self
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::Int128
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::UInt128
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::UInt128
+    def self.zero : self
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::UInt128
+    def hash_key : Int32
+  impl ::Std::Traits::Comparable for ::Float32
+    def <=>(other : self) : Int32
+  impl ::Std::Traits::Num for ::Float32
+    def self.zero : self
+    def self.one : self
+    def add(other : self) : self
+    def mul(other : self) : self
+  impl ::Std::Traits::Hashable for ::Float32
+    def hash_key : Int32
+  impl ::Std::Traits::Hashable for ::Tuple(*T) forall T
+    def hash_key : Int32
+  impl ::Std::Traits::Hashable for ::NamedTuple(T) forall T
+    def hash_key : Int32
+  impl ::Std::Traits::Hashable for ::Array(T) forall T
+    def hash_key : Int32
+  impl ::Std::Traits::Hashable for ::Nil
+    def hash_key : Int32
+  impl ::Std::Traits::Hashable for ::Symbol
+    def hash_key : Int32
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies
+  Comparable#<(other : self)
+  Comparable#<=(other : self)
+  Comparable#==(other : self)
+  Comparable#>(other : self)
+  Comparable#>=(other : self)
+  Comparable#between?(min : self, max : self)
+  Comparable#clamp(min : self, max : self)
+  Comparable#clamp(range : Range)
+  Std::Traits::Comparable for Char#<=>(other : self)
+  Std::Traits::Comparable for Float32#<=>(other : self)
+  Std::Traits::Comparable for Float64#<=>(other : self)
+  Std::Traits::Comparable for Int128#<=>(other : self)
+  Std::Traits::Comparable for Int16#<=>(other : self)
+  Std::Traits::Comparable for Int32#<=>(other : self)
+  Std::Traits::Comparable for Int64#<=>(other : self)
+  Std::Traits::Comparable for Int8#<=>(other : self)
+  Std::Traits::Comparable for String#<=>(other : self)
+  Std::Traits::Comparable for UInt128#<=>(other : self)
+  Std::Traits::Comparable for UInt16#<=>(other : self)
+  Std::Traits::Comparable for UInt32#<=>(other : self)
+  Std::Traits::Comparable for UInt64#<=>(other : self)
+  Std::Traits::Comparable for UInt8#<=>(other : self)
+  Std::Traits::Hashable for Array(T)#hash_key()
+  Std::Traits::Hashable for Bool#hash_key()
+  Std::Traits::Hashable for Char#hash_key()
+  Std::Traits::Hashable for Float32#hash_key()
+  Std::Traits::Hashable for Float64#hash_key()
+  Std::Traits::Hashable for Int128#hash_key()
+  Std::Traits::Hashable for Int16#hash_key()
+  Std::Traits::Hashable for Int32#hash_key()
+  Std::Traits::Hashable for Int64#hash_key()
+  Std::Traits::Hashable for Int8#hash_key()
+  Std::Traits::Hashable for NamedTuple(T)#hash_key()
+  Std::Traits::Hashable for Nil#hash_key()
+  Std::Traits::Hashable for String#hash_key()
+  Std::Traits::Hashable for Symbol#hash_key()
+  Std::Traits::Hashable for Tuple(*T)#hash_key()
+  Std::Traits::Hashable for UInt128#hash_key()
+  Std::Traits::Hashable for UInt16#hash_key()
+  Std::Traits::Hashable for UInt32#hash_key()
+  Std::Traits::Hashable for UInt64#hash_key()
+  Std::Traits::Hashable for UInt8#hash_key()
+  Std::Traits::Num for Float32#add(other : self)
+  Std::Traits::Num for Float32#mul(other : self)
+  Std::Traits::Num for Float32#self.one()
+  Std::Traits::Num for Float32#self.zero()
+  Std::Traits::Num for Float64#add(other : self)
+  Std::Traits::Num for Float64#mul(other : self)
+  Std::Traits::Num for Float64#self.one()
+  Std::Traits::Num for Int128#add(other : self)
+  Std::Traits::Num for Int128#mul(other : self)
+  Std::Traits::Num for Int128#self.one()
+  Std::Traits::Num for Int128#self.zero()
+  Std::Traits::Num for Int16#add(other : self)
+  Std::Traits::Num for Int16#mul(other : self)
+  Std::Traits::Num for Int16#self.one()
+  Std::Traits::Num for Int16#self.zero()
+  Std::Traits::Num for Int32#add(other : self)
+  Std::Traits::Num for Int32#mul(other : self)
+  Std::Traits::Num for Int32#self.one()
+  Std::Traits::Num for Int64#add(other : self)
+  Std::Traits::Num for Int64#mul(other : self)
+  Std::Traits::Num for Int64#self.one()
+  Std::Traits::Num for Int8#add(other : self)
+  Std::Traits::Num for Int8#mul(other : self)
+  Std::Traits::Num for Int8#self.one()
+  Std::Traits::Num for Int8#self.zero()
+  Std::Traits::Num for UInt128#add(other : self)
+  Std::Traits::Num for UInt128#mul(other : self)
+  Std::Traits::Num for UInt128#self.one()
+  Std::Traits::Num for UInt128#self.zero()
+  Std::Traits::Num for UInt16#add(other : self)
+  Std::Traits::Num for UInt16#mul(other : self)
+  Std::Traits::Num for UInt16#self.one()
+  Std::Traits::Num for UInt16#self.zero()
+  Std::Traits::Num for UInt32#add(other : self)
+  Std::Traits::Num for UInt32#mul(other : self)
+  Std::Traits::Num for UInt32#self.one()
+  Std::Traits::Num for UInt32#self.zero()
+  Std::Traits::Num for UInt64#add(other : self)
+  Std::Traits::Num for UInt64#mul(other : self)
+  Std::Traits::Num for UInt64#self.one()
+  Std::Traits::Num for UInt8#add(other : self)
+  Std::Traits::Num for UInt8#mul(other : self)
+  Std::Traits::Num for UInt8#self.one()
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

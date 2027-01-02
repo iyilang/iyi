@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_struct_if_join.cross.x86_64-pc-windows-msvc.ll",
+   "lower_struct_if_join.iyi-1a7ef8b1a5ee.0"
+  ],
+  [
+   "@TMP0@/lower_struct_if_join.cross.x86_64-pc-windows-msvc.o",
+   "lower_struct_if_join.iyi-1a7ef8b1a5ee.1"
+  ]
+ ]
+}

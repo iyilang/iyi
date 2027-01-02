@@ -1,0 +1,6 @@
+String.interpolation("a") => String.class::interpolation(String) -> String [cover all]
+String.interpolation(1) => String.class::interpolation(_) -> String [cover all]
+String.interpolation("a", 1) => ok
+String.interpolation("a", 1, "b", true, 2) => ok
+ProbeErr.pick("a") => ProbeErr.class::pick(String) -> Int32 [cover all]
+boom(1) => main::boom(Int32) -> Int32 [cover all]

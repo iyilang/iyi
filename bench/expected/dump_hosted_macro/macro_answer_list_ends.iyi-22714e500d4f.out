@@ -1,0 +1,4 @@
+site 0 MacroExpression 2:3 text="true"
+site 1 MacroExpression 2:20 text="false"
+site 2 MacroExpression 3:3 text="Error"
+output text="  true false\n  Error\n"

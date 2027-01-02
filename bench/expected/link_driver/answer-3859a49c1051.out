@@ -1,0 +1,3 @@
+add_numbers(40, 2) = 42 [OK]
+factorial(5) = 120 [OK]
+EMITTED OBJECT EXECUTION VERIFIED SUCCESSFULLY!

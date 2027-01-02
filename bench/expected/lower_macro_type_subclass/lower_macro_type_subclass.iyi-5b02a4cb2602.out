@@ -1,0 +1,1 @@
+cc @TMP0@/lower_macro_type_subclass.o -o @TMP0@/lower_macro_type_subclass  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_err_generic_parent_new.iyi:9:16
+
+ 9 | SemGpFixed.new("x")
+                    ^
+Error: expected argument #1 to 'SemGpFixed.new' to be Int32, not String
+
+Overloads are:
+ - SemGpFixed.new(value : T)

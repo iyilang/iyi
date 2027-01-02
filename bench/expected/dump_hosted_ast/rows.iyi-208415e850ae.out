@@ -1,0 +1,7 @@
+ModuleDef
+  name:
+    Path names=M global=false
+  body:
+    Def name="g"
+      body:
+        Nop

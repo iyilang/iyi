@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In unimported_module.iyi:1:6
+
+ 1 | puts Shop::Stock.label("pen")
+          ^----------
+Error: undefined constant Shop::Stock
+
+`Shop::Stock` is module `shop/stock`, which this file has not imported: `import shop/stock` (SPEC.md R-2b)

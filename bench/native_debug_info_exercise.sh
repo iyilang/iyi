@@ -25,7 +25,7 @@ REPO_NATIVE="$(native_path "$REPO")" || exit 1
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-debug-info.XXXXXX")" || exit 1
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 trap 'rm -rf "$WORK"' EXIT INT TERM
-HOSTED="${IYI_COMPILER:-$REPO/bin/iyi}"
+HOSTED="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 export IYI_PATH="$REPO_NATIVE/src"
 export IYI_CACHE_DIR="$WORK_NATIVE/cache"
 status=0

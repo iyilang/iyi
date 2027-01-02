@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_err_generic_parent_renamed_new.iyi:9:21
+
+ 9 | SemGpRen(Int32).new("x")
+                         ^
+Error: expected argument #1 to 'SemGpRen(Int32).new' to be Int32, not String
+
+Overloads are:
+ - SemGpRen(U).new(value : T)

@@ -1,0 +1,1 @@
+cc @TMP0@/lower_proc_union_name.o -o @TMP0@/lower_proc_union_name  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_unit/outside_alias.iyi:7:5
+
+ 7 | x : App::HiddenType::Num = 5
+         ^-------------------
+Error: App::HiddenType does not export App::HiddenType::Num. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2

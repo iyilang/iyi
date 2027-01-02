@@ -1,0 +1,4 @@
+1:1 Def Nil
+9:1 Assign Int32
+9:1 Var Int32
+9:9 Call Int32

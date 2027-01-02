@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/asm_generated_5-471f56ec.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "asm_generated_5/asm_generated_5.iyi--o-e294a7d53976" "$@"

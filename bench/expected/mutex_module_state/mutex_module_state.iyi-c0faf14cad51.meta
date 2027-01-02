@@ -1,0 +1,17 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/mutex_module_state_copied.iyi",
+   "mutex_module_state.iyi-c0faf14cad51.0"
+  ],
+  [
+   "@TMP0@/boundary/mutex_module_state_stored.iyi",
+   "mutex_module_state.iyi-c0faf14cad51.1"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_whole.native-boundary-compiler",
+   "mutex_module_state.iyi-c0faf14cad51.2.gz"
+  ]
+ ],
+ "program": "@TMP0@/boundary/mutex_module_state.hosted"
+}

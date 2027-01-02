@@ -1,0 +1,83 @@
+(Array(UInt8) | Std::Base32::Base32Error) [104, 101, 108, 108, 111]
+(Array(UInt8) | Std::Base32::Base32Error) [104, 101, 108, 108, 111]
+String "OBSWC4Q="
+String "OBSWC4Q"
+String "hi"
+String "hi"
+(Std::Base64::Base64Error | String) "hi"
+(Std::Base64::Base64Error | String) "hi"
+(Array(UInt8) | Std::Base64::Base64Error) [104, 105]
+(Array(UInt8) | Std::Base64::Base64Error) [104, 105]
+String "aMOpbGxv"
+String "aMOpbGxv"
+String "YXBwbGU="
+String "QQHI"
+String "aMOpbGxv"
+String "aMOpbGxv"
+UInt32 3330948285
+UInt32 2838417488
+String "c68a3cbd"
+String "a92ed050"
+String "pear,fig,apple\npear,fig\napple"
+String "apple"
+Array(Array(String)) [["a", "b"], ["1", "x,y"]]
+Array(Array(String)) [["a", "b"], ["1", "x,y"]]
+String "&lt;a href=&quot;x&quot;&gt;&amp;amp;"
+String "&lt;a href=&quot;x&quot;&gt;&amp;amp;"
+Int32 -1
+Int32 -1
+String "<a href=\"x\">&"
+String "<a href=\"x\">&"
+String "[pear]\npear=pear\nfig=fig\napple=apple\n\n[fig]\npear=apple\n\n[apple]\npear=pear\nfig=fig\napple=apple\n\n"
+String "[pear]\npear = pear\nfig = fig\napple = apple\n\n[fig]\npear = apple\n\n[apple]\npear = pear\nfig = fig\napple = apple\n\n"
+Hash(String, Hash(String, String)) {"a" => {"b" => "1"}}
+Hash(String, Hash(String, String)) {"a" => {"b" => "1"}}
+Int32 3
+Int32 3
+(String | Nil) "foo"
+(String | Nil) "foo"
+Int32 3
+Int32 3
+Bool true
+Bool true
+Array(String) [".htm", ".html"]
+Array(String) [".htm", ".html"]
+String "text/html"
+String "text/html"
+(String | Nil) "text/html"
+(String | Nil) "text/html"
+(Tuple(String, Hash(String, String)) | Nil) {"text/html", {"charset" => "utf-8"}}
+(Tuple(String, Hash(String, String)) | Nil) {"text/html", {"charset" => "utf-8"}}
+String "text/html; charset=utf-8"
+String "text/html; charset=utf-8"
+Int32 0
+Int32 1
+Bool true
+Bool false
+Std::SemanticVersion::SemanticVersion 2.0.0
+Std::SemanticVersion::SemanticVersion 2.0.0
+Std::SemanticVersion::SemanticVersion 1.3.0
+Std::SemanticVersion::SemanticVersion 1.3.0
+Std::SemanticVersion::SemanticVersion 1.2.3
+Std::SemanticVersion::SemanticVersion 1.2.4
+Std::SemanticVersion::SemanticVersion 1.2.3-rc.1+fig
+Std::SemanticVersion::SemanticVersion 3.2.3
+Std::SemanticVersion::SemanticVersion 2.0.1
+(Std::SemanticVersion::SemanticVersion | Nil) nil
+(Std::SemanticVersion::SemanticVersion | Nil) 2.0.1
+String "1.2.3"
+String "1.2.3-rc.1+b5"
+Bool false
+Bool true
+String "apple"
+String "pear fig apple"
+String "apple"
+String "fig"
+(Array(String) | Std::Shlex::ShlexError) ["a", "b c", "d"]
+(Array(String) | Std::Shlex::ShlexError) ["a", "b c", "d"]
+Bool true
+Array(UInt8) [18, 62, 69, 103, 232, 155, 66, 211, 164, 86, 66, 102, 20, 23, 64, 0]
+Std::Uuid::UUID 123e4567-e89b-42d3-a456-426614174000
+Std::Uuid::UUID 123e4567-e89b-42d3-a456-426614174000
+String "123e4567-e89b-42d3-a456-426614174000"
+Int32 4

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_with_yield_union.iyi:20:26
+
+ 20 | puts tc_wy_union(true) { v }
+                               ^
+Error: undefined local variable or method 'v' for (TcWyUa | TcWyUb) (with ... yield) and top-level (current scope)

@@ -1,0 +1,1 @@
+ERROR: can't implement Show for Pair(Int32, String) alone: iyi has no specialised impls, so a trait is implemented for Pair once, for every instantiation. Write `impl Show for Pair(A, B) forall A, B`

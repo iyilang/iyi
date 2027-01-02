@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In letters_near_type.iyi:5:6
+
+ 5 | "ğ"; ÖLÇÜ.new
+          ^---
+Error: undefined constant ÖLÇÜ
+
+Did you mean 'Ölçü'?

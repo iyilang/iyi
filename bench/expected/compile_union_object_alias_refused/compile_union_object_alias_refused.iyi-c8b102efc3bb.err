@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_union_object_alias_refused.iyi:4:23
+
+ 4 | alias Mixed = Int32 | Object
+                           ^-----
+Error: can't use Object in unions yet, use a more specific type

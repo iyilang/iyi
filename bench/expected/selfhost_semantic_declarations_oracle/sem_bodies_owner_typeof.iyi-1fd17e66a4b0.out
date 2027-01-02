@@ -1,0 +1,16 @@
+Def: values
+  visibility: public
+  abstract: false
+  args: [items = [1, 2]]
+  return_type: nil
+Type: Bag (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  parents: [Reference]
+  Def: self.build
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Bag(T)

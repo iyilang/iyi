@@ -1,0 +1,1 @@
+cc @TMP0@/lower_keyword_predicates.o -o @TMP0@/lower_keyword_predicates  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

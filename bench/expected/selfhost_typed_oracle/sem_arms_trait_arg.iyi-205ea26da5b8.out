@@ -1,0 +1,12 @@
+1:1 TraitDef Nil
+4:1 ClassDef Nil
+7:1 ClassDef Nil
+10:1 ImplDef Nil
+13:1 ImplDef Nil
+16:1 Def Nil
+20:1 Def Nil
+24:1 Def Nil
+28:1 Call Nil
+28:6 Call String
+28:11 Call (A | B)
+28:16 BoolLiteral Bool

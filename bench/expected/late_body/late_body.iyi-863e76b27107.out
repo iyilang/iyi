@@ -1,0 +1,5 @@
+before: size 1, align 1, field 1 at 1, 1 leaves
+two before: 2, 2 leaves
+after: size 24, align 8, field 1 at 8, 3 leaves
+again: size 24, align 8, field 1 at 8, 3 leaves
+two after: 48, 6 leaves

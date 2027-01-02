@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_recursive_named_inferred.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_recursive_named_inferred.iyi-673f2abe8f3a.0"
+  ],
+  [
+   "@TMP0@/lowcall_recursive_named_inferred.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_recursive_named_inferred.iyi-673f2abe8f3a.1"
+  ]
+ ]
+}

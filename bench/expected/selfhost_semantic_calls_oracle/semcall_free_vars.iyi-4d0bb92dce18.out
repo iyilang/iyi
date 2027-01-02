@@ -1,0 +1,5 @@
+Slot.pair(1, 2) => ok
+Slot.pair("a", "b") => ok
+Slot.pair(1) => error: wrong number of arguments for 'Slot.pair' (given 1, expected 2)
+Slot.pair(1, 2, 3) => error: wrong number of arguments for 'Slot.pair' (given 3, expected 2)
+Slot.unbound(1) => error: undefined constant T

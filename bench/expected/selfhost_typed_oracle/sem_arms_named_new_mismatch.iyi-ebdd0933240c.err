@@ -1,0 +1,1 @@
+ERROR: expected argument 'buffer_size' to 'Stream.new' to be Int32, not String

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unread_typed_block_splat_arity_broken.iyi:6:10
+
+ 6 | puts one { |a, b, *r| a }
+              ^
+Error: too many block parameters (given 2+, expected maximum 1)

@@ -1,0 +1,12 @@
+In instance_variable.iyi:7:6
+
+ 7 | Held.new
+          ^--
+Error: instantiating 'Held.new()'
+
+
+In instance_variable.iyi:3:14
+
+ 3 | @count = make
+              ^---
+Error: undefined local variable or method 'make' for Held

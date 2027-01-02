@@ -1,0 +1,1411 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%Large = type { i8, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }
+%"(Int32 | Large)" = type { i32, [18 x i64] }
+%Pair = type { i8, i64 }
+%Holey = type { %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair, %Pair }
+%Box = type { i32, %Large }
+%Left = type { i32 }
+%Right = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Left:type_id" = internal constant i32 6
+@"Right:type_id" = internal constant i32 7
+@"Large:type_id" = internal constant i32 36
+@"Int32:type_id" = internal constant i32 14
+@"Box:type_id" = internal constant i32 8
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %first = alloca %Large, align 8
+  %sum = alloca i64, align 8
+  %same = alloca i64, align 8
+  %bumped = alloca %Large, align 8
+  %via = alloca %Large, align 8
+  %picked = alloca %"(Int32 | Large)", align 8
+  %joined = alloca %Large, align 8
+  %other = alloca %"(Int32 | Large)", align 8
+  %held = alloca i64, align 8
+  %__temp_7 = alloca i1, align 1
+  %__temp_6 = alloca i1, align 1
+  %__temp_5 = alloca i1, align 1
+  %__temp_4 = alloca i1, align 1
+  %__temp_3 = alloca i1, align 1
+  %__temp_2 = alloca i1, align 1
+  %__temp_1 = alloca i1, align 1
+  %0 = alloca %Large, align 8
+  %1 = alloca %Large, align 8
+  %2 = alloca %Large, align 8
+  %3 = alloca %Large, align 8
+  %4 = alloca %Large, align 8
+  %5 = alloca %Large, align 8
+  %6 = alloca %Large, align 8
+  %7 = alloca %Pair, align 8
+  %8 = alloca %Holey, align 8
+  %9 = alloca %Holey, align 8
+  %10 = alloca %"(Int32 | Large)", align 8
+  %11 = alloca %Large, align 8
+  %12 = alloca %"(Int32 | Large)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @"*make<Int64>:Large"(i64 2, ptr %0) #6
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %first, ptr align 8 %0, i64 144, i1 false)
+  %13 = getelementptr inbounds i8, ptr %first, i64 1
+  store i8 0, ptr %13, align 1
+  %14 = getelementptr inbounds i8, ptr %first, i64 2
+  store i16 0, ptr %14, align 2
+  %15 = getelementptr inbounds i8, ptr %first, i64 4
+  store i32 0, ptr %15, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %1, ptr align 8 %first, i64 144, i1 false)
+  call void @"*make<Int64>:Large"(i64 4, ptr %2) #6
+  %16 = call i64 @"*total<Large, Large>:Int64"(ptr %1, ptr %2) #6
+  store i64 %16, ptr %sum, align 8
+  %17 = call i64 @"*total<Large, Large>:Int64"(ptr %first, ptr %first) #6
+  store i64 %17, ptr %same, align 8
+  call void @"*make<Int64>:Large"(i64 0, ptr %3) #6
+  call void @"*Large#bump<Large>:Large"(ptr %first, ptr %3, ptr %4) #6
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %bumped, ptr align 8 %4, i64 144, i1 false)
+  %18 = getelementptr inbounds i8, ptr %bumped, i64 1
+  store i8 0, ptr %18, align 1
+  %19 = getelementptr inbounds i8, ptr %bumped, i64 2
+  store i16 0, ptr %19, align 2
+  %20 = getelementptr inbounds i8, ptr %bumped, i64 4
+  store i32 0, ptr %20, align 4
+  %21 = call ptr @"*pick<Bool>:(Left | Right)"(i1 true) #6
+  %22 = load i32, ptr %21, align 4
+  %23 = load i32, ptr @"Large:type_id", align 4
+  %24 = load i32, ptr @"Left:type_id", align 4
+  %25 = icmp eq i32 %24, %22
+  %26 = load i32, ptr @"Large:type_id", align 4
+  %27 = icmp eq i32 %26, %23
+  %28 = and i1 %25, %27
+  br i1 %28, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  call void @"*Left#take<Large>:Large"(ptr %21, ptr %first, ptr %5) #6
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %29 = load i32, ptr @"Right:type_id", align 4
+  %30 = icmp eq i32 %29, %22
+  %31 = load i32, ptr @"Large:type_id", align 4
+  %32 = icmp eq i32 %31, %23
+  %33 = and i1 %30, %32
+  br i1 %33, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def1, %current_def
+  %34 = phi ptr [ %5, %current_def ], [ %6, %current_def1 ]
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %via, ptr align 8 %34, i64 144, i1 false)
+  %35 = getelementptr inbounds i8, ptr %via, i64 1
+  store i8 0, ptr %35, align 1
+  %36 = getelementptr inbounds i8, ptr %via, i64 2
+  store i16 0, ptr %36, align 2
+  %37 = getelementptr inbounds i8, ptr %via, i64 4
+  store i32 0, ptr %37, align 4
+  %38 = call %Pair @"*Pair::new<Int8, Int64>:Pair"(i8 1, i64 2) #6
+  store %Pair %38, ptr %7, align 8
+  %39 = load %Pair, ptr %7, align 8
+  call void @"*Holey::new<Pair>:Holey"(%Pair %39, ptr %8) #6
+  call void @"*keep<Holey>:Holey"(ptr %8, ptr %9) #6
+  call void @"*choose<Bool>:(Int32 | Large)"(i1 true, ptr %10) #6
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %picked, ptr align 8 %10, i64 152, i1 false)
+  %40 = getelementptr inbounds i8, ptr %picked, i64 4
+  store i32 0, ptr %40, align 4
+  call void @"*either<Bool, Large, Large>:Large"(i1 false, ptr %first, ptr %bumped, ptr %11) #6
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %joined, ptr align 8 %11, i64 144, i1 false)
+  %41 = getelementptr inbounds i8, ptr %joined, i64 1
+  store i8 0, ptr %41, align 1
+  %42 = getelementptr inbounds i8, ptr %joined, i64 2
+  store i16 0, ptr %42, align 2
+  %43 = getelementptr inbounds i8, ptr %joined, i64 4
+  store i32 0, ptr %43, align 4
+  call void @"*mixed<Bool, Large>:(Int32 | Large)"(i1 false, ptr %first, ptr %12) #6
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %other, ptr align 8 %12, i64 152, i1 false)
+  %44 = getelementptr inbounds i8, ptr %other, i64 4
+  store i32 0, ptr %44, align 4
+  %45 = call ptr @"*Box::new<Large>:Box"(ptr %bumped) #6
+  %46 = getelementptr inbounds %Box, ptr %45, i32 0, i32 1
+  %47 = call i64 @"*total<Large, Large>:Int64"(ptr %46, ptr %first) #6
+  store i64 %47, ptr %held, align 8
+  %48 = load i64, ptr %sum, align 8
+  %49 = icmp eq i64 %48, 8
+  store i1 %49, ptr %__temp_7, align 1
+  br i1 %49, label %then15, label %else16
+
+current_def1:                                     ; preds = %next_def
+  call void @"*Right#take<Large>:Large"(ptr %21, ptr %first, ptr %6) #6
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  unreachable
+
+then:                                             ; preds = %exit23
+  br label %exit24
+
+else:                                             ; preds = %exit23
+  br label %exit24
+
+then3:                                            ; preds = %exit22
+  %50 = load i64, ptr %held, align 8
+  %51 = icmp eq i64 %50, 6
+  br label %exit23
+
+else4:                                            ; preds = %exit22
+  %52 = load i1, ptr %__temp_1, align 1
+  br label %exit23
+
+then5:                                            ; preds = %exit21
+  %53 = getelementptr inbounds %"(Int32 | Large)", ptr %other, i32 0, i32 0
+  %54 = load i32, ptr %53, align 4
+  %55 = load i32, ptr @"Int32:type_id", align 4
+  %56 = icmp eq i32 %55, %54
+  br label %exit22
+
+else6:                                            ; preds = %exit21
+  %57 = load i1, ptr %__temp_2, align 1
+  br label %exit22
+
+then7:                                            ; preds = %exit20
+  %58 = getelementptr inbounds %Large, ptr %joined, i32 0, i32 17
+  %59 = load i64, ptr %58, align 8
+  %60 = icmp eq i64 %59, 3
+  br label %exit21
+
+else8:                                            ; preds = %exit20
+  %61 = load i1, ptr %__temp_3, align 1
+  br label %exit21
+
+then9:                                            ; preds = %exit19
+  %62 = getelementptr inbounds %"(Int32 | Large)", ptr %picked, i32 0, i32 0
+  %63 = load i32, ptr %62, align 4
+  %64 = load i32, ptr @"Large:type_id", align 4
+  %65 = icmp eq i32 %64, %63
+  br label %exit20
+
+else10:                                           ; preds = %exit19
+  %66 = load i1, ptr %__temp_4, align 1
+  br label %exit20
+
+then11:                                           ; preds = %exit18
+  %67 = getelementptr inbounds %Large, ptr %via, i32 0, i32 17
+  %68 = load i64, ptr %67, align 8
+  %69 = icmp eq i64 %68, 4
+  br label %exit19
+
+else12:                                           ; preds = %exit18
+  %70 = load i1, ptr %__temp_5, align 1
+  br label %exit19
+
+then13:                                           ; preds = %exit17
+  %71 = getelementptr inbounds %Large, ptr %bumped, i32 0, i32 17
+  %72 = load i64, ptr %71, align 8
+  %73 = icmp eq i64 %72, 3
+  br label %exit18
+
+else14:                                           ; preds = %exit17
+  %74 = load i1, ptr %__temp_6, align 1
+  br label %exit18
+
+then15:                                           ; preds = %exit
+  %75 = load i64, ptr %same, align 8
+  %76 = icmp eq i64 %75, 6
+  br label %exit17
+
+else16:                                           ; preds = %exit
+  %77 = load i1, ptr %__temp_7, align 1
+  br label %exit17
+
+exit17:                                           ; preds = %else16, %then15
+  %78 = phi i1 [ %76, %then15 ], [ %77, %else16 ]
+  store i1 %78, ptr %__temp_6, align 1
+  br i1 %78, label %then13, label %else14
+
+exit18:                                           ; preds = %else14, %then13
+  %79 = phi i1 [ %73, %then13 ], [ %74, %else14 ]
+  store i1 %79, ptr %__temp_5, align 1
+  br i1 %79, label %then11, label %else12
+
+exit19:                                           ; preds = %else12, %then11
+  %80 = phi i1 [ %69, %then11 ], [ %70, %else12 ]
+  store i1 %80, ptr %__temp_4, align 1
+  br i1 %80, label %then9, label %else10
+
+exit20:                                           ; preds = %else10, %then9
+  %81 = phi i1 [ %65, %then9 ], [ %66, %else10 ]
+  store i1 %81, ptr %__temp_3, align 1
+  br i1 %81, label %then7, label %else8
+
+exit21:                                           ; preds = %else8, %then7
+  %82 = phi i1 [ %60, %then7 ], [ %61, %else8 ]
+  store i1 %82, ptr %__temp_2, align 1
+  br i1 %82, label %then5, label %else6
+
+exit22:                                           ; preds = %else6, %then5
+  %83 = phi i1 [ %56, %then5 ], [ %57, %else6 ]
+  store i1 %83, ptr %__temp_1, align 1
+  br i1 %83, label %then3, label %else4
+
+exit23:                                           ; preds = %else4, %then3
+  %84 = phi i1 [ %51, %then3 ], [ %52, %else4 ]
+  br i1 %84, label %then, label %else
+
+exit24:                                           ; preds = %else, %then
+  %85 = phi i32 [ 7, %then ], [ 1, %else ]
+  call void @exit(i32 %85)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable(sync)
+define internal void @__crystal_raise_overflow() #1 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #2 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*make<Int64>:Large"(i64 %seed, ptr noalias %return) #2 {
+alloca:
+  %0 = alloca %Large, align 8
+  %1 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %2 = icmp eq i64 %seed, 0
+  br i1 %2, label %then, label %else
+
+then:                                             ; preds = %entry
+  call void @"*Large::new<Int64>:Large"(i64 %seed, ptr %0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %0, i64 144, i1 false)
+  %3 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %3, align 1
+  %4 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %4, align 2
+  %5 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %5, align 4
+  ret void
+
+else:                                             ; preds = %entry
+  %6 = add i64 %seed, 1
+  call void @"*Large::new<Int64>:Large"(i64 %6, ptr %1)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %1, i64 144, i1 false)
+  %7 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %7, align 1
+  %8 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %8, align 2
+  %9 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %9, align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*Large::new<Int64>:Large"(i64 %value, ptr noalias %return) #2 {
+alloca:
+  %_ = alloca %Large, align 8
+  %0 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Large, ptr null, i32 1) to i64), i1 false)
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %_, ptr align 8 %0, i64 144, i1 false)
+  %1 = getelementptr inbounds i8, ptr %_, i64 1
+  store i8 0, ptr %1, align 1
+  %2 = getelementptr inbounds i8, ptr %_, i64 2
+  store i16 0, ptr %2, align 2
+  %3 = getelementptr inbounds i8, ptr %_, i64 4
+  store i32 0, ptr %3, align 4
+  %4 = call i64 @"*Large#initialize<Int64>:Int64"(ptr %_, i64 %value)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %_, i64 144, i1 false)
+  %5 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %5, align 1
+  %6 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %6, align 2
+  %7 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %7, align 4
+  ret void
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #3
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.memmove.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg) #4
+
+; Function Attrs: uwtable(sync)
+define internal i64 @"*Large#initialize<Int64>:Int64"(ptr %self, i64 %value) #2 {
+entry:
+  %0 = getelementptr inbounds %Large, ptr %self, i32 0, i32 0
+  store i8 1, ptr %0, align 1
+  %1 = getelementptr inbounds %Large, ptr %self, i32 0, i32 1
+  store i64 %value, ptr %1, align 8
+  %2 = getelementptr inbounds %Large, ptr %self, i32 0, i32 2
+  store i64 %value, ptr %2, align 8
+  %3 = getelementptr inbounds %Large, ptr %self, i32 0, i32 3
+  store i64 %value, ptr %3, align 8
+  %4 = getelementptr inbounds %Large, ptr %self, i32 0, i32 4
+  store i64 %value, ptr %4, align 8
+  %5 = getelementptr inbounds %Large, ptr %self, i32 0, i32 5
+  store i64 %value, ptr %5, align 8
+  %6 = getelementptr inbounds %Large, ptr %self, i32 0, i32 6
+  store i64 %value, ptr %6, align 8
+  %7 = getelementptr inbounds %Large, ptr %self, i32 0, i32 7
+  store i64 %value, ptr %7, align 8
+  %8 = getelementptr inbounds %Large, ptr %self, i32 0, i32 8
+  store i64 %value, ptr %8, align 8
+  %9 = getelementptr inbounds %Large, ptr %self, i32 0, i32 9
+  store i64 %value, ptr %9, align 8
+  %10 = getelementptr inbounds %Large, ptr %self, i32 0, i32 10
+  store i64 %value, ptr %10, align 8
+  %11 = getelementptr inbounds %Large, ptr %self, i32 0, i32 11
+  store i64 %value, ptr %11, align 8
+  %12 = getelementptr inbounds %Large, ptr %self, i32 0, i32 12
+  store i64 %value, ptr %12, align 8
+  %13 = getelementptr inbounds %Large, ptr %self, i32 0, i32 13
+  store i64 %value, ptr %13, align 8
+  %14 = getelementptr inbounds %Large, ptr %self, i32 0, i32 14
+  store i64 %value, ptr %14, align 8
+  %15 = getelementptr inbounds %Large, ptr %self, i32 0, i32 15
+  store i64 %value, ptr %15, align 8
+  %16 = getelementptr inbounds %Large, ptr %self, i32 0, i32 16
+  store i64 %value, ptr %16, align 8
+  %17 = getelementptr inbounds %Large, ptr %self, i32 0, i32 17
+  store i64 %value, ptr %17, align 8
+  ret i64 %value
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg) #4
+
+; Function Attrs: uwtable(sync)
+define internal i64 @"*total<Large, Large>:Int64"(ptr %a, ptr %b) #2 {
+alloca:
+  %a1 = alloca %Large, align 8
+  %b2 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %a1, ptr align 8 %a, i64 144, i1 false)
+  %0 = getelementptr inbounds i8, ptr %a1, i64 1
+  store i8 0, ptr %0, align 1
+  %1 = getelementptr inbounds i8, ptr %a1, i64 2
+  store i16 0, ptr %1, align 2
+  %2 = getelementptr inbounds i8, ptr %a1, i64 4
+  store i32 0, ptr %2, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %b2, ptr align 8 %b, i64 144, i1 false)
+  %3 = getelementptr inbounds %Large, ptr %a1, i32 0, i32 17
+  %4 = load i64, ptr %3, align 8
+  %5 = icmp eq i64 %4, 0
+  br i1 %5, label %then, label %else
+
+then:                                             ; preds = %entry
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %a1, ptr align 8 %b2, i64 144, i1 false)
+  %6 = getelementptr inbounds i8, ptr %a1, i64 1
+  store i8 0, ptr %6, align 1
+  %7 = getelementptr inbounds i8, ptr %a1, i64 2
+  store i16 0, ptr %7, align 2
+  %8 = getelementptr inbounds i8, ptr %a1, i64 4
+  store i32 0, ptr %8, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %9 = getelementptr inbounds %Large, ptr %a1, i32 0, i32 17
+  %10 = load i64, ptr %9, align 8
+  %11 = getelementptr inbounds %Large, ptr %b2, i32 0, i32 17
+  %12 = load i64, ptr %11, align 8
+  %13 = add i64 %10, %12
+  ret i64 %13
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*Large#bump<Large>:Large"(ptr %self, ptr %other, ptr noalias %return) #2 {
+alloca:
+  %other1 = alloca %Large, align 8
+  %0 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %other1, ptr align 8 %other, i64 144, i1 false)
+  %1 = getelementptr inbounds %Large, ptr %self, i32 0, i32 17
+  %2 = load i64, ptr %1, align 8
+  %3 = getelementptr inbounds %Large, ptr %other1, i32 0, i32 17
+  %4 = load i64, ptr %3, align 8
+  %5 = add i64 %2, %4
+  call void @"*Large::new<Int64>:Large"(i64 %5, ptr %0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %0, i64 144, i1 false)
+  %6 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %6, align 1
+  %7 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %7, align 2
+  %8 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %8, align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*pick<Bool>:(Left | Right)"(i1 %left) #2 {
+entry:
+  br i1 %left, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @"*Left^Reference::new:Left"()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = call ptr @"*Right^Reference::new:Right"()
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %2 = phi ptr [ %0, %then ], [ %1, %else ]
+  ret ptr %2
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Left^Reference::new:Left"() #2 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Left, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Left, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Left, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Left:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Right^Reference::new:Right"() #2 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Right, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Right, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Right, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Right:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*Left#take<Large>:Large"(ptr %self, ptr %value, ptr noalias %return) #2 {
+alloca:
+  %value1 = alloca %Large, align 8
+  %0 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %value1, ptr align 8 %value, i64 144, i1 false)
+  %1 = getelementptr inbounds %Large, ptr %value1, i32 0, i32 17
+  %2 = load i64, ptr %1, align 8
+  %3 = add i64 %2, 1
+  call void @"*Large::new<Int64>:Large"(i64 %3, ptr %0)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %0, i64 144, i1 false)
+  %4 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %4, align 1
+  %5 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %5, align 2
+  %6 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %6, align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*Right#take<Large>:Large"(ptr %self, ptr %value, ptr noalias %return) #2 {
+alloca:
+  %value1 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %value1, ptr align 8 %value, i64 144, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %value1, i64 144, i1 false)
+  %0 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %0, align 1
+  %1 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %1, align 2
+  %2 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %2, align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal %Pair @"*Pair::new<Int8, Int64>:Pair"(i8 %small, i64 %wide) #2 {
+alloca:
+  %_ = alloca %Pair, align 8
+  %0 = alloca %Pair, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Pair, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Pair, ptr %0, align 8
+  store %Pair %1, ptr %_, align 8
+  %2 = getelementptr inbounds i8, ptr %_, i64 1
+  store i8 0, ptr %2, align 1
+  %3 = getelementptr inbounds i8, ptr %_, i64 2
+  store i16 0, ptr %3, align 2
+  %4 = getelementptr inbounds i8, ptr %_, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = call i64 @"*Pair#initialize<Int8, Int64>:Int64"(ptr %_, i8 %small, i64 %wide)
+  %6 = load %Pair, ptr %_, align 8
+  ret %Pair %6
+}
+
+; Function Attrs: uwtable(sync)
+define internal i64 @"*Pair#initialize<Int8, Int64>:Int64"(ptr %self, i8 %small, i64 %wide) #2 {
+entry:
+  %0 = getelementptr inbounds %Pair, ptr %self, i32 0, i32 0
+  store i8 %small, ptr %0, align 1
+  %1 = getelementptr inbounds %Pair, ptr %self, i32 0, i32 1
+  store i64 %wide, ptr %1, align 8
+  ret i64 %wide
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*Holey::new<Pair>:Holey"(%Pair %pair, ptr noalias %return) #2 {
+alloca:
+  %_ = alloca %Holey, align 8
+  %pair1 = alloca %Pair, align 8
+  %0 = alloca %Holey, align 8
+  %1 = alloca %Holey, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %Pair %pair, ptr %pair1, align 8
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Holey, ptr null, i32 1) to i64), i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %1, ptr align 8 %0, i64 1040, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %_, i8 0, i64 1040, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %_, ptr align 8 %1, i64 1040, i1 false)
+  %2 = load %Pair, ptr %pair1, align 8
+  %3 = call %Pair @"*Holey#initialize<Pair>:Pair"(ptr %_, %Pair %2)
+  call void @llvm.memset.p0.i64(ptr align 8 %return, i8 0, i64 1040, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %_, i64 1040, i1 false)
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal %Pair @"*Holey#initialize<Pair>:Pair"(ptr %self, %Pair %pair) #2 {
+alloca:
+  %pair1 = alloca %Pair, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %Pair %pair, ptr %pair1, align 8
+  %0 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 0
+  %1 = load %Pair, ptr %pair1, align 8
+  store %Pair %1, ptr %0, align 8
+  %2 = getelementptr inbounds i8, ptr %0, i64 1
+  store i8 0, ptr %2, align 1
+  %3 = getelementptr inbounds i8, ptr %0, i64 2
+  store i16 0, ptr %3, align 2
+  %4 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %4, align 4
+  %5 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 1
+  %6 = load %Pair, ptr %pair1, align 8
+  store %Pair %6, ptr %5, align 8
+  %7 = getelementptr inbounds i8, ptr %5, i64 1
+  store i8 0, ptr %7, align 1
+  %8 = getelementptr inbounds i8, ptr %5, i64 2
+  store i16 0, ptr %8, align 2
+  %9 = getelementptr inbounds i8, ptr %5, i64 4
+  store i32 0, ptr %9, align 4
+  %10 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 2
+  %11 = load %Pair, ptr %pair1, align 8
+  store %Pair %11, ptr %10, align 8
+  %12 = getelementptr inbounds i8, ptr %10, i64 1
+  store i8 0, ptr %12, align 1
+  %13 = getelementptr inbounds i8, ptr %10, i64 2
+  store i16 0, ptr %13, align 2
+  %14 = getelementptr inbounds i8, ptr %10, i64 4
+  store i32 0, ptr %14, align 4
+  %15 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 3
+  %16 = load %Pair, ptr %pair1, align 8
+  store %Pair %16, ptr %15, align 8
+  %17 = getelementptr inbounds i8, ptr %15, i64 1
+  store i8 0, ptr %17, align 1
+  %18 = getelementptr inbounds i8, ptr %15, i64 2
+  store i16 0, ptr %18, align 2
+  %19 = getelementptr inbounds i8, ptr %15, i64 4
+  store i32 0, ptr %19, align 4
+  %20 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 4
+  %21 = load %Pair, ptr %pair1, align 8
+  store %Pair %21, ptr %20, align 8
+  %22 = getelementptr inbounds i8, ptr %20, i64 1
+  store i8 0, ptr %22, align 1
+  %23 = getelementptr inbounds i8, ptr %20, i64 2
+  store i16 0, ptr %23, align 2
+  %24 = getelementptr inbounds i8, ptr %20, i64 4
+  store i32 0, ptr %24, align 4
+  %25 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 5
+  %26 = load %Pair, ptr %pair1, align 8
+  store %Pair %26, ptr %25, align 8
+  %27 = getelementptr inbounds i8, ptr %25, i64 1
+  store i8 0, ptr %27, align 1
+  %28 = getelementptr inbounds i8, ptr %25, i64 2
+  store i16 0, ptr %28, align 2
+  %29 = getelementptr inbounds i8, ptr %25, i64 4
+  store i32 0, ptr %29, align 4
+  %30 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 6
+  %31 = load %Pair, ptr %pair1, align 8
+  store %Pair %31, ptr %30, align 8
+  %32 = getelementptr inbounds i8, ptr %30, i64 1
+  store i8 0, ptr %32, align 1
+  %33 = getelementptr inbounds i8, ptr %30, i64 2
+  store i16 0, ptr %33, align 2
+  %34 = getelementptr inbounds i8, ptr %30, i64 4
+  store i32 0, ptr %34, align 4
+  %35 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 7
+  %36 = load %Pair, ptr %pair1, align 8
+  store %Pair %36, ptr %35, align 8
+  %37 = getelementptr inbounds i8, ptr %35, i64 1
+  store i8 0, ptr %37, align 1
+  %38 = getelementptr inbounds i8, ptr %35, i64 2
+  store i16 0, ptr %38, align 2
+  %39 = getelementptr inbounds i8, ptr %35, i64 4
+  store i32 0, ptr %39, align 4
+  %40 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 8
+  %41 = load %Pair, ptr %pair1, align 8
+  store %Pair %41, ptr %40, align 8
+  %42 = getelementptr inbounds i8, ptr %40, i64 1
+  store i8 0, ptr %42, align 1
+  %43 = getelementptr inbounds i8, ptr %40, i64 2
+  store i16 0, ptr %43, align 2
+  %44 = getelementptr inbounds i8, ptr %40, i64 4
+  store i32 0, ptr %44, align 4
+  %45 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 9
+  %46 = load %Pair, ptr %pair1, align 8
+  store %Pair %46, ptr %45, align 8
+  %47 = getelementptr inbounds i8, ptr %45, i64 1
+  store i8 0, ptr %47, align 1
+  %48 = getelementptr inbounds i8, ptr %45, i64 2
+  store i16 0, ptr %48, align 2
+  %49 = getelementptr inbounds i8, ptr %45, i64 4
+  store i32 0, ptr %49, align 4
+  %50 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 10
+  %51 = load %Pair, ptr %pair1, align 8
+  store %Pair %51, ptr %50, align 8
+  %52 = getelementptr inbounds i8, ptr %50, i64 1
+  store i8 0, ptr %52, align 1
+  %53 = getelementptr inbounds i8, ptr %50, i64 2
+  store i16 0, ptr %53, align 2
+  %54 = getelementptr inbounds i8, ptr %50, i64 4
+  store i32 0, ptr %54, align 4
+  %55 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 11
+  %56 = load %Pair, ptr %pair1, align 8
+  store %Pair %56, ptr %55, align 8
+  %57 = getelementptr inbounds i8, ptr %55, i64 1
+  store i8 0, ptr %57, align 1
+  %58 = getelementptr inbounds i8, ptr %55, i64 2
+  store i16 0, ptr %58, align 2
+  %59 = getelementptr inbounds i8, ptr %55, i64 4
+  store i32 0, ptr %59, align 4
+  %60 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 12
+  %61 = load %Pair, ptr %pair1, align 8
+  store %Pair %61, ptr %60, align 8
+  %62 = getelementptr inbounds i8, ptr %60, i64 1
+  store i8 0, ptr %62, align 1
+  %63 = getelementptr inbounds i8, ptr %60, i64 2
+  store i16 0, ptr %63, align 2
+  %64 = getelementptr inbounds i8, ptr %60, i64 4
+  store i32 0, ptr %64, align 4
+  %65 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 13
+  %66 = load %Pair, ptr %pair1, align 8
+  store %Pair %66, ptr %65, align 8
+  %67 = getelementptr inbounds i8, ptr %65, i64 1
+  store i8 0, ptr %67, align 1
+  %68 = getelementptr inbounds i8, ptr %65, i64 2
+  store i16 0, ptr %68, align 2
+  %69 = getelementptr inbounds i8, ptr %65, i64 4
+  store i32 0, ptr %69, align 4
+  %70 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 14
+  %71 = load %Pair, ptr %pair1, align 8
+  store %Pair %71, ptr %70, align 8
+  %72 = getelementptr inbounds i8, ptr %70, i64 1
+  store i8 0, ptr %72, align 1
+  %73 = getelementptr inbounds i8, ptr %70, i64 2
+  store i16 0, ptr %73, align 2
+  %74 = getelementptr inbounds i8, ptr %70, i64 4
+  store i32 0, ptr %74, align 4
+  %75 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 15
+  %76 = load %Pair, ptr %pair1, align 8
+  store %Pair %76, ptr %75, align 8
+  %77 = getelementptr inbounds i8, ptr %75, i64 1
+  store i8 0, ptr %77, align 1
+  %78 = getelementptr inbounds i8, ptr %75, i64 2
+  store i16 0, ptr %78, align 2
+  %79 = getelementptr inbounds i8, ptr %75, i64 4
+  store i32 0, ptr %79, align 4
+  %80 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 16
+  %81 = load %Pair, ptr %pair1, align 8
+  store %Pair %81, ptr %80, align 8
+  %82 = getelementptr inbounds i8, ptr %80, i64 1
+  store i8 0, ptr %82, align 1
+  %83 = getelementptr inbounds i8, ptr %80, i64 2
+  store i16 0, ptr %83, align 2
+  %84 = getelementptr inbounds i8, ptr %80, i64 4
+  store i32 0, ptr %84, align 4
+  %85 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 17
+  %86 = load %Pair, ptr %pair1, align 8
+  store %Pair %86, ptr %85, align 8
+  %87 = getelementptr inbounds i8, ptr %85, i64 1
+  store i8 0, ptr %87, align 1
+  %88 = getelementptr inbounds i8, ptr %85, i64 2
+  store i16 0, ptr %88, align 2
+  %89 = getelementptr inbounds i8, ptr %85, i64 4
+  store i32 0, ptr %89, align 4
+  %90 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 18
+  %91 = load %Pair, ptr %pair1, align 8
+  store %Pair %91, ptr %90, align 8
+  %92 = getelementptr inbounds i8, ptr %90, i64 1
+  store i8 0, ptr %92, align 1
+  %93 = getelementptr inbounds i8, ptr %90, i64 2
+  store i16 0, ptr %93, align 2
+  %94 = getelementptr inbounds i8, ptr %90, i64 4
+  store i32 0, ptr %94, align 4
+  %95 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 19
+  %96 = load %Pair, ptr %pair1, align 8
+  store %Pair %96, ptr %95, align 8
+  %97 = getelementptr inbounds i8, ptr %95, i64 1
+  store i8 0, ptr %97, align 1
+  %98 = getelementptr inbounds i8, ptr %95, i64 2
+  store i16 0, ptr %98, align 2
+  %99 = getelementptr inbounds i8, ptr %95, i64 4
+  store i32 0, ptr %99, align 4
+  %100 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 20
+  %101 = load %Pair, ptr %pair1, align 8
+  store %Pair %101, ptr %100, align 8
+  %102 = getelementptr inbounds i8, ptr %100, i64 1
+  store i8 0, ptr %102, align 1
+  %103 = getelementptr inbounds i8, ptr %100, i64 2
+  store i16 0, ptr %103, align 2
+  %104 = getelementptr inbounds i8, ptr %100, i64 4
+  store i32 0, ptr %104, align 4
+  %105 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 21
+  %106 = load %Pair, ptr %pair1, align 8
+  store %Pair %106, ptr %105, align 8
+  %107 = getelementptr inbounds i8, ptr %105, i64 1
+  store i8 0, ptr %107, align 1
+  %108 = getelementptr inbounds i8, ptr %105, i64 2
+  store i16 0, ptr %108, align 2
+  %109 = getelementptr inbounds i8, ptr %105, i64 4
+  store i32 0, ptr %109, align 4
+  %110 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 22
+  %111 = load %Pair, ptr %pair1, align 8
+  store %Pair %111, ptr %110, align 8
+  %112 = getelementptr inbounds i8, ptr %110, i64 1
+  store i8 0, ptr %112, align 1
+  %113 = getelementptr inbounds i8, ptr %110, i64 2
+  store i16 0, ptr %113, align 2
+  %114 = getelementptr inbounds i8, ptr %110, i64 4
+  store i32 0, ptr %114, align 4
+  %115 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 23
+  %116 = load %Pair, ptr %pair1, align 8
+  store %Pair %116, ptr %115, align 8
+  %117 = getelementptr inbounds i8, ptr %115, i64 1
+  store i8 0, ptr %117, align 1
+  %118 = getelementptr inbounds i8, ptr %115, i64 2
+  store i16 0, ptr %118, align 2
+  %119 = getelementptr inbounds i8, ptr %115, i64 4
+  store i32 0, ptr %119, align 4
+  %120 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 24
+  %121 = load %Pair, ptr %pair1, align 8
+  store %Pair %121, ptr %120, align 8
+  %122 = getelementptr inbounds i8, ptr %120, i64 1
+  store i8 0, ptr %122, align 1
+  %123 = getelementptr inbounds i8, ptr %120, i64 2
+  store i16 0, ptr %123, align 2
+  %124 = getelementptr inbounds i8, ptr %120, i64 4
+  store i32 0, ptr %124, align 4
+  %125 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 25
+  %126 = load %Pair, ptr %pair1, align 8
+  store %Pair %126, ptr %125, align 8
+  %127 = getelementptr inbounds i8, ptr %125, i64 1
+  store i8 0, ptr %127, align 1
+  %128 = getelementptr inbounds i8, ptr %125, i64 2
+  store i16 0, ptr %128, align 2
+  %129 = getelementptr inbounds i8, ptr %125, i64 4
+  store i32 0, ptr %129, align 4
+  %130 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 26
+  %131 = load %Pair, ptr %pair1, align 8
+  store %Pair %131, ptr %130, align 8
+  %132 = getelementptr inbounds i8, ptr %130, i64 1
+  store i8 0, ptr %132, align 1
+  %133 = getelementptr inbounds i8, ptr %130, i64 2
+  store i16 0, ptr %133, align 2
+  %134 = getelementptr inbounds i8, ptr %130, i64 4
+  store i32 0, ptr %134, align 4
+  %135 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 27
+  %136 = load %Pair, ptr %pair1, align 8
+  store %Pair %136, ptr %135, align 8
+  %137 = getelementptr inbounds i8, ptr %135, i64 1
+  store i8 0, ptr %137, align 1
+  %138 = getelementptr inbounds i8, ptr %135, i64 2
+  store i16 0, ptr %138, align 2
+  %139 = getelementptr inbounds i8, ptr %135, i64 4
+  store i32 0, ptr %139, align 4
+  %140 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 28
+  %141 = load %Pair, ptr %pair1, align 8
+  store %Pair %141, ptr %140, align 8
+  %142 = getelementptr inbounds i8, ptr %140, i64 1
+  store i8 0, ptr %142, align 1
+  %143 = getelementptr inbounds i8, ptr %140, i64 2
+  store i16 0, ptr %143, align 2
+  %144 = getelementptr inbounds i8, ptr %140, i64 4
+  store i32 0, ptr %144, align 4
+  %145 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 29
+  %146 = load %Pair, ptr %pair1, align 8
+  store %Pair %146, ptr %145, align 8
+  %147 = getelementptr inbounds i8, ptr %145, i64 1
+  store i8 0, ptr %147, align 1
+  %148 = getelementptr inbounds i8, ptr %145, i64 2
+  store i16 0, ptr %148, align 2
+  %149 = getelementptr inbounds i8, ptr %145, i64 4
+  store i32 0, ptr %149, align 4
+  %150 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 30
+  %151 = load %Pair, ptr %pair1, align 8
+  store %Pair %151, ptr %150, align 8
+  %152 = getelementptr inbounds i8, ptr %150, i64 1
+  store i8 0, ptr %152, align 1
+  %153 = getelementptr inbounds i8, ptr %150, i64 2
+  store i16 0, ptr %153, align 2
+  %154 = getelementptr inbounds i8, ptr %150, i64 4
+  store i32 0, ptr %154, align 4
+  %155 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 31
+  %156 = load %Pair, ptr %pair1, align 8
+  store %Pair %156, ptr %155, align 8
+  %157 = getelementptr inbounds i8, ptr %155, i64 1
+  store i8 0, ptr %157, align 1
+  %158 = getelementptr inbounds i8, ptr %155, i64 2
+  store i16 0, ptr %158, align 2
+  %159 = getelementptr inbounds i8, ptr %155, i64 4
+  store i32 0, ptr %159, align 4
+  %160 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 32
+  %161 = load %Pair, ptr %pair1, align 8
+  store %Pair %161, ptr %160, align 8
+  %162 = getelementptr inbounds i8, ptr %160, i64 1
+  store i8 0, ptr %162, align 1
+  %163 = getelementptr inbounds i8, ptr %160, i64 2
+  store i16 0, ptr %163, align 2
+  %164 = getelementptr inbounds i8, ptr %160, i64 4
+  store i32 0, ptr %164, align 4
+  %165 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 33
+  %166 = load %Pair, ptr %pair1, align 8
+  store %Pair %166, ptr %165, align 8
+  %167 = getelementptr inbounds i8, ptr %165, i64 1
+  store i8 0, ptr %167, align 1
+  %168 = getelementptr inbounds i8, ptr %165, i64 2
+  store i16 0, ptr %168, align 2
+  %169 = getelementptr inbounds i8, ptr %165, i64 4
+  store i32 0, ptr %169, align 4
+  %170 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 34
+  %171 = load %Pair, ptr %pair1, align 8
+  store %Pair %171, ptr %170, align 8
+  %172 = getelementptr inbounds i8, ptr %170, i64 1
+  store i8 0, ptr %172, align 1
+  %173 = getelementptr inbounds i8, ptr %170, i64 2
+  store i16 0, ptr %173, align 2
+  %174 = getelementptr inbounds i8, ptr %170, i64 4
+  store i32 0, ptr %174, align 4
+  %175 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 35
+  %176 = load %Pair, ptr %pair1, align 8
+  store %Pair %176, ptr %175, align 8
+  %177 = getelementptr inbounds i8, ptr %175, i64 1
+  store i8 0, ptr %177, align 1
+  %178 = getelementptr inbounds i8, ptr %175, i64 2
+  store i16 0, ptr %178, align 2
+  %179 = getelementptr inbounds i8, ptr %175, i64 4
+  store i32 0, ptr %179, align 4
+  %180 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 36
+  %181 = load %Pair, ptr %pair1, align 8
+  store %Pair %181, ptr %180, align 8
+  %182 = getelementptr inbounds i8, ptr %180, i64 1
+  store i8 0, ptr %182, align 1
+  %183 = getelementptr inbounds i8, ptr %180, i64 2
+  store i16 0, ptr %183, align 2
+  %184 = getelementptr inbounds i8, ptr %180, i64 4
+  store i32 0, ptr %184, align 4
+  %185 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 37
+  %186 = load %Pair, ptr %pair1, align 8
+  store %Pair %186, ptr %185, align 8
+  %187 = getelementptr inbounds i8, ptr %185, i64 1
+  store i8 0, ptr %187, align 1
+  %188 = getelementptr inbounds i8, ptr %185, i64 2
+  store i16 0, ptr %188, align 2
+  %189 = getelementptr inbounds i8, ptr %185, i64 4
+  store i32 0, ptr %189, align 4
+  %190 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 38
+  %191 = load %Pair, ptr %pair1, align 8
+  store %Pair %191, ptr %190, align 8
+  %192 = getelementptr inbounds i8, ptr %190, i64 1
+  store i8 0, ptr %192, align 1
+  %193 = getelementptr inbounds i8, ptr %190, i64 2
+  store i16 0, ptr %193, align 2
+  %194 = getelementptr inbounds i8, ptr %190, i64 4
+  store i32 0, ptr %194, align 4
+  %195 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 39
+  %196 = load %Pair, ptr %pair1, align 8
+  store %Pair %196, ptr %195, align 8
+  %197 = getelementptr inbounds i8, ptr %195, i64 1
+  store i8 0, ptr %197, align 1
+  %198 = getelementptr inbounds i8, ptr %195, i64 2
+  store i16 0, ptr %198, align 2
+  %199 = getelementptr inbounds i8, ptr %195, i64 4
+  store i32 0, ptr %199, align 4
+  %200 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 40
+  %201 = load %Pair, ptr %pair1, align 8
+  store %Pair %201, ptr %200, align 8
+  %202 = getelementptr inbounds i8, ptr %200, i64 1
+  store i8 0, ptr %202, align 1
+  %203 = getelementptr inbounds i8, ptr %200, i64 2
+  store i16 0, ptr %203, align 2
+  %204 = getelementptr inbounds i8, ptr %200, i64 4
+  store i32 0, ptr %204, align 4
+  %205 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 41
+  %206 = load %Pair, ptr %pair1, align 8
+  store %Pair %206, ptr %205, align 8
+  %207 = getelementptr inbounds i8, ptr %205, i64 1
+  store i8 0, ptr %207, align 1
+  %208 = getelementptr inbounds i8, ptr %205, i64 2
+  store i16 0, ptr %208, align 2
+  %209 = getelementptr inbounds i8, ptr %205, i64 4
+  store i32 0, ptr %209, align 4
+  %210 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 42
+  %211 = load %Pair, ptr %pair1, align 8
+  store %Pair %211, ptr %210, align 8
+  %212 = getelementptr inbounds i8, ptr %210, i64 1
+  store i8 0, ptr %212, align 1
+  %213 = getelementptr inbounds i8, ptr %210, i64 2
+  store i16 0, ptr %213, align 2
+  %214 = getelementptr inbounds i8, ptr %210, i64 4
+  store i32 0, ptr %214, align 4
+  %215 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 43
+  %216 = load %Pair, ptr %pair1, align 8
+  store %Pair %216, ptr %215, align 8
+  %217 = getelementptr inbounds i8, ptr %215, i64 1
+  store i8 0, ptr %217, align 1
+  %218 = getelementptr inbounds i8, ptr %215, i64 2
+  store i16 0, ptr %218, align 2
+  %219 = getelementptr inbounds i8, ptr %215, i64 4
+  store i32 0, ptr %219, align 4
+  %220 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 44
+  %221 = load %Pair, ptr %pair1, align 8
+  store %Pair %221, ptr %220, align 8
+  %222 = getelementptr inbounds i8, ptr %220, i64 1
+  store i8 0, ptr %222, align 1
+  %223 = getelementptr inbounds i8, ptr %220, i64 2
+  store i16 0, ptr %223, align 2
+  %224 = getelementptr inbounds i8, ptr %220, i64 4
+  store i32 0, ptr %224, align 4
+  %225 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 45
+  %226 = load %Pair, ptr %pair1, align 8
+  store %Pair %226, ptr %225, align 8
+  %227 = getelementptr inbounds i8, ptr %225, i64 1
+  store i8 0, ptr %227, align 1
+  %228 = getelementptr inbounds i8, ptr %225, i64 2
+  store i16 0, ptr %228, align 2
+  %229 = getelementptr inbounds i8, ptr %225, i64 4
+  store i32 0, ptr %229, align 4
+  %230 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 46
+  %231 = load %Pair, ptr %pair1, align 8
+  store %Pair %231, ptr %230, align 8
+  %232 = getelementptr inbounds i8, ptr %230, i64 1
+  store i8 0, ptr %232, align 1
+  %233 = getelementptr inbounds i8, ptr %230, i64 2
+  store i16 0, ptr %233, align 2
+  %234 = getelementptr inbounds i8, ptr %230, i64 4
+  store i32 0, ptr %234, align 4
+  %235 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 47
+  %236 = load %Pair, ptr %pair1, align 8
+  store %Pair %236, ptr %235, align 8
+  %237 = getelementptr inbounds i8, ptr %235, i64 1
+  store i8 0, ptr %237, align 1
+  %238 = getelementptr inbounds i8, ptr %235, i64 2
+  store i16 0, ptr %238, align 2
+  %239 = getelementptr inbounds i8, ptr %235, i64 4
+  store i32 0, ptr %239, align 4
+  %240 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 48
+  %241 = load %Pair, ptr %pair1, align 8
+  store %Pair %241, ptr %240, align 8
+  %242 = getelementptr inbounds i8, ptr %240, i64 1
+  store i8 0, ptr %242, align 1
+  %243 = getelementptr inbounds i8, ptr %240, i64 2
+  store i16 0, ptr %243, align 2
+  %244 = getelementptr inbounds i8, ptr %240, i64 4
+  store i32 0, ptr %244, align 4
+  %245 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 49
+  %246 = load %Pair, ptr %pair1, align 8
+  store %Pair %246, ptr %245, align 8
+  %247 = getelementptr inbounds i8, ptr %245, i64 1
+  store i8 0, ptr %247, align 1
+  %248 = getelementptr inbounds i8, ptr %245, i64 2
+  store i16 0, ptr %248, align 2
+  %249 = getelementptr inbounds i8, ptr %245, i64 4
+  store i32 0, ptr %249, align 4
+  %250 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 50
+  %251 = load %Pair, ptr %pair1, align 8
+  store %Pair %251, ptr %250, align 8
+  %252 = getelementptr inbounds i8, ptr %250, i64 1
+  store i8 0, ptr %252, align 1
+  %253 = getelementptr inbounds i8, ptr %250, i64 2
+  store i16 0, ptr %253, align 2
+  %254 = getelementptr inbounds i8, ptr %250, i64 4
+  store i32 0, ptr %254, align 4
+  %255 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 51
+  %256 = load %Pair, ptr %pair1, align 8
+  store %Pair %256, ptr %255, align 8
+  %257 = getelementptr inbounds i8, ptr %255, i64 1
+  store i8 0, ptr %257, align 1
+  %258 = getelementptr inbounds i8, ptr %255, i64 2
+  store i16 0, ptr %258, align 2
+  %259 = getelementptr inbounds i8, ptr %255, i64 4
+  store i32 0, ptr %259, align 4
+  %260 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 52
+  %261 = load %Pair, ptr %pair1, align 8
+  store %Pair %261, ptr %260, align 8
+  %262 = getelementptr inbounds i8, ptr %260, i64 1
+  store i8 0, ptr %262, align 1
+  %263 = getelementptr inbounds i8, ptr %260, i64 2
+  store i16 0, ptr %263, align 2
+  %264 = getelementptr inbounds i8, ptr %260, i64 4
+  store i32 0, ptr %264, align 4
+  %265 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 53
+  %266 = load %Pair, ptr %pair1, align 8
+  store %Pair %266, ptr %265, align 8
+  %267 = getelementptr inbounds i8, ptr %265, i64 1
+  store i8 0, ptr %267, align 1
+  %268 = getelementptr inbounds i8, ptr %265, i64 2
+  store i16 0, ptr %268, align 2
+  %269 = getelementptr inbounds i8, ptr %265, i64 4
+  store i32 0, ptr %269, align 4
+  %270 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 54
+  %271 = load %Pair, ptr %pair1, align 8
+  store %Pair %271, ptr %270, align 8
+  %272 = getelementptr inbounds i8, ptr %270, i64 1
+  store i8 0, ptr %272, align 1
+  %273 = getelementptr inbounds i8, ptr %270, i64 2
+  store i16 0, ptr %273, align 2
+  %274 = getelementptr inbounds i8, ptr %270, i64 4
+  store i32 0, ptr %274, align 4
+  %275 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 55
+  %276 = load %Pair, ptr %pair1, align 8
+  store %Pair %276, ptr %275, align 8
+  %277 = getelementptr inbounds i8, ptr %275, i64 1
+  store i8 0, ptr %277, align 1
+  %278 = getelementptr inbounds i8, ptr %275, i64 2
+  store i16 0, ptr %278, align 2
+  %279 = getelementptr inbounds i8, ptr %275, i64 4
+  store i32 0, ptr %279, align 4
+  %280 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 56
+  %281 = load %Pair, ptr %pair1, align 8
+  store %Pair %281, ptr %280, align 8
+  %282 = getelementptr inbounds i8, ptr %280, i64 1
+  store i8 0, ptr %282, align 1
+  %283 = getelementptr inbounds i8, ptr %280, i64 2
+  store i16 0, ptr %283, align 2
+  %284 = getelementptr inbounds i8, ptr %280, i64 4
+  store i32 0, ptr %284, align 4
+  %285 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 57
+  %286 = load %Pair, ptr %pair1, align 8
+  store %Pair %286, ptr %285, align 8
+  %287 = getelementptr inbounds i8, ptr %285, i64 1
+  store i8 0, ptr %287, align 1
+  %288 = getelementptr inbounds i8, ptr %285, i64 2
+  store i16 0, ptr %288, align 2
+  %289 = getelementptr inbounds i8, ptr %285, i64 4
+  store i32 0, ptr %289, align 4
+  %290 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 58
+  %291 = load %Pair, ptr %pair1, align 8
+  store %Pair %291, ptr %290, align 8
+  %292 = getelementptr inbounds i8, ptr %290, i64 1
+  store i8 0, ptr %292, align 1
+  %293 = getelementptr inbounds i8, ptr %290, i64 2
+  store i16 0, ptr %293, align 2
+  %294 = getelementptr inbounds i8, ptr %290, i64 4
+  store i32 0, ptr %294, align 4
+  %295 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 59
+  %296 = load %Pair, ptr %pair1, align 8
+  store %Pair %296, ptr %295, align 8
+  %297 = getelementptr inbounds i8, ptr %295, i64 1
+  store i8 0, ptr %297, align 1
+  %298 = getelementptr inbounds i8, ptr %295, i64 2
+  store i16 0, ptr %298, align 2
+  %299 = getelementptr inbounds i8, ptr %295, i64 4
+  store i32 0, ptr %299, align 4
+  %300 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 60
+  %301 = load %Pair, ptr %pair1, align 8
+  store %Pair %301, ptr %300, align 8
+  %302 = getelementptr inbounds i8, ptr %300, i64 1
+  store i8 0, ptr %302, align 1
+  %303 = getelementptr inbounds i8, ptr %300, i64 2
+  store i16 0, ptr %303, align 2
+  %304 = getelementptr inbounds i8, ptr %300, i64 4
+  store i32 0, ptr %304, align 4
+  %305 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 61
+  %306 = load %Pair, ptr %pair1, align 8
+  store %Pair %306, ptr %305, align 8
+  %307 = getelementptr inbounds i8, ptr %305, i64 1
+  store i8 0, ptr %307, align 1
+  %308 = getelementptr inbounds i8, ptr %305, i64 2
+  store i16 0, ptr %308, align 2
+  %309 = getelementptr inbounds i8, ptr %305, i64 4
+  store i32 0, ptr %309, align 4
+  %310 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 62
+  %311 = load %Pair, ptr %pair1, align 8
+  store %Pair %311, ptr %310, align 8
+  %312 = getelementptr inbounds i8, ptr %310, i64 1
+  store i8 0, ptr %312, align 1
+  %313 = getelementptr inbounds i8, ptr %310, i64 2
+  store i16 0, ptr %313, align 2
+  %314 = getelementptr inbounds i8, ptr %310, i64 4
+  store i32 0, ptr %314, align 4
+  %315 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 63
+  %316 = load %Pair, ptr %pair1, align 8
+  store %Pair %316, ptr %315, align 8
+  %317 = getelementptr inbounds i8, ptr %315, i64 1
+  store i8 0, ptr %317, align 1
+  %318 = getelementptr inbounds i8, ptr %315, i64 2
+  store i16 0, ptr %318, align 2
+  %319 = getelementptr inbounds i8, ptr %315, i64 4
+  store i32 0, ptr %319, align 4
+  %320 = getelementptr inbounds %Holey, ptr %self, i32 0, i32 64
+  %321 = load %Pair, ptr %pair1, align 8
+  store %Pair %321, ptr %320, align 8
+  %322 = getelementptr inbounds i8, ptr %320, i64 1
+  store i8 0, ptr %322, align 1
+  %323 = getelementptr inbounds i8, ptr %320, i64 2
+  store i16 0, ptr %323, align 2
+  %324 = getelementptr inbounds i8, ptr %320, i64 4
+  store i32 0, ptr %324, align 4
+  %325 = load %Pair, ptr %pair1, align 8
+  ret %Pair %325
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*keep<Holey>:Holey"(ptr %value, ptr noalias %return) #2 {
+alloca:
+  %kept = alloca %Holey, align 8
+  %value1 = alloca %Holey, align 8
+  %0 = alloca %Holey, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %value1, ptr align 8 %value, i64 1040, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %0, ptr align 8 %value1, i64 1040, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %kept, i8 0, i64 1040, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %kept, ptr align 8 %0, i64 1040, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %return, i8 0, i64 1040, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %kept, i64 1040, i1 false)
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*choose<Bool>:(Int32 | Large)"(i1 %big, ptr noalias %return) #2 {
+alloca:
+  %0 = alloca %"(Int32 | Large)", align 8
+  %1 = alloca %Large, align 8
+  %2 = alloca %"(Int32 | Large)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %big, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %3 = load i32, ptr @"Int32:type_id", align 4
+  %4 = getelementptr inbounds %"(Int32 | Large)", ptr %0, i32 0, i32 0
+  store i32 %3, ptr %4, align 4
+  %5 = getelementptr inbounds %"(Int32 | Large)", ptr %0, i32 0, i32 1
+  store i32 3, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %6, align 4
+  %7 = getelementptr inbounds i8, ptr %0, i64 12
+  call void @llvm.memset.p0.i64(ptr align 4 %7, i8 0, i64 140, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %0, i64 152, i1 false)
+  %8 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %8, align 4
+  ret void
+
+exit:                                             ; preds = %then
+  call void @"*Large::new<Int64>:Large"(i64 5, ptr %1)
+  %9 = load i32, ptr @"Large:type_id", align 4
+  %10 = getelementptr inbounds %"(Int32 | Large)", ptr %2, i32 0, i32 0
+  store i32 %9, ptr %10, align 4
+  %11 = getelementptr inbounds %"(Int32 | Large)", ptr %2, i32 0, i32 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %11, ptr align 8 %1, i64 144, i1 false)
+  %12 = getelementptr inbounds i8, ptr %11, i64 1
+  store i8 0, ptr %12, align 1
+  %13 = getelementptr inbounds i8, ptr %11, i64 2
+  store i16 0, ptr %13, align 2
+  %14 = getelementptr inbounds i8, ptr %11, i64 4
+  store i32 0, ptr %14, align 4
+  %15 = getelementptr inbounds i8, ptr %2, i64 4
+  store i32 0, ptr %15, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %2, i64 152, i1 false)
+  %16 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %16, align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*either<Bool, Large, Large>:Large"(i1 %big, ptr %a, ptr %b, ptr noalias %return) #2 {
+alloca:
+  %a1 = alloca %Large, align 8
+  %b2 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %a1, ptr align 8 %a, i64 144, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %b2, ptr align 8 %b, i64 144, i1 false)
+  br i1 %big, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %0 = phi ptr [ %a1, %then ], [ %b2, %else ]
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %0, i64 144, i1 false)
+  %1 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %1, align 1
+  %2 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %2, align 2
+  %3 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %3, align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*mixed<Bool, Large>:(Int32 | Large)"(i1 %big, ptr %a, ptr noalias %return) #2 {
+alloca:
+  %a1 = alloca %Large, align 8
+  %0 = alloca %"(Int32 | Large)", align 8
+  %1 = alloca %"(Int32 | Large)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %a1, ptr align 8 %a, i64 144, i1 false)
+  br i1 %big, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = load i32, ptr @"Large:type_id", align 4
+  %3 = getelementptr inbounds %"(Int32 | Large)", ptr %0, i32 0, i32 0
+  store i32 %2, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Int32 | Large)", ptr %0, i32 0, i32 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %4, ptr align 8 %a1, i64 144, i1 false)
+  %5 = getelementptr inbounds i8, ptr %4, i64 1
+  store i8 0, ptr %5, align 1
+  %6 = getelementptr inbounds i8, ptr %4, i64 2
+  store i16 0, ptr %6, align 2
+  %7 = getelementptr inbounds i8, ptr %4, i64 4
+  store i32 0, ptr %7, align 4
+  %8 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %8, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %9 = load i32, ptr @"Int32:type_id", align 4
+  %10 = getelementptr inbounds %"(Int32 | Large)", ptr %1, i32 0, i32 0
+  store i32 %9, ptr %10, align 4
+  %11 = getelementptr inbounds %"(Int32 | Large)", ptr %1, i32 0, i32 1
+  store i32 9, ptr %11, align 4
+  %12 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %12, align 4
+  %13 = getelementptr inbounds i8, ptr %1, i64 12
+  call void @llvm.memset.p0.i64(ptr align 4 %13, i8 0, i64 140, i1 false)
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %14 = phi ptr [ %0, %then ], [ %1, %else ]
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %14, i64 152, i1 false)
+  %15 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %15, align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Box::new<Large>:Box"(ptr %large) #2 {
+alloca:
+  %_ = alloca ptr, align 8
+  %large1 = alloca %Large, align 8
+  %0 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %large1, ptr align 8 %large, i64 144, i1 false)
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Box, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%Box, ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %Box, ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Box:type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  call void @"*Box#initialize<Large>:Large"(ptr %4, ptr %large1, ptr %0)
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable(sync)
+define internal void @"*Box#initialize<Large>:Large"(ptr %self, ptr %large, ptr noalias %return) #2 {
+alloca:
+  %large1 = alloca %Large, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %large1, ptr align 8 %large, i64 144, i1 false)
+  %0 = getelementptr inbounds %Box, ptr %self, i32 0, i32 1
+  call void @llvm.memmove.p0.p0.i64(ptr align 8 %0, ptr align 8 %large1, i64 144, i1 false)
+  %1 = getelementptr inbounds i8, ptr %0, i64 1
+  store i8 0, ptr %1, align 1
+  %2 = getelementptr inbounds i8, ptr %0, i64 2
+  store i16 0, ptr %2, align 2
+  %3 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %3, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %return, ptr align 8 %large1, i64 144, i1 false)
+  %4 = getelementptr inbounds i8, ptr %return, i64 1
+  store i8 0, ptr %4, align 1
+  %5 = getelementptr inbounds i8, ptr %return, i64 2
+  store i16 0, ptr %5, align 2
+  %6 = getelementptr inbounds i8, ptr %return, i64 4
+  store i32 0, ptr %6, align 4
+  ret void
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #5
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { noreturn uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #3 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #4 = { nocallback nofree nounwind willreturn memory(argmem: readwrite) }
+attributes #5 = { noreturn }
+attributes #6 = { noinline }

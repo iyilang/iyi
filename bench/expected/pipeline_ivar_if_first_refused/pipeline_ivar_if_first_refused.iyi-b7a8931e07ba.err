@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_ivar_if_first_refused.iyi:15:8
+
+ 15 | puts K.new(1).v.inspect
+             ^--
+Error: instance variable '@v' of K must be Int32, not Nil

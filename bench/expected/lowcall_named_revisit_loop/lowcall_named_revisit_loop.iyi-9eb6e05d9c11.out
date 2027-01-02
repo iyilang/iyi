@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_named_revisit_loop.o -o @TMP0@/lowcall_named_revisit_loop  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

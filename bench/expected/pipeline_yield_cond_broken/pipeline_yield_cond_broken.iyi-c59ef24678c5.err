@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_yield_cond_broken.iyi:7:12
+
+ 7 | puts w.size
+            ^---
+Error: undefined method 'size' for Nil
+
+iyi's prelude has no `size` on Nil: it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc Nil` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, "The library a program has").

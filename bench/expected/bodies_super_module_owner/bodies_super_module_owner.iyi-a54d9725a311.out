@@ -1,0 +1,7 @@
+person outer greeter bob
+loud plain
+kid2 loud plain
+shout Int32 base 1
+shout String base s
+box greeter 3
+outer greeter 4

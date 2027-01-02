@@ -1,0 +1,4 @@
+main: base=6 sub=60 own=80
+thread: base=5 sub=5 own=80
+thread2: base=5 sub=61 own=81
+main2: base=6 sub=60 own=81

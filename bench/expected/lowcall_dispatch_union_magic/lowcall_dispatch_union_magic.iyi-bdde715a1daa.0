@@ -1,0 +1,272 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%MagicLine = type { i32 }
+%MagicEnd = type { i32 }
+%MagicFile = type { i32 }
+%MagicPlain = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"MagicLine:type_id" = internal constant i32 6
+@"MagicEnd:type_id" = internal constant i32 7
+@"MagicFile:type_id" = internal constant i32 8
+@"MagicPlain:type_id" = internal constant i32 9
+@"Int32:type_id" = internal constant i32 15
+@"'str'" = private constant { i32, i32, i32, [82 x i8] } { i32 1, i32 81, i32 81, [82 x i8] c"@REPO@/bench/fixtures/lowcall_dispatch_union_magic.iyi\00" }
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %total = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i32 0, ptr %total, align 4
+  %0 = load i32, ptr %total, align 4
+  %1 = call ptr @.2A.pick.3C.Int32.3E..3A..28.MagicEnd.20..7C..20.MagicFile.20..7C..20.MagicLine.20..7C..20.MagicPlain.29.(i32 0) #3
+  %2 = call i32 @.2A.emit.3C..28.MagicEnd.20..7C..20.MagicFile.20..7C..20.MagicLine.20..7C..20.MagicPlain.29..2C..20.Int32.3E..3A.Int32(ptr %1, i32 1) #3
+  %3 = add i32 %0, %2
+  store i32 %3, ptr %total, align 4
+  %4 = load i32, ptr %total, align 4
+  %5 = call ptr @.2A.pick.3C.Int32.3E..3A..28.MagicEnd.20..7C..20.MagicFile.20..7C..20.MagicLine.20..7C..20.MagicPlain.29.(i32 1) #3
+  %6 = call i32 @.2A.emit.3C..28.MagicEnd.20..7C..20.MagicFile.20..7C..20.MagicLine.20..7C..20.MagicPlain.29..2C..20.Int32.3E..3A.Int32(ptr %5, i32 2) #3
+  %7 = add i32 %4, %6
+  store i32 %7, ptr %total, align 4
+  %8 = load i32, ptr %total, align 4
+  %9 = call ptr @.2A.pick.3C.Int32.3E..3A..28.MagicEnd.20..7C..20.MagicFile.20..7C..20.MagicLine.20..7C..20.MagicPlain.29.(i32 2) #3
+  %10 = call i32 @.2A.emit.3C..28.MagicEnd.20..7C..20.MagicFile.20..7C..20.MagicLine.20..7C..20.MagicPlain.29..2C..20.Int32.3E..3A.Int32(ptr %9, i32 3) #3
+  %11 = add i32 %8, %10
+  store i32 %11, ptr %total, align 4
+  %12 = load i32, ptr %total, align 4
+  %13 = call ptr @.2A.pick.3C.Int32.3E..3A..28.MagicEnd.20..7C..20.MagicFile.20..7C..20.MagicLine.20..7C..20.MagicPlain.29.(i32 3) #3
+  %14 = call i32 @.2A.emit.3C..28.MagicEnd.20..7C..20.MagicFile.20..7C..20.MagicLine.20..7C..20.MagicPlain.29..2C..20.Int32.3E..3A.Int32(ptr %13, i32 4) #3
+  %15 = add i32 %12, %14
+  store i32 %15, ptr %total, align 4
+  %16 = load i32, ptr %total, align 4
+  %17 = sub i32 %16, 140
+  call void @exit(i32 %17)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.pick.3C.Int32.3E..3A..28.MagicEnd.20..7C..20.MagicFile.20..7C..20.MagicLine.20..7C..20.MagicPlain.29.(i32 %which) #0 {
+entry:
+  %0 = icmp eq i32 %which, 0
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  %1 = call ptr @.2A.MagicLine.5E.Reference.3A..3A.new.3A.MagicLine()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %2 = icmp eq i32 %which, 1
+  br i1 %2, label %then1, label %else2
+
+exit:                                             ; preds = %exit3, %then
+  %3 = phi ptr [ %1, %then ], [ %6, %exit3 ]
+  ret ptr %3
+
+then1:                                            ; preds = %else
+  %4 = call ptr @.2A.MagicEnd.5E.Reference.3A..3A.new.3A.MagicEnd()
+  br label %exit3
+
+else2:                                            ; preds = %else
+  %5 = icmp eq i32 %which, 2
+  br i1 %5, label %then4, label %else5
+
+exit3:                                            ; preds = %exit6, %then1
+  %6 = phi ptr [ %4, %then1 ], [ %9, %exit6 ]
+  br label %exit
+
+then4:                                            ; preds = %else2
+  %7 = call ptr @.2A.MagicFile.5E.Reference.3A..3A.new.3A.MagicFile()
+  br label %exit6
+
+else5:                                            ; preds = %else2
+  %8 = call ptr @.2A.MagicPlain.5E.Reference.3A..3A.new.3A.MagicPlain()
+  br label %exit6
+
+exit6:                                            ; preds = %else5, %then4
+  %9 = phi ptr [ %7, %then4 ], [ %8, %else5 ]
+  br label %exit3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.MagicLine.5E.Reference.3A..3A.new.3A.MagicLine() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%MagicLine, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%MagicLine, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %MagicLine, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"MagicLine:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.MagicEnd.5E.Reference.3A..3A.new.3A.MagicEnd() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%MagicEnd, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%MagicEnd, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %MagicEnd, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"MagicEnd:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.MagicFile.5E.Reference.3A..3A.new.3A.MagicFile() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%MagicFile, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%MagicFile, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %MagicFile, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"MagicFile:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.MagicPlain.5E.Reference.3A..3A.new.3A.MagicPlain() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%MagicPlain, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%MagicPlain, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %MagicPlain, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"MagicPlain:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.emit.3C..28.MagicEnd.20..7C..20.MagicFile.20..7C..20.MagicLine.20..7C..20.MagicPlain.29..2C..20.Int32.3E..3A.Int32(ptr %receiver, i32 %offset) #0 {
+entry:
+  %0 = load i32, ptr %receiver, align 4
+  %1 = call i32 @.2A.mark.3C.Int32.3E..3A.Int32(i32 %offset)
+  %2 = load i32, ptr @"Int32:type_id", align 4
+  %3 = load i32, ptr @"MagicEnd:type_id", align 4
+  %4 = icmp eq i32 %3, %0
+  br i1 %4, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  %5 = call i32 @.2A.MagicEnd.23.read.3C.Int32.2C..20.Int32.3E..3A.Int32(ptr %receiver, i32 %1, i32 50)
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %6 = load i32, ptr @"MagicFile:type_id", align 4
+  %7 = icmp eq i32 %6, %0
+  br i1 %7, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def5, %current_def3, %current_def1, %current_def
+  %8 = phi i32 [ %5, %current_def ], [ %9, %current_def1 ], [ %12, %current_def3 ], [ %15, %current_def5 ]
+  ret i32 %8
+
+current_def1:                                     ; preds = %next_def
+  %9 = call i32 @.2A.MagicFile.23.read.3C.Int32.2C..20.String.3E..3A.Int32(ptr %receiver, i32 %1, ptr @"'str'")
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  %10 = load i32, ptr @"MagicLine:type_id", align 4
+  %11 = icmp eq i32 %10, %0
+  br i1 %11, label %current_def3, label %next_def4
+
+current_def3:                                     ; preds = %next_def2
+  %12 = call i32 @.2A.MagicLine.23.read.3C.Int32.2C..20.Int32.3E..3A.Int32(ptr %receiver, i32 %1, i32 48)
+  br label %exit
+
+next_def4:                                        ; preds = %next_def2
+  %13 = load i32, ptr @"MagicPlain:type_id", align 4
+  %14 = icmp eq i32 %13, %0
+  br i1 %14, label %current_def5, label %next_def6
+
+current_def5:                                     ; preds = %next_def4
+  %15 = call i32 @.2A.MagicPlain.23.read.3C.Int32.3E..3A.Int32(ptr %receiver, i32 %1)
+  br label %exit
+
+next_def6:                                        ; preds = %next_def4
+  unreachable
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.mark.3C.Int32.3E..3A.Int32(i32 %value) #0 {
+entry:
+  %0 = call i32 @putchar(i32 %value)
+  ret i32 %value
+}
+
+declare i32 @putchar(i32)
+
+; Function Attrs: uwtable
+define internal i32 @.2A.MagicEnd.23.read.3C.Int32.2C..20.Int32.3E..3A.Int32(ptr %self, i32 %offset, i32 %value) #0 {
+entry:
+  %0 = add i32 %value, %offset
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.MagicFile.23.read.3C.Int32.2C..20.String.3E..3A.Int32(ptr %self, i32 %offset, ptr %value) #0 {
+entry:
+  ret i32 %offset
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.MagicLine.23.read.3C.Int32.2C..20.Int32.3E..3A.Int32(ptr %self, i32 %offset, i32 %value) #0 {
+entry:
+  %0 = add i32 %value, %offset
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.MagicPlain.23.read.3C.Int32.3E..3A.Int32(ptr %self, i32 %offset) #0 {
+entry:
+  ret i32 %offset
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

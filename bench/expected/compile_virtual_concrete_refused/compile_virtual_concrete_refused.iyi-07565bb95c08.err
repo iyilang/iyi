@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_virtual_concrete_refused.iyi:13:5
+
+ 13 | x.a("s")
+          ^
+Error: expected argument #1 to 'B#a' to be Int32, not String
+
+Overloads are:
+ - B#a(x : Int32)

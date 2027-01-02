@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_proc_covariant_refused.iyi:6:1
+
+ 6 | made : -> Animal = -> { Dog.new }
+     ^---
+Error: type must be Proc(Animal), not Proc(Dog)

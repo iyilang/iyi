@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_dead_refuse_literal.iyi:28:7
+
+ 28 | a.nope
+        ^---
+Error: undefined method 'nope' for Array(Int32)
+
+iyi's prelude has no `nope` on Array(Int32): it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc Array` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, "The library a program has").

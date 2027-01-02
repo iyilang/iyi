@@ -1,0 +1,1 @@
+ERROR: `derive` takes one or more exported macro names, for example `derive equality`

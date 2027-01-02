@@ -1,0 +1,3 @@
+ok - inspects symbols as literals in the prelude
+ok - inspects symbol keys in hashes and sets as literals
+2 named tests: 2 passed, 0 failed

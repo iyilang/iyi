@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_block_pair.o -o @TMP0@/lowcall_block_pair  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

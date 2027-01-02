@@ -1,0 +1,33 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/macro_sibling_in_folded_branch.hosted.txt",
+   "untyped_operand_block.iyi-a5aed778178b.0"
+  ],
+  [
+   "@TMP0@/boundary/module_function_name.iyi",
+   "untyped_operand_block.iyi-a5aed778178b.1"
+  ],
+  [
+   "@TMP0@/boundary/owning_module_helper.iyi",
+   "untyped_operand_block.iyi-a5aed778178b.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param.hosted",
+   "untyped_operand_block.iyi-a5aed778178b.3"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param.hosted.txt",
+   "untyped_operand_block.iyi-a5aed778178b.4"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param.native-boundary-compiler",
+   "untyped_operand_block.iyi-a5aed778178b.5.gz"
+  ],
+  [
+   "@TMP0@/boundary/untyped_nested_block_param_closured.hosted.txt",
+   "untyped_operand_block.iyi-a5aed778178b.6"
+  ]
+ ],
+ "program": "@TMP0@/boundary/untyped_operand_block.hosted"
+}

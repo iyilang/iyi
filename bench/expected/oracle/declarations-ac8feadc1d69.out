@@ -1,0 +1,215 @@
+module std/list
+
+import std/enumerable
+import std/iterator
+
+import std/enumerable::{Enumerable}
+import std/iterator::{Iterator, Stop}
+
+extend self
+
+# An immutable, shareable sequence of *T*. Its elements are copied in when
+# it is built, so changing the array it came from later does not change
+# the list.
+# 
+# ```iyi
+# import std/list::{List}
+# 
+# source = [1, 2]
+# list = List.new(source)
+# source << 3
+# list.size # => 2
+# ```
+@[Share]
+pub struct List(T)
+  @items : ::Array(T)
+  # Whether *other* holds equal elements in the same order.
+  # 
+  # ```iyi
+  # import std/list::{List}
+  # 
+  # List.new([1, 2]) == List.new([1, 2]) # => true
+  # List.new([1, 2]) == List.new([2, 1]) # => false
+  # ```
+  def ==(other : List(U)) : Bool forall U
+    if @items.size != other.size
+      return false
+    end
+    i = 0
+    while i < @items.size
+      if @items[i] == (other.at(i))
+      else
+        return false
+      end
+      i = i + 1
+    end
+    true
+  end
+  # The element at *index*; a negative index counts from the end, so -1 is
+  # the last. Panics with "index 5 out of range for 3 elements" when there
+  # is no such element; `[]?` answers nil instead.
+  # 
+  # ```iyi
+  # import std/list::{List}
+  # 
+  # list = List.new([10, 20, 30])
+  # list[1]  # => 20
+  # list[-3] # => 10
+  # ```
+  def [](index : Int32) : T
+    asked = index
+    if index < 0
+      index = @items.size + index
+    end
+    if index < 0 || index >= @items.size
+      raise("index #{asked} out of range for #{@items.size} elements")
+    end
+    @items[index]
+  end
+  # The element at *index*, counting from the end when negative, or nil
+  # when there is no such element.
+  # 
+  # ```iyi
+  # import std/list::{List}
+  # 
+  # list = List.new([10, 20])
+  # list[-1]? # => 20
+  # list[2]?  # => nil
+  # list[-3]? # => nil
+  # ```
+  def []?(index : Int32) : T | ::Nil
+    if index < 0
+      index = @items.size + index
+    end
+    if index < 0 || index >= @items.size
+      return nil
+    end
+    @items[index]
+  end
+  # Makes *items* the store, without a copy.
+  protected def adopt(items : Array(T)) : Nil
+    IyiCross.publish(items)
+    @items = items
+  end
+  # A new list with *item* added at the end; this list is unchanged. Copies
+  # every element, `O(n)`.
+  # 
+  # ```iyi
+  # import std/list::{List}
+  # 
+  # a = List.new([1])
+  # a.appended(2) # => List[1, 2]
+  # a             # => List[1]
+  # ```
+  def appended(item : T) : List(T)
+    copy = Array(T).new(@items.size + 1)
+    copy.concat(@items)
+    copy << item
+    List(T).owning(copy)
+  end
+  # The same as `[]`: the element at *index*, panicking when out of range.
+  def at(index : Int32) : T
+    self[index]
+  end
+  # A new list with this list's elements and then *other*'s; neither
+  # changes. `O(n + m)`.
+  # 
+  # ```iyi
+  # import std/list::{List}
+  # 
+  # List.new([1, 2]).concatenated(List.new([3])) # => List[1, 2, 3]
+  # ```
+  def concatenated(other : List(T)) : List(T)
+    copy = Array(T).new(@items.size + other.size)
+    copy.concat(@items)
+    other.each do |x| copy << x end
+    List(T).owning(copy)
+  end
+  # Whether the list has no elements.
+  def empty? : Bool
+    @items.empty?
+  end
+  # A hash code that agrees with `==`, so a list can be a `Hash` key. It is
+  # the same as the hash of an array with the same elements.
+  def hash : Int32
+    @items.hash
+  end
+  # A list of a copy of *items*, `O(n)`.
+  # 
+  # ```iyi
+  # import std/list::{List}
+  # 
+  # List.new(["a", "b"]) # => List["a", "b"]
+  # ```
+  def initialize(items : Array(T)) : Nil
+    @items = IyiCross.shared do items.dup end
+  end
+  # The same as `to_s`: `List[1, 2]`.
+  def inspect : String
+    to_s
+  end
+  # A list that takes *items* as its store without copying; the caller must
+  # hold no other reference to it.
+  protected def self.owning(items : Array(T)) : List(T)
+    list = List(T).new([] of T)
+    list.adopt(items)
+    list
+  end
+  # The number of elements.
+  def size : Int32
+    @items.size
+  end
+  # The list written as `List[...]` with each element inspected.
+  # 
+  # ```iyi
+  # import std/list::{List}
+  # 
+  # List.new(["pear", "fig"]).to_s # => "List[\"pear\", \"fig\"]"
+  # ```
+  def to_s : String
+    items = [] of String
+    @items.each do |value| items << value.inspect end
+    ("List[" + (items.join(", "))) + "]"
+  end
+end
+
+# A lazy walk over a `List`, with every `Iterator` adaptor. Adaptors share
+# the walk: taking two elements and then the rest answers the rest.
+# 
+# ```iyi
+# import std/list::{List, ListIterator}
+# 
+# it = ListIterator.new(List.new([1, 2, 3, 4]))
+# it.first(2).to_a # => [1, 2]
+# it.to_a          # => [3, 4]
+# ```
+pub class ListIterator(T)
+  @list : ::Std::List::List(T)
+  @index : ::Int32
+  # An iterator at the start of *list*.
+  def initialize(list : List(T))
+    @list = list
+    @index = 0
+  end
+  # The next element, or `Stop` after the last.
+  def next : T | Stop
+    if @index >= @list.size
+      return Stop.new
+    end
+    item = @list[@index]
+    @index = @index + 1
+    item
+  end
+end
+
+impl ::Std::Enumerable::Enumerable for ::Std::List::List(T) forall T
+  type Elem = T
+  # Yields each element in order.
+  def each(& : (T -> Nil)) : Nil
+    @items.each do |x| yield x end
+  end
+end
+
+impl ::Std::Iterator::Iterator for ::Std::List::ListIterator(T) forall T
+  type Elem = T
+end

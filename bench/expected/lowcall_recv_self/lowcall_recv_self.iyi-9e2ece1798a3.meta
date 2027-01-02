@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_recv_self.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_recv_self.iyi-9e2ece1798a3.0"
+  ],
+  [
+   "@TMP0@/lowcall_recv_self.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_recv_self.iyi-9e2ece1798a3.1"
+  ]
+ ]
+}

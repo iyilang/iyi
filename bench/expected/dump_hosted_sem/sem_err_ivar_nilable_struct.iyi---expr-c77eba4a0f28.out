@@ -1,0 +1,1 @@
+ERROR: this 'initialize' doesn't explicitly initialize instance variable '@b' of Pair, rendering it nilable

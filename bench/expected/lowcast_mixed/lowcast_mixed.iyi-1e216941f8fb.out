@@ -1,0 +1,1 @@
+cc @TMP0@/lowcast_mixed.o -o @TMP0@/lowcast_mixed  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

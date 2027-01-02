@@ -1,0 +1,16 @@
+1:1 ClassDef Nil
+4:1 ClassDef Nil
+5:3 Def Nil
+10:1 Assign Taker
+10:1 Var Taker
+10:9 Call Taker
+10:9 Path Taker.class
+11:1 Assign Array(Item)
+11:1 Var Array(Item)
+11:9 ArrayLiteral Array(Item)
+11:15 Path Item
+12:1 Assign Int32
+12:1 Var Int32
+12:10 Call Int32
+12:10 Var Taker
+12:21 Var Array(Item)

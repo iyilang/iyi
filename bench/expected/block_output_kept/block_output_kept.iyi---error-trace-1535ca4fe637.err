@@ -1,0 +1,5 @@
+In block_output_kept.iyi:7:1
+
+ 7 | Table(Int32).new.later { |i| i.to_s }
+     ^
+Error: expected block to return (Int32 | Nil), not String

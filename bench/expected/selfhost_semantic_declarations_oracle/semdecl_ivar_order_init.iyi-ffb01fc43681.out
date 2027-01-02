@@ -1,0 +1,44 @@
+Type: Bar (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: Foo (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: Gadget (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Gadget#@tag
+    type: (Foo | Nil)
+  Ivar: Gadget#@kind
+    type: Visibility
+  Ivar: Gadget#@count
+    type: Int32
+  Ivar: Gadget#@other
+    type: Bar
+  IvarOrder: [@tag, @kind, @count, @other]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [kind : Visibility, count : Int32, other : Bar]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [kind : Visibility, count : Int32, other : Bar]
+    return_type: nil
+Type: Visibility (enum)
+  visibility: public
+  abstract: false
+  parents: [Enum]
+  enum_members: [Public=0]
+  Def: public?
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Bool

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_virtual_ivar_read.cross.x86_64-pc-windows-msvc.ll",
+   "lower_virtual_ivar_read.iyi-5f575157254b.0"
+  ],
+  [
+   "@TMP0@/lower_virtual_ivar_read.cross.x86_64-pc-windows-msvc.o",
+   "lower_virtual_ivar_read.iyi-5f575157254b.1"
+  ]
+ ]
+}

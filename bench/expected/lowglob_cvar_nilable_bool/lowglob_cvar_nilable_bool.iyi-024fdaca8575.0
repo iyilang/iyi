@@ -1,0 +1,80 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Bool | Nil)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"A::f" = internal global %"(Bool | Nil)" zeroinitializer
+@"Bool:type_id" = internal constant i32 23
+@"Nil:type_id" = internal constant i32 0
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  call void @"~A::f:init"()
+  %0 = call i32 @"*A::on:Int32"() #3
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+define internal void @"~A::f:init"() #0 {
+entry:
+  %0 = load i32, ptr @"Bool:type_id", align 4
+  store i32 %0, ptr @"A::f", align 4
+  store i64 1, ptr getelementptr inbounds (%"(Bool | Nil)", ptr @"A::f", i32 0, i32 1), align 8
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"A::f", i64 4), align 4
+  ret void
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*A::on:Int32"() #1 {
+alloca:
+  %f = alloca %"(Bool | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load %"(Bool | Nil)", ptr @"A::f", align 8
+  store %"(Bool | Nil)" %0, ptr %f, align 8
+  %1 = getelementptr inbounds i8, ptr %f, i64 4
+  store i32 0, ptr %1, align 4
+  %2 = load i32, ptr @"A::f", align 4
+  %3 = load i32, ptr @"Nil:type_id", align 4
+  %4 = icmp eq i32 %2, %3
+  %5 = xor i1 %4, true
+  %6 = and i1 true, %5
+  %7 = load i1, ptr getelementptr inbounds (%"(Bool | Nil)", ptr @"A::f", i32 0, i32 1), align 1
+  %8 = load i32, ptr @"Bool:type_id", align 4
+  %9 = icmp eq i32 %2, %8
+  %10 = xor i1 %7, true
+  %11 = and i1 %9, %10
+  %12 = xor i1 %11, true
+  %13 = and i1 %6, %12
+  br i1 %13, label %then, label %else
+
+then:                                             ; preds = %entry
+  ret i32 5
+
+else:                                             ; preds = %entry
+  ret i32 3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

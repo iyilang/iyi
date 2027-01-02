@@ -1,0 +1,299 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@LATE = internal global i32 0
+@"LATE:const_init" = internal global i1 false
+@SEEN = internal global i32 0
+@"SEEN:const_init" = internal global i1 false
+@"\01??_7type_info@@6B@" = external constant ptr
+@"\01??_R0PEAX@8" = global { ptr, ptr, [6 x i8] } { ptr @"\01??_7type_info@@6B@", ptr null, [6 x i8] c".PEAX\00" }
+@"Exception:type_id" = internal constant i32 5
+@"_CT??_R0PEAX@88" = global { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub (i64 ptrtoint (ptr @"\01??_R0PEAX@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }
+@__ImageBase = external constant i8
+@_CTA1PEAX = global { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }
+@_TI1PEAX = global { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub (i64 ptrtoint (ptr @_CTA1PEAX to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %r = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.work.3C.Int32.3E..3A.Int32(i32 1) #5
+  store i32 %0, ptr %r, align 4
+  call void @__crystal_once(ptr @"LATE:const_init", ptr @"~LATE:const_init")
+  call void @__crystal_once(ptr @"SEEN:const_init", ptr @"~SEEN:const_init")
+  %1 = load i32, ptr %r, align 4
+  %2 = sub i32 %1, 84
+  call void @exit(i32 %2)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable
+define internal void @__crystal_raise_overflow() #0 {
+entry:
+  call void @exit(i32 98)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define internal void @__crystal_once(ptr %flag, ptr %initializer) #1 {
+entry:
+  ret void
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define i32 @early_reader() #1 {
+entry:
+  %0 = call ptr @"~SEEN:const_read"()
+  %1 = load i32, ptr %0, align 4
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.work.3C.Int32.3E..3A.Int32(i32 %x) #1 personality ptr @__CxxFrameHandler3 {
+alloca:
+  %a = alloca i32, align 4
+  %b = alloca i32, align 4
+  %c = alloca i32, align 4
+  %d = alloca i32, align 4
+  %0 = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = invoke i32 @.2A.prim.3C.Int32.3E..3A.Int32(i32 %x)
+          to label %invoke_out unwind label %rescue
+
+rescue:                                           ; preds = %invoke_out5, %invoke_out4, %invoke_out3, %invoke_out2, %invoke_out1, %invoke_out, %entry
+  %2 = catchswitch within none [label %catch_body] unwind to caller
+
+invoke_out:                                       ; preds = %entry
+  store i32 %1, ptr %a, align 4
+  %3 = load i32, ptr %a, align 4
+  %4 = invoke i32 @.2A.uses_lit.3C.Int32.3E..3A.Int32(i32 %3)
+          to label %invoke_out1 unwind label %rescue
+
+invoke_out1:                                      ; preds = %invoke_out
+  store i32 %4, ptr %b, align 4
+  %5 = load i32, ptr %b, align 4
+  %6 = invoke i32 @.2A.uses_yield.3C.Int32.3E..3A.Int32(i32 %5)
+          to label %invoke_out2 unwind label %rescue
+
+invoke_out2:                                      ; preds = %invoke_out1
+  store i32 %6, ptr %c, align 4
+  %7 = load i32, ptr %c, align 4
+  %8 = invoke i32 @.2A.uses_default.3C.Int32.3E..3A.Int32(i32 %7)
+          to label %invoke_out3 unwind label %rescue
+
+invoke_out3:                                      ; preds = %invoke_out2
+  store i32 %8, ptr %d, align 4
+  %9 = invoke i32 @.2A.reads_const.3A.Int32()
+          to label %invoke_out4 unwind label %rescue
+
+invoke_out4:                                      ; preds = %invoke_out3
+  %10 = load i32, ptr %d, align 4
+  %11 = add i32 %9, %10
+  %12 = call i32 @.2A.reads_seen.3A.Int32()
+  %13 = add i32 %11, %12
+  %14 = call i32 @later_lit()
+  %15 = add i32 %13, %14
+  %16 = invoke i32 @.2A.reads_sum.3A.Int32()
+          to label %invoke_out5 unwind label %rescue
+
+invoke_out5:                                      ; preds = %invoke_out4
+  %17 = add i32 %15, %16
+  %18 = invoke i32 @.2A.reads_alias.3A.Int32()
+          to label %invoke_out6 unwind label %rescue
+
+invoke_out6:                                      ; preds = %invoke_out5
+  %19 = add i32 %17, %18
+  %20 = call i32 @.2A.reads_wrap.3A.Int32()
+  %21 = add i32 %19, %20
+  br label %exit
+
+exit:                                             ; preds = %invoke_out6
+  %22 = phi i32 [ %21, %invoke_out6 ]
+  %23 = call i32 @putchar(i32 100)
+  ret i32 %22
+
+catch_body:                                       ; preds = %rescue
+  %24 = catchpad within %2 [ptr @"\01??_R0PEAX@8", i32 0, ptr %0]
+  %25 = load ptr, ptr %0, align 8
+  %26 = load i32, ptr @"Exception:type_id", align 4
+  catchret from %24 to label %ensure_after_catch
+
+ensure_after_catch:                               ; preds = %catch_body
+  %27 = call i32 @putchar(i32 100)
+  call void @_CxxThrowException(ptr %0, ptr @_TI1PEAX)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.prim.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+entry:
+  %0 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %x, i32 1)
+  %1 = extractvalue { i32, i1 } %0, 0
+  %2 = extractvalue { i32, i1 } %0, 1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  ret i32 %1
+}
+
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
+declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32) #2
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(none)
+declare i1 @llvm.expect.i1(i1, i1) #3
+
+; Function Attrs: uwtable
+define internal i32 @.2A.uses_lit.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+entry:
+  ret i32 7
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.uses_yield.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+alloca:
+  %v = alloca i32, align 4
+  %x1 = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %x, ptr %x1, align 4
+  %0 = load i32, ptr %x1, align 4
+  %1 = add i32 %0, 1
+  store i32 %1, ptr %v, align 4
+  %2 = load i32, ptr %v, align 4
+  %3 = add i32 %2, 2
+  ret i32 %3
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.uses_default.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+entry:
+  %0 = call i32 @.2A.with_default.3C.Int32.3E..3A.Int32(i32 %x)
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.with_default.3C.Int32.3E..3A.Int32(i32 %x) #1 {
+alloca:
+  %y = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 3, ptr %y, align 4
+  %0 = load i32, ptr %y, align 4
+  %1 = add i32 %x, %0
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.reads_const.3A.Int32() #1 {
+entry:
+  %0 = call ptr @"~LATE:const_read"()
+  %1 = load i32, ptr %0, align 4
+  ret i32 %1
+}
+
+define internal ptr @"~LATE:const_read"() {
+entry:
+  call void @__crystal_once(ptr @"LATE:const_init", ptr @"~LATE:const_init")
+  ret ptr @LATE
+}
+
+define internal void @"~LATE:const_init"() {
+entry:
+  %0 = call i32 @.2A.make.3A.Int32()
+  store i32 %0, ptr @LATE, align 4
+  ret void
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.make.3A.Int32() #1 {
+entry:
+  %0 = call i32 @putchar(i32 65)
+  ret i32 %0
+}
+
+declare i32 @putchar(i32)
+
+; Function Attrs: uwtable
+define internal i32 @.2A.reads_seen.3A.Int32() #1 {
+entry:
+  %0 = call ptr @"~SEEN:const_read"()
+  %1 = load i32, ptr %0, align 4
+  ret i32 %1
+}
+
+define internal ptr @"~SEEN:const_read"() {
+entry:
+  call void @__crystal_once(ptr @"SEEN:const_init", ptr @"~SEEN:const_init")
+  ret ptr @SEEN
+}
+
+define internal void @"~SEEN:const_init"() {
+entry:
+  %0 = call i32 @.2A.make.3A.Int32()
+  store i32 %0, ptr @SEEN, align 4
+  ret void
+}
+
+; Function Attrs: uwtable
+define i32 @later_lit() #1 {
+entry:
+  ret i32 3
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.reads_sum.3A.Int32() #1 {
+entry:
+  ret i32 3
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.reads_alias.3A.Int32() #1 {
+entry:
+  ret i32 12
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.reads_wrap.3A.Int32() #1 {
+entry:
+  ret i32 3
+}
+
+declare void @_CxxThrowException(ptr, ptr)
+
+; Function Attrs: noreturn
+declare void @exit(i32) #4
+
+attributes #0 = { noreturn uwtable }
+attributes #1 = { uwtable }
+attributes #2 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #3 = { nocallback nofree nosync nounwind willreturn memory(none) }
+attributes #4 = { noreturn }
+attributes #5 = { noinline }

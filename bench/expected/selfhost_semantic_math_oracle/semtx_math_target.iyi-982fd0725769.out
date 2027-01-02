@@ -1,0 +1,15 @@
+4: value=3 kind=u8
+5: value=255 kind=u8
+6: error=invalid UInt8: 300
+7: error=Arithmetic overflow
+8: error=invalid UInt8: -1
+9: error=invalid UInt8: 170141183460469231731687303715884105727
+11: value=-128 kind=i8
+12: value=127 kind=i8
+13: error=invalid Int8: -129
+14: error=constant value must be an integer, not f64
+16: value=3 kind=u128
+18: value=170141183460469231731687303715884105727 kind=i128
+19: value=-170141183460469231731687303715884105728 kind=i128
+21: error=constant value must be an integer, not f64
+22: value=3 kind=i32

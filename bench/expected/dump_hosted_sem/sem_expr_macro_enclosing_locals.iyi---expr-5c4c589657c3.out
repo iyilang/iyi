@@ -1,0 +1,52 @@
+Expressions: Int32
+  Def: Nil
+    name: enclosing_locals
+  Assign: Int32
+    target:
+      Var: Int32
+        name: res
+    value:
+      Call: Int32
+        name: enclosing_locals
+        args:
+          BoolLiteral: Bool
+            value: true
+        target_def: enclosing_locals: Int32
+        target_body:
+          Expressions: Int32
+            Assign: Int32
+              target:
+                Var: Int32
+                  name: spins
+              value:
+                NumberLiteral: Int32
+                  value: 1
+            Assign: Int32
+              target:
+                Var: Int32
+                  name: since
+              value:
+                NumberLiteral: Int32
+                  value: 2
+            While: Nil
+              cond:
+                Var: Bool
+                  name: flag
+              body:
+                Expressions: Bool
+                  Assign: Int32
+                    target:
+                      Var: Int32
+                        name: spins
+                    value:
+                      Var: Int32
+                        name: since
+                  Assign: Bool
+                    target:
+                      Var: Bool
+                        name: flag
+                    value:
+                      BoolLiteral: Bool
+                        value: false
+            Var: Int32
+              name: spins

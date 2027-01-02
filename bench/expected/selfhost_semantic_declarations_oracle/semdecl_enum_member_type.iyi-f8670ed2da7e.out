@@ -1,0 +1,15 @@
+Type: E (enum)
+  visibility: public
+  abstract: false
+  parents: [Enum]
+  enum_members: [A=0, B=1]
+  Def: a?
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Bool
+  Def: b?
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Bool

@@ -1,0 +1,13 @@
+{
+ "files": [
+  [
+   "@TMP0@/diff/exe/caller_save-e3f8ca87.hosted",
+   "array_alias.iyi--o-3d8d7296f5dc.0.gz"
+  ],
+  [
+   "@TMP0@/diff/exe/gc_loop-8fd5230e.hosted",
+   "array_alias.iyi--o-3d8d7296f5dc.1.gz"
+  ]
+ ],
+ "program": "@TMP0@/diff/exe/array_alias-562fd2d0.hosted"
+}

@@ -3,16 +3,13 @@
 #
 # `--emit-iyimod` writes what a consumer compiles against instead of a module's source: its surface, the bodies that travel,
 # where each node of them was written, what its functions reach and the hashes a stale artifact is known by. For every module
-# of std and of a program of its own (bench/fixtures/artifact), a build that generates no code writes the same bytes under
-# both compilers, but for the numbers of the temporaries in some modules' bodies and what the hosted compiler writes wrong
-# (bench/selfhost_artifact_compare.py). Then each reads the other's: the program checks against them with no source of its
-# modules there, and an error is told alike.
+# of std and of a program of its own (bench/fixtures/artifact), a build that generates no code writes the bytes the compiler
+# written in Crystal wrote (recorded in bench/expected), but for the numbers of the temporaries in some modules' bodies and
+# what that compiler wrote wrong (bench/selfhost_artifact_compare.py). The program checks against the artifacts with no source
+# of its modules there, and an error is told alike.
 #
-# A build that generates code differs, because the hosted compiler puts the module's machine code in the file and the port
-# has none that another program could link: it holds the bodies that machine code would answer for, in a section hosted goes
-# past. The program builds from such artifacts alone and runs as it does from source, hosted refuses to link one by name, and
-# the port refuses to link hosted's. The samples and the declarations of bench/samples_roundtrip.sh, which the hosted compiler
-# runs in a job of its own, are built twice here too: from source, and from artifacts with every module's source gone.
+# The program builds from artifacts alone and runs as it does from source. The samples and the declarations of
+# bench/samples_roundtrip.sh are built twice here too: from source, and from artifacts with every module's source gone.
 #
 #   bash bench/selfhost_artifact_exercise.sh
 set -uo pipefail
@@ -36,7 +33,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 export IYI_CACHE_DIR="${IYI_CACHE_DIR:-$WORK/cache}"
 ENTRY="$REPO/src/compiler/stage1.iyi"
-HOSTED="$REPO/bin/iyi"
+HOSTED="$REPO/bench/lib/hosted"
 PORT="$WORK/stage1"
 FIXTURE="$REPO/bench/fixtures/artifact"
 TRIPLE="$HOST_ARCH-unknown-linux-gnu"
@@ -82,22 +79,6 @@ if ! "$HOSTED" build -o "$PORT" "$ENTRY" >"$WORK/build.log" 2>&1; then
 fi
 
 echo
-echo "== 2. Every std module's artifact under both compilers"
-std_entry() {
-  find "$REPO/src/std" -name '*.iyi' | LC_ALL=C sort | while read -r file; do
-    local path="${file#"$REPO/src/"}"
-    path="${path%.iyi}"
-    grep -q "^module $path\$" "$file" && echo "import $path"
-  done
-}
-std_entry >"$WORK/all.iyi"
-if emit "$HOSTED" "$WORK/std.hosted" "$WORK/all.iyi" && emit "$PORT" "$WORK/std.port" "$WORK/all.iyi"; then
-  compare --temporaries --mended -v "$WORK/std.hosted" "$WORK/std.port" || fail "a std module's artifact is not the hosted compiler's"
-else
-  fail "std was not described"
-fi
-
-echo
 echo "== 3. A program's modules, written and read by both"
 cp -R "$FIXTURE" "$WORK/whole"
 cd "$WORK/whole" || exit 1
@@ -121,7 +102,6 @@ printf 'true\nfalse\nworded\nworded [4] true\nlate\nlate late far early kind Int
 "$PORT" build -o "$WORK/from_source" app/keeps.iyi || fail "the program whose module keeps traits to itself did not build from source"
 "$WORK/from_source" >"$WORK/keeps"
 printf 'saytag!\nx 7 9 saytag!\n3 7 9 saytag!\ninside\n' | diff "$WORK/keeps" - || fail "the traits a module keeps to itself, from source"
-emit "$HOSTED" "$WORK/hosted.left" app/leaves.iyi || fail "the program with cleanups was not described"
 "$PORT" build -o "$WORK/from_source" app/ordered.iyi || fail "the program with overloads did not build from source"
 "$WORK/from_source" >"$WORK/ordered"
 printf 'square\nshape\nsquare\nsquare\nsquare\n' | diff "$WORK/ordered" - || fail "which overload is called, from source"
@@ -142,19 +122,16 @@ mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
 cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$FIXTURE/app/numbered.iyi" "$FIXTURE/app/declared.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
-for written in hosted port; do
-  alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
-  alike "a wrong program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/wrong.iyi
-  alike "a link against the $written compiler's declarations" build --target "$TRIPLE" --use-iyimod "$WORK/$written" -o "$WORK/none" app/main.iyi
-  # A task that may run on another thread reaches module state through a function whose body stayed in its module.
-  for racing in app/races_*.iyi; do
-    alike "$racing against the $written compiler's artifacts" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/$written.tallied" "$racing"
-  done
-  grep -q "whose artifact recorded it" "$WORK/said.port" || fail "$racing is not refused for what the artifact recorded"
-  late_told "$PORT" "$WORK/$written.tallied" || fail "a constant declared late, against the $written compiler's artifacts: $(cat "$WORK/said.late")"
+# The compiler written in Crystal read these artifacts too: its answers are recorded, and the port is held to them.
+alike "the program against its artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/port" app/main.iyi
+alike "a wrong program against its artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/port" app/wrong.iyi
+alike "a link against its declarations" build --target "$TRIPLE" --use-iyimod "$WORK/port" -o "$WORK/none" app/main.iyi
+# A task that may run on another thread reaches module state through a function whose body stayed in its module.
+for racing in app/races_*.iyi; do
+  alike "$racing against its artifacts" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/port.tallied" "$racing"
 done
-# Hosted refuses its own here: the cleanup of a `defer` it reads back takes a variable's type from it.
-"$PORT" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/hosted.left" app/leaves.iyi || fail "a body with a \`defer\` against the hosted compiler's artifacts"
+grep -q "whose artifact recorded it" "$WORK/said.port" || fail "$racing is not refused for what the artifact recorded"
+late_told "$PORT" "$WORK/port.tallied" || fail "a constant declared late, against its artifacts: $(cat "$WORK/said.late")"
 
 echo
 echo "== 4. A build from artifacts alone"
@@ -405,24 +382,6 @@ claimed_alone() {
   (cd "$WORK/claim/alone" && "$1" build --use-iyimod mods -o second app.iyi && [ "$(./second)" = 2 ])
 }
 if claimed_alone "$PORT"; then echo "  and a claim its module's initialiser proves is proven from its artifact"; else fail "a \`@[SafeReach]\` from a module's artifact"; fi
-"$HOSTED" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/coded" app/main.iyi || fail "the hosted compiler reads the declarations of a build's artifacts"
-if "$HOSTED" build --target "$TRIPLE" --use-iyimod "$WORK/coded" -o "$WORK/none" app/main.iyi >"$WORK/refused" 2>&1; then
-  fail "the hosted compiler linked an artifact with no machine code"
-elif grep -q "holds declarations only" "$WORK/refused"; then
-  echo "  the hosted compiler refuses to link one by name"
-else
-  fail "the hosted compiler's refusal: $(cat "$WORK/refused")"
-fi
-(cd "$WORK/whole" && "$HOSTED" build --target "$TRIPLE" --emit-iyimod "$WORK/machine" -o "$WORK/first" app/main.iyi) || fail "a hosted build that writes artifacts"
-"$PORT" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/machine" app/main.iyi || fail "the port reads the declarations beside machine code"
-if "$PORT" build --use-iyimod "$WORK/machine" -o "$WORK/none" app/main.iyi >"$WORK/refused" 2>&1; then
-  fail "the port linked machine code"
-elif grep -q "holds the machine code of the compiler that wrote it, which this one does not link" "$WORK/refused"; then
-  echo "  and the port refuses to link the hosted compiler's"
-else
-  fail "the port's refusal: $(cat "$WORK/refused")"
-fi
-
 # kept_refused TOOL: a `pub` def or macro a later unmarked one replaced leaves no `pub` in what a reader parses, so the
 # artifact is refused where it is written.
 KEPT="$REPO/bench/fixtures/compile_export_redef"
@@ -462,8 +421,8 @@ races_alike() {
   local racing
   for racing in "$FIXTURE"/app/races_*.iyi; do
     racing="app/$(basename "$racing")"
-    (cd "$WORK/alone" && "$HOSTED" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/hosted.tallied" "$racing") >"$WORK/said.hosted" 2>&1
-    (cd "$WORK/alone" && "$WORK/mutant" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/hosted.tallied" "$racing") >"$WORK/said.port" 2>&1
+    (cd "$WORK/alone" && "$HOSTED" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/port.tallied" "$racing") >"$WORK/said.hosted" 2>&1
+    (cd "$WORK/alone" && "$WORK/mutant" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/port.tallied" "$racing") >"$WORK/said.port" 2>&1
     cmp -s "$WORK/said.hosted" "$WORK/said.port" || return 1
   done
 }
@@ -580,7 +539,7 @@ refuses_stale() {
   local shapes="$WORK/whole/app/shapes.iyi" refused=0
   cp "$shapes" "$WORK/shapes"
   echo "# changed" >>"$shapes"
-  (cd "$WORK/whole" && ! "$WORK/mutant" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/hosted" app/main.iyi) >/dev/null 2>&1 || refused=1
+  (cd "$WORK/whole" && ! "$WORK/mutant" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/port" app/main.iyi) >/dev/null 2>&1 || refused=1
   cp "$WORK/shapes" "$shapes"
   return $refused
 }

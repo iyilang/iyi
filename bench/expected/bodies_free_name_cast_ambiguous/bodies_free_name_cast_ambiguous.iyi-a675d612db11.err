@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_free_name_cast_ambiguous.iyi:9:16
+
+ 9 | nta_amb(4_u64, 3_u8)
+                    ^
+Error: ambiguous call, implicit cast of 3_u8 matches all of UInt64, Int32

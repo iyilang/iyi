@@ -1,0 +1,6 @@
+10:1 Def in top#in_unit(Int32) closure=0 self=0 vars=block:Proc(Int32),task:Int32 mut=
+12:11 Block in top#in_unit(Int32) closure=- self=- vars= mut=
+12:11 Proc in top#in_unit(Int32) closure=1 self=- vars= mut=
+15:22 Block in top closure=- self=- vars= mut=
+15:22 Proc in top closure=0 self=- vars= mut=
+6:1 Def in top#install() closure=0 self=0 vars= mut=

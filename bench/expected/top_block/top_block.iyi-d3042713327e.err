@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_unit/app/blockref.iyi:7:35
+
+ 7 | [1].each { |v| puts App::Blockref.helper + v }
+                                       ^-----
+Error: App::Blockref does not export 'helper', and a qualified name reaches only what a module exports, from inside it too: write `helper` here, or mark it `pub` — see SPEC.md R-2

@@ -1,0 +1,32 @@
+== Frame
+llvm_type: ptr
+llvm_type(wants_size): ptr
+llvm_struct_type: %Frame
+offsets: 0 16 24
+llvm_embedded_type: ptr
+size: 8
+align: 8
+passed_by_value: false
+ivars: @phi:(Visit | Nil) @depth:Int32 @name:(String | Nil)
+layout: alloc=32 cap=32 scan=24
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: ptr
+intrinsic_return_type: ptr
+passed_indirectly: false
+== Visit
+llvm_type: i1
+llvm_type(wants_size): i1
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: i1
+size: 1
+align: 1
+passed_by_value: false
+ivars: -
+layout: -
+c_type: i1
+c_return_type: i1
+embedded_c_type: i1
+intrinsic_return_type: i1
+passed_indirectly: false

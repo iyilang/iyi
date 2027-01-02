@@ -1,0 +1,17 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'outer'
+
+Code in macro_raise_nested.iyi:7:1
+
+ 7 | outer 1
+     ^
+Called macro defined in macro_raise_nested.iyi:4:1
+
+ 4 | macro outer(kind)
+
+Which expanded to:
+
+ > 1 | inner 1
+       ^----
+Error: bad

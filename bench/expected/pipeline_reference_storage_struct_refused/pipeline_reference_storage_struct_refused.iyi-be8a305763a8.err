@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_reference_storage_struct_refused.iyi:11:25
+
+ 11 | storage = uninitialized ReferenceStorage(Pt)
+                              ^
+Error: Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageStructRefused::Pt (T must be a reference type)

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In exception_subclass.iyi:1:17
+
+ 1 | class Failure < Exception
+                     ^--------
+Error: iyi has no exception hierarchy: an error is a type of its own, `struct Failure` with a `def message : String` and `impl Error for Failure`, returned as a member of the result's union, `Int32 | Failure` (SPEC.md III.1)

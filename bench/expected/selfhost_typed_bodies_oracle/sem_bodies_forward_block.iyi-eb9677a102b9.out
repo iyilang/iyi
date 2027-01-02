@@ -1,0 +1,13 @@
+5:1 forwarded_outer()|6:3 Call Int32
+5:1 forwarded_outer()|6:20 Var Proc(Int32)
+5:1 forwarded_outer()|6:20 Block Int32
+1:1 forwarded_inner()|2:3 Call Int32
+1:1 forwarded_inner()|2:3 Var Proc(Int32)
+13:1 forwarded_input_outer()|14:3 Call Int32
+13:1 forwarded_input_outer()|14:20 Var Proc(Int32, Int32)
+13:1 forwarded_input_outer()|14:20 Block Int32
+13:1 forwarded_input_outer()|14:20 Var Int32
+13:1 forwarded_input_outer()|14:20 Var Int32
+9:1 forwarded_input()|10:3 Call Int32
+9:1 forwarded_input()|10:3 Var Proc(Int32, Int32)
+9:1 forwarded_input()|10:14 NumberLiteral Int32

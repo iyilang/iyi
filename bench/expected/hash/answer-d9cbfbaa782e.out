@@ -1,0 +1,129 @@
+Bool false
+Bool true
+Item Item(c, 3)
+Hash(String, Int32) {"pear" => 2}
+Bool false
+Nil nil
+(Array(Int32) | Nil) [2]
+(Shape | Nil) Ci
+Bool false
+Bool true
+Bool true
+Bool true
+Bool true
+Bool true
+Hash(String, Hash(String, Int32)) {}
+Hash(String, Tuple(String, Int32)) {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}
+Hash(Char, Bool) {'c' => true, 'a' => false, 'b' => true}
+Int32 1
+Int32 3
+Int32 3
+(Float64 | String) -3.75
+(Int32 | String) 3
+String "fig"
+(Array(Int32) | Nil) [3, 1, 2]
+(Tuple(String, Int32) | Nil) {"apple", 2}
+Shape Sq
+NamedTuple(name: String, n: Int32) {name: "apple", n: 2}
+(Item | Nil) Item(b, 2)
+(NamedTuple(name: String, n: Int32) | Nil) {name: "apple", n: 2}
+Nil nil
+Nil nil
+Hash(String, Int32 | Nil) {"pear" => 3, "fig" => nil, "apple" => 1}
+Hash(String, Array(Int32)) {"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}
+Nil nil ["pear-pear-3", "fig-fig-1", "apple-apple-2"]
+Nil nil ["pear", "fig", "apple"]
+Nil nil ["pear", "fig", "apple"]
+Nil nil ["c", "a", "b"]
+Nil nil ["pear", "fig", "apple"]
+Nil nil ["3"]
+Nil nil ["pear-3", "fig-1", "apple-2"]
+Nil nil ["pear-3", "fig-1", "apple-2"]
+Nil nil ["3", "1", "2"]
+Bool false
+Bool false
+(Item | String) Item(b, 2)
+(Array(Int32) | String) [2]
+(Bool | Int32) true
+(Float64 | Int32) 2.5
+(Int32 | Item) Item(c, 3)
+Char 'c'
+String "pear"
+(Int32 | Nil) 3
+(Color | Nil) Green
+Tuple(String, Int32) {"pear", 3}
+Float64 2.5
+(Item | Nil) Item(b, 2)
+(Int32 | Nil) 3
+Bool true
+Bool true
+Bool true
+Bool true
+String "{:b => 3, :a => \"pear\", :c => 2}"
+String "{\"pear\" => 3, \"fig\" => nil, \"apple\" => 1}"
+Hash(Item, String) {Item(b, 2) => "pear", Item(a, 1) => "fig", Item(c, 3) => "apple"}
+Hash(Array(Int32), String) {[3, 1, 2] => "pear", [3, 1] => "fig", [2] => "apple"}
+String "pear"
+Symbol :c
+(String | Nil) "pear"
+(Symbol | Nil) :a
+Array(String) ["pear", "fig", "apple"]
+Array(Char) ['c', 'a', 'b']
+Array(String) ["pear", "fig", "apple"]
+Array(String) ["b", "a", "c"]
+Array(Int32 | String) [1, "s", 1]
+(Hash(String, Shape) | Nil) {"pear" => Sq, "fig" => Ci, "apple" => Sq}
+Hash(Symbol, Int32 | String) {:b => 3, :a => 3, :c => 3}
+Hash(String, Tuple(String, Int32)) {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}
+Hash(Int64, NamedTuple(name: String, n: Int32)) {3 => {name: "pear", n: 3}, 1 => {name: "fig", n: 1}, 12 => {name: "apple", n: 2}}
+Hash(String, Item) {"pear" => Item(c, 3), "fig" => Item(a, 1), "apple" => Item(c, 3)}
+(Hash(String, Shape) | String) {"pear" => Sq, "fig" => Ci, "apple" => Sq}
+Hash(String, Hash(String, Int32)) {"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}
+Hash(Int32, String) {3 => "pear", 1 => "fig", 2 => "apple"}
+Hash(String, Shape) {"pear" => Sq, "fig" => Ci, "apple" => Sq}
+Hash(String, Int32 | Nil) {"pear" => 1, "fig" => nil, "apple" => 1}
+(Float64 | Nil) 2.5
+(Int32 | Nil) 3
+NamedTuple(name: String, n: Int32) {name: "pear", n: 3}
+Tuple(String, Int32) {"pear", 3}
+(Int32 | String) 2
+Hash(Char, Bool) {}
+Hash(String, Int32 | Nil) {"pear" => 3, "fig" => nil, "apple" => 1}
+Hash(Char, Bool) {}
+Hash(Int64, NamedTuple(name: String, n: Int32)) {1 => {name: "fig", n: 1}}
+Hash(String, Shape) {}
+Hash(String, Tuple(String, Int32)) {}
+Hash(Int32, String) {2 => "apple"}
+Hash(String, Hash(String, Int32)) {"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}
+Hash(Color, Float64) {}
+Hash(String, Int32 | Nil) {"pear" => 3, "fig" => nil, "apple" => 1}
+Hash(String, Hash(String, Int32)) {}
+Hash(Char, Bool) {'c' => true, 'a' => false, 'b' => true}
+Tuple(Color, Float64) {Green, 2.5}
+Tuple(Char, Bool) {'c', true}
+(Tuple(String, Shape) | Nil) {"pear", Sq}
+(Tuple(String, Tuple(String, Int32)) | Nil) {"pear", {"pear", 3}}
+Int32 3
+Int32 3
+Array(Tuple(String, Array(Int32))) [{"apple", [2]}, {"fig", [3, 1]}, {"pear", [3, 1, 2]}]
+Array(Tuple(Color, Float64)) [{Red, 1.25}, {Green, 2.5}, {Blue, -3.75}]
+Array(Tuple(String, Tuple(String, Int32))) [{"apple", {"apple", 2}}, {"fig", {"fig", 1}}, {"pear", {"pear", 3}}]
+Int32 6
+Int32 12
+Int32 14
+Array(Tuple(String, Int32 | Nil)) [{"pear", 3}, {"fig", nil}, {"apple", 1}]
+Array(Tuple(Color, Float64)) [{Green, 2.5}, {Red, 1.25}, {Blue, -3.75}]
+Hash(Int64, NamedTuple(name: String, n: Int32)) {3 => {name: "pear", n: 3}, 1 => {name: "fig", n: 1}, 12 => {name: "apple", n: 2}}
+Hash(String, Hash(String, Int32)) {"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}
+String "{\"pear\" => {\"pear\" => 3, \"fig\" => 1, \"apple\" => 2}, \"fig\" => {\"pear\" => 2}, \"apple\" => {\"pear\" => 3, \"fig\" => 1, \"apple\" => 2}}"
+String "{Green => 2.5, Red => 1.25, Blue => -3.75}"
+Hash(Int32, String) {3 => "pear", 1 => "fig", 2 => "apple"}
+Hash(String, Tuple(String, Int32)) {"pear" => {"pear", 3}, "fig" => {"pear", 3}, "apple" => {"pear", 3}}
+(Hash(String, Array(Int32)) | Nil) nil
+Tuple(String, Int32) {"pear", 3}
+Array(Int32) [3, 1, 2]
+NamedTuple(name: String, n: Int32) {name: "pear", n: 3}
+Array(NamedTuple(name: String, n: Int32)) [{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]
+Array(Int32) [3, 1, 2]
+Array(Shape) [Sq, Ci, Sq]
+Array(Bool) [true, false]

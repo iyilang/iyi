@@ -1,0 +1,30 @@
+Expressions keyword=none
+  Macro name="inc"
+    body:
+      MacroLiteral value="  1\n"
+  Def name="poke"
+    args:
+      Arg name="inc"
+        default_value:
+          NumberLiteral value="1" kind=i32
+    body:
+      Expressions keyword=none
+        Call name="inc"
+          block:
+            Block args=[] splat=none:
+              NumberLiteral value="1" kind=i32
+        Call name="inc"
+          block:
+            Block args=[x] splat=none:
+              Var name="x"
+        Call name="inc"
+          block:
+            Block args=[] splat=none:
+              NumberLiteral value="2" kind=i32
+        Var name="inc"
+  Def name="plain"
+    body:
+      Call name="inc"
+        block:
+          Block args=[] splat=none:
+            NumberLiteral value="3" kind=i32

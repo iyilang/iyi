@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_dispatch_free_vars_block.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_dispatch_free_vars_block.iyi-b69d4ce02c9b.0"
+  ],
+  [
+   "@TMP0@/lowcall_dispatch_free_vars_block.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_dispatch_free_vars_block.iyi-b69d4ce02c9b.1"
+  ]
+ ]
+}

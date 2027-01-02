@@ -1,0 +1,16 @@
+spl() => main::spl(_) -> Nil [cover all]
+spl(1, 2) => main::spl(_) -> Nil [cover all]
+spl2(1) => main::spl2(Int32, _) -> Nil [cover all]
+spl2(1, "a", true) => main::spl2(Int32, _) -> Nil [cover all]
+spl2() => none
+dbl(1, a: 2) => main::dbl(Int32) -> Nil [cover all]
+dbl(1, a: 2, b: "x") => main::dbl(Int32) -> Nil [cover all]
+dbl(1, x: 2) => none
+dbl2(a: 1) => main::dbl2() -> Nil [cover all]
+bk(1) { 1 } => main::bk(Int32) -> Nil [cover all]
+bk(1) => none
+rsp(1) => none
+rsp(1, 2) => main::rsp(Int32, (Int32 | String)) -> Nil [cover all]
+rsp(1, "a", 3) => main::rsp(Int32, (Int32 | String)) -> Nil [cover all]
+rsu() => none
+rsu(1) => main::rsu(Int32) -> Nil [cover all]

@@ -1,0 +1,2 @@
+make_ptr.value => Pointer(Box(UInt64))::value() -> Box(UInt64) [cover all]
+make_int_ptr.value => Pointer(Int32)::value() -> Int32 [cover all]

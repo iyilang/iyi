@@ -1,0 +1,1 @@
+ERROR: can't implement ImplOrphan::Tr::Show for String in ImplOrphan::Pre: an impl must live in the module that defines the trait (ImplOrphan::Tr). This is R-3, the orphan rule, and it is what lets coherence be checked without a global pass — see SPEC.md IV.4

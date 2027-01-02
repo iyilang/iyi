@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_private_pos_block.iyi:16:21
+
+ 16 | def tc_with_inn(& : TcPos::Inn -> Int32) : Int32
+                          ^---------
+Error: private constant TcPos::Inn referenced

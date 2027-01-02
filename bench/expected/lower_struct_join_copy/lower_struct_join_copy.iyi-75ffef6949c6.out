@@ -1,0 +1,1 @@
+cc @TMP0@/lower_struct_join_copy.o -o @TMP0@/lower_struct_join_copy  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

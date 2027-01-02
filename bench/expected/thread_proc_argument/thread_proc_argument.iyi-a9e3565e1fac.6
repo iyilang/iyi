@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In thread_forwarded.iyi:37:18
+
+ 37 | IyiThread.start(&blk).join
+                       ^--
+Error: the block IyiThread.start runs on another thread is given a proc, `&blk`, and what a proc captured is not written in its type: give it the block itself, written here, so what it captures is checked (SPEC.md III.4.4)

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In private_at_root.iyi:1:15
+
+ 1 | private class ::Thing
+                   ^------
+Error: can't declare private type in the global namespace; drop the `private` for the top-level namespace, or drop the leading `::` for the file-private namespace

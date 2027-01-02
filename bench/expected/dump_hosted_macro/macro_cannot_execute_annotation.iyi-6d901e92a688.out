@@ -1,0 +1,2 @@
+error 4:17 message="can't execute AnnotationDef in a macro"
+output text="  "

@@ -1,0 +1,5 @@
+In generic_argument_bare.iyi:5:11
+
+ 5 | f : Array(Box) = [Box.new(1)]
+               ^--
+Error: can't use Box(T) as generic type argument yet, use a more specific type

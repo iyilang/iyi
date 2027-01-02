@@ -1,0 +1,33 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      Call name="interpolation"
+        obj:
+          Path names=String global=true
+        args:
+          StringLiteral value="x"
+          Call name="y"
+          StringLiteral value="z"
+  Assign
+    target:
+      Var name="b"
+    value:
+      Call name="interpolation"
+        obj:
+          Path names=String global=true
+        args:
+          Call name="y"
+  Assign
+    target:
+      Var name="c"
+    value:
+      Call name="interpolation"
+        obj:
+          Path names=String global=true
+        args:
+          StringLiteral value="p"
+          Call name="y"
+          StringLiteral value="q"
+          Call name="w"

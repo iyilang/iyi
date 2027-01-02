@@ -1,0 +1,1 @@
+cc @TMP0@/next.o -o @TMP0@/next  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,10 @@
+["s1"]
+["a1"]
+["1", "2"]
+String Int32
+Hash(Int8, Array(Int8))
+6
+Array(Char) Float64
+7 5
+3
+StaticArray(Int8, 4) Int32

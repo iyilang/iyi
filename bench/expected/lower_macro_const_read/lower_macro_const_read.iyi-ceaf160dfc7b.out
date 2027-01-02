@@ -1,0 +1,1 @@
+cc @TMP0@/lower_macro_const_read.o -o @TMP0@/lower_macro_const_read  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

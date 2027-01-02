@@ -1,0 +1,21 @@
+Expressions keyword=none
+  Call name="/"
+    obj:
+      NumberLiteral value="1" kind=i32
+    args:
+      NumberLiteral value="2" kind=i32
+  Call name="**"
+    obj:
+      NumberLiteral value="1" kind=i32
+    args:
+      NumberLiteral value="2" kind=i32
+  Call name="foo"
+  Call name="-"
+    obj:
+      Expressions keyword=paren
+        NumberLiteral value="1" kind=u8
+  Call name="+"
+    obj:
+      Path names=Foo global=false
+    args:
+      NumberLiteral value="1" kind=i32

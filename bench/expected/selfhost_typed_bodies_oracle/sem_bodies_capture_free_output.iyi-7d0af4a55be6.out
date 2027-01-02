@@ -1,0 +1,4 @@
+2:1 captured_free_output()|3:3 Call Int32
+2:1 captured_free_output()|3:3 Var Proc(Int32)
+2:1 captured_free_output()|3:3 Call String
+2:1 captured_free_output()|3:3 Var Proc(String)

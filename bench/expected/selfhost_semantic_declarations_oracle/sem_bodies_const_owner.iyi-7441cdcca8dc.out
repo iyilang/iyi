@@ -1,0 +1,29 @@
+Type: ConstConsumer (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Struct]
+  Def: self.value
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+Type: ConstMaker (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Struct]
+  Type: ConstMaker::Inner (struct)
+    visibility: public
+    abstract: false
+    superclass: Struct
+    parents: [Struct]
+    Def: value
+      visibility: public
+      abstract: false
+      args: []
+      return_type: Int32
+  Type: ConstMaker::VALUE (constant)
+    visibility: public
+    abstract: false
+    const_value: Inner.new

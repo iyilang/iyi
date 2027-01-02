@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In sdef_serial_default.iyi:40:15
+
+ 40 | each_shared { b.n; nil }
+                    ^
+Error: the block each_shared keeps, which may run on other threads captures `b : Box`, which is not Share: Box's field @n is given a setter `n=`. Put it behind a lock, a `Mutex(Box)` (std/mutex), or pass `workers: 1` so the block runs on one thread (SPEC.md III.4.4)

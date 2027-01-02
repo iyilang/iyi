@@ -1,0 +1,38 @@
+MACRO_LITERAL "macro_text with words iffy " given.iyi:1:1
+MACRO_LITERAL "endless " given.iyi:1:28
+MACRO_LITERAL "ends_with élan aend " given.iyi:1:36
+MACRO_LITERAL "end1\n  " given.iyi:1:56
+MACRO_LITERAL "# a comment with " given.iyi:2:3
+- given.iyi:2:20
+  IDENT "x" given.iyi:2:22
+  - given.iyi:2:23
+MACRO_LITERAL "and " given.iyi:2:26
+- given.iyi:2:30
+  - given.iyi:2:32
+  IDENT "if" given.iyi:2:33
+  - given.iyi:2:35
+  IDENT "y" given.iyi:2:36
+  - given.iyi:2:37
+  - given.iyi:2:38
+MACRO_LITERAL " inside, été too\n" given.iyi:3:1
+MACRO_LITERAL "  if_word = \"string with end and " given.iyi:3:1
+- given.iyi:3:34
+  IDENT "z" given.iyi:3:36
+  - given.iyi:3:37
+MACRO_LITERAL "\"\t \ttab\n  begin_not  dodo do2 def_x unlessy\n  été_end   spaces     before " given.iyi:3:39
+- given.iyi:5:31
+  - given.iyi:5:33
+  IDENT "value" given.iyi:5:34
+  - given.iyi:5:39
+  - given.iyi:5:40
+MACRO_LITERAL "after\n  \"if in a string\" 'c' :sym\n  " given.iyi:5:43
+- given.iyi:7:3
+  - given.iyi:7:5
+  IDENT "gap" given.iyi:7:6
+  - given.iyi:7:9
+  - given.iyi:7:10
+MACRO_LITERAL "next case x\n  when 1 then y\n  " given.iyi:9:6
+MACRO_LITERAL "end\n  " given.iyi:11:3
+MACRO_LITERAL "# last comment\n" given.iyi:13:1
+MACRO_LITERAL "  tail words\n" given.iyi:13:1
+- given.iyi:14:1

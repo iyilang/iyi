@@ -1,0 +1,8 @@
+runs/r_cases_test.iyi: fail
+  iyi: panic: assert_eq failed
+    expected: 1
+      actual: 2
+    at @TMP0@/tests/runs/r_cases_test.iyi:5
+  FAIL - bad
+  1 named tests: 0 passed, 1 failed
+0 passed, 1 failed — a failing test prints above

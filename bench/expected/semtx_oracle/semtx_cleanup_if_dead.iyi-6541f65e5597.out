@@ -1,0 +1,33 @@
+Expressions keyword=none
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      BoolLiteral value=false
+    then:
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          BoolLiteral value=true
+        then:
+          NumberLiteral value="1" kind=i32
+        else:
+          Nop
+    else:
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          NilLiteral
+        then:
+          NumberLiteral value="2" kind=i32
+        else:
+          Nop
+  If ternary=false and=false or=false truthy=false falsey=false
+    cond:
+      BoolLiteral value=true
+    then:
+      Call name="x"
+    else:
+      If ternary=false and=false or=false truthy=false falsey=false
+        cond:
+          BoolLiteral value=false
+        then:
+          NumberLiteral value="3" kind=i32
+        else:
+          Nop

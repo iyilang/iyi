@@ -1,0 +1,33 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_block_reassigned.iyi",
+   "sdef_forwarded.iyi-51086fe09463.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.hosted",
+   "sdef_forwarded.iyi-51086fe09463.1"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.hosted.txt",
+   "sdef_forwarded.iyi-51086fe09463.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_crossing_trusted.native-boundary-compiler",
+   "sdef_forwarded.iyi-51086fe09463.3.gz"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_int.hosted",
+   "sdef_forwarded.iyi-51086fe09463.4"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_int.hosted.txt",
+   "sdef_forwarded.iyi-51086fe09463.5"
+  ],
+  [
+   "@TMP0@/boundary/sdef_trusted_block.iyi",
+   "sdef_forwarded.iyi-51086fe09463.6"
+  ]
+ ]
+}

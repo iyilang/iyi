@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_type_arg_const_name.iyi:3:11
+
+ 3 | x = [] of NTA_NAME(Int32)
+               ^
+Error: NTA_NAME is not a type, it's a constant

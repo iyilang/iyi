@@ -1,0 +1,19 @@
+ACCEPT @TMP0@/strkey/row_0.iyi
+ACCEPT @TMP0@/strkey/row_1.iyi
+ACCEPT @TMP0@/strkey/row_2.iyi
+ACCEPT @TMP0@/strkey/row_3.iyi
+ACCEPT @TMP0@/strkey/row_4.iyi
+ACCEPT @TMP0@/strkey/row_5.iyi
+ACCEPT @TMP0@/strkey/row_6.iyi
+ACCEPT @TMP0@/strkey/row_7.iyi
+ACCEPT @TMP0@/strkey/row_8.iyi
+REFUSE @TMP0@/strkey/row_9.iyi Syntax error in @TMP0@/strkey/row_9.iyi:1:11: unexpected token: "}"
+REFUSE @TMP0@/strkey/row_10.iyi Syntax error in @TMP0@/strkey/row_10.iyi:1:6: named tuple name cannot be empty
+REFUSE @TMP0@/strkey/row_11.iyi Syntax error in @TMP0@/strkey/row_11.iyi:1:11: space not allowed between named argument name and ':'
+REFUSE @TMP0@/strkey/row_12.iyi Syntax error in @TMP0@/strkey/row_12.iyi:1:13: expecting token '=>', not ':'
+REFUSE @TMP0@/strkey/row_13.iyi Syntax error in @TMP0@/strkey/row_13.iyi:1:17: duplicated key: a
+REFUSE @TMP0@/strkey/row_14.iyi Syntax error in @TMP0@/strkey/row_14.iyi:1:13: duplicated key: x
+REFUSE @TMP0@/strkey/row_15.iyi Syntax error in @TMP0@/strkey/row_15.iyi:2:7: space not allowed between named argument name and ':'
+REFUSE @TMP0@/strkey/row_16.iyi Syntax error in @TMP0@/strkey/row_16.iyi:1:3: named argument cannot have an empty name
+REFUSE @TMP0@/strkey/row_17.iyi Syntax error in @TMP0@/strkey/row_17.iyi:1:11: duplicated named argument: a
+REFUSE @TMP0@/strkey/row_18.iyi Syntax error in @TMP0@/strkey/row_18.iyi:1:10: expecting token ')', not ':'; the call that began at line 1 is still open

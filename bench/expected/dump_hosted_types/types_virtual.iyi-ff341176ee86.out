@@ -1,0 +1,26 @@
+Class: Animal (superclass: Reference)
+  virtual: Animal+
+  metaclass: Animal.class
+Alias: AnimalOrNil = (Animal | Nil) (NilableReferenceUnionType)
+Class: Cat (superclass: Animal)
+  virtual: Cat
+  metaclass: Cat.class
+Class: Circle (superclass: Shape)
+  virtual: Circle
+  metaclass: Circle.class
+Class: Dog (superclass: Animal)
+  virtual: Dog+
+  metaclass: Dog.class
+Alias: DogOrCat = Animal+ (VirtualType)
+Class: Puppy (superclass: Dog)
+  virtual: Puppy
+  metaclass: Puppy.class
+Class: Rectangle (superclass: Shape)
+  virtual: Rectangle
+  metaclass: Rectangle.class
+Class: Shape (superclass: Reference)
+  virtual: Shape+
+  metaclass: Shape.class
+Alias: VAnimal = Animal+ (VirtualType)
+Alias: VDog = Dog+ (VirtualType)
+Alias: VShape = Shape+ (VirtualType)

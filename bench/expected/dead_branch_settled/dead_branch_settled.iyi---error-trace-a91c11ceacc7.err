@@ -1,0 +1,31 @@
+In dead_branch_settled.iyi:8:1
+
+ 8 | def climb(start : Leaf?) : Nil
+     ^----
+Error: instantiating 'climb((Leaf | Nil))'
+
+
+In dead_branch_settled.iyi:11:19
+
+ 11 | scope = found.parent
+                    ^-----
+Error: undefined method 'parent' for Bool
+
+`to_i` is the spelling here: `"1".to_i`, and it panics on what is not a number.
+
+Bool trace:
+
+  dead_branch_settled.iyi:11
+
+        scope = found.parent
+
+
+  dead_branch_settled.iyi:10
+
+      if found = scope.is_a?(Tree)
+
+
+  dead_branch_settled.iyi:10
+
+      if found = scope.is_a?(Tree)
+

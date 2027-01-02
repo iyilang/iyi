@@ -1,0 +1,423 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Int32 | Nil)" = type { i32, [1 x i64] }
+%U = type { i32 }
+%T = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Base::inh" = internal global i32 1
+@"T::inh" = internal global i32 1
+@"U:type_id" = internal constant i32 6
+@"U::inh" = internal global i32 1
+@"T:type_id" = internal constant i32 7
+@"T::n" = global %"(Int32 | Nil)" zeroinitializer
+@"Int32:type_id" = internal constant i32 15
+@"Base::n" = global %"(Int32 | Nil)" zeroinitializer
+@"Nil:type_id" = internal constant i32 0
+@"U::n" = global %"(Int32 | Nil)" zeroinitializer
+@"Late::x" = global %"(Int32 | Nil)" zeroinitializer
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %r = alloca i32, align 4
+  %__temp_1 = alloca i1, align 1
+  %u = alloca ptr, align 8
+  %__temp_2 = alloca i1, align 1
+  %n = alloca %"(Int32 | Nil)", align 8
+  %__temp_3 = alloca i1, align 1
+  %x = alloca %"(Int32 | Nil)", align 8
+  %0 = alloca %"(Int32 | Nil)", align 8
+  %1 = alloca %"(Int32 | Nil)", align 8
+  %2 = alloca %"(Int32 | Nil)", align 8
+  %3 = alloca %"(Int32 | Nil)", align 8
+  %4 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i32 0, ptr %r, align 4
+  %5 = call i32 @"*T^Base::set_base<Int32>:Int32"(i32 7) #4
+  %6 = call i32 @"*Base::inh:Int32"() #4
+  %7 = icmp eq i32 %6, 1
+  br i1 %7, label %then, label %else
+
+then:                                             ; preds = %entry
+  %8 = load i32, ptr %r, align 4
+  %9 = or i32 %8, 1
+  store i32 %9, ptr %r, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %10 = call i32 @"*T^Base::inh:Int32"() #4
+  %11 = icmp eq i32 %10, 7
+  br i1 %11, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  %12 = load i32, ptr %r, align 4
+  %13 = or i32 %12, 2
+  store i32 %13, ptr %r, align 4
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %14 = call i32 @"*Base::set_base<Int32>:Int32"(i32 3) #4
+  %15 = call i32 @"*T^Base::inh:Int32"() #4
+  %16 = icmp eq i32 %15, 7
+  store i1 %16, ptr %__temp_1, align 1
+  br i1 %16, label %then6, label %else7
+
+then4:                                            ; preds = %exit8
+  %17 = load i32, ptr %r, align 4
+  %18 = or i32 %17, 4
+  store i32 %18, ptr %r, align 4
+  br label %exit9
+
+else5:                                            ; preds = %exit8
+  br label %exit9
+
+then6:                                            ; preds = %exit3
+  %19 = call i32 @"*Base::inh:Int32"() #4
+  %20 = icmp eq i32 %19, 3
+  br label %exit8
+
+else7:                                            ; preds = %exit3
+  %21 = load i1, ptr %__temp_1, align 1
+  br label %exit8
+
+exit8:                                            ; preds = %else7, %then6
+  %22 = phi i1 [ %20, %then6 ], [ %21, %else7 ]
+  br i1 %22, label %then4, label %else5
+
+exit9:                                            ; preds = %else5, %then4
+  %23 = call ptr @"*U^Reference::new:U"() #4
+  store ptr %23, ptr %u, align 8
+  %24 = load ptr, ptr %u, align 8
+  %25 = call i32 @"*U^Base#bump:Int32"(ptr %24) #4
+  %26 = load ptr, ptr %u, align 8
+  %27 = call i32 @"*U^Base#get:Int32"(ptr %26) #4
+  %28 = icmp eq i32 %27, 11
+  store i1 %28, ptr %__temp_2, align 1
+  br i1 %28, label %then12, label %else13
+
+then10:                                           ; preds = %exit14
+  %29 = load i32, ptr %r, align 4
+  %30 = or i32 %29, 8
+  store i32 %30, ptr %r, align 4
+  br label %exit15
+
+else11:                                           ; preds = %exit14
+  br label %exit15
+
+then12:                                           ; preds = %exit9
+  %31 = call ptr @"*T^Reference::new:T"() #4
+  %32 = call i32 @"*T^Base#get:Int32"(ptr %31) #4
+  %33 = icmp eq i32 %32, 7
+  br label %exit14
+
+else13:                                           ; preds = %exit9
+  %34 = load i1, ptr %__temp_2, align 1
+  br label %exit14
+
+exit14:                                           ; preds = %else13, %then12
+  %35 = phi i1 [ %33, %then12 ], [ %34, %else13 ]
+  br i1 %35, label %then10, label %else11
+
+exit15:                                           ; preds = %else11, %then10
+  %36 = call i32 @"*T^Base::put<Int32>:Int32"(i32 6) #4
+  %37 = call %"(Int32 | Nil)" @"*Base::n:(Int32 | Nil)"() #4
+  store %"(Int32 | Nil)" %37, ptr %0, align 8
+  %38 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 0
+  %39 = load i32, ptr %38, align 4
+  %40 = load i32, ptr @"Nil:type_id", align 4
+  %41 = icmp eq i32 %40, %39
+  br i1 %41, label %then16, label %else17
+
+then16:                                           ; preds = %exit15
+  %42 = load i32, ptr %r, align 4
+  %43 = or i32 %42, 16
+  store i32 %43, ptr %r, align 4
+  br label %exit18
+
+else17:                                           ; preds = %exit15
+  br label %exit18
+
+exit18:                                           ; preds = %else17, %then16
+  %44 = call %"(Int32 | Nil)" @"*T^Base::n:(Int32 | Nil)"() #4
+  store %"(Int32 | Nil)" %44, ptr %1, align 8
+  %45 = load %"(Int32 | Nil)", ptr %1, align 8
+  store %"(Int32 | Nil)" %45, ptr %n, align 8
+  %46 = getelementptr inbounds i8, ptr %n, i64 4
+  store i32 0, ptr %46, align 4
+  %47 = getelementptr inbounds %"(Int32 | Nil)", ptr %n, i32 0, i32 0
+  %48 = load i32, ptr %47, align 4
+  %49 = load i32, ptr @"Int32:type_id", align 4
+  %50 = icmp eq i32 %49, %48
+  br i1 %50, label %then21, label %else22
+
+then19:                                           ; preds = %exit23
+  %51 = load i32, ptr %r, align 4
+  %52 = or i32 %51, 32
+  store i32 %52, ptr %r, align 4
+  br label %exit24
+
+else20:                                           ; preds = %exit23
+  br label %exit24
+
+then21:                                           ; preds = %exit18
+  %53 = getelementptr inbounds %"(Int32 | Nil)", ptr %n, i32 0, i32 1
+  %54 = load i32, ptr %53, align 4
+  %55 = icmp eq i32 %54, 6
+  br label %exit23
+
+else22:                                           ; preds = %exit18
+  br label %exit23
+
+exit23:                                           ; preds = %else22, %then21
+  %56 = phi i1 [ %55, %then21 ], [ false, %else22 ]
+  br i1 %56, label %then19, label %else20
+
+exit24:                                           ; preds = %else20, %then19
+  %57 = call %"(Int32 | Nil)" @"*U^Base::n:(Int32 | Nil)"() #4
+  store %"(Int32 | Nil)" %57, ptr %2, align 8
+  %58 = getelementptr inbounds %"(Int32 | Nil)", ptr %2, i32 0, i32 0
+  %59 = load i32, ptr %58, align 4
+  %60 = load i32, ptr @"Nil:type_id", align 4
+  %61 = icmp eq i32 %60, %59
+  store i1 %61, ptr %__temp_3, align 1
+  br i1 %61, label %then27, label %else28
+
+then25:                                           ; preds = %exit29
+  %62 = load i32, ptr %r, align 4
+  %63 = or i32 %62, 64
+  store i32 %63, ptr %r, align 4
+  br label %exit30
+
+else26:                                           ; preds = %exit29
+  br label %exit30
+
+then27:                                           ; preds = %exit24
+  %64 = call %"(Int32 | Nil)" @"*Late::x:(Int32 | Nil)"() #4
+  store %"(Int32 | Nil)" %64, ptr %3, align 8
+  %65 = getelementptr inbounds %"(Int32 | Nil)", ptr %3, i32 0, i32 0
+  %66 = load i32, ptr %65, align 4
+  %67 = load i32, ptr @"Nil:type_id", align 4
+  %68 = icmp eq i32 %67, %66
+  br label %exit29
+
+else28:                                           ; preds = %exit24
+  %69 = load i1, ptr %__temp_3, align 1
+  br label %exit29
+
+exit29:                                           ; preds = %else28, %then27
+  %70 = phi i1 [ %68, %then27 ], [ %69, %else28 ]
+  br i1 %70, label %then25, label %else26
+
+exit30:                                           ; preds = %else26, %then25
+  %71 = call i32 @"*Late::set<Int32>:Int32"(i32 3) #4
+  %72 = call %"(Int32 | Nil)" @"*Late::x:(Int32 | Nil)"() #4
+  store %"(Int32 | Nil)" %72, ptr %4, align 8
+  %73 = load %"(Int32 | Nil)", ptr %4, align 8
+  store %"(Int32 | Nil)" %73, ptr %x, align 8
+  %74 = getelementptr inbounds i8, ptr %x, i64 4
+  store i32 0, ptr %74, align 4
+  %75 = getelementptr inbounds %"(Int32 | Nil)", ptr %x, i32 0, i32 0
+  %76 = load i32, ptr %75, align 4
+  %77 = load i32, ptr @"Int32:type_id", align 4
+  %78 = icmp eq i32 %77, %76
+  br i1 %78, label %then33, label %else34
+
+then31:                                           ; preds = %exit35
+  %79 = load i32, ptr %r, align 4
+  %80 = or i32 %79, 128
+  store i32 %80, ptr %r, align 4
+  br label %exit36
+
+else32:                                           ; preds = %exit35
+  br label %exit36
+
+then33:                                           ; preds = %exit30
+  %81 = getelementptr inbounds %"(Int32 | Nil)", ptr %x, i32 0, i32 1
+  %82 = load i32, ptr %81, align 4
+  %83 = icmp eq i32 %82, 3
+  br label %exit35
+
+else34:                                           ; preds = %exit30
+  br label %exit35
+
+exit35:                                           ; preds = %else34, %then33
+  %84 = phi i1 [ %83, %then33 ], [ false, %else34 ]
+  br i1 %84, label %then31, label %else32
+
+exit36:                                           ; preds = %else32, %then31
+  %85 = load i32, ptr %r, align 4
+  call void @exit(i32 %85)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*T^Base::set_base<Int32>:Int32"(i32 %v) #1 {
+entry:
+  store i32 %v, ptr @"T::inh", align 4
+  ret i32 %v
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Base::inh:Int32"() #1 {
+entry:
+  %0 = load i32, ptr @"Base::inh", align 4
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*T^Base::inh:Int32"() #1 {
+entry:
+  %0 = load i32, ptr @"T::inh", align 4
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Base::set_base<Int32>:Int32"(i32 %v) #1 {
+entry:
+  store i32 %v, ptr @"Base::inh", align 4
+  ret i32 %v
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*U^Reference::new:U"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%U, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%U, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %U, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"U:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*U^Base#bump:Int32"(ptr %self) #1 {
+entry:
+  %0 = load i32, ptr @"U::inh", align 4
+  %1 = add i32 %0, 10
+  store i32 %1, ptr @"U::inh", align 4
+  ret i32 %1
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*U^Base#get:Int32"(ptr %self) #1 {
+entry:
+  %0 = load i32, ptr @"U::inh", align 4
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*T^Reference::new:T"() #1 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%T, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%T, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %T, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"T:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*T^Base#get:Int32"(ptr %self) #1 {
+entry:
+  %0 = load i32, ptr @"T::inh", align 4
+  ret i32 %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*T^Base::put<Int32>:Int32"(i32 %v) #1 {
+entry:
+  %0 = load i32, ptr @"Int32:type_id", align 4
+  store i32 %0, ptr @"T::n", align 4
+  store i32 %v, ptr getelementptr inbounds (%"(Int32 | Nil)", ptr @"T::n", i32 0, i32 1), align 4
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"T::n", i64 4), align 4
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"T::n", i64 12), align 4
+  ret i32 %v
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Int32 | Nil)" @"*Base::n:(Int32 | Nil)"() #1 {
+entry:
+  %0 = load %"(Int32 | Nil)", ptr @"Base::n", align 8
+  ret %"(Int32 | Nil)" %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Int32 | Nil)" @"*T^Base::n:(Int32 | Nil)"() #1 {
+entry:
+  %0 = load %"(Int32 | Nil)", ptr @"T::n", align 8
+  ret %"(Int32 | Nil)" %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Int32 | Nil)" @"*U^Base::n:(Int32 | Nil)"() #1 {
+entry:
+  %0 = load %"(Int32 | Nil)", ptr @"U::n", align 8
+  ret %"(Int32 | Nil)" %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(Int32 | Nil)" @"*Late::x:(Int32 | Nil)"() #1 {
+entry:
+  %0 = load %"(Int32 | Nil)", ptr @"Late::x", align 8
+  ret %"(Int32 | Nil)" %0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*Late::set<Int32>:Int32"(i32 %v) #1 {
+entry:
+  %0 = load i32, ptr @"Int32:type_id", align 4
+  store i32 %0, ptr @"Late::x", align 4
+  store i32 %v, ptr getelementptr inbounds (%"(Int32 | Nil)", ptr @"Late::x", i32 0, i32 1), align 4
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"Late::x", i64 4), align 4
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"Late::x", i64 12), align 4
+  ret i32 %v
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

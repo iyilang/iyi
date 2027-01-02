@@ -1,0 +1,6 @@
+3:1 choose(Bool)|4:3 If (Std::Path::Path | String)
+3:1 choose(Bool)|4:3 Var Bool
+3:1 choose(Bool)|4:10 StringLiteral String
+3:1 choose(Bool)|4:18 Call Std::Path::Path
+3:1 choose(Bool)|4:18 Path Std::Path::Path.class
+3:1 choose(Bool)|4:27 StringLiteral String

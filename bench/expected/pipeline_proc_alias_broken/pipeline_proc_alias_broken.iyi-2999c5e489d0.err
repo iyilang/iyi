@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_proc_alias_broken.iyi:19:15
+
+ 19 | @fallback.call(code)
+                ^---
+Error: no overload matches 'Proc(Ctx, String)#call' with type Int32
+
+Overloads are:
+ - Proc(*T, R)#call(*args : *T)

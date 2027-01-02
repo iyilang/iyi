@@ -1,0 +1,74 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      NamedTupleLiteral
+        entry key="a-b":
+          NumberLiteral value="7" kind=i32
+        entry key="x":
+          NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="b"
+    value:
+      NamedTupleLiteral
+        entry key="x":
+          NumberLiteral value="1" kind=i32
+        entry key="b c":
+          NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="c"
+    value:
+      NamedTupleLiteral
+        entry key="a":
+          NumberLiteral value="1" kind=i32
+        entry key="b c":
+          NumberLiteral value="2" kind=i32
+        entry key="d":
+          NumberLiteral value="3" kind=i32
+  Assign
+    target:
+      Var name="d"
+    value:
+      HashLiteral
+        entry:
+          key:
+            StringLiteral value="a"
+          value:
+            NumberLiteral value="1" kind=i32
+        entry:
+          key:
+            StringLiteral value="b"
+          value:
+            NumberLiteral value="2" kind=i32
+  Assign
+    target:
+      Var name="e"
+    value:
+      NamedTupleLiteral
+        entry key="a":
+          NamedTupleLiteral
+            entry key="b":
+              NumberLiteral value="1" kind=i32
+  Call name="f"
+    named_args:
+      NamedArgument name="a":
+        NumberLiteral value="1" kind=i32
+  Call name="f"
+    named_args:
+      NamedArgument name="a":
+        NumberLiteral value="1" kind=i32
+  Call name="f"
+    named_args:
+      NamedArgument name="x":
+        NumberLiteral value="1" kind=i32
+      NamedArgument name="b":
+        NumberLiteral value="2" kind=i32
+  Call name="f"
+    named_args:
+      NamedArgument name="a":
+        NumberLiteral value="1" kind=i32
+      NamedArgument name="b":
+        NumberLiteral value="2" kind=i32

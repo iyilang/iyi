@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_block_nil_upcast.o -o @TMP0@/lowcall_block_nil_upcast  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

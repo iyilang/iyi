@@ -1,0 +1,1 @@
+ERROR: impl Show for N is missing a method required by the trait: show

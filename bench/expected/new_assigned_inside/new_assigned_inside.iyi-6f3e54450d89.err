@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In new_assigned_inside.iyi:37:25
+
+ 37 | g.spawn(unit: :new) { x = 2 }
+                            ^
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread assigns `x`, a local of the code that spawned the task, so the task and its spawner share one mutable cell: a data race (SPEC.md III.4.4). Keep the value in an `Atomic`, or behind a `Mutex` (std/mutex)

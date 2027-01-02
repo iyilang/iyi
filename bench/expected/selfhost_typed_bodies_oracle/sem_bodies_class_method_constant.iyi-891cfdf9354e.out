@@ -1,0 +1,4 @@
+4:3 size()|5:5 Path Int32
+8:3 label()|9:5 StringInterpolation String
+8:3 label()|9:13 Path Int32
+12:3 inst()|13:5 Path Int32

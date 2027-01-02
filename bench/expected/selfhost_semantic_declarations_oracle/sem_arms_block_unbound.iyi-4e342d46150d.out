@@ -1,0 +1,5 @@
+Def: produce
+  visibility: public
+  abstract: false
+  args: []
+  return_type: V

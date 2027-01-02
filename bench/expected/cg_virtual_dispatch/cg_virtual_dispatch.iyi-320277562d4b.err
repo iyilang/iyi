@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/cg_virtual_dispatch.iyi:43:1
+
+ 43 | fun test_virtual_area(kind : Int32, id : Int32, val : Int32) : Int32
+      ^
+Error: `fun test_virtual_area` is a C function the compiler does not check, and `bench/fixtures/cg_virtual_dispatch.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

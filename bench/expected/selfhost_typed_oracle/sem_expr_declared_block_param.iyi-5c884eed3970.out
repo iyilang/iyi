@@ -1,0 +1,6 @@
+4:1 ClassDef Nil
+5:3 Def Nil
+9:1 Def Nil
+13:1 Def Nil
+19:1 Def Nil
+27:1 Call (Box(Int32 | String) | Box(Int32) | Nil)

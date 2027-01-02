@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In case.iyi:4:6
+
+ 4 | when 1 then puts "one"
+          ^-
+Error: `==` of Int32 and Int16 is in `std/int`: `import std/int`

@@ -1,0 +1,16 @@
+There was a problem expanding macro 'macro_99007158420576'
+
+Code in bench/fixtures/pipeline_require_again_impl.iyi:13:3
+
+ 13 | {% begin %}
+      ^
+Called macro defined in bench/fixtures/pipeline_require_again_impl.iyi:13:3
+
+ 13 | {% begin %}
+
+Which expanded to:
+
+   1 | 
+ > 2 |     require "./pipeline_require_again/r"
+           ^
+Error: can't require inside type declarations

@@ -1,0 +1,1 @@
+cc @TMP0@/lowcross_extern_named_new_darwin.o -o @TMP0@/lowcross_extern_named_new_darwin  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

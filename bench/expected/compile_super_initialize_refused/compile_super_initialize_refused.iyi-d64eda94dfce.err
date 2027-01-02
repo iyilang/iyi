@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_super_initialize_refused.iyi:17:11
+
+ 17 | super(1)
+            ^
+Error: expected argument #1 to 'Shelf#initialize' to be String, not Int32
+
+Overloads are:
+ - Shelf#initialize(y : String)

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_enum_alias_named_refused.iyi:11:12
+
+ 11 | enum Tag : Own
+                 ^--
+Error: enum base type must be an integer type

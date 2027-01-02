@@ -1,0 +1,9 @@
+ok - getter? reads a typed field with a default through a question name
+ok - getter? accepts an untyped default and reads every name it is given
+ok - property? defines a question reader and a typed setter that returns the value
+ok - property? sets a field written without a type
+ok - property? with a type and no default takes its value in initialize
+ok - getter and property still read and write a field
+ok - a default that takes a block keeps it
+ok - getter? with a nilable type reads nil before the field is set
+8 named tests: 8 passed, 0 failed

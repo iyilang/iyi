@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_struct_unused.cross.x86_64-pc-windows-msvc.ll",
+   "lower_struct_unused.iyi-2bb61dbc8a55.0"
+  ],
+  [
+   "@TMP0@/lower_struct_unused.cross.x86_64-pc-windows-msvc.o",
+   "lower_struct_unused.iyi-2bb61dbc8a55.1"
+  ]
+ ]
+}

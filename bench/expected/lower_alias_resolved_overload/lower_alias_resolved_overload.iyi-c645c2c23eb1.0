@@ -1,0 +1,276 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"Box(Int32)" = type { i32 }
+%"V1(Int32)" = type { i32 }
+%"V2(Int32)" = type { i32 }
+%"M::Box(Int32)" = type { i32 }
+%"Box(M::Foo)" = type { i32 }
+%"Box(Foo)" = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Box(Int32).class:type_id" = internal constant i32 61
+@"Box(Int32):type_id" = internal constant i32 6
+@"V1(Int32).class:type_id" = internal constant i32 66
+@"V1(Int32):type_id" = internal constant i32 10
+@"V2(Int32).class:type_id" = internal constant i32 67
+@"V2(Int32):type_id" = internal constant i32 11
+@"M::Box(Int32).class:type_id" = internal constant i32 73
+@"M::Box(Int32):type_id" = internal constant i32 18
+@"Box(M::Foo).class:type_id" = internal constant i32 63
+@"Box(M::Foo):type_id" = internal constant i32 8
+@"Box(Foo).class:type_id" = internal constant i32 62
+@"Box(Foo):type_id" = internal constant i32 7
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %h = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i32 0, ptr %h, align 4
+  %0 = load i32, ptr %h, align 4
+  %1 = mul i32 %0, 5
+  %2 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %3 = call ptr @"*Box(Int32)^Box(T)::new:Box(Int32)"(i32 %2) #4
+  %4 = add i32 %1, 2
+  store i32 %4, ptr %h, align 4
+  %5 = load i32, ptr %h, align 4
+  %6 = mul i32 %5, 5
+  %7 = add i32 %6, 1
+  store i32 %7, ptr %h, align 4
+  %8 = load i32, ptr %h, align 4
+  %9 = mul i32 %8, 5
+  %10 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %11 = call ptr @"*Box(Int32)^Box(T)::new:Box(Int32)"(i32 %10) #4
+  %12 = add i32 %9, 2
+  store i32 %12, ptr %h, align 4
+  %13 = load i32, ptr %h, align 4
+  %14 = mul i32 %13, 5
+  %15 = add i32 %14, 1
+  store i32 %15, ptr %h, align 4
+  %16 = load i32, ptr %h, align 4
+  %17 = mul i32 %16, 5
+  %18 = load i32, ptr @"V1(Int32).class:type_id", align 4
+  %19 = call ptr @"*V1(Int32)^V1(T)::new:V1(Int32)"(i32 %18) #4
+  %20 = add i32 %17, 2
+  store i32 %20, ptr %h, align 4
+  %21 = load i32, ptr %h, align 4
+  %22 = mul i32 %21, 5
+  %23 = load i32, ptr @"V2(Int32).class:type_id", align 4
+  %24 = call ptr @"*V2(Int32)^V2(T)::new:V2(Int32)"(i32 %23) #4
+  %25 = add i32 %22, 1
+  store i32 %25, ptr %h, align 4
+  %26 = load i32, ptr %h, align 4
+  %27 = mul i32 %26, 5
+  %28 = load i32, ptr @"V1(Int32).class:type_id", align 4
+  %29 = call ptr @"*V1(Int32)^V1(T)::new:V1(Int32)"(i32 %28) #4
+  %30 = add i32 %27, 2
+  store i32 %30, ptr %h, align 4
+  %31 = load i32, ptr %h, align 4
+  %32 = mul i32 %31, 5
+  %33 = load i32, ptr @"V2(Int32).class:type_id", align 4
+  %34 = call ptr @"*V2(Int32)^V2(T)::new:V2(Int32)"(i32 %33) #4
+  %35 = add i32 %32, 1
+  store i32 %35, ptr %h, align 4
+  %36 = load i32, ptr %h, align 4
+  %37 = mul i32 %36, 5
+  %38 = load i32, ptr @"V1(Int32).class:type_id", align 4
+  %39 = call ptr @"*V1(Int32)^V1(T)::new:V1(Int32)"(i32 %38) #4
+  %40 = add i32 %37, 2
+  store i32 %40, ptr %h, align 4
+  %41 = load i32, ptr %h, align 4
+  %42 = mul i32 %41, 5
+  %43 = load i32, ptr @"V2(Int32).class:type_id", align 4
+  %44 = call ptr @"*V2(Int32)^V2(T)::new:V2(Int32)"(i32 %43) #4
+  %45 = add i32 %42, 1
+  store i32 %45, ptr %h, align 4
+  %46 = load i32, ptr %h, align 4
+  %47 = mul i32 %46, 5
+  %48 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %49 = call ptr @"*Box(Int32)^Box(T)::new:Box(Int32)"(i32 %48) #4
+  %50 = add i32 %47, 2
+  store i32 %50, ptr %h, align 4
+  %51 = load i32, ptr %h, align 4
+  %52 = mul i32 %51, 5
+  %53 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %54 = call ptr @"*Box(Int32)^Box(T)::new:Box(Int32)"(i32 %53) #4
+  %55 = add i32 %52, 1
+  store i32 %55, ptr %h, align 4
+  %56 = load i32, ptr %h, align 4
+  %57 = mul i32 %56, 5
+  %58 = load i32, ptr @"M::Box(Int32).class:type_id", align 4
+  %59 = call ptr @"*M::Box(Int32)^M::Box(T)::new:M::Box(Int32)"(i32 %58) #4
+  %60 = add i32 %57, 2
+  store i32 %60, ptr %h, align 4
+  %61 = load i32, ptr %h, align 4
+  %62 = mul i32 %61, 5
+  %63 = load i32, ptr @"Box(M::Foo).class:type_id", align 4
+  %64 = call ptr @"*Box(M::Foo)^Box(T)::new:Box(M::Foo)"(i32 %63) #4
+  %65 = add i32 %62, 1
+  store i32 %65, ptr %h, align 4
+  %66 = load i32, ptr %h, align 4
+  %67 = mul i32 %66, 5
+  %68 = load i32, ptr @"Box(Foo).class:type_id", align 4
+  %69 = call ptr @"*Box(Foo)^Box(T)::new:Box(Foo)"(i32 %68) #4
+  %70 = add i32 %67, 2
+  store i32 %70, ptr %h, align 4
+  %71 = load i32, ptr %h, align 4
+  %72 = mul i32 %71, 5
+  %73 = load i32, ptr @"Box(M::Foo).class:type_id", align 4
+  %74 = call ptr @"*Box(M::Foo)^Box(T)::new:Box(M::Foo)"(i32 %73) #4
+  %75 = add i32 %72, 1
+  store i32 %75, ptr %h, align 4
+  %76 = load i32, ptr %h, align 4
+  %77 = mul i32 %76, 5
+  %78 = load i32, ptr @"Box(Foo).class:type_id", align 4
+  %79 = call ptr @"*Box(Foo)^Box(T)::new:Box(Foo)"(i32 %78) #4
+  %80 = add i32 %77, 2
+  store i32 %80, ptr %h, align 4
+  %81 = load i32, ptr %h, align 4
+  %82 = and i32 %81, 255
+  call void @exit(i32 %82)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Box(Int32)^Box(T)::new:Box(Int32)"(i32 %self) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"Box(Int32)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"Box(Int32)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"Box(Int32)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Box(Int32):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*V1(Int32)^V1(T)::new:V1(Int32)"(i32 %self) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"V1(Int32).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"V1(Int32)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"V1(Int32)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"V1(Int32)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"V1(Int32):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*V2(Int32)^V2(T)::new:V2(Int32)"(i32 %self) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"V2(Int32).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"V2(Int32)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"V2(Int32)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"V2(Int32)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"V2(Int32):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*M::Box(Int32)^M::Box(T)::new:M::Box(Int32)"(i32 %self) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"M::Box(Int32).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"M::Box(Int32)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"M::Box(Int32)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"M::Box(Int32)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"M::Box(Int32):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Box(M::Foo)^Box(T)::new:Box(M::Foo)"(i32 %self) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Box(M::Foo).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"Box(M::Foo)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"Box(M::Foo)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"Box(M::Foo)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Box(M::Foo):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Box(Foo)^Box(T)::new:Box(Foo)"(i32 %self) #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Box(Foo).class:type_id", align 4
+  %1 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%"Box(Foo)", ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 ptrtoint (ptr getelementptr (%"Box(Foo)", ptr null, i32 1) to i64), i1 false)
+  %2 = getelementptr inbounds %"Box(Foo)", ptr %1, i32 0, i32 0
+  %3 = load i32, ptr @"Box(Foo):type_id", align 4
+  store i32 %3, ptr %2, align 4
+  store ptr %1, ptr %_, align 8
+  %4 = load ptr, ptr %_, align 8
+  %5 = load ptr, ptr %_, align 8
+  ret ptr %5
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

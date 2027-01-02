@@ -25,7 +25,7 @@ if [ -z "$PY" ]; then
 fi
 export IYI_PATH="$(native_path "$root/src")"
 
-HOSTED_COMPILER="$root/bin/iyi"
+HOSTED_COMPILER="$root/bench/lib/hosted"
 obj_src=src/compiler/tools/obj_elf.iyi
 link_src=src/compiler/tools/link_elf.iyi
 elf_src=src/compiler/native/obj/elf.iyi
@@ -66,19 +66,19 @@ if [ -x "$root/.build/iyi.exe" ]; then
 elif [ -x "$root/.build/iyi" ]; then
   iyi_binary="$root/.build/iyi"
 else
-  echo "the hosted compiler is not built in .build" >&2
+  echo "iyi is not built in .build" >&2
   exit 1
 fi
-printf 'revision: %s\nhosted compiler launcher: %s\nhosted compiler binary: %s\n' \
+printf 'revision: %s\ncompiler launcher: %s\ncompiler binary: %s\n' \
   "$head" "$(native_path "$HOSTED_COMPILER")" "$(native_path "$iyi_binary")"
 if ! "$PY" - "$(native_path "$iyi_binary")" <<'PY'
 import hashlib
 import pathlib
 import sys
-print("hosted compiler sha256:", hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())
+print("compiler sha256:", hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())
 PY
 then
-  echo "cannot identify the hosted compiler" >&2
+  echo "cannot identify the compiler" >&2
   exit 1
 fi
 printf 'Python: %s\n' "$(command -v "$PY")"
@@ -252,9 +252,9 @@ for triple in $arches; do
     [ -f "$src" ] || continue
     name="$(basename "$src" .iyi)"
     obj="$work/obj/$short/$name.o"
-    if ! "$HOSTED_COMPILER" build --cross-compile --target "$triple" -o "$(native_path "$obj")" "$(native_path "$root/$src")" \
+    if ! "$root/bin/iyi" build --cross-compile --target "$triple" -o "$(native_path "$obj")" "$(native_path "$root/$src")" \
         >"$work/obj/$short/$name.build" 2>"$work/obj/$short/$name.err"; then
-      fail "the hosted compiler does not compile $src for $triple"
+      fail "the port does not compile $src for $triple"
       continue
     fi
     objects_total=$((objects_total + 1))
@@ -323,10 +323,14 @@ else
   fail "baseline AArch64 hello round trip failed; addend mutation was not run"
 fi
 restore_tools || exit 1
+# The port's objects read no symbol through REX_GOTPCRELX: the hosted compiler's object of hello does.
+"$HOSTED_COMPILER" build --cross-compile --target x86_64-unknown-linux-gnu -o "$(native_path "$work/obj/hosted_hello.o")" \
+  "$(native_path "$root/samples/iyi/hello.iyi")" >"$work/obj/hosted_hello.log" 2>&1 ||
+  fail "no recorded hosted object of hello: $(head -n 1 "$work/obj/hosted_hello.log")"
 check_rex_hello() {
-  "$work/bin/obj_elf$EXE" "$(native_path "$work/obj/x86_64/hello.o")" "$(native_path "$work/mut.o")" >"$work/mut-rt.log" 2>&1 &&
+  "$work/bin/obj_elf$EXE" "$(native_path "$work/obj/hosted_hello.o")" "$(native_path "$work/mut.o")" >"$work/mut-rt.log" 2>&1 &&
     grep -q "^ROUNDTRIP EQUAL" "$work/mut-rt.log" &&
-    filtered_listing "$work/obj/x86_64/hello.o" >"$work/mut-original.list" &&
+    filtered_listing "$work/obj/hosted_hello.o" >"$work/mut-original.list" &&
     filtered_listing "$work/mut.o" >"$work/mut-roundtrip.list" &&
     diff "$work/mut-original.list" "$work/mut-roundtrip.list" >/dev/null
 }

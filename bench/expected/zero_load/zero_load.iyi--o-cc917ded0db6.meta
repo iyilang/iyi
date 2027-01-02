@@ -1,0 +1,13 @@
+{
+ "files": [
+  [
+   "@TMP0@/diff/exe/gc_cold-259e9e61.hosted",
+   "zero_load.iyi--o-cc917ded0db6.0"
+  ],
+  [
+   "@TMP0@/diff/exe/narrow_store-ba2bac5e.hosted",
+   "zero_load.iyi--o-cc917ded0db6.1"
+  ]
+ ],
+ "program": "@TMP0@/diff/exe/zero_load-b5536e41.hosted"
+}

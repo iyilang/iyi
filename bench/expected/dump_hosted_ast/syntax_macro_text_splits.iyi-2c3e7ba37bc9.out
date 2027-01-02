@@ -1,0 +1,22 @@
+Expressions keyword=none
+  Macro name="escaped_error"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  "
+        MacroLiteral value="err = LibWs2.last_error\n  raise \"cannot receive from UDP socket: #{refusal(-("
+        MacroLiteral value="err.to_i64), false)}\" if "
+        MacroLiteral value="err != 997\n"
+  Macro name="braces_and_e"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  a "
+        MacroLiteral value="{b} c\n  f(-("
+        MacroLiteral value="err.x))\n  a "
+        MacroLiteral value="e b\n  z = 1 + "
+        MacroLiteral value="ee\n  x = \"one e two\"\n"
+  Macro name="interpolated_string"
+    body:
+      Expressions keyword=none
+        MacroLiteral value="  y = \"#{-("
+        MacroLiteral value="err)}\"\n  w = \"#{err} and #{-("
+        MacroLiteral value="err)} and more\"\n"

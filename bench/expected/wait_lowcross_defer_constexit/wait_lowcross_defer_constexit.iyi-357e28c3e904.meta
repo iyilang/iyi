@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/wait_lowcross_defer_constexit.cross.x86_64-pc-windows-msvc.ll",
+   "wait_lowcross_defer_constexit.iyi-357e28c3e904.0"
+  ],
+  [
+   "@TMP0@/wait_lowcross_defer_constexit.cross.x86_64-pc-windows-msvc.o",
+   "wait_lowcross_defer_constexit.iyi-357e28c3e904.1"
+  ]
+ ]
+}

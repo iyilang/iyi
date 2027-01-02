@@ -1,0 +1,393 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"NamedTuple(a: Int32, b: Char)" = type { i32, i32 }
+%"->" = type { ptr, ptr }
+%Bar = type { i32 }
+%Foo = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"NamedTuple(a: Int32, b: Char):type_id" = internal constant i32 32
+@"StaticArray(Int32, 3):type_id" = internal constant i32 34
+@"Proc(Int32, Int32):type_id" = internal constant i32 42
+@"Object.class:type_id" = internal constant i32 47
+@"Foo.class:type_id" = internal constant i32 54
+@"Box(Int32).class:type_id" = internal constant i32 89
+@"Bar:type_id" = internal constant i32 6
+@"Foo:type_id" = internal constant i32 7
+@"Bar.class:type_id" = internal constant i32 55
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %named = alloca %"NamedTuple(a: Int32, b: Char)", align 8
+  %sized = alloca [3 x i32], align 4
+  %twice = alloca %"->", align 8
+  %marks = alloca i32, align 4
+  %0 = alloca %"NamedTuple(a: Int32, b: Char)", align 8
+  %1 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %2 = getelementptr inbounds %"NamedTuple(a: Int32, b: Char)", ptr %0, i32 0, i32 0
+  store i32 1, ptr %2, align 4
+  %3 = getelementptr inbounds %"NamedTuple(a: Int32, b: Char)", ptr %0, i32 0, i32 1
+  store i32 120, ptr %3, align 4
+  %4 = load %"NamedTuple(a: Int32, b: Char)", ptr %0, align 4
+  store %"NamedTuple(a: Int32, b: Char)" %4, ptr %named, align 4
+  %5 = getelementptr inbounds %"->", ptr %1, i32 0, i32 0
+  store ptr @.7E.procProc.28.Int32.2C..20.Int32.29..5E.bench.2F.fixtures.2F.lower_builtin_instance_ids.2E.iyi.3A.37, ptr %5, align 8
+  %6 = getelementptr inbounds %"->", ptr %1, i32 0, i32 1
+  store ptr null, ptr %6, align 8
+  %7 = load %"->", ptr %1, align 8
+  store %"->" %7, ptr %twice, align 8
+  %8 = load i32, ptr @"NamedTuple(a: Int32, b: Char):type_id", align 4
+  store i32 %8, ptr %marks, align 4
+  %9 = load i32, ptr %marks, align 4
+  %10 = mul i32 %9, 31
+  %11 = load i32, ptr @"StaticArray(Int32, 3):type_id", align 4
+  %12 = add i32 %10, %11
+  store i32 %12, ptr %marks, align 4
+  %13 = load i32, ptr %marks, align 4
+  %14 = mul i32 %13, 31
+  %15 = load %"->", ptr %twice, align 8
+  %16 = load i32, ptr @"Proc(Int32, Int32):type_id", align 4
+  %17 = add i32 %14, %16
+  store i32 %17, ptr %marks, align 4
+  %18 = load i32, ptr %marks, align 4
+  %19 = mul i32 %18, 31
+  %20 = load i32, ptr @"Object.class:type_id", align 4
+  %21 = add i32 %19, %20
+  store i32 %21, ptr %marks, align 4
+  %22 = load i32, ptr %marks, align 4
+  %23 = mul i32 %22, 31
+  %24 = load i32, ptr @"Foo.class:type_id", align 4
+  %25 = add i32 %23, %24
+  store i32 %25, ptr %marks, align 4
+  %26 = load i32, ptr %marks, align 4
+  %27 = mul i32 %26, 31
+  %28 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %29 = load i32, ptr @"Box(Int32).class:type_id", align 4
+  %30 = add i32 %27, %29
+  store i32 %30, ptr %marks, align 4
+  %31 = load i32, ptr %marks, align 4
+  %32 = mul i32 %31, 31
+  %33 = call ptr @.2A.pick.3C.Int32.3E..3A.Foo.2B.(i32 0) #3
+  %34 = load i32, ptr %33, align 4
+  %35 = call i32 @"~metaclass"(i32 %34)
+  %36 = add i32 %32, %35
+  store i32 %36, ptr %marks, align 4
+  %37 = load i32, ptr %marks, align 4
+  %38 = mul i32 %37, 31
+  %39 = call ptr @.2A.pick.3C.Int32.3E..3A.Foo.2B.(i32 1) #3
+  %40 = load i32, ptr %39, align 4
+  %41 = call i32 @"~metaclass"(i32 %40)
+  %42 = load i32, ptr @"Foo.class:type_id", align 4
+  %43 = icmp eq i32 %41, %42
+  br i1 %43, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %44 = phi i32 [ 1, %then ], [ 2, %else ]
+  %45 = add i32 %38, %44
+  store i32 %45, ptr %marks, align 4
+  %46 = load i32, ptr %marks, align 4
+  %47 = mul i32 %46, 31
+  %48 = load i32, ptr @"Bar.class:type_id", align 4
+  %49 = add i32 %47, 1
+  store i32 %49, ptr %marks, align 4
+  %50 = load i32, ptr %marks, align 4
+  %51 = and i32 %50, 255
+  call void @exit(i32 %51)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.7E.procProc.28.Int32.2C..20.Int32.29..5E.bench.2F.fixtures.2F.lower_builtin_instance_ids.2E.iyi.3A.37(i32 %x) #0 {
+entry:
+  %0 = mul i32 %x, 2
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.pick.3C.Int32.3E..3A.Foo.2B.(i32 %i) #0 {
+entry:
+  %0 = icmp eq i32 %i, 0
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  %1 = call ptr @.2A.Bar.5E.Reference.3A..3A.new.3A.Bar()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %2 = call ptr @.2A.Foo.5E.Reference.3A..3A.new.3A.Foo()
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %3 = phi ptr [ %1, %then ], [ %2, %else ]
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Bar.5E.Reference.3A..3A.new.3A.Bar() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Bar, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Bar, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Bar, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Bar:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Foo.5E.Reference.3A..3A.new.3A.Foo() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Foo, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Foo, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Foo, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Foo:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+define internal i32 @"~metaclass"(i32 %0) {
+entry:
+  switch i32 %0, label %otherwise [
+    i32 0, label %type_0
+    i32 1, label %type_1
+    i32 2, label %type_2
+    i32 3, label %type_3
+    i32 4, label %type_4
+    i32 5, label %type_5
+    i32 6, label %type_6
+    i32 7, label %type_7
+    i32 8, label %type_8
+    i32 9, label %type_9
+    i32 10, label %type_10
+    i32 11, label %type_11
+    i32 12, label %type_12
+    i32 13, label %type_13
+    i32 14, label %type_14
+    i32 15, label %type_15
+    i32 16, label %type_16
+    i32 17, label %type_17
+    i32 18, label %type_18
+    i32 19, label %type_19
+    i32 20, label %type_20
+    i32 21, label %type_21
+    i32 22, label %type_22
+    i32 23, label %type_23
+    i32 24, label %type_24
+    i32 25, label %type_25
+    i32 26, label %type_26
+    i32 27, label %type_27
+    i32 28, label %type_28
+    i32 29, label %type_29
+    i32 30, label %type_30
+    i32 31, label %type_31
+    i32 32, label %type_32
+    i32 33, label %type_33
+    i32 34, label %type_34
+    i32 35, label %type_35
+    i32 36, label %type_36
+    i32 37, label %type_37
+    i32 38, label %type_38
+    i32 39, label %type_39
+    i32 40, label %type_40
+    i32 41, label %type_41
+    i32 42, label %type_42
+    i32 43, label %type_43
+    i32 44, label %type_44
+    i32 45, label %type_45
+    i32 46, label %type_46
+  ]
+
+type_0:                                           ; preds = %entry
+  ret i32 72
+
+type_1:                                           ; preds = %entry
+  ret i32 49
+
+type_2:                                           ; preds = %entry
+  ret i32 50
+
+type_3:                                           ; preds = %entry
+  ret i32 51
+
+type_4:                                           ; preds = %entry
+  ret i32 52
+
+type_5:                                           ; preds = %entry
+  ret i32 53
+
+type_6:                                           ; preds = %entry
+  ret i32 55
+
+type_7:                                           ; preds = %entry
+  ret i32 54
+
+type_8:                                           ; preds = %entry
+  ret i32 48
+
+type_9:                                           ; preds = %entry
+  ret i32 59
+
+type_10:                                          ; preds = %entry
+  ret i32 60
+
+type_11:                                          ; preds = %entry
+  ret i32 61
+
+type_12:                                          ; preds = %entry
+  ret i32 62
+
+type_13:                                          ; preds = %entry
+  ret i32 63
+
+type_14:                                          ; preds = %entry
+  ret i32 64
+
+type_15:                                          ; preds = %entry
+  ret i32 65
+
+type_16:                                          ; preds = %entry
+  ret i32 66
+
+type_17:                                          ; preds = %entry
+  ret i32 67
+
+type_18:                                          ; preds = %entry
+  ret i32 68
+
+type_19:                                          ; preds = %entry
+  ret i32 58
+
+type_20:                                          ; preds = %entry
+  ret i32 70
+
+type_21:                                          ; preds = %entry
+  ret i32 71
+
+type_22:                                          ; preds = %entry
+  ret i32 69
+
+type_23:                                          ; preds = %entry
+  ret i32 57
+
+type_24:                                          ; preds = %entry
+  ret i32 73
+
+type_25:                                          ; preds = %entry
+  ret i32 74
+
+type_26:                                          ; preds = %entry
+  ret i32 75
+
+type_27:                                          ; preds = %entry
+  ret i32 77
+
+type_28:                                          ; preds = %entry
+  ret i32 78
+
+type_29:                                          ; preds = %entry
+  ret i32 76
+
+type_30:                                          ; preds = %entry
+  ret i32 80
+
+type_31:                                          ; preds = %entry
+  ret i32 79
+
+type_32:                                          ; preds = %entry
+  ret i32 82
+
+type_33:                                          ; preds = %entry
+  ret i32 81
+
+type_34:                                          ; preds = %entry
+  ret i32 84
+
+type_35:                                          ; preds = %entry
+  ret i32 83
+
+type_36:                                          ; preds = %entry
+  ret i32 86
+
+type_37:                                          ; preds = %entry
+  ret i32 87
+
+type_38:                                          ; preds = %entry
+  ret i32 89
+
+type_39:                                          ; preds = %entry
+  ret i32 88
+
+type_40:                                          ; preds = %entry
+  ret i32 85
+
+type_41:                                          ; preds = %entry
+  ret i32 91
+
+type_42:                                          ; preds = %entry
+  ret i32 90
+
+type_43:                                          ; preds = %entry
+  ret i32 92
+
+type_44:                                          ; preds = %entry
+  ret i32 93
+
+type_45:                                          ; preds = %entry
+  ret i32 56
+
+type_46:                                          ; preds = %entry
+  ret i32 47
+
+otherwise:                                        ; preds = %entry
+  unreachable
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

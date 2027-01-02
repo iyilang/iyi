@@ -1,0 +1,166 @@
+Expressions keyword=none
+  Call name="//"
+    obj:
+      NumberLiteral value="7" kind=i32
+    args:
+      NumberLiteral value="2" kind=i32
+  Call name="//"
+    obj:
+      NumberLiteral value="-7" kind=i32
+    args:
+      NumberLiteral value="2" kind=i32
+  Call name="//"
+    obj:
+      NumberLiteral value="7" kind=i32
+    args:
+      NumberLiteral value="-2" kind=i32
+  Call name="//"
+    obj:
+      NumberLiteral value="-7" kind=i32
+    args:
+      NumberLiteral value="-2" kind=i32
+  Call name="%"
+    obj:
+      NumberLiteral value="7" kind=i32
+    args:
+      NumberLiteral value="-3" kind=i32
+  Call name="%"
+    obj:
+      NumberLiteral value="-7" kind=i32
+    args:
+      NumberLiteral value="3" kind=i32
+  Call name="%"
+    obj:
+      NumberLiteral value="-7" kind=i32
+    args:
+      NumberLiteral value="-3" kind=i32
+  Call name="//"
+    obj:
+      NumberLiteral value="7" kind=i32
+    args:
+      NumberLiteral value="0" kind=i32
+  Call name="%"
+    obj:
+      NumberLiteral value="7" kind=i32
+    args:
+      NumberLiteral value="0" kind=i32
+  Call name="//"
+    obj:
+      NumberLiteral value="7" kind=i8
+    args:
+      NumberLiteral value="0" kind=u8
+  Call name="%"
+    obj:
+      NumberLiteral value="7" kind=i32
+    args:
+      NumberLiteral value="0" kind=i64
+  Call name="//"
+    obj:
+      NumberLiteral value="100" kind=i8
+    args:
+      NumberLiteral value="200" kind=u8
+  Call name="//"
+    obj:
+      NumberLiteral value="200" kind=u8
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="%"
+    obj:
+      NumberLiteral value="7" kind=i8
+    args:
+      NumberLiteral value="255" kind=u8
+  Call name="%"
+    obj:
+      NumberLiteral value="-7" kind=i8
+    args:
+      NumberLiteral value="250" kind=u8
+  Call name="//"
+    obj:
+      NumberLiteral value="-128" kind=i8
+    args:
+      NumberLiteral value="128" kind=u8
+  Call name="//"
+    obj:
+      NumberLiteral value="-128" kind=i8
+    args:
+      NumberLiteral value="255" kind=i16
+  Call name="//"
+    obj:
+      NumberLiteral value="255" kind=u8
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="//"
+    obj:
+      NumberLiteral value="7" kind=i32
+    args:
+      NumberLiteral value="4294967298" kind=i64
+  Call name="//"
+    obj:
+      NumberLiteral value="7" kind=u8
+    args:
+      NumberLiteral value="256" kind=u16
+  Call name="//"
+    obj:
+      NumberLiteral value="-128" kind=i8
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="%"
+    obj:
+      NumberLiteral value="-128" kind=i8
+    args:
+      NumberLiteral value="-1" kind=i8
+  Call name="//"
+    obj:
+      NumberLiteral value="-128" kind=i8
+    args:
+      NumberLiteral value="-1" kind=i16
+  Call name="//"
+    obj:
+      NumberLiteral value="-32768" kind=i16
+    args:
+      NumberLiteral value="-1" kind=i16
+  Call name="//"
+    obj:
+      NumberLiteral value="-2147483648" kind=i32
+    args:
+      NumberLiteral value="-1" kind=i32
+  Call name="//"
+    obj:
+      NumberLiteral value="-9223372036854775808" kind=i64
+    args:
+      NumberLiteral value="-1" kind=i64
+  Call name="//"
+    obj:
+      NumberLiteral value="-170141183460469231731687303715884105728" kind=i128
+    args:
+      NumberLiteral value="-1" kind=i128
+  Call name="%"
+    obj:
+      NumberLiteral value="-170141183460469231731687303715884105728" kind=i128
+    args:
+      NumberLiteral value="-1" kind=i128
+  Call name="//"
+    obj:
+      NumberLiteral value="-170141183460469231731687303715884105728" kind=i128
+    args:
+      NumberLiteral value="2" kind=i128
+  Call name="//"
+    obj:
+      NumberLiteral value="170141183460469231731687303715884105727" kind=i128
+    args:
+      NumberLiteral value="-1" kind=i128
+  Call name="//"
+    obj:
+      NumberLiteral value="1" kind=i8
+    args:
+      NumberLiteral value="256" kind=u16
+  Call name="%"
+    obj:
+      NumberLiteral value="1" kind=i8
+    args:
+      NumberLiteral value="256" kind=u16
+  Call name="%"
+    obj:
+      NumberLiteral value="7" kind=u8
+    args:
+      NumberLiteral value="-1" kind=i128

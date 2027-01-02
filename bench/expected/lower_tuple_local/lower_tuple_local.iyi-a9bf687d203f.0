@@ -1,0 +1,58 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"Tuple(Int32, Int32)" = type { i32, i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %0 = alloca %"Tuple(Int32, Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %0, i32 0, i32 0
+  store i32 3, ptr %1, align 4
+  %2 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %0, i32 0, i32 1
+  store i32 7, ptr %2, align 4
+  %3 = load %"Tuple(Int32, Int32)", ptr %0, align 4
+  %4 = call i32 @.2A.pick.3C.Tuple.28.Int32.2C..20.Int32.29..3E..3A.Int32(%"Tuple(Int32, Int32)" %3) #2
+  call void @exit(i32 %4)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.pick.3C.Tuple.28.Int32.2C..20.Int32.29..3E..3A.Int32(%"Tuple(Int32, Int32)" %values) #0 {
+alloca:
+  %values1 = alloca %"Tuple(Int32, Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"Tuple(Int32, Int32)" %values, ptr %values1, align 4
+  %0 = getelementptr inbounds %"Tuple(Int32, Int32)", ptr %values1, i32 0, i32 1
+  %1 = load i32, ptr %0, align 4
+  ret i32 %1
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

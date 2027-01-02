@@ -1,0 +1,82 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"->" = type { ptr, ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Counter::base" = internal global i32 40
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call %"->" @.2A.Counter.3A..3A.adder.3A.Proc.28.Int32.2C..20.Int32.29.() #2
+  %1 = extractvalue %"->" %0, 0
+  %2 = extractvalue %"->" %0, 1
+  %3 = icmp eq ptr %2, null
+  br i1 %3, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  %4 = call i32 %1(i32 2)
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %5 = call i32 %1(ptr %2, i32 2)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  %6 = phi i32 [ %4, %ctx_is_null ], [ %5, %ctx_is_not_null ]
+  call void @exit(i32 %6)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal %"->" @.2A.Counter.3A..3A.adder.3A.Proc.28.Int32.2C..20.Int32.29.() #0 {
+alloca:
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @.7E.procProc.28.Int32.2C..20.Int32.29..5E.bench.2F.fixtures.2F.lower_proc_class_scope.2E.iyi.3A.20, ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  ret %"->" %3
+}
+
+; Function Attrs: uwtable
+define internal i32 @.7E.procProc.28.Int32.2C..20.Int32.29..5E.bench.2F.fixtures.2F.lower_proc_class_scope.2E.iyi.3A.20(i32 %value) #0 {
+entry:
+  %0 = call i32 @.2A.Counter.3A..3A.add.3C.Int32.3E..3A.Int32(i32 %value)
+  ret i32 %0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Counter.3A..3A.add.3C.Int32.3E..3A.Int32(i32 %value) #0 {
+entry:
+  %0 = load i32, ptr @"Counter::base", align 4
+  %1 = add i32 %0, %value
+  ret i32 %1
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

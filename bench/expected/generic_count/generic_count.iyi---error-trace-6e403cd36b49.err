@@ -1,0 +1,5 @@
+In generic_count.iyi:4:11
+
+ 4 | def f(a : Box(Int32, Int32)) : Nil
+               ^
+Error: wrong number of type vars for Box(T) (given 2, expected 1)

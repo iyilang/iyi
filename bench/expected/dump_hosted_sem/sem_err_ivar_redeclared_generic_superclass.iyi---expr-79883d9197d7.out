@@ -1,0 +1,1 @@
+ERROR: instance variable '@value' of Box(String), with Texts < Box(String), is already declared as (String | Nil) (trying to re-declare it in Texts as (Int32 | Nil))

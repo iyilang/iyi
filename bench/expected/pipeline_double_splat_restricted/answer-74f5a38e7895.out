@@ -1,0 +1,28 @@
+{a: 1, b: 2}
+{a: 1, b: 2.5}
+{a: 1.0, b: 2.5}
+{a: 1, b: "x"}
+int
+str
+restricted
+plain
+plain
+shaped
+shaped
+other
+other
+{}
+{a: 1, b: "x"}
+Int32
+{a: 1, b: 2}
+{}
+{x: 10, y: 20}
+1
+2
+{a: 1, b: 2}
+{c: 3, a: 5}
+{b: 2, a: 1}
+{1, "a"}
+{}
+{2, 1, {1, "a"}, {k: 1}}
+{0, 0, {}, {}}

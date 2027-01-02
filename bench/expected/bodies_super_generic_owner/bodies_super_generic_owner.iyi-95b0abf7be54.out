@@ -1,0 +1,50 @@
+base init
+mid init
+leaf foo
+mid foo
+base foo 3 Int32
+mid foo
+base foo 3 Int32
+3
+base init
+mid init
+leaf foo
+mid foo
+base foo t String
+mid foo
+base foo t String
+t
+base init
+mid init
+mid foo
+base foo 6 Int32
+6
+base init
+mid init
+5
+base init
+mid init
+8
+8
+base init
+mid init
+13
+base init
+mid init
+2 9|2 5
+base init
+mid init
+2 3|2 5
+base init
+mid init
+2 6 cc2 6 cc
+base init
+swap String Int32
+base foo 4 Int32
+4
+base init
+base foo 10 Int32
+10
+impl abs 0
+gennon
+gennon

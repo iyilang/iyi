@@ -1,0 +1,36 @@
+Def: pick
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: Int32 | String
+Type: Child (class)
+  visibility: public
+  abstract: false
+  superclass: Parent
+  parents: [Label, Other, Parent]
+Type: Label (module)
+  visibility: public
+  abstract: false
+  Def: select
+    visibility: public
+    abstract: false
+    args: [value : String]
+    return_type: String
+Type: Other (module)
+  visibility: public
+  abstract: false
+  Def: select
+    visibility: public
+    abstract: false
+    args: [value : Int32]
+    return_type: String
+Type: Parent (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: select
+    visibility: public
+    abstract: false
+    args: [value : Int32]
+    return_type: String

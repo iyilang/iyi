@@ -1,0 +1,23 @@
+(Int32 | String) 2
+(Int32 | String) w
+(Int32 | String) 2
+(Int32 | String) w
+(Float64 | Nil) 
+true 1
+true 2
+(Float64 | Nil) 1.5
+false 1
+false 2
+1
+4
+4
+(Char | Int32) c
+(Char | Int32) 1
+(Char | Int32) 1
+(Char | Int32) 2
+(Int32 | String | Nil) 1
+(Int32 | String | Nil) 1
+s
+(Int32 | String | Nil) x
+(Int32 | String | Nil) x
+s

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_default_yield.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_default_yield.iyi-4baf5f6daeb8.0"
+  ],
+  [
+   "@TMP0@/lowcall_default_yield.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_default_yield.iyi-4baf5f6daeb8.1"
+  ]
+ ]
+}

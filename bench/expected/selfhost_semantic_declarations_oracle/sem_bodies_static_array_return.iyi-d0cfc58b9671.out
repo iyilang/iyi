@@ -1,0 +1,45 @@
+Def: sa_bytes
+  visibility: public
+  abstract: false
+  args: []
+  return_type: StaticArray(UInt8, 2)
+Def: sa_discard
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Nil
+Def: sa_herd
+  visibility: public
+  abstract: false
+  args: []
+  return_type: StaticArray(SaAnimal, 2)
+Def: sa_maybe
+  visibility: public
+  abstract: false
+  args: [present : Bool]
+  return_type: StaticArray(UInt64, 4) | Nil
+Def: sa_pair
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Tuple(UInt64, Bool)
+Def: sa_twice
+  visibility: public
+  abstract: false
+  args: [value : T]
+  return_type: Tuple(T, T)
+Def: sa_words
+  visibility: public
+  abstract: false
+  args: []
+  return_type: StaticArray(UInt64, 4)
+Type: SaAnimal (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: SaDog (class)
+  visibility: public
+  abstract: false
+  superclass: SaAnimal
+  parents: [SaAnimal]

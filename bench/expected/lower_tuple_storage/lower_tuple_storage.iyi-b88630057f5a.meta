@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_tuple_storage.cross.x86_64-pc-windows-msvc.ll",
+   "lower_tuple_storage.iyi-b88630057f5a.0"
+  ],
+  [
+   "@TMP0@/lower_tuple_storage.cross.x86_64-pc-windows-msvc.o",
+   "lower_tuple_storage.iyi-b88630057f5a.1"
+  ]
+ ]
+}

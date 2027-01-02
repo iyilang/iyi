@@ -1,0 +1,24 @@
+4:1 ClassDef Nil
+5:3 Def Nil
+9:1 TypeDeclaration Int32
+9:1 Var (Int32 | String)
+9:5 Union (Int32 | String)
+9:5 Path Int32
+9:13 Path String
+9:22 NumberLiteral Int32
+10:1 Assign Box(Int32 | String)
+10:1 Var Box(Int32 | String)
+10:5 Call Box(Int32 | String)
+10:5 Path Box(T).class
+10:13 Var (Int32 | String)
+11:1 Assign String
+11:1 Var String
+11:5 StringLiteral String
+12:1 TypeDeclaration Box(Int32 | String)
+12:1 Var Box(Int32 | String)
+12:6 Generic Box(Int32 | String)
+12:6 Path Box
+12:10 Union (Int32 | String)
+12:10 Path Int32
+12:18 Path String
+12:28 Var Box(Int32 | String)

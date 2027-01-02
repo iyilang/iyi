@@ -1,0 +1,121 @@
+Expressions: String
+  Def: Nil
+    name: process
+  Def: Nil
+    name: process
+  Def: Nil
+    name: process
+  ClassDef: Nil
+    name: Animal
+  ClassDef: Nil
+    name: Dog
+  Def: Nil
+    name: identify
+  Def: Nil
+    name: identify
+  Assign: Int32
+    target:
+      Var: Int32
+        name: r1
+    value:
+      Call: Int32
+        name: process
+        args:
+          NumberLiteral: Int32
+            value: 10
+        target_def: process: Int32
+        target_body:
+          Var: Int32
+            name: x
+  Assign: String
+    target:
+      Var: String
+        name: r2
+    value:
+      Call: String
+        name: process
+        args:
+          StringLiteral: String
+            value: "hello"
+        target_def: process: String
+        target_body:
+          Var: String
+            name: x
+  Assign: Int32
+    target:
+      Var: Int32
+        name: r3
+    value:
+      Call: Int32
+        name: process
+        args:
+          NumberLiteral: Int32
+            value: 1
+          NumberLiteral: Int32
+            value: 2
+        target_def: process: Int32
+        target_body:
+          Var: Int32
+            name: x
+  Assign: Dog
+    target:
+      Var: Dog
+        name: d
+    value:
+      Call: Dog
+        name: new
+        obj:
+          Path: Dog.class
+            names: [Dog]
+  Assign: String
+    target:
+      Var: String
+        name: r4
+    value:
+      Call: String
+        name: identify
+        args:
+          Var: Dog
+            name: d
+        target_def: identify: String
+        target_body:
+          Call: String
+            name: speak
+            obj:
+              Var: Dog
+                name: d
+            target_def: speak: String
+            target_body:
+              StringLiteral: String
+                value: "woof"
+  Assign: Animal
+    target:
+      Var: Animal
+        name: a
+    value:
+      Call: Animal
+        name: new
+        obj:
+          Path: Animal.class
+            names: [Animal]
+  Assign: String
+    target:
+      Var: String
+        name: r5
+    value:
+      Call: String
+        name: identify
+        args:
+          Var: Animal
+            name: a
+        target_def: identify: String
+        target_body:
+          Call: String
+            name: speak
+            obj:
+              Var: Animal
+                name: a
+            target_def: speak: String
+            target_body:
+              StringLiteral: String
+                value: "animal"

@@ -1,0 +1,5 @@
+User.make().greet() => User::greet() -> String [cover all]
+Robot.make().greet() => Robot::greet() -> String [cover all]
+User.make().greet(1) => none
+User.make().greet() => ok
+Robot.make().greet() => ok

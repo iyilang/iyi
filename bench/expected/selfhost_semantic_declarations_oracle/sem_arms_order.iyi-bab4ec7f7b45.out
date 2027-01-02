@@ -1,0 +1,30 @@
+Def: make
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: Node
+Def: show
+  visibility: public
+  abstract: false
+  args: [node : A]
+  return_type: String
+Def: show
+  visibility: public
+  abstract: false
+  args: [node : Node]
+  return_type: String
+Type: A (class)
+  visibility: public
+  abstract: false
+  superclass: Node
+  parents: [Node]
+Type: B (class)
+  visibility: public
+  abstract: false
+  superclass: Node
+  parents: [Node]
+Type: Node (class)
+  visibility: public
+  abstract: true
+  superclass: Reference
+  parents: [Reference]

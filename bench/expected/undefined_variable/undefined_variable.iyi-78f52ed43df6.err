@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In undefined_variable.iyi:2:6
+
+ 2 | puts numbr
+          ^----
+Error: undefined local variable or method 'numbr' for top-level
+
+Did you mean 'number'?

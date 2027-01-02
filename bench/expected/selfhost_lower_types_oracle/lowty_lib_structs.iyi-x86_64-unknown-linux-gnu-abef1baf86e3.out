@@ -1,0 +1,48 @@
+== Point
+llvm_type: %struct.Point
+llvm_type(wants_size): %struct.Point.wants_size
+llvm_struct_type: %struct.Point
+offsets: 0 4
+llvm_embedded_type: %struct.Point
+size: 8
+align: 4
+passed_by_value: true
+ivars: @x:Int32 @y:Int32
+layout: -
+c_type: %struct.Point
+c_return_type: %struct.Point
+embedded_c_type: %struct.Point
+intrinsic_return_type: %struct.Point
+passed_indirectly: false
+== Span
+llvm_type: %struct.Span
+llvm_type(wants_size): %struct.Span.wants_size
+llvm_struct_type: %struct.Span
+offsets: 0 8
+llvm_embedded_type: %struct.Span
+size: 16
+align: 4
+passed_by_value: true
+ivars: @from:Point @to:Point
+layout: -
+c_type: %struct.Span
+c_return_type: %struct.Span
+embedded_c_type: %struct.Span
+intrinsic_return_type: %struct.Span
+passed_indirectly: false
+== Pair
+llvm_type: %Pair
+llvm_type(wants_size): %Pair.wants_size
+llvm_struct_type: %Pair
+offsets: 0 4
+llvm_embedded_type: %Pair
+size: 8
+align: 4
+passed_by_value: true
+ivars: @a:Int32 @b:Int32
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: %Pair
+intrinsic_return_type: %Pair
+passed_indirectly: false

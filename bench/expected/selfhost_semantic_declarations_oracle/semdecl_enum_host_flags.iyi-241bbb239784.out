@@ -1,0 +1,10 @@
+Type: HostErrno (enum)
+  visibility: public
+  abstract: false
+  parents: [Enum]
+  enum_members: [LINUX=1]
+Type: HostSignal (enum)
+  visibility: public
+  abstract: false
+  parents: [Enum]
+  enum_members: [A=1]

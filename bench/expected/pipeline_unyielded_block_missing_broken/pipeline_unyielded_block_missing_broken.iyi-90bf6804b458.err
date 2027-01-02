@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unyielded_block_missing_broken.iyi:6:6
+
+ 6 | puts need
+          ^---
+Error: 'need' is expected to be invoked with a block, but no block was given

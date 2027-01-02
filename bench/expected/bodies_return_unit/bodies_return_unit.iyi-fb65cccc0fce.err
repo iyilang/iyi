@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_return_unit.iyi:5:16
+
+ 5 | pub def pick : Int32
+                    ^----
+Error: method BodiesReturnUnit.pick must return Int32 but it is returning String
+
+String is not in the declared type

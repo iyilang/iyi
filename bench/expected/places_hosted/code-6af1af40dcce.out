@@ -1,0 +1,87 @@
+- given.iyi:1:1
+- given.iyi:2:1
+IDENT "plain_word" given.iyi:3:1
+- given.iyi:3:11
+- given.iyi:3:12
+- given.iyi:3:13
+IDENT "other_word1" given.iyi:3:14
+- given.iyi:3:25
+IDENT "été" given.iyi:4:1
+- given.iyi:4:4
+- given.iyi:4:5
+- given.iyi:4:6
+IDENT "naïve_ß" given.iyi:4:7
+- given.iyi:4:14
+- given.iyi:4:15
+- given.iyi:4:16
+IDENT "aéb" given.iyi:4:17
+- given.iyi:4:20
+CONST "CONST_été" given.iyi:5:1
+- given.iyi:5:10
+- given.iyi:5:11
+- given.iyi:5:12
+CONST "Under_é" given.iyi:5:13
+- given.iyi:5:20
+IDENT "a?" given.iyi:6:1
+- given.iyi:6:3
+IDENT "b" given.iyi:6:4
+- given.iyi:6:5
+- given.iyi:6:6
+IDENT "c" given.iyi:6:7
+- given.iyi:6:8
+- given.iyi:6:9
+IDENT "d1" given.iyi:6:10
+- given.iyi:6:12
+- given.iyi:6:16
+IDENT "g?" given.iyi:6:17
+IDENT "h" given.iyi:6:19
+- given.iyi:6:20
+- given.iyi:7:1
+IDENT "tabbed" given.iyi:7:4
+- given.iyi:7:10
+IDENT "word" given.iyi:7:15
+- given.iyi:7:19
+- given.iyi:7:20
+IDENT "first" given.iyi:8:1
+- given.iyi:8:6
+- given.iyi:9:1
+- given.iyi:9:3
+- given.iyi:11:1
+IDENT "second" given.iyi:11:3
+- given.iyi:11:9
+IDENT "third" given.iyi:11:10
+- given.iyi:11:15
+- given.iyi:12:1
+- given.iyi:12:3
+- given.iyi:13:1
+- given.iyi:13:3
+IDENT "fourth" given.iyi:13:4
+- given.iyi:13:10
+IDENT "call" given.iyi:14:1
+- given.iyi:14:5
+IDENT "a" given.iyi:14:6
+- given.iyi:14:7
+- given.iyi:14:8
+IDENT "_b1" given.iyi:14:9
+- given.iyi:14:12
+IDENT "c2" given.iyi:14:13
+- given.iyi:14:15
+- given.iyi:14:16
+- given.iyi:14:17
+IDENT "d3" given.iyi:14:19
+- given.iyi:14:21
+- given.iyi:14:22
+IDENT "one" given.iyi:15:1
+IDENT "two" elsewhere.iyi:41:7
+- elsewhere.iyi:41:10
+IDENT "three" elsewhere.iyi:41:11
+- elsewhere.iyi:41:16
+IDENT "four" next.iyi:9:3
+- next.iyi:9:7
+- next.iyi:10:1
+IDENT "five" next.iyi:10:3
+- next.iyi:10:7
+IDENT "last" next.iyi:11:1
+- next.iyi:11:5
+- next.iyi:11:8
+- next.iyi:12:1

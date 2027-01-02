@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_class_var_share.iyi",
+   "new_class_var_array.iyi-250c6fa1de31.0"
+  ],
+  [
+   "@TMP0@/boundary/new_class_var_written.hosted.txt",
+   "new_class_var_array.iyi-250c6fa1de31.1"
+  ],
+  [
+   "@TMP0@/boundary/new_self_share.native-boundary-compiler",
+   "new_class_var_array.iyi-250c6fa1de31.2.gz"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_never_made.iyi",
+   "new_class_var_array.iyi-250c6fa1de31.3"
+  ]
+ ]
+}

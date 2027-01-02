@@ -1,0 +1,1 @@
+cc @TMP0@/lower_decl_private_macro.o -o @TMP0@/lower_decl_private_macro  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

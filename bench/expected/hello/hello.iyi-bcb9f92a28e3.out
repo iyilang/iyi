@@ -1,0 +1,1 @@
+cc @TMP0@/hello-aarch64-apple-darwin.o -o @TMP0@/hello-aarch64-apple-darwin  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

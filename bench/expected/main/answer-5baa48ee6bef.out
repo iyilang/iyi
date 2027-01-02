@@ -1,0 +1,5 @@
+box Box(T)
+or box (Box(T) | Kid)
+lid Box(T)
+or lid (Box(T) | Kid)
+or kid (Box(T) | Kid)

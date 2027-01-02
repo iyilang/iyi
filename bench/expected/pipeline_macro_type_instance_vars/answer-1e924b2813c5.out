@@ -1,0 +1,67 @@
+a: class=false struct=false Int32
+b: class=false struct=false Bool
+c: class=false struct=false Char
+d: class=false struct=false Float64
+e: class=false struct=false Symbol
+s: class=true struct=false String
+n: class=false struct=false (String | Nil)
+u: class=false struct=false (Int32 | String)
+leaf: class=false struct=false PipelineMacroTypeInstanceVars::Leaf
+sub: class=true struct=false PipelineMacroTypeInstanceVars::SubLeaf
+maybe_leaf: class=false struct=false (PipelineMacroTypeInstanceVars::Leaf | Nil)
+pt: class=false struct=true PipelineMacroTypeInstanceVars::Pt
+color: class=false struct=false PipelineMacroTypeInstanceVars::Color
+named: class=true struct=false PipelineMacroTypeInstanceVars::Names::Bool
+tup: class=false struct=true Tuple(Int32, String)
+arr: class=true struct=false Array(Int32)
+ptr: class=false struct=true Pointer(UInt8)
+a: class=false struct=false Int32
+b: class=false struct=false Bool
+c: class=false struct=false Char
+d: class=false struct=false Float64
+e: class=false struct=false Symbol
+s: class=true struct=false String
+n: class=false struct=false (String | Nil)
+u: class=false struct=false (Int32 | String)
+leaf: class=false struct=false PipelineMacroTypeInstanceVars::Leaf
+sub: class=true struct=false PipelineMacroTypeInstanceVars::SubLeaf
+maybe_leaf: class=false struct=false (PipelineMacroTypeInstanceVars::Leaf | Nil)
+pt: class=false struct=true PipelineMacroTypeInstanceVars::Pt
+color: class=false struct=false PipelineMacroTypeInstanceVars::Color
+named: class=true struct=false PipelineMacroTypeInstanceVars::Names::Bool
+tup: class=false struct=true Tuple(Int32, String)
+arr: class=true struct=false Array(Int32)
+ptr: class=false struct=true Pointer(UInt8)
+z: class=false struct=false Int64
+u: class=true struct=false String
+k: class=false struct=false UInt8
+17
+18
+false
+false
+false
+false
+true
+false
+false
+true
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+true
+false
+true
+true
+false
+true
+false

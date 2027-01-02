@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_typedef_new_refused.iyi:11:1
+
+ 11 | LibNet::BufT.new(len: 4)
+      ^--
+Error: undefined method 'new' for LibNet::BufT.class

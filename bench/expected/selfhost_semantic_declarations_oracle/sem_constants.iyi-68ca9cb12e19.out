@@ -1,0 +1,32 @@
+Type: APP_NAME (constant)
+  visibility: public
+  abstract: false
+  const_value: "iyi_test"
+Type: Config (module)
+  visibility: public
+  abstract: false
+  Type: Config::HOST (constant)
+    visibility: public
+    abstract: false
+    const_value: "localhost"
+  Type: Config::PORT (constant)
+    visibility: public
+    abstract: false
+    const_value: 8080
+Type: ConstantsHolder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Type: ConstantsHolder::MAX_RETRIES (constant)
+    visibility: public
+    abstract: false
+    const_value: 5
+Type: DEBUG_MODE (constant)
+  visibility: public
+  abstract: false
+  const_value: true
+Type: DEFAULT_TIMEOUT (constant)
+  visibility: public
+  abstract: false
+  const_value: 30

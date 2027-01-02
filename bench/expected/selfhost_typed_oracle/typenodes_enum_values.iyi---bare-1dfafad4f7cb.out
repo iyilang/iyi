@@ -1,0 +1,5 @@
+1:1 EnumDef Nil
+5:3 Def Nil
+10:1 Assign Int32
+10:1 Var Int32
+10:5 NumberLiteral Int32

@@ -1,0 +1,14 @@
+In field_type_near.iyi:2:3
+
+ 2 | getter x : Int23
+     ^-----
+Error: expanding macro
+
+
+In field_type_near.iyi:2:14
+
+ 2 | getter x : Int23
+                ^----
+Error: undefined constant Int23
+
+Did you mean 'Int32'?

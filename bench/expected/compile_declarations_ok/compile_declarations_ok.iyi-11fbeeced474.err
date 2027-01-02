@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_declarations_ok.iyi:43:1
+
+ 43 | fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+      ^
+Error: `fun main` is a C function the compiler does not check, and `Tag` is not marked unsafe. If this module handles raw memory, say why above its `module` header: `@[Unsafe("...")]` (SPEC.md III.13)

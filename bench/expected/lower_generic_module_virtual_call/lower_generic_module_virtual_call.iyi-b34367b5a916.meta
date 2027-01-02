@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_generic_module_virtual_call.cross.x86_64-pc-windows-msvc.ll",
+   "lower_generic_module_virtual_call.iyi-b34367b5a916.0"
+  ],
+  [
+   "@TMP0@/lower_generic_module_virtual_call.cross.x86_64-pc-windows-msvc.o",
+   "lower_generic_module_virtual_call.iyi-b34367b5a916.1"
+  ]
+ ]
+}

@@ -1,0 +1,229 @@
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+NEWLINE nil
+IDENT Keyword::MODULE
+SPACE nil
+IDENT "samples"
+/ nil
+IDENT "formatting"
+NEWLINE nil
+IDENT "a"
+SPACE nil
+= nil
+SPACE nil
+[ nil
+NUMBER "10" i32
+, nil
+SPACE nil
+NUMBER "20" i32
+, nil
+SPACE nil
+NUMBER "30" i32
+] nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "last "
+INTERPOLATION_START nil
+IDENT "a"
+[ nil
+NUMBER "-1" i32
+] nil
+} nil
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "first "
+INTERPOLATION_START nil
+IDENT "a"
+[ nil
+- nil
+IDENT "a"
+. nil
+IDENT "size"
+] nil
+} nil
+DELIMITER_END nil
+NEWLINE nil
+IDENT "a"
+[ nil
+NUMBER "-1" i32
+] nil
+SPACE nil
+= nil
+SPACE nil
+NUMBER "99" i32
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "written "
+INTERPOLATION_START nil
+IDENT "a"
+[ nil
+NUMBER "-1" i32
+] nil
+} nil
+DELIMITER_END nil
+NEWLINE nil
+IDENT "s"
+SPACE nil
+= nil
+SPACE nil
+DELIMITER_START nil
+STRING "hello"
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "char "
+INTERPOLATION_START nil
+IDENT "s"
+[ nil
+NUMBER "-1" i32
+] nil
+} nil
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "slice "
+INTERPOLATION_START nil
+IDENT "s"
+[ nil
+NUMBER "-2" i32
+, nil
+SPACE nil
+NUMBER "2" i32
+] nil
+} nil
+DELIMITER_END nil
+NEWLINE nil
+IDENT "n"
+SPACE nil
+= nil
+SPACE nil
+NUMBER "255" i32
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "hex "
+INTERPOLATION_START nil
+IDENT "n"
+. nil
+IDENT "to_s"
+( nil
+NUMBER "16" i32
+) nil
+} nil
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "bin "
+INTERPOLATION_START nil
+NUMBER "5" i32
+. nil
+IDENT "to_s"
+( nil
+NUMBER "2" i32
+) nil
+} nil
+DELIMITER_END nil
+NEWLINE nil
+IDENT "cell"
+SPACE nil
+= nil
+SPACE nil
+DELIMITER_START nil
+STRING "ab"
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "rjust '"
+INTERPOLATION_START nil
+IDENT "cell"
+. nil
+IDENT "rjust"
+( nil
+NUMBER "5" i32
+) nil
+} nil
+STRING "'"
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "ljust '"
+INTERPOLATION_START nil
+IDENT "cell"
+. nil
+IDENT "ljust"
+( nil
+NUMBER "5" i32
+, nil
+SPACE nil
+CHAR "*"
+) nil
+} nil
+STRING "'"
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "rep "
+INTERPOLATION_START nil
+IDENT "cell"
+SPACE nil
+* nil
+SPACE nil
+NUMBER "3" i32
+} nil
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "nil "
+INTERPOLATION_START nil
+IDENT "a"
+[ nil
+NUMBER "-4" i32
+] nil
+? nil
+. nil
+IDENT "inspect"
+} nil
+DELIMITER_END nil
+NEWLINE nil
+IDENT "puts"
+SPACE nil
+DELIMITER_START nil
+STRING "maybe "
+INTERPOLATION_START nil
+IDENT "a"
+[ nil
+NUMBER "-1" i32
+] nil
+? nil
+. nil
+IDENT "inspect"
+} nil
+DELIMITER_END nil
+NEWLINE nil
+EOF nil

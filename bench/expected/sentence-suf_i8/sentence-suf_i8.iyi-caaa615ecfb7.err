@@ -1,0 +1,5 @@
+In @TMP0@/sentence-suf_i8.iyi:1:5
+
+ 1 | x = 300_i8
+         ^-----
+Error: 300 doesn't fit in an Int8

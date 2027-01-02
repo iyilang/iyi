@@ -21,7 +21,7 @@ MUTANT="$WORK/mutant$EXE"
 FIXTURES="$REPO/bench/fixtures/opt"
 
 build_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" src/compiler/tools/ir_opt.iyi >"$WORK/build.log" 2>&1
+  ./bench/lib/hosted build -o "$(native_path "$1")" src/compiler/tools/ir_opt.iyi >"$WORK/build.log" 2>&1
 }
 
 # A missing .out.ir means the canonical input is expected unchanged.
@@ -666,7 +666,7 @@ case "$HOST_ID" in
   windows-x86_64) NATIVE_TARGET=x86_64-pc-windows-msvc ;;
   *) fail "the native back end has no target for $HOST_ID"; exit 1 ;;
 esac
-if ./bin/iyi build -o "$(native_path "$WORK/compile_native$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/rt-tool.build.log" 2>&1; then
+if ./bench/lib/hosted build -o "$(native_path "$WORK/compile_native$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/rt-tool.build.log" 2>&1; then
   "$PY" - "$(native_path "$WORK")" "$(native_path "$FIXTURES/prove/runtime")" "$(native_path "$WORK/compile_native$EXE")" "$EXE" "$NATIVE_TARGET" <<'PY' || fail 'range proof runtime negatives disagree with the hosted build'
 import os, subprocess, sys
 work, runtime, tool, exe, target = sys.argv[1:]
@@ -678,7 +678,7 @@ for name, expected in programs:
     source = os.path.join(runtime, name + '.iyi')
     hosted = os.path.join(work, 'rt-hosted-' + name + exe)
     native = os.path.join(work, 'rt-native-' + name + exe)
-    for args in (['sh', './bin/iyi', 'build', '--release', '-o', hosted, source],
+    for args in (['sh', './bench/lib/hosted', 'build', '--release', '-o', hosted, source],
                  [tool, source, '-o', native, '--pipeline', 'typed', '--prelude', '--release', '--target', target]):
         built = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
         if built.returncode != 0:
@@ -724,7 +724,7 @@ fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
 fixture_check ifconv profitability keep
 fixture_check ifconv shape keep
-if ./bin/iyi build -o "$(native_path "$WORK/ifconv-compiler$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/ifconv-build.log" 2>&1 &&
+if ./bench/lib/hosted build -o "$(native_path "$WORK/ifconv-compiler$EXE")" src/compiler/tools/compile_native.iyi >"$WORK/ifconv-build.log" 2>&1 &&
    "$WORK/ifconv-compiler$EXE" "$(native_path "$FIXTURES/ifconv/overflow.iyi")" -o "$(native_path "$WORK/ifconv-overflow$EXE")" --pipeline typed --prelude --release --target "$NATIVE_TARGET" >>"$WORK/ifconv-build.log" 2>&1; then
   if ! "$WORK/ifconv-overflow$EXE" >"$WORK/ifconv-output" 2>"$WORK/ifconv-error" ||
      [ "$(tr -d '\r' <"$WORK/ifconv-output")" != "$(printf '9223372036854775807\n-9223372036854775808')" ]; then
@@ -1062,7 +1062,7 @@ PY
 }
 runs_optimized=0
 if [ "$HOST_ID" = linux-x86_64 ] && command -v cc >/dev/null 2>&1; then
-  if ./bin/iyi build -o "$(native_path "$CGDRV")" src/compiler/tools/native_cg.iyi >"$WORK/cg.build.log" 2>&1; then
+  if ./bench/lib/hosted build -o "$(native_path "$CGDRV")" src/compiler/tools/native_cg.iyi >"$WORK/cg.build.log" 2>&1; then
     runs_optimized=1
     optimized_runs_check "$DRV" || fail 'an optimized program does not run equal to the program as written'
   else

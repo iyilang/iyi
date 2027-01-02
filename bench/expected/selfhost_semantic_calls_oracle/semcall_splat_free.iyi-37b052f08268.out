@@ -1,0 +1,2 @@
+Slot.count(1, 2) => error: undefined constant T
+Slot.count(1_u8, 2_i64) => error: undefined constant T

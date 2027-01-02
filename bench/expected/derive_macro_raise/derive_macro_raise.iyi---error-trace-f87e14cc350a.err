@@ -1,0 +1,12 @@
+In parts/derives.iyi:11:6
+
+ 11 | {% raise "refuses takes no struct" %}
+         ^----
+Error: refuses takes no struct
+
+
+In derive_macro_raise.iyi:3:8
+
+ 3 | struct Point
+            ^
+Error: refuses takes no struct

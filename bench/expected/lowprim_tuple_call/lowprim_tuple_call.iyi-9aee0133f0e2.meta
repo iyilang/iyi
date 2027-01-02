@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_tuple_call.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_tuple_call.iyi-9aee0133f0e2.0"
+  ],
+  [
+   "@TMP0@/lowprim_tuple_call.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_tuple_call.iyi-9aee0133f0e2.1"
+  ]
+ ]
+}

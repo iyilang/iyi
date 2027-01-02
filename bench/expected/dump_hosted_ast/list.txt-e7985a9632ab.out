@@ -1,0 +1,4 @@
+REFUSE @TMP0@/methodmissing/row_0.iyi Syntax error in @TMP0@/methodmissing/row_0.iyi:2:9: `method_missing` doesn't exist in iyi  It needs a method set that is open to names nobody declared, and R-3 closes that: a type's methods are what its module declares plus its impls. Use compile-time `responds_to?`, which is what Crystal code reaches for anyway — see SPEC.md III.3.
+REFUSE @TMP0@/methodmissing/row_1.iyi Syntax error in @TMP0@/methodmissing/row_1.iyi:1:7: `method_missing` doesn't exist in iyi  It needs a method set that is open to names nobody declared, and R-3 closes that: a type's methods are what its module declares plus its impls. Use compile-time `responds_to?`, which is what Crystal code reaches for anyway — see SPEC.md III.3.
+ACCEPT @TMP0@/methodmissing/row_2.iyi
+ACCEPT @TMP0@/methodmissing/row_3.iyi

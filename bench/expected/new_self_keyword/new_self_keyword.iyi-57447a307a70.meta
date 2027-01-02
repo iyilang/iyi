@@ -1,0 +1,21 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_class_var_written.iyi",
+   "new_self_keyword.iyi-57447a307a70.0"
+  ],
+  [
+   "@TMP0@/boundary/new_forwarded_proc.hosted.txt",
+   "new_self_keyword.iyi-57447a307a70.1"
+  ],
+  [
+   "@TMP0@/boundary/new_forwarded_proc.iyi",
+   "new_self_keyword.iyi-57447a307a70.2"
+  ],
+  [
+   "@TMP0@/boundary/new_self_call.hosted.txt",
+   "new_self_keyword.iyi-57447a307a70.3"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_self_keyword.hosted"
+}

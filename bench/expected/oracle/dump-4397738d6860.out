@@ -1,0 +1,33 @@
+module        boot/registry
+source        @REPO@/samples/iyi/boot/registry.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+doc           2 line(s)
+initialiser   2 line(s)
+hashes
+  interface      859c31623dae9ab344195d30eef97f60
+  implementation 7348da5adf474373da36cbc1bab39405
+  source         9419f6580946b2eadde9c704bf11ba0b
+imports
+  boot/config — interface 3df696ecb9c3d3aef6af34311ccf2450, implementation 96854726065e658f051f8587bc5b46ad
+library       iyi's prelude
+extend self   true
+exports
+  def greeting : String
+reaches       (nothing unsafe)
+macros        (none)
+mono bodies   (none)
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

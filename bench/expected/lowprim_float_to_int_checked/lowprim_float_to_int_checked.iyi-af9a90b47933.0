@@ -1,0 +1,542 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i8 @.2A.f32_i8.3C.Float32.3E..3A.Int8(float 1.500000e+00) #4
+  %1 = call i16 @.2A.f32_i16.3C.Float32.3E..3A.Int16(float 1.500000e+00) #4
+  %2 = call i32 @.2A.f32_i32.3C.Float32.3E..3A.Int32(float 1.500000e+00) #4
+  %3 = call i64 @.2A.f32_i64.3C.Float32.3E..3A.Int64(float 1.500000e+00) #4
+  %4 = call i128 @.2A.f32_i128.3C.Float32.3E..3A.Int128(float 1.500000e+00) #4
+  %5 = call i8 @.2A.f32_u8.3C.Float32.3E..3A.UInt8(float 1.500000e+00) #4
+  %6 = call i16 @.2A.f32_u16.3C.Float32.3E..3A.UInt16(float 1.500000e+00) #4
+  %7 = call i32 @.2A.f32_u32.3C.Float32.3E..3A.UInt32(float 1.500000e+00) #4
+  %8 = call i64 @.2A.f32_u64.3C.Float32.3E..3A.UInt64(float 1.500000e+00) #4
+  %9 = call i128 @.2A.f32_u128.3C.Float32.3E..3A.UInt128(float 1.500000e+00) #4
+  %10 = call i8 @.2A.f64_i8.3C.Float64.3E..3A.Int8(double 1.500000e+00) #4
+  %11 = call i16 @.2A.f64_i16.3C.Float64.3E..3A.Int16(double 1.500000e+00) #4
+  %12 = call i32 @.2A.f64_i32.3C.Float64.3E..3A.Int32(double 1.500000e+00) #4
+  %13 = call i64 @.2A.f64_i64.3C.Float64.3E..3A.Int64(double 1.500000e+00) #4
+  %14 = call i128 @.2A.f64_i128.3C.Float64.3E..3A.Int128(double 1.500000e+00) #4
+  %15 = call i8 @.2A.f64_u8.3C.Float64.3E..3A.UInt8(double 1.500000e+00) #4
+  %16 = call i16 @.2A.f64_u16.3C.Float64.3E..3A.UInt16(double 1.500000e+00) #4
+  %17 = call i32 @.2A.f64_u32.3C.Float64.3E..3A.UInt32(double 1.500000e+00) #4
+  %18 = call i64 @.2A.f64_u64.3C.Float64.3E..3A.UInt64(double 1.500000e+00) #4
+  %19 = call i128 @.2A.f64_u128.3C.Float64.3E..3A.UInt128(double 1.500000e+00) #4
+  %20 = call i32 @.2A.f64_i32.3C.Float64.3E..3A.Int32(double 4.250000e+01) #4
+  call void @exit(i32 %20)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: noreturn uwtable
+define internal void @__crystal_raise_overflow() #0 {
+entry:
+  call void @exit(i32 99)
+  unreachable
+}
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i8 @.2A.f32_i8.3C.Float32.3E..3A.Int8(float %x) #1 {
+entry:
+  %0 = fcmp ult float %x, -1.280000e+02
+  %1 = fcmp ogt float %x, 1.270000e+02
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptosi float %x to i8
+  ret i8 %4
+}
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(none)
+declare i1 @llvm.expect.i1(i1, i1) #2
+
+; Function Attrs: uwtable
+define internal i16 @.2A.f32_i16.3C.Float32.3E..3A.Int16(float %x) #1 {
+entry:
+  %0 = fcmp ult float %x, -3.276800e+04
+  %1 = fcmp ogt float %x, 3.276700e+04
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptosi float %x to i16
+  ret i16 %4
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.f32_i32.3C.Float32.3E..3A.Int32(float %x) #1 {
+entry:
+  %0 = fcmp ult float %x, 0xC1E0000000000000
+  %1 = fcmp ogt float %x, 0x41DFFFFFE0000000
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptosi float %x to i32
+  ret i32 %4
+}
+
+; Function Attrs: uwtable
+define internal i64 @.2A.f32_i64.3C.Float32.3E..3A.Int64(float %x) #1 {
+entry:
+  %0 = fcmp ult float %x, 0xC3E0000000000000
+  %1 = fcmp ogt float %x, 0x43DFFFFFE0000000
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptosi float %x to i64
+  ret i64 %4
+}
+
+; Function Attrs: uwtable
+define internal i128 @.2A.f32_i128.3C.Float32.3E..3A.Int128(float %x) #1 {
+entry:
+  %0 = fcmp ult float %x, 0xC7E0000000000000
+  %1 = fcmp ogt float %x, 0x47DFFFFFE0000000
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = call i128 @__iyi_fixsfti(float %x)
+  ret i128 %4
+}
+
+define internal i128 @__iyi_fixsfti(float %0) {
+entry:
+  %1 = bitcast float %0 to i32
+  %2 = and i32 %1, 2147483647
+  %3 = icmp slt i32 %1, 0
+  %4 = lshr i32 %2, 23
+  %5 = sub i32 %4, 127
+  %6 = and i32 %2, 8388607
+  %7 = or i32 %6, 8388608
+  %8 = zext i32 %7 to i128
+  %9 = sub i32 23, %5
+  %10 = and i32 %9, 127
+  %11 = sub i32 %5, 23
+  %12 = and i32 %11, 127
+  %13 = icmp slt i32 %5, 23
+  %14 = zext i32 %10 to i128
+  %15 = lshr i128 %8, %14
+  %16 = zext i32 %12 to i128
+  %17 = shl i128 %8, %16
+  %18 = select i1 %13, i128 %15, i128 %17
+  %19 = icmp sge i32 %5, 128
+  %20 = sub i128 0, %18
+  %21 = select i1 %3, i128 %20, i128 %18
+  %22 = select i1 %3, i128 -170141183460469231731687303715884105728, i128 170141183460469231731687303715884105727
+  %23 = select i1 %19, i128 %22, i128 %21
+  %24 = icmp slt i32 %5, 0
+  %25 = select i1 %24, i128 0, i128 %23
+  ret i128 %25
+}
+
+; Function Attrs: uwtable
+define internal i8 @.2A.f32_u8.3C.Float32.3E..3A.UInt8(float %x) #1 {
+entry:
+  %0 = fcmp ult float %x, 0.000000e+00
+  %1 = fcmp ogt float %x, 2.550000e+02
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptoui float %x to i8
+  ret i8 %4
+}
+
+; Function Attrs: uwtable
+define internal i16 @.2A.f32_u16.3C.Float32.3E..3A.UInt16(float %x) #1 {
+entry:
+  %0 = fcmp ult float %x, 0.000000e+00
+  %1 = fcmp ogt float %x, 6.553500e+04
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptoui float %x to i16
+  ret i16 %4
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.f32_u32.3C.Float32.3E..3A.UInt32(float %x) #1 {
+entry:
+  %0 = fcmp ult float %x, 0.000000e+00
+  %1 = fcmp ogt float %x, 0x41EFFFFFE0000000
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptoui float %x to i32
+  ret i32 %4
+}
+
+; Function Attrs: uwtable
+define internal i64 @.2A.f32_u64.3C.Float32.3E..3A.UInt64(float %x) #1 {
+entry:
+  %0 = fcmp ult float %x, 0.000000e+00
+  %1 = fcmp ogt float %x, 0x43EFFFFFE0000000
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptoui float %x to i64
+  ret i64 %4
+}
+
+; Function Attrs: uwtable
+define internal i128 @.2A.f32_u128.3C.Float32.3E..3A.UInt128(float %x) #1 {
+entry:
+  %0 = fcmp ult float %x, 0.000000e+00
+  %1 = fcmp ogt float %x, 0x47EFFFFFE0000000
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = call i128 @__iyi_fixunssfti(float %x)
+  ret i128 %4
+}
+
+define internal i128 @__iyi_fixunssfti(float %0) {
+entry:
+  %1 = bitcast float %0 to i32
+  %2 = and i32 %1, 2147483647
+  %3 = icmp slt i32 %1, 0
+  %4 = lshr i32 %2, 23
+  %5 = sub i32 %4, 127
+  %6 = and i32 %2, 8388607
+  %7 = or i32 %6, 8388608
+  %8 = zext i32 %7 to i128
+  %9 = sub i32 23, %5
+  %10 = and i32 %9, 127
+  %11 = sub i32 %5, 23
+  %12 = and i32 %11, 127
+  %13 = icmp slt i32 %5, 23
+  %14 = zext i32 %10 to i128
+  %15 = lshr i128 %8, %14
+  %16 = zext i32 %12 to i128
+  %17 = shl i128 %8, %16
+  %18 = select i1 %13, i128 %15, i128 %17
+  %19 = icmp sge i32 %5, 128
+  %20 = select i1 %19, i128 -1, i128 %18
+  %21 = icmp slt i32 %5, 0
+  %22 = or i1 %3, %21
+  %23 = select i1 %22, i128 0, i128 %20
+  ret i128 %23
+}
+
+; Function Attrs: uwtable
+define internal i8 @.2A.f64_i8.3C.Float64.3E..3A.Int8(double %x) #1 {
+entry:
+  %0 = fcmp ult double %x, -1.280000e+02
+  %1 = fcmp ogt double %x, 1.270000e+02
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptosi double %x to i8
+  ret i8 %4
+}
+
+; Function Attrs: uwtable
+define internal i16 @.2A.f64_i16.3C.Float64.3E..3A.Int16(double %x) #1 {
+entry:
+  %0 = fcmp ult double %x, -3.276800e+04
+  %1 = fcmp ogt double %x, 3.276700e+04
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptosi double %x to i16
+  ret i16 %4
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.f64_i32.3C.Float64.3E..3A.Int32(double %x) #1 {
+entry:
+  %0 = fcmp ult double %x, 0xC1E0000000000000
+  %1 = fcmp ogt double %x, 0x41DFFFFFFFC00000
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptosi double %x to i32
+  ret i32 %4
+}
+
+; Function Attrs: uwtable
+define internal i64 @.2A.f64_i64.3C.Float64.3E..3A.Int64(double %x) #1 {
+entry:
+  %0 = fcmp ult double %x, 0xC3E0000000000000
+  %1 = fcmp ogt double %x, 0x43DFFFFFFFFFFFFF
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptosi double %x to i64
+  ret i64 %4
+}
+
+; Function Attrs: uwtable
+define internal i128 @.2A.f64_i128.3C.Float64.3E..3A.Int128(double %x) #1 {
+entry:
+  %0 = fcmp ult double %x, 0xC7E0000000000000
+  %1 = fcmp ogt double %x, 0x47DFFFFFFFFFFFFF
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = call i128 @__iyi_fixdfti(double %x)
+  ret i128 %4
+}
+
+define internal i128 @__iyi_fixdfti(double %0) {
+entry:
+  %1 = bitcast double %0 to i64
+  %2 = and i64 %1, 9223372036854775807
+  %3 = icmp slt i64 %1, 0
+  %4 = lshr i64 %2, 52
+  %5 = sub i64 %4, 1023
+  %6 = and i64 %2, 4503599627370495
+  %7 = or i64 %6, 4503599627370496
+  %8 = zext i64 %7 to i128
+  %9 = sub i64 52, %5
+  %10 = and i64 %9, 127
+  %11 = sub i64 %5, 52
+  %12 = and i64 %11, 127
+  %13 = icmp slt i64 %5, 52
+  %14 = zext i64 %10 to i128
+  %15 = lshr i128 %8, %14
+  %16 = zext i64 %12 to i128
+  %17 = shl i128 %8, %16
+  %18 = select i1 %13, i128 %15, i128 %17
+  %19 = icmp sge i64 %5, 128
+  %20 = sub i128 0, %18
+  %21 = select i1 %3, i128 %20, i128 %18
+  %22 = select i1 %3, i128 -170141183460469231731687303715884105728, i128 170141183460469231731687303715884105727
+  %23 = select i1 %19, i128 %22, i128 %21
+  %24 = icmp slt i64 %5, 0
+  %25 = select i1 %24, i128 0, i128 %23
+  ret i128 %25
+}
+
+; Function Attrs: uwtable
+define internal i8 @.2A.f64_u8.3C.Float64.3E..3A.UInt8(double %x) #1 {
+entry:
+  %0 = fcmp ult double %x, 0.000000e+00
+  %1 = fcmp ogt double %x, 2.550000e+02
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptoui double %x to i8
+  ret i8 %4
+}
+
+; Function Attrs: uwtable
+define internal i16 @.2A.f64_u16.3C.Float64.3E..3A.UInt16(double %x) #1 {
+entry:
+  %0 = fcmp ult double %x, 0.000000e+00
+  %1 = fcmp ogt double %x, 6.553500e+04
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptoui double %x to i16
+  ret i16 %4
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.f64_u32.3C.Float64.3E..3A.UInt32(double %x) #1 {
+entry:
+  %0 = fcmp ult double %x, 0.000000e+00
+  %1 = fcmp ogt double %x, 0x41EFFFFFFFE00000
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptoui double %x to i32
+  ret i32 %4
+}
+
+; Function Attrs: uwtable
+define internal i64 @.2A.f64_u64.3C.Float64.3E..3A.UInt64(double %x) #1 {
+entry:
+  %0 = fcmp ult double %x, 0.000000e+00
+  %1 = fcmp ogt double %x, 0x43EFFFFFFFFFFFFF
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = fptoui double %x to i64
+  ret i64 %4
+}
+
+; Function Attrs: uwtable
+define internal i128 @.2A.f64_u128.3C.Float64.3E..3A.UInt128(double %x) #1 {
+entry:
+  %0 = fcmp ult double %x, 0.000000e+00
+  %1 = fcmp ogt double %x, 0x47EFFFFFFFFFFFFF
+  %2 = or i1 %0, %1
+  %3 = call i1 @llvm.expect.i1(i1 %2, i1 false)
+  br i1 %3, label %overflow, label %normal
+
+overflow:                                         ; preds = %entry
+  call void @__crystal_raise_overflow()
+  unreachable
+
+normal:                                           ; preds = %entry
+  %4 = call i128 @__iyi_fixunsdfti(double %x)
+  ret i128 %4
+}
+
+define internal i128 @__iyi_fixunsdfti(double %0) {
+entry:
+  %1 = bitcast double %0 to i64
+  %2 = and i64 %1, 9223372036854775807
+  %3 = icmp slt i64 %1, 0
+  %4 = lshr i64 %2, 52
+  %5 = sub i64 %4, 1023
+  %6 = and i64 %2, 4503599627370495
+  %7 = or i64 %6, 4503599627370496
+  %8 = zext i64 %7 to i128
+  %9 = sub i64 52, %5
+  %10 = and i64 %9, 127
+  %11 = sub i64 %5, 52
+  %12 = and i64 %11, 127
+  %13 = icmp slt i64 %5, 52
+  %14 = zext i64 %10 to i128
+  %15 = lshr i128 %8, %14
+  %16 = zext i64 %12 to i128
+  %17 = shl i128 %8, %16
+  %18 = select i1 %13, i128 %15, i128 %17
+  %19 = icmp sge i64 %5, 128
+  %20 = select i1 %19, i128 -1, i128 %18
+  %21 = icmp slt i64 %5, 0
+  %22 = or i1 %3, %21
+  %23 = select i1 %22, i128 0, i128 %20
+  ret i128 %23
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { noreturn uwtable }
+attributes #1 = { uwtable }
+attributes #2 = { nocallback nofree nosync nounwind willreturn memory(none) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

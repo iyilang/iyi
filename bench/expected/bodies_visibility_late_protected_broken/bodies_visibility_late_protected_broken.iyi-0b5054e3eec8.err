@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_late_protected_broken.iyi:39:11
+
+ 39 | @item.shown
+            ^----
+Error: protected method 'shown' called for VisLateSpace::GenLateImpl(T)

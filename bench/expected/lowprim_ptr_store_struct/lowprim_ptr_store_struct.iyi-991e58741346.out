@@ -1,0 +1,1 @@
+cc @TMP0@/lowprim_ptr_store_struct.o -o @TMP0@/lowprim_ptr_store_struct  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

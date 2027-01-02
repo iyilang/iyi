@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_err_generic_parent_new_walk.iyi:16:14
+
+ 16 | SemGpMakeKid.new(3)
+                   ^--
+Error: wrong number of arguments for 'SemGpMakeKid.new' (given 1, expected 2)
+
+Overloads are:
+ - SemGpMake.new(a : Int32, b : Int32)

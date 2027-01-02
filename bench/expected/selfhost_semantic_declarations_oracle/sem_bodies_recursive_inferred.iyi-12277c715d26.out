@@ -1,0 +1,5 @@
+Def: recursive_inferred_count
+  visibility: public
+  abstract: false
+  args: [recurse : Bool, value : Bool]
+  return_type: nil

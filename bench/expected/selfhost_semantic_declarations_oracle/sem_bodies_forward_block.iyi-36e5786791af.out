@@ -1,0 +1,20 @@
+Def: forwarded_inner
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Int32
+Def: forwarded_input
+  visibility: public
+  abstract: false
+  args: []
+  return_type: Int32
+Def: forwarded_input_outer
+  visibility: public
+  abstract: false
+  args: []
+  return_type: nil
+Def: forwarded_outer
+  visibility: public
+  abstract: false
+  args: []
+  return_type: nil

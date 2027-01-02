@@ -1,0 +1,2 @@
+error 4:11 message="can't execute ImplDef in a macro"
+output text="  "

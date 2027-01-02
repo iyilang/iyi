@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands where the gates had the compiler written in Crystal: what it answered is recorded under bench/expected
+# (bench/lib/recorded.py, which says how).
+here=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
+for py in python3 python; do
+  "$py" -c '' >/dev/null 2>&1 && exec "$py" "$here/recorded.py" compiler "$@"
+done
+echo "bench/lib/hosted: no Python here" >&2
+exit 127

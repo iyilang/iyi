@@ -1,0 +1,1 @@
+cc @TMP0@/pre-aarch64-apple-darwin/lowpre_cover.o -o @TMP0@/pre-aarch64-apple-darwin/lowpre_cover  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

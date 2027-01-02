@@ -1,0 +1,10 @@
+Def: widen
+  visibility: public
+  abstract: false
+  args: [value : Int64]
+  return_type: Int64
+Def: widen
+  visibility: public
+  abstract: false
+  args: [value : UInt64]
+  return_type: UInt64

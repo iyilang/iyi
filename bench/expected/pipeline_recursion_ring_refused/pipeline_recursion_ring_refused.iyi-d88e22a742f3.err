@@ -1,0 +1,19 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'macro_94479475579088'
+
+Code in bench/fixtures/pipeline_recursion_ring_refused.iyi:2:1
+
+ 2 | {% for i in (0...16) %}
+     ^
+Called macro defined in bench/fixtures/pipeline_recursion_ring_refused.iyi:2:1
+
+ 2 | {% for i in (0...16) %}
+
+Which expanded to:
+
+   424 |     y15 = ring15(x - 1) if k == 5
+   425 |     
+ > 426 |     x.nope
+               ^---
+Error: undefined method 'nope' for Int32

@@ -1,0 +1,5 @@
+Def: pair
+  visibility: public
+  abstract: false
+  args: [first : T, second : T]
+  return_type: T

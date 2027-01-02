@@ -1,0 +1,7 @@
+2:1 LibDef Nil
+7:1 PointerOf Pointer(Int32)
+7:11 Call Int32
+7:11 Path LibAddressFixture
+8:1 PointerOf Pointer(Pointer(UInt8))
+8:11 Call Pointer(UInt8)
+8:11 Path LibAddressFixture

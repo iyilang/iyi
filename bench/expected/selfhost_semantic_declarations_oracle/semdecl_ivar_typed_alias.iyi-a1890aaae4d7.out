@@ -1,0 +1,43 @@
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@n
+    type: Int32
+  IvarOrder: [@n]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [n : Num]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [n : Num]
+    return_type: nil
+Type: Num (alias)
+  visibility: public
+  abstract: false
+  aliased_type: Int32
+Type: Pair (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  Ivar: Pair#@first
+    type: T
+  Ivar: Pair#@second
+    type: Int32
+  IvarOrder: [@first, @second]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [first : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [first : T]
+    return_type: nil

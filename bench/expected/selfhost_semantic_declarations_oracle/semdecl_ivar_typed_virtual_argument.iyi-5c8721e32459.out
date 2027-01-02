@@ -1,0 +1,47 @@
+Type: MatchAnimal (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+Type: MatchHolder (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  Ivar: MatchHolder#@value
+    type: T
+  IvarOrder: [@value]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+Type: MatchOwner (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: MatchOwner#@holder
+    type: MatchHolder(MatchAnimal)
+  IvarOrder: [@holder]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [holder : MatchHolder(MatchAnimal)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [holder : MatchHolder(MatchAnimal)]
+    return_type: nil
+Type: MatchPuppy (class)
+  visibility: public
+  abstract: false
+  superclass: MatchAnimal
+  parents: [MatchAnimal]

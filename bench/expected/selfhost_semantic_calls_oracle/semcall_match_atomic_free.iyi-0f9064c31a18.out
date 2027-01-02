@@ -1,0 +1,3 @@
+IyiAtomic.load(instance(Pointer(UInt64))) => T=UInt64
+IyiAtomic.load(instance(Pointer(Int64))) => T=Int64
+IyiAtomic.load(instance(Int32)) => none

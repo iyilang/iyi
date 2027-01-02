@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In wrong_glob.iyi:1:1
+
+ 1 | import lib/pkg/y::*
+     ^
+Error: `lib/pkg/y` is imported, but lib/pkg/y.iyi declares `module pkg/y`: change that line to `module lib/pkg/y`, or move the file to `pkg/y.iyi` and import that path (SPEC.md R-1)

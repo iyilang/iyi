@@ -1,0 +1,5 @@
+In struct_finalize.iyi:2:7
+
+ 2 | def finalize
+         ^-------
+Error: structs can't have finalizers because they are not tracked by the GC

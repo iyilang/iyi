@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/new_class_var_array.hosted.txt",
+   "new_class_var_share.iyi-1995eded54ac.0"
+  ],
+  [
+   "@TMP0@/boundary/new_class_var_assigned.hosted.txt",
+   "new_class_var_share.iyi-1995eded54ac.1"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_made.iyi",
+   "new_class_var_share.iyi-1995eded54ac.2"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_never_made.iyi",
+   "new_class_var_share.iyi-1995eded54ac.3"
+  ],
+  [
+   "@TMP0@/boundary/virtual_cell_subclass_made.iyi",
+   "new_class_var_share.iyi-1995eded54ac.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_class_var_share.hosted"
+}

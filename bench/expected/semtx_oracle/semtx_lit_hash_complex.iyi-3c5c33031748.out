@@ -1,0 +1,87 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      HashLiteral
+        entry:
+          key:
+            Call name="+"
+              obj:
+                Call name="x"
+              args:
+                NumberLiteral value="1" kind=i32
+          value:
+            Call name="z"
+              obj:
+                Call name="y"
+        entry:
+          key:
+            StringLiteral value="s"
+          value:
+            ArrayLiteral
+              NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="b"
+    value:
+      HashLiteral
+        entry:
+          key:
+            NumberLiteral value="1" kind=i32
+          value:
+            HashLiteral
+              entry:
+                key:
+                  NumberLiteral value="2" kind=i32
+                value:
+                  Call name="+"
+                    obj:
+                      Call name="x"
+                    args:
+                      NumberLiteral value="1" kind=i32
+  Assign
+    target:
+      Var name="c"
+    value:
+      HashLiteral
+        entry:
+          key:
+            ArrayLiteral
+              NumberLiteral value="1" kind=i32
+          value:
+            NumberLiteral value="2" kind=i32
+        entry:
+          key:
+            Call name="x"
+          value:
+            ArrayLiteral
+              NumberLiteral value="3" kind=i32
+              NumberLiteral value="4" kind=i32
+  Assign
+    target:
+      Var name="d"
+    value:
+      HashLiteral
+        entry:
+          key:
+            Call name="+"
+              obj:
+                Call name="x"
+              args:
+                NumberLiteral value="1" kind=i32
+          value:
+            Call name="+"
+              obj:
+                Call name="y"
+              args:
+                NumberLiteral value="2" kind=i32
+        entry:
+          key:
+            Call name="w"
+              obj:
+                Call name="z"
+          value:
+            Call name="r"
+              obj:
+                Call name="q"

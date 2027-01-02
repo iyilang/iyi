@@ -1,0 +1,72 @@
+== Proc(Int32, Int32)
+llvm_type: %"->"
+llvm_type(wants_size): %"->"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"->"
+size: 16
+align: 8
+passed_by_value: false
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: ptr
+intrinsic_return_type: %"->"
+passed_indirectly: false
+proc_function: i32 (i32)
+closure_function: i32 (ptr, i32)
+== Proc(Int32, Nil)
+llvm_type: %"->"
+llvm_type(wants_size): %"->"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"->"
+size: 16
+align: 8
+passed_by_value: false
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: ptr
+intrinsic_return_type: %"->"
+passed_indirectly: false
+proc_function: %Nil (i32)
+closure_function: %Nil (ptr, i32)
+== Proc(Tuple(Int32, Bool), Int32)
+llvm_type: %"->"
+llvm_type(wants_size): %"->"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"->"
+size: 16
+align: 8
+passed_by_value: false
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: ptr
+intrinsic_return_type: %"->"
+passed_indirectly: false
+proc_function: i32 (%"Tuple(Int32, Bool)")
+closure_function: i32 (ptr, %"Tuple(Int32, Bool)")
+== Proc(Int32, Tuple(Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64))
+llvm_type: %"->"
+llvm_type(wants_size): %"->"
+llvm_struct_type: -
+offsets: -
+llvm_embedded_type: %"->"
+size: 16
+align: 8
+passed_by_value: false
+ivars: -
+layout: -
+c_type: ptr
+c_return_type: ptr
+embedded_c_type: ptr
+intrinsic_return_type: %"->"
+passed_indirectly: false
+proc_function: void (i32, ptr)
+closure_function: void (ptr, i32, ptr)

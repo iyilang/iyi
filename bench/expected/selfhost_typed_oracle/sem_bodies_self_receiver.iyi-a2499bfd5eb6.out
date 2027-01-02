@@ -1,0 +1,45 @@
+8:1 ClassDef Nil
+9:3 Expressions Nil
+9:3 Def Nil
+13:3 Def Nil
+17:3 Def Nil
+21:3 Def Nil
+26:1 ClassDef Nil
+29:1 EnumDef Nil
+34:1 ClassDef Nil
+35:3 Def Nil
+42:1 Assign Array(Sub)
+42:1 Var Array(Sub)
+42:8 Call Array(Sub)
+42:8 Path Sub.class
+43:1 Assign Hash(String, Sub)
+43:1 Var Hash(String, Sub)
+43:9 Call Hash(String, Sub)
+43:9 Path Sub.class
+44:1 Assign Nil
+44:1 Var Nil
+44:9 Call Nil
+44:9 Path Sub.class
+45:1 Assign Tuple(Sub, Int32)
+45:1 Var Tuple(Sub, Int32)
+45:8 Call Tuple(Sub, Int32)
+45:8 Call Sub
+45:8 Path Sub.class
+46:1 Assign Array(Level)
+46:1 Var Array(Level)
+46:10 Call Array(Level)
+46:10 Path Level.class
+47:1 Call Int32
+47:1 Call Int32
+47:1 Call Int32
+47:1 Call Int32
+47:1 Var Array(Sub)
+47:13 Call Int32
+47:13 Var Hash(String, Sub)
+47:26 Call Int32
+47:26 Var Tuple(Sub, Int32)
+47:31 NumberLiteral Int32
+47:36 Call Int32
+47:36 Var Array(Level)
+48:1 IsA Bool
+48:1 Var Nil

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_block_free_conflict.iyi:8:6
+
+ 8 | puts w { |x| {x, "s"} }
+          ^
+Error: expected block to return Tuple(R, R) | ::Nil, not Tuple(Int32, String)

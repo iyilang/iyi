@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/std_text.o -o @TMP0@/corpus/std_text  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

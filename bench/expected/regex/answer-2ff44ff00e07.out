@@ -1,0 +1,77 @@
+String "ab=12"
+String "ab"
+(String | Nil) "ab=12"
+(String | Nil) "ab"
+Int32 0
+Int32 0
+Int32 0
+Int32 0
+Int32 5
+Int32 2
+Array(String | Nil) ["12"]
+Int32 5
+Int32 2
+String "ab!"
+String "ab!"
+Int32 2
+String "Regex::MatchData(\"ab=12\" k:\"ab\" 2:\"12\")"
+Hash(String, String | Nil) {"k" => "ab"}
+String ";"
+String ""
+Std::Regex::Regex /(?<k>\w+)=(\d+)/
+Int32 3
+String "ab=12;"
+Array(String | Nil) ["ab=12", "ab", "12"]
+String "ab=12"
+Bool true
+Bool false
+Bool true
+Bool true
+(Int32 | Nil) 0
+(Int32 | Nil) 1
+(Int32 | Nil) 2
+(Int32 | Nil) 4
+Int32 2
+Int32 0
+Std::Regex::Regex /o+/i
+Std::Regex::Regex /o+/i
+Nil nil ["Regex::MatchData(\"oo\")", "Regex::MatchData(\"a\")"]
+Nil nil ["Regex::MatchData(\"f\" 1:\"f\" 2:nil)", "Regex::MatchData(\"o\" 1:\"o\" 2:nil)", "Regex::MatchData(\"o\" 1:\"o\" 2:nil)", "Regex::MatchData(\"12\" 1:\"1\" 2:\"2\")", "Regex::MatchData(\"b\" 1:\"b\" 2:nil)", "Regex::MatchData(\"a\" 1:\"a\" 2:nil)", "Regex::MatchData(\"r\" 1:\"r\" 2:nil)"]
+Nil nil ["Regex::MatchData(\"oo\")", "Regex::MatchData(\"a\")"]
+String "foo\\ 12\\ bar"
+String "foo\\ 12\\ bar"
+(String | Nil) "oo"
+(String | Nil) "f"
+(Int32 | Nil) nil
+(Int32 | Nil) nil
+(String | Nil) nil
+(String | Nil) nil
+String "/[aeiou]+/"
+String "/(\\w)(\\d)?/"
+(Std::Regex::Regex::MatchData | Nil) Regex::MatchData("o")
+(Std::Regex::Regex::MatchData | Nil) Regex::MatchData("12" 1:"1" 2:"2")
+Bool false
+Bool false
+(Std::Regex::Regex::MatchData | Nil) nil
+(Std::Regex::Regex::MatchData | Nil) nil
+Hash(Int32, String) {}
+Hash(Int32, String) {}
+Std::Regex::Regex /o+/i
+Std::Regex::Regex /o+/i
+Std::Regex::Regex::Options None
+Std::Regex::Regex::Options None
+String "foo 12 bar"
+String "early"
+String "foo 12 bar"
+String "f<\\0> 12 b<\\0>r"
+String "f<\\0> 12 b<\\0>r"
+Array(String) ["f", "o", "o", "12", "b", "a", "r"]
+Array(String) ["oo", "a"]
+String "(\\w)(\\d)?"
+String "[aeiou]+"
+Array(String) ["f", " 12 b", "r"]
+Array(String) ["", "", "", " ", " ", "", "", ""]
+String "(?-imsx:[aeiou]+)"
+String "(?-imsx:(\\w)(\\d)?)"
+Std::Regex::Regex /pear|(?-imsx:[aeiou]+)|apple/
+Std::Regex::Regex /pear|(?-imsx:[aeiou]+)/

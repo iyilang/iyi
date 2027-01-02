@@ -1,0 +1,5 @@
+Def: pick
+  visibility: public
+  abstract: false
+  args: [x]
+  return_type: nil

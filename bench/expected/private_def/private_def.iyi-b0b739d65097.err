@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In private_def.iyi:7:15
+
+ 7 | puts Safe.new.key
+                   ^--
+Error: private method 'key' called for Safe

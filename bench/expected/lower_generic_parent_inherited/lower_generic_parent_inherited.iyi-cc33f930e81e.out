@@ -1,0 +1,1 @@
+cc @TMP0@/lower_generic_parent_inherited.o -o @TMP0@/lower_generic_parent_inherited  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

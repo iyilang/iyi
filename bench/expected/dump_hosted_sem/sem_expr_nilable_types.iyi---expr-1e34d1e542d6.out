@@ -1,0 +1,41 @@
+Expressions: (Int32 | Nil)
+  ClassDef: Nil
+    name: Item
+  Assign: Item
+    target:
+      Var: Item
+        name: item
+    value:
+      Call: Item
+        name: new
+        obj:
+          Path: Item.class
+            names: [Item]
+  Assign: (String | Nil)
+    target:
+      Var: (String | Nil)
+        name: s1
+    value:
+      Call: (String | Nil)
+        name: state
+        obj:
+          Path: Item.class
+            names: [Item]
+        target_def: state: (String | Nil)
+        target_body:
+          ClassVar: (String | Nil)
+            name: @@state
+  Assign: (Int32 | Nil)
+    target:
+      Var: (Int32 | Nil)
+        name: s2
+    value:
+      Call: (Int32 | Nil)
+        name: count
+        obj:
+          Var: Item
+            name: item
+        target_def: count: (Int32 | Nil)
+        target_body:
+          InstanceVar: (Int32 | Nil)
+            name: @count

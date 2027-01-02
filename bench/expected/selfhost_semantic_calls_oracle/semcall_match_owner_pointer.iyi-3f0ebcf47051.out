@@ -1,0 +1,2 @@
+match_u64_owner.append(instance(Pointer(UInt64))) => MatchOwner(UInt64)::append(Pointer(UInt64)) -> Nil [cover all]
+match_u64_owner.append(instance(Pointer(Int32))) => none

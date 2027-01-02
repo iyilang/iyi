@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In refused/shape.iyi:7:11
+
+ 7 | Shape.go
+           ^-
+Error: undefined method 'go' for Refused::Shape:Module
+
+`Refused::Shape` is a new type, declared at shape.iyi:1, that shadows `::Shape`, and `go` is on `::Shape`. A method is added to `::Shape` with `module ::Shape`.

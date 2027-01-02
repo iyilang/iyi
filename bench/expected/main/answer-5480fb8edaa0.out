@@ -1,0 +1,11 @@
+(Bool | Int32)
+1
+(Char | Int32)
+1
+(Array(Bool).class | Int32)
+1
+Int64
+2
+Int64
+3
+emptied

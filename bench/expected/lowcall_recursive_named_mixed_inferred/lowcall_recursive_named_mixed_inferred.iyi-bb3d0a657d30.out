@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_recursive_named_mixed_inferred.o -o @TMP0@/lowcall_recursive_named_mixed_inferred  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

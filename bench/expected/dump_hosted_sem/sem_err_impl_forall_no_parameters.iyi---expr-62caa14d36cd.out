@@ -1,0 +1,1 @@
+ERROR: Plain takes no type parameters, so `forall T` has nothing to bind

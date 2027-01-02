@@ -1,0 +1,8 @@
+iyi: panic: division by zero
+0   // at @REPO@/src/iyi/number.iyi:50:5
+1   -> at @REPO@/bench/fixtures/backtrace/bt_proc.iyi:10:36
+2   apply at @REPO@/bench/fixtures/backtrace/bt_proc.iyi:6:5
+3   __iyi_main at @REPO@/bench/fixtures/backtrace/bt_proc.iyi:10:6
+4   __iyi_program at @REPO@/src/iyi/prelude.iyi:12520:3
+5   __iyi_enter at @REPO@/src/iyi/prelude.iyi:12505:3
+6   main at @REPO@/src/iyi/prelude.iyi:13689:3

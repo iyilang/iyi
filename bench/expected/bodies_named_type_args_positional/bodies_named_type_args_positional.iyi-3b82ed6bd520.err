@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_named_type_args_positional.iyi:2:11
+
+ 2 | x = [] of NamedTuple(Int32)
+               ^
+Error: can only instantiate NamedTuple with named arguments

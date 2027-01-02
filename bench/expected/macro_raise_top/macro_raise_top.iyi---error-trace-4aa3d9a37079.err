@@ -1,0 +1,5 @@
+In macro_raise_top.iyi:1:4
+
+ 1 | {% raise "stop" %}
+        ^----
+Error: stop

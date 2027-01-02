@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_atomic_load.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_atomic_load.iyi-19901a69bc09.0"
+  ],
+  [
+   "@TMP0@/lowprim_atomic_load.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_atomic_load.iyi-19901a69bc09.1"
+  ]
+ ]
+}

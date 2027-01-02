@@ -1,0 +1,32 @@
+Type: SplatBox (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  parents: [Reference]
+Type: SplatHolder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: SplatHolder#@triple
+    type: Tuple(String, Int32, Bool)
+  Ivar: SplatHolder#@single
+    type: Tuple(Int32)
+  Ivar: SplatHolder#@box
+    type: SplatBox(Int32, String, Bool)
+  Ivar: SplatHolder#@empty
+    type: SplatBox()
+  IvarOrder: [@triple, @single, @box, @empty]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [triple : Tuple(String, Int32, Bool), single : Tuple(Int32), box : SplatBox(Int32, String, Bool)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [triple : Tuple(String, Int32, Bool), single : Tuple(Int32), box : SplatBox(Int32, String, Bool)]
+    return_type: nil
+Type: SplatBox() (instance)
+Type: SplatBox(Int32, String, Bool) (instance)

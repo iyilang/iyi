@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_string_nonascii.cross.x86_64-pc-windows-msvc.ll",
+   "lower_string_nonascii.iyi-4f1b1f89e187.0"
+  ],
+  [
+   "@TMP0@/lower_string_nonascii.cross.x86_64-pc-windows-msvc.o",
+   "lower_string_nonascii.iyi-4f1b1f89e187.1"
+  ]
+ ]
+}

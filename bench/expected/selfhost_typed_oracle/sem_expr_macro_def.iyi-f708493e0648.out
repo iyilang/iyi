@@ -1,0 +1,5 @@
+1:1 Macro Nil
+7:1 Call Nil
+9:1 Assign Int32
+9:1 Var Int32
+9:7 Call Int32

@@ -1,0 +1,17 @@
+Showing last frame. Use --error-trace for full trace.
+
+There was a problem expanding macro 'inherited'
+
+Code in macro 'inherited'
+
+ 1 | class SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB < B::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB
+     ^
+Called macro defined in bench/fixtures/pipeline_inherited_recursion_broken.iyi:5:3
+
+ 5 | macro inherited
+
+Which expanded to:
+
+ > 1 | class SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB < B::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB::SubB
+             ^
+Error: macro expansion nested more than 64 deep: a macro whose expansion runs it again (a call of itself, of a macro that calls it back, or a class that sets off the `inherited` hook that wrote it) has to stop before that

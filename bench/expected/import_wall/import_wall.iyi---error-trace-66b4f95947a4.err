@@ -1,0 +1,5 @@
+In import_wall.iyi:7:6
+
+ 7 | puts Shop::Stock.label("closed")
+          ^----------
+Error: `Shop::Stock` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)

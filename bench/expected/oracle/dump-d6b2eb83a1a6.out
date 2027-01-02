@@ -1,0 +1,61 @@
+module        calc/lexer
+source        @REPO@/samples/iyi/calc/lexer.iyi
+compiler      0.23.0-rc1
+target        x86_64-unknown-linux-gnu
+flags         bits64, debug, gnu, linux, unix, unknown, x86_64
+initialiser   none
+hashes
+  interface      09ab5fd580d487734041bf1ecf0c02e8
+  implementation a5e28e5d7757c48672d5ad2e118919ec
+  source         d2d5981637860586c2d608db4dfdd90f
+imports       (none)
+library       iyi's prelude
+extend self   true
+exports
+  def scan(source : String) : Array(Token) | BadCharacter
+  # not exported, carried for the bodies that travel
+  private def digit?(c : Char) : Bool
+  private def letter?(c : Char) : Bool
+  private def operator?(c : Char) : Bool
+  pub struct BadCharacter
+    @at : ::Int32
+    @found : ::Char
+    def at : Int32
+    def found : Char
+    def initialize(at : Int32, found : Char)
+  pub struct Token
+    @kind : ::String
+    @text : ::String
+    @at : ::Int32
+    def at : Int32
+    def initialize(kind : String, text : String, at : Int32)
+    def kind : String
+    def text : String
+  impl ::Error for ::Calc::Lexer::BadCharacter
+    def message : String
+spawns
+  owner 12:7 parallel (asked) (pinned)
+pins
+  Unit.new 14:9 owning capture
+reaches
+  owner reaches the constant `state : Box` (module `example`) through `call` → `read`, which holds `Box`, an owning type without `lends:` (a crossing calling it is pinned)
+macros        (none)
+mono bodies
+  BadCharacter#at()
+  BadCharacter#found()
+  Token#at()
+  Token#kind()
+  Token#text()
+layouts       (none)
+object code   none: written by a --no-codegen build
+object code   (none)
+
+note          format v66 carries declarations,
+              signatures, field lists in declaration order, the
+              constants and class variables this module's
+              own code reads, the macros and
+              bodies a consumer has to compile for itself and
+              where each was written, the
+              object code of this module's own non-generic
+              types, and the pointer maps of the types this
+              module owns (SPEC.md IV.2, GC_DESIGN.md Stage 1).

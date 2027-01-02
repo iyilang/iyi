@@ -69,3 +69,4 @@ src/unicode/data.cr linguist-generated
 
 Makefile.win linguist-language=makefile
 
+bench/expected/** -text

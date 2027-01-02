@@ -1,0 +1,17 @@
+Type: LibBytes (lib)
+  visibility: public
+  abstract: false
+  Def: raw
+    visibility: public
+    real_name: raw
+    varargs: false
+    abstract: false
+    args: [p]
+    return_type: Pointer(::Pointer(UInt8))
+  Def: wrapped
+    visibility: public
+    real_name: wrapped
+    varargs: false
+    abstract: false
+    args: [p]
+    return_type: Pointer(Pointer(UInt8))

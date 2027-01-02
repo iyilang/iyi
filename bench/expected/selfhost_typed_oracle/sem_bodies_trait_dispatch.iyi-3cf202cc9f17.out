@@ -1,0 +1,22 @@
+1:1 TraitDef Nil
+2:3 Def Nil
+5:1 ClassDef Nil
+8:1 ClassDef Nil
+11:1 ImplDef Nil
+12:3 Def Nil
+17:1 ImplDef Nil
+18:3 Def Nil
+23:1 Def Nil
+27:1 Def Nil
+31:1 Assign String
+31:1 Var String
+31:10 Call String
+31:19 Call (Person | Robot)
+31:26 BoolLiteral Bool
+32:1 Assign String
+32:1 Var String
+32:10 Call String
+32:10 Cast Greeting
+32:10 Call (Person | Robot)
+32:17 BoolLiteral Bool
+32:26 Path Greeting

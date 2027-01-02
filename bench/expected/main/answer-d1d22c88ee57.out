@@ -1,0 +1,20 @@
+name: String
+String
+port: Int32
+Int32
+host: Nil, String
+String
+list: Array(String)
+Array(String)
+pair: Int32, String, Nil
+Int32
+Shape / Nil false
+Nil / Dot true
+Nil / Proc(Int32, Int32) true
+Tuple(Int32, String) / Nil false
+["z", "at", "lists"]
+["x", "y", "z"]
+["x", "y"]
+z false 0 Int32 false
+at false 0 Point false
+lists true 2 Hash true

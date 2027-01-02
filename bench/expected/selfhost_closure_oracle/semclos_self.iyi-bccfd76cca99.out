@@ -1,0 +1,6 @@
+11:3 Def in Box#initialize(Int32) closure=0 self=0 vars= mut=
+11:3 Def in Box.class#new(Int32) closure=0 self=0 vars= mut=
+14:3 Def in Box#get(Int32) closure=1 self=1 vars=n:Int32 mut=
+15:9 Block in Box#get(Int32) closure=- self=- vars= mut=
+15:9 Proc in Box#get(Int32) closure=1 self=- vars= mut=
+6:1 Def in top#run() closure=0 self=0 vars= mut=

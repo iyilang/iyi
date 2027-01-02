@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In pinned_unmarked.iyi:3:13
+
+ 3 | kept = Unit.new(pinned: true) { 1 }
+                 ^--
+Error: `pinned:` on `Unit.new` runs the block's unit in the shared heap, which the compiler decides, and `pinned_unmarked.iyi` is not marked unsafe. Leave `pinned:` out: the compiler pins a crossing that reaches an owning type without `lends:` (SPEC.md III.4.19), or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

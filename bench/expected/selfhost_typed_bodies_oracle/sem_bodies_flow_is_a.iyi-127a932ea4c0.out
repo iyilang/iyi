@@ -1,0 +1,58 @@
+49:1 make_pet(Bool,Bool)|50:3 If (Cat | Dog | Nil)
+49:1 make_pet(Bool,Bool)|50:6 Var Bool
+49:1 make_pet(Bool,Bool)|51:5 Call Dog
+49:1 make_pet(Bool,Bool)|51:5 Path Dog.class
+49:1 make_pet(Bool,Bool)|52:3 If (Cat | Nil)
+49:1 make_pet(Bool,Bool)|52:9 Var Bool
+49:1 make_pet(Bool,Bool)|53:5 Call Cat
+49:1 make_pet(Bool,Bool)|53:5 Path Cat.class
+49:1 make_pet(Bool,Bool)|55:5 NilLiteral Nil
+2:3 bark()|3:5 NumberLiteral Int32
+8:3 meow()|9:5 NumberLiteral Int32
+27:1 pet_sound((Cat | Dog | Nil))|28:3 If Int32
+27:1 pet_sound((Cat | Dog | Nil))|28:6 IsA Bool
+27:1 pet_sound((Cat | Dog | Nil))|28:6 Var (Cat | Dog | Nil)
+27:1 pet_sound((Cat | Dog | Nil))|28:16 Path Dog
+27:1 pet_sound((Cat | Dog | Nil))|29:5 Call Int32
+27:1 pet_sound((Cat | Dog | Nil))|29:5 Var Dog
+27:1 pet_sound((Cat | Dog | Nil))|30:3 If Int32
+27:1 pet_sound((Cat | Dog | Nil))|30:9 IsA Bool
+27:1 pet_sound((Cat | Dog | Nil))|30:9 Var (Cat | Nil)
+27:1 pet_sound((Cat | Dog | Nil))|30:19 Path Cat
+27:1 pet_sound((Cat | Dog | Nil))|31:5 Call Int32
+27:1 pet_sound((Cat | Dog | Nil))|31:5 Var Cat
+27:1 pet_sound((Cat | Dog | Nil))|33:5 NumberLiteral Int32
+37:1 walk_chain(ChainNode)|38:3 Expressions Int32
+37:1 walk_chain(ChainNode)|38:3 Assign Int32
+37:1 walk_chain(ChainNode)|38:3 Var Int32
+37:1 walk_chain(ChainNode)|38:9 NumberLiteral Int32
+37:1 walk_chain(ChainNode)|39:3 Assign ChainNode
+37:1 walk_chain(ChainNode)|39:3 Var ChainNode
+37:1 walk_chain(ChainNode)|39:9 Var ChainNode
+37:1 walk_chain(ChainNode)|40:3 Assign Bool
+37:1 walk_chain(ChainNode)|40:3 Var Bool
+37:1 walk_chain(ChainNode)|40:10 BoolLiteral Bool
+37:1 walk_chain(ChainNode)|41:3 While Nil
+37:1 walk_chain(ChainNode)|41:9 IsA Bool
+37:1 walk_chain(ChainNode)|41:9 Var (ChainNode | Nil)
+37:1 walk_chain(ChainNode)|41:19 Path ChainNode
+37:1 walk_chain(ChainNode)|42:5 Expressions Bool
+37:1 walk_chain(ChainNode)|42:5 Assign Int32
+37:1 walk_chain(ChainNode)|42:5 Var Int32
+37:1 walk_chain(ChainNode)|42:11 Call Int32
+37:1 walk_chain(ChainNode)|42:11 Var ChainNode
+37:1 walk_chain(ChainNode)|43:5 Assign (ChainNode | Nil)
+37:1 walk_chain(ChainNode)|43:5 Var (ChainNode | Nil)
+37:1 walk_chain(ChainNode)|43:11 Call (ChainNode | Nil)
+37:1 walk_chain(ChainNode)|43:11 Var ChainNode
+37:1 walk_chain(ChainNode)|43:19 Var Bool
+37:1 walk_chain(ChainNode)|44:5 Assign Bool
+37:1 walk_chain(ChainNode)|44:5 Var Bool
+37:1 walk_chain(ChainNode)|44:12 BoolLiteral Bool
+37:1 walk_chain(ChainNode)|46:3 Var Int32
+14:3 val()|15:5 NumberLiteral Int32
+18:3 nxt(Bool)|19:5 If (ChainNode | Nil)
+18:3 nxt(Bool)|19:8 Var Bool
+18:3 nxt(Bool)|20:7 Call ChainNode
+18:3 nxt(Bool)|20:7 Path ChainNode.class
+18:3 nxt(Bool)|22:7 NilLiteral Nil

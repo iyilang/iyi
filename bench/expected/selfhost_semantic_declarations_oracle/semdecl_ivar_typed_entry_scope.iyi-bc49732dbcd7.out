@@ -1,0 +1,43 @@
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@imported
+    type: Lib::Box(Int32)
+  Ivar: Holder#@own
+    type: Mine(Int32)
+  IvarOrder: [@imported, @own]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [imported : Box(Int32), own : Mine(Int32)]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [imported : Box(Int32), own : Mine(Int32)]
+    return_type: nil
+Type: Mine (class)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Reference
+  Ivar: Mine#@value
+    type: T
+  IvarOrder: [@value]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [value : T]
+    return_type: nil
+Type: Mine(Int32) (instance)
+  Ivar: Mine(Int32)#@value
+    type: Int32
+  IvarOrder: [@value]

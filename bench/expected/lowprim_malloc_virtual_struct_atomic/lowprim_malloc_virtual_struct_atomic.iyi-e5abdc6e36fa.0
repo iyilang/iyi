@@ -1,0 +1,152 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(SA | SG(Int32))" = type { i32, [1 x i64] }
+%"SG(Int32)" = type {}
+%SA = type {}
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"SG(Int32).class:type_id" = internal constant i32 85
+@"SG(Int32):type_id" = internal constant i32 35
+@"SA:type_id" = internal constant i32 37
+@"Pointer(SB+).class:type_id" = internal constant i32 76
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %x = alloca %"(SA | SG(Int32))", align 8
+  %0 = alloca %"(SA | SG(Int32))", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call %"(SA | SG(Int32))" @"*pick<Bool>:SB+"(i1 true) #4
+  store %"(SA | SG(Int32))" %1, ptr %0, align 8
+  %2 = load %"(SA | SG(Int32))", ptr %0, align 8
+  store %"(SA | SG(Int32))" %2, ptr %x, align 8
+  %3 = getelementptr inbounds i8, ptr %x, i64 4
+  store i32 0, ptr %3, align 4
+  %4 = load i32, ptr @"Pointer(SB+).class:type_id", align 4
+  %5 = call ptr @__crystal_malloc_atomic64(i64 mul (i64 ptrtoint (ptr getelementptr (%"(SA | SG(Int32))", ptr null, i32 1) to i64), i64 2))
+  call void @llvm.memset.p0.i64(ptr align 4 %5, i8 0, i64 mul (i64 ptrtoint (ptr getelementptr (%"(SA | SG(Int32))", ptr null, i32 1) to i64), i64 2), i1 false)
+  call void @exit(i32 7)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define internal ptr @__crystal_malloc64(i64 %size) #1 {
+entry:
+  call void @exit(i32 5)
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define internal ptr @__crystal_malloc_atomic64(i64 %size) #1 {
+entry:
+  call void @exit(i32 3)
+  unreachable
+}
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"(SA | SG(Int32))" @"*pick<Bool>:SB+"(i1 %flag) #1 {
+alloca:
+  %0 = alloca %"SG(Int32)", align 8
+  %1 = alloca %"(SA | SG(Int32))", align 8
+  %2 = alloca %SA, align 8
+  %3 = alloca %"(SA | SG(Int32))", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %4 = load i32, ptr @"SG(Int32).class:type_id", align 4
+  %5 = call %"SG(Int32)" @"*SG(Int32)^SG(T)::new:SG(Int32)"(i32 %4)
+  store %"SG(Int32)" %5, ptr %0, align 1
+  %6 = load i32, ptr @"SG(Int32):type_id", align 4
+  %7 = getelementptr inbounds %"(SA | SG(Int32))", ptr %1, i32 0, i32 0
+  store i32 %6, ptr %7, align 4
+  %8 = getelementptr inbounds %"(SA | SG(Int32))", ptr %1, i32 0, i32 1
+  %9 = load %"SG(Int32)", ptr %0, align 1
+  store %"SG(Int32)" %9, ptr %8, align 1
+  %10 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %10, align 4
+  %11 = getelementptr inbounds i8, ptr %1, i64 8
+  store i64 0, ptr %11, align 8
+  br label %exit
+
+else:                                             ; preds = %entry
+  %12 = call %SA @"*SA^SB::new:SA"()
+  store %SA %12, ptr %2, align 1
+  %13 = load i32, ptr @"SA:type_id", align 4
+  %14 = getelementptr inbounds %"(SA | SG(Int32))", ptr %3, i32 0, i32 0
+  store i32 %13, ptr %14, align 4
+  %15 = getelementptr inbounds %"(SA | SG(Int32))", ptr %3, i32 0, i32 1
+  %16 = load %SA, ptr %2, align 1
+  store %SA %16, ptr %15, align 1
+  %17 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %17, align 4
+  %18 = getelementptr inbounds i8, ptr %3, i64 8
+  store i64 0, ptr %18, align 8
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %19 = phi ptr [ %1, %then ], [ %3, %else ]
+  %20 = load %"(SA | SG(Int32))", ptr %19, align 8
+  ret %"(SA | SG(Int32))" %20
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"SG(Int32)" @"*SG(Int32)^SG(T)::new:SG(Int32)"(i32 %self) #1 {
+alloca:
+  %_ = alloca %"SG(Int32)", align 8
+  %0 = alloca %"SG(Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = load i32, ptr @"SG(Int32).class:type_id", align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%"SG(Int32)", ptr null, i32 1) to i64), i1 false)
+  %2 = load %"SG(Int32)", ptr %0, align 1
+  store %"SG(Int32)" %2, ptr %_, align 1
+  %3 = load %"SG(Int32)", ptr %_, align 1
+  ret %"SG(Int32)" %3
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #2
+
+; Function Attrs: uwtable(sync)
+define internal %SA @"*SA^SB::new:SA"() #1 {
+alloca:
+  %x = alloca %SA, align 8
+  %0 = alloca %SA, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%SA, ptr null, i32 1) to i64), i1 false)
+  %1 = load %SA, ptr %0, align 1
+  store %SA %1, ptr %x, align 1
+  %2 = load %SA, ptr %x, align 1
+  ret %SA %2
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #3
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #3 = { noreturn }
+attributes #4 = { noinline }

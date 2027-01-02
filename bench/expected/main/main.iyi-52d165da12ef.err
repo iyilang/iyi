@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In main.iyi:7:23
+
+ 7 | [1].each { total += turned(depth) { |held| yield held } }
+                         ^-----
+Error: recursive block expansion: blocks that yield are always inlined, and this call leads to an infinite inlining

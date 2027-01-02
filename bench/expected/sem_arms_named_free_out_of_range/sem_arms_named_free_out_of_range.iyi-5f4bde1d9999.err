@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_arms_named_free_out_of_range.iyi:5:26
+
+ 5 | puts pair(first: 42_i32, second: 7000000000_i64)
+                              ^
+Error: expected argument 'second' to 'pair' to be Int32, not Int64
+
+Overloads are:
+ - pair(first : T, second : T) forall T

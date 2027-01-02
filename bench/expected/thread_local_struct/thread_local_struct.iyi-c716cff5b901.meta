@@ -1,0 +1,33 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/thread_local_beside_prelude.hosted",
+   "thread_local_struct.iyi-c716cff5b901.0"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_beside_prelude.hosted.txt",
+   "thread_local_struct.iyi-c716cff5b901.1"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_guessed.hosted",
+   "thread_local_struct.iyi-c716cff5b901.2"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_guessed.hosted.txt",
+   "thread_local_struct.iyi-c716cff5b901.3"
+  ],
+  [
+   "@TMP0@/boundary/union_answer.iyi",
+   "thread_local_struct.iyi-c716cff5b901.4"
+  ],
+  [
+   "@TMP0@/boundary/union_lock.hosted",
+   "thread_local_struct.iyi-c716cff5b901.5.gz"
+  ],
+  [
+   "@TMP0@/boundary/union_lock_second.iyi",
+   "thread_local_struct.iyi-c716cff5b901.6"
+  ]
+ ],
+ "program": "@TMP0@/boundary/thread_local_struct.hosted"
+}

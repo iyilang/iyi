@@ -1,0 +1,19 @@
+2:1 ClassDef Nil
+5:1 Alias Nil
+7:1 Def Nil
+11:1 UninitializedVar AliasBag(UInt8)
+11:1 Var AliasBag(UInt8)
+11:23 Generic AliasBag(UInt8)
+11:23 Path AliasBag
+11:32 Path UInt8
+12:1 UninitializedVar Hash(String, AliasBag(UInt8))
+12:1 Var Hash(String, AliasBag(UInt8))
+12:24 Generic Hash(String, AliasBag(UInt8))
+12:24 Path Hash
+12:29 Path String
+12:37 Generic AliasBag(UInt8)
+12:37 Path AliasBag
+12:46 Path UInt8
+13:1 Call Int32
+13:14 Var AliasBag(UInt8)
+13:21 Var Hash(String, AliasBag(UInt8))

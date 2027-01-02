@@ -1,0 +1,19 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 TypeDeclaration Nil
+3:3 TypeDeclaration Nil
+3:21 NilLiteral Nil
+5:3 Def Nil
+9:3 Def Nil
+14:1 Assign Item
+14:1 Var Item
+14:8 Call Item
+14:8 Path Item.class
+15:1 Assign (String | Nil)
+15:1 Var (String | Nil)
+15:6 Call (String | Nil)
+15:6 Path Item.class
+16:1 Assign (Int32 | Nil)
+16:1 Var (Int32 | Nil)
+16:6 Call (Int32 | Nil)
+16:6 Var Item

@@ -1,0 +1,28 @@
+Expressions: Int32
+  Macro: Nil
+  ClassDef: Nil
+    name: MyPoint
+  Assign: MyPoint
+    target:
+      Var: MyPoint
+        name: p
+    value:
+      Call: MyPoint
+        name: new
+        obj:
+          Path: MyPoint.class
+            names: [MyPoint]
+  Assign: Int32
+    target:
+      Var: Int32
+        name: res
+    value:
+      Call: Int32
+        name: value
+        obj:
+          Var: MyPoint
+            name: p
+        target_def: value: Int32
+        target_body:
+          NumberLiteral: Int32
+            value: 99

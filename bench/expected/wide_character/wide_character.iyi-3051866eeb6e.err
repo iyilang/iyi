@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In wide_character.iyi:2:12
+
+ 2 | puts 1_u16 == 1.0
+                ^
+Error: `==` of UInt16 and Float64 is in `std/int`: `import std/int`

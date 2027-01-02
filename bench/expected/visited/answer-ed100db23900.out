@@ -1,0 +1,10 @@
+Set{"home", "docs", "blog", "install", "about"}
+5
+false
+Set{"install"}
+Set{"orphan"}
+true
+false
+true
+true
+["the", "cat", "and", "dog", "bird"]

@@ -1,0 +1,160 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"(Int32 | Nil)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Int32:type_id" = internal constant i32 11
+@"Nil:type_id" = internal constant i32 0
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %r = alloca i32, align 4
+  %c = alloca double, align 8
+  %d = alloca i8, align 1
+  %0 = alloca %"(Int32 | Nil)", align 8
+  %1 = alloca %"(Int32 | Nil)", align 8
+  %2 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i32 0, ptr %r, align 4
+  store double 2.000000e+00, ptr %c, align 8
+  %3 = load double, ptr %c, align 8
+  %4 = fcmp ogt double %3, 1.500000e+00
+  br i1 %4, label %then, label %else
+
+then:                                             ; preds = %entry
+  %5 = load i32, ptr %r, align 4
+  %6 = or i32 %5, 1
+  store i32 %6, ptr %r, align 4
+  %7 = load i32, ptr @"Int32:type_id", align 4
+  %8 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 0
+  store i32 %7, ptr %8, align 4
+  %9 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 1
+  store i32 %6, ptr %9, align 4
+  %10 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %10, align 4
+  %11 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %11, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %12 = load i32, ptr @"Nil:type_id", align 4
+  %13 = getelementptr inbounds %"(Int32 | Nil)", ptr %1, i32 0, i32 0
+  store i32 %12, ptr %13, align 4
+  %14 = getelementptr inbounds %"(Int32 | Nil)", ptr %1, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %14, align 8
+  %15 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %15, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %16 = phi ptr [ %0, %then ], [ %1, %else ]
+  store i8 -1, ptr %d, align 1
+  %17 = load i32, ptr %r, align 4
+  %18 = or i32 %17, 2
+  store i32 %18, ptr %r, align 4
+  %19 = load i32, ptr @"Int32:type_id", align 4
+  %20 = getelementptr inbounds %"(Int32 | Nil)", ptr %2, i32 0, i32 0
+  store i32 %19, ptr %20, align 4
+  %21 = getelementptr inbounds %"(Int32 | Nil)", ptr %2, i32 0, i32 1
+  store i32 %18, ptr %21, align 4
+  %22 = getelementptr inbounds i8, ptr %2, i64 4
+  store i32 0, ptr %22, align 4
+  %23 = getelementptr inbounds i8, ptr %2, i64 12
+  store i32 0, ptr %23, align 4
+  %24 = load i32, ptr %r, align 4
+  %25 = call i32 @"*nested:Int32"() #3
+  %26 = or i32 %24, %25
+  store i32 %26, ptr %r, align 4
+  %27 = load i32, ptr %r, align 4
+  call void @exit(i32 %27)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*nested:Int32"() #1 {
+alloca:
+  %r = alloca i32, align 4
+  %c = alloca double, align 8
+  %d = alloca i8, align 1
+  %0 = alloca %"(Int32 | Nil)", align 8
+  %1 = alloca %"(Int32 | Nil)", align 8
+  %2 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 0, ptr %r, align 4
+  store double 2.000000e+00, ptr %c, align 8
+  %3 = load i32, ptr %r, align 4
+  %4 = or i32 %3, 4
+  store i32 %4, ptr %r, align 4
+  %5 = load i32, ptr @"Int32:type_id", align 4
+  %6 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 0
+  store i32 %5, ptr %6, align 4
+  %7 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 1
+  store i32 %4, ptr %7, align 4
+  %8 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %8, align 4
+  %9 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %9, align 4
+  store i8 -1, ptr %d, align 1
+  %10 = load i8, ptr %d, align 1
+  %11 = zext i8 %10 to i32
+  %12 = icmp eq i32 %11, 255
+  %13 = and i1 true, %12
+  br i1 %13, label %then, label %else
+
+then:                                             ; preds = %entry
+  %14 = load i32, ptr %r, align 4
+  %15 = or i32 %14, 8
+  store i32 %15, ptr %r, align 4
+  %16 = load i32, ptr @"Int32:type_id", align 4
+  %17 = getelementptr inbounds %"(Int32 | Nil)", ptr %1, i32 0, i32 0
+  store i32 %16, ptr %17, align 4
+  %18 = getelementptr inbounds %"(Int32 | Nil)", ptr %1, i32 0, i32 1
+  store i32 %15, ptr %18, align 4
+  %19 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %19, align 4
+  %20 = getelementptr inbounds i8, ptr %1, i64 12
+  store i32 0, ptr %20, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %21 = load i32, ptr @"Nil:type_id", align 4
+  %22 = getelementptr inbounds %"(Int32 | Nil)", ptr %2, i32 0, i32 0
+  store i32 %21, ptr %22, align 4
+  %23 = getelementptr inbounds %"(Int32 | Nil)", ptr %2, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %23, align 8
+  %24 = getelementptr inbounds i8, ptr %2, i64 4
+  store i32 0, ptr %24, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %25 = phi ptr [ %1, %then ], [ %2, %else ]
+  %26 = load i32, ptr %r, align 4
+  ret i32 %26
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

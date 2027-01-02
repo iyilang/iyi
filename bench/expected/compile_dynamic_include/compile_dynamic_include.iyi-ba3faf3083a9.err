@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_dynamic_include.iyi:8:5
+
+ 8 | include Tag
+     ^
+Error: can't include dynamically

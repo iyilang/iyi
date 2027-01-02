@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In free_restriction_nil.iyi:16:27
+
+ 16 | puts Bag.new([1, 2]).join(pick(2))
+                                ^---
+Error: expected argument #1 to 'Bag(Int32)#join' to be Bag(Int32), not (Bag(Int32) | Nil)
+
+Overloads are:
+ - Bag(T)#join(other : Bag(U)) forall U

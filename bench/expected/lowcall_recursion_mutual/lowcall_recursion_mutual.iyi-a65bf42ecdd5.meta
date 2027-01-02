@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_recursion_mutual.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_recursion_mutual.iyi-a65bf42ecdd5.0"
+  ],
+  [
+   "@TMP0@/lowcall_recursion_mutual.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_recursion_mutual.iyi-a65bf42ecdd5.1"
+  ]
+ ]
+}

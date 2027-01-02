@@ -1,0 +1,7 @@
+In impl_above_type.iyi:4:16
+
+ 4 | impl Greet for Person
+                    ^-----
+Error: undefined constant Person
+
+`Person` is declared below, at line 7, and a file's declarations are read in order: an `impl` comes after the type it implements

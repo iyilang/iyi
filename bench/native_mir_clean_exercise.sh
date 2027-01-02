@@ -33,7 +33,7 @@ FIX_CLEAN=bench/fixtures/native_mir_clean
 FIX_BR=bench/fixtures/native_mir_clean/branches
 DRV="$WORK/native_cg$EXE"
 build_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path src/compiler/tools/native_cg.iyi)" \
+  ./bench/lib/hosted build -o "$(native_path "$1")" "$(native_path src/compiler/tools/native_cg.iyi)" \
     >"$WORK/build.$(basename "$1").log" 2>&1
 }
 
@@ -71,7 +71,7 @@ STDOUT.print(dump_mfunction(mf))
 IYI
 PRE_DRV="$WORK/prealloc_mir$EXE"
 build_prealloc() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path "$WORK/prealloc_mir.iyi")" \
+  ./bench/lib/hosted build -o "$(native_path "$1")" "$(native_path "$WORK/prealloc_mir.iyi")" \
     >"$WORK/build.$(basename "$1").log" 2>&1
 }
 if ! build_prealloc "$PRE_DRV"; then
@@ -338,7 +338,7 @@ branch_cases(enabled)
 puts "MIR contract checks passed"
 IYI
 CONTRACT="$WORK/mir_contract$EXE"
-if ./bin/iyi build -o "$(native_path "$CONTRACT")" "$(native_path "$WORK/mir_contract.iyi")" >"$WORK/contract.build.log" 2>&1; then
+if ./bench/lib/hosted build -o "$(native_path "$CONTRACT")" "$(native_path "$WORK/mir_contract.iyi")" >"$WORK/contract.build.log" 2>&1; then
   for setting in 1 0; do
     if ! IYI_NATIVE_MIR_CLEAN=$setting "$CONTRACT" >"$WORK/contract.$setting.log" 2>&1; then
       cat "$WORK/contract.$setting.log"
@@ -452,7 +452,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
         fail "$ir has no equivalent $iy"
         continue
       fi
-      if ! ./bin/iyi build -o "$(native_path "$hosted")" "$(native_path "$iy")" >"$WORK/$key.hosted.log" 2>&1; then
+      if ! ./bench/lib/hosted build -o "$(native_path "$hosted")" "$(native_path "$iy")" >"$WORK/$key.hosted.log" 2>&1; then
         cat "$WORK/$key.hosted.log"
         fail "$key: the hosted twin does not build"
         continue
@@ -797,7 +797,7 @@ echo "== 4b. loop rotation: a loop's test is laid out last, so its only branch p
 FIX_LAYOUT=bench/fixtures/opt/layout
 OPT="$WORK/iyi-opt$EXE"
 build_layout_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path src/compiler/tools/ir_opt.iyi)" >"$WORK/build.$(basename "$1").log" 2>&1
+  ./bench/lib/hosted build -o "$(native_path "$1")" "$(native_path src/compiler/tools/ir_opt.iyi)" >"$WORK/build.$(basename "$1").log" 2>&1
 }
 cat >"$WORK/check_rotate.py" <<'PY'
 import os
@@ -879,9 +879,9 @@ fi
 echo "== 4c. loop rotation: runtime parity with the hosted build at both tiers"
 RUN_PROG="$FIX_LAYOUT/rotate_run.iyi"
 if [ "$HOST_ID" = darwin-arm64 ]; then
-  if ./bin/iyi build -o "$(native_path "$WORK/rotate_run.hosted$EXE")" "$(native_path "$RUN_PROG")" >"$WORK/rotate_run.hosted.log" 2>&1 &&
+  if ./bench/lib/hosted build -o "$(native_path "$WORK/rotate_run.hosted$EXE")" "$(native_path "$RUN_PROG")" >"$WORK/rotate_run.hosted.log" 2>&1 &&
      bounded_run 20 "$WORK/rotate_run.hosted$EXE" "$WORK/rotate_run.hosted" &&
-     ./bin/iyi build -o "$(native_path "$WORK/compile_native$EXE")" "$(native_path src/compiler/tools/compile_native.iyi)" >"$WORK/compile_native.build.log" 2>&1; then
+     ./bench/lib/hosted build -o "$(native_path "$WORK/compile_native$EXE")" "$(native_path src/compiler/tools/compile_native.iyi)" >"$WORK/compile_native.build.log" 2>&1; then
     printf '0 0 21 4950\n1 2 21008\n0 0 159\n0 9 -1\n' >"$WORK/rotate_run.expected"
     cmp -s "$WORK/rotate_run.expected" "$WORK/rotate_run.hosted.out" || fail "the hosted rotate_run output is not the expected lines"
     for tier in default release; do
@@ -982,7 +982,7 @@ check_mutant() {
     return "$result"
   fi
   if [ "$kind" = contract ]; then
-    if ! ./bin/iyi build -o "$(native_path "$WORK/mutant-contract$EXE")" "$(native_path "$WORK/mir_contract.iyi")" >"$WORK/mutant-contract.build.log" 2>&1; then
+    if ! ./bench/lib/hosted build -o "$(native_path "$WORK/mutant-contract$EXE")" "$(native_path "$WORK/mir_contract.iyi")" >"$WORK/mutant-contract.build.log" 2>&1; then
       cat "$WORK/mutant-contract.build.log"
       mutation_invalid "mutant contract program did not build"
       return 2

@@ -1,0 +1,26 @@
+In named_arguments_return.iyi:6:1
+
+ 6 | double(a: 1)
+     ^-----
+Error: instantiating 'double(a: Int32)'
+
+
+In named_arguments_return.iyi:2:25
+
+ 2 | def double(**written) : String
+                             ^-----
+Error: method ::double must return String but it is returning Int32
+
+Int32 is not in the declared type
+
+Int32 trace:
+
+  named_arguments_return.iyi:3
+
+      1
+
+
+  named_arguments_return.iyi:3
+
+      1
+

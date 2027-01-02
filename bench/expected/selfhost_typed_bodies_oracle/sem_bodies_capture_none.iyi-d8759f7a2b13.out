@@ -1,0 +1,5 @@
+7:3 spawn()|8:5 Call Int32
+7:3 spawn()|8:5 Var Proc(Int32)
+11:3 each_fresh()|12:5 Call Nil
+11:3 each_fresh()|12:5 Var Proc(Int32, Nil)
+11:3 each_fresh()|12:16 NumberLiteral Int32

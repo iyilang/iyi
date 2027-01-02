@@ -11,9 +11,9 @@ trap 'rm -rf "$WORK"' EXIT
 WORK_NATIVE="$(native_path "$WORK")"
 export IYI_PATH="$REPO_NATIVE/src"
 export IYI_CACHE_DIR="$WORK_NATIVE/cache"
-CRYSTAL_PATH="$REPO_NATIVE/src" IYI_CONFIG_PATH="$REPO_NATIVE/src" "${CRYSTAL:-crystal}" build -Di_know_what_im_doing -o "$WORK_NATIVE/oracle$EXE" "$REPO_NATIVE/bench/selfhost_typed_oracle.cr" > "$WORK/oracle.build" 2>&1 || { cat "$WORK/oracle.build"; exit 1; }
-bin/iyi build -o "$WORK_NATIVE/typed$EXE" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/typed.build" 2>&1 || { cat "$WORK/typed.build"; exit 1; }
-bin/iyi build -o "$WORK_NATIVE/native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/native.build" 2>&1 || { cat "$WORK/native.build"; exit 1; }
+CRYSTAL_PATH="$REPO_NATIVE/src" IYI_CONFIG_PATH="$REPO_NATIVE/src" "$REPO/bench/lib/hosted" build -Di_know_what_im_doing -o "$WORK_NATIVE/oracle$EXE" "$REPO_NATIVE/bench/selfhost_typed_oracle.cr" > "$WORK/oracle.build" 2>&1 || { cat "$WORK/oracle.build"; exit 1; }
+bench/lib/hosted build -o "$WORK_NATIVE/typed$EXE" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/typed.build" 2>&1 || { cat "$WORK/typed.build"; exit 1; }
+bench/lib/hosted build -o "$WORK_NATIVE/native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/native.build" 2>&1 || { cat "$WORK/native.build"; exit 1; }
 positive="$REPO_NATIVE/bench/fixtures/bodies_proc_decl_compatible.iyi"
 negative="$REPO_NATIVE/bench/fixtures/bodies_proc_decl_incompatible.iyi"
 "$WORK/oracle$EXE" "$positive" > "$WORK/hosted"

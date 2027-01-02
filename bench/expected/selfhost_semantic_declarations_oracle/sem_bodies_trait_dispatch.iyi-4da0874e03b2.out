@@ -1,0 +1,38 @@
+Def: choose
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: Greeting
+Def: describe
+  visibility: public
+  abstract: false
+  args: [item : Greeting]
+  return_type: String
+Type: Greeting (trait)
+  visibility: public
+  abstract: false
+  Def: greet
+    visibility: public
+    abstract: true
+    args: []
+    return_type: String
+Type: Person (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Greeting, Struct]
+  Def: greet
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+Type: Robot (struct)
+  visibility: public
+  abstract: false
+  superclass: Struct
+  parents: [Greeting, Struct]
+  Def: greet
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String

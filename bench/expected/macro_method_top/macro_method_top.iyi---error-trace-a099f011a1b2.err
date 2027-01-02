@@ -1,0 +1,19 @@
+In macro_method_top.iyi:5:1
+
+ 5 | m "ab"
+     ^
+Error: expanding macro
+
+
+In macro_method_top.iyi:2:8
+
+ 2 | {{ x.size(1) }}
+          ^---
+Error: wrong number of arguments for macro 'StringLiteral#size' (given 1, expected 0)
+
+
+In macro_method_top.iyi:5:3
+
+ 5 | m "ab"
+       ^
+Error: wrong number of arguments for macro 'StringLiteral#size' (given 1, expected 0)

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_clib_pointer.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_clib_pointer.iyi-9301ab080056.0"
+  ],
+  [
+   "@TMP0@/lowcall_clib_pointer.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_clib_pointer.iyi-9301ab080056.1"
+  ]
+ ]
+}

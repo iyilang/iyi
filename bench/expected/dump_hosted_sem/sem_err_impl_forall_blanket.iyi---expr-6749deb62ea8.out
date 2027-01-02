@@ -1,0 +1,1 @@
+ERROR: can't implement Show for every type. A blanket impl lets one module add methods to types it has never heard of, which is the open-class problem traits exist to remove — implement Show for each type instead

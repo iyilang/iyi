@@ -1,0 +1,1 @@
+ERROR: instance variable '@x' of Foo must be Int32, not (Int32 | String)

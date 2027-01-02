@@ -1,0 +1,194 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Loc = type { i32 }
+%A = type { i32 }
+%B = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"A:type_id" = internal constant i32 6
+@"B:type_id" = internal constant i32 7
+@"Loc:type_id" = internal constant i32 35
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %0 = alloca %Loc, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = call %Loc @.2A.Loc.3A..3A.new.3C.Int32.3E..3A.Loc(i32 42) #3
+  store %Loc %1, ptr %0, align 4
+  %2 = load %Loc, ptr %0, align 4
+  %3 = call i32 @.2A.run.3C.Bool.2C..20.Loc.3E..3A.Int32(i1 false, %Loc %2) #3
+  call void @exit(i32 %3)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal %Loc @.2A.Loc.3A..3A.new.3C.Int32.3E..3A.Loc(i32 %n) #0 {
+alloca:
+  %_ = alloca %Loc, align 8
+  %0 = alloca %Loc, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Loc, ptr null, i32 1) to i64), i1 false)
+  %1 = load %Loc, ptr %0, align 4
+  store %Loc %1, ptr %_, align 4
+  %2 = call i32 @.2A.Loc.23.initialize.3C.Int32.3E..3A.Int32(ptr %_, i32 %n)
+  %3 = load %Loc, ptr %_, align 4
+  ret %Loc %3
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Loc.23.initialize.3C.Int32.3E..3A.Int32(ptr %self, i32 %n) #0 {
+entry:
+  %0 = getelementptr inbounds %Loc, ptr %self, i32 0, i32 0
+  store i32 %n, ptr %0, align 4
+  ret i32 %n
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.run.3C.Bool.2C..20.Loc.3E..3A.Int32(i1 %flag, %Loc %loc) #0 {
+alloca:
+  %loc1 = alloca %Loc, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %Loc %loc, ptr %loc1, align 4
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @.2A.A.5E.Reference.3A..3A.new.3A.A()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = call ptr @.2A.B.5E.Reference.3A..3A.new.3A.B()
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %2 = phi ptr [ %0, %then ], [ %1, %else ]
+  %3 = load i32, ptr %2, align 4
+  %4 = load i32, ptr @"Loc:type_id", align 4
+  %5 = load i32, ptr @"A:type_id", align 4
+  %6 = icmp eq i32 %5, %3
+  %7 = load i32, ptr @"Loc:type_id", align 4
+  %8 = icmp eq i32 %7, %4
+  %9 = and i1 %6, %8
+  br i1 %9, label %current_def, label %next_def
+
+current_def:                                      ; preds = %exit
+  %10 = load %Loc, ptr %loc1, align 4
+  %11 = call i32 @.2A.A.23.get.3C.Loc.3E..3A.Int32(ptr %2, %Loc %10)
+  br label %exit2
+
+next_def:                                         ; preds = %exit
+  %12 = load i32, ptr @"B:type_id", align 4
+  %13 = icmp eq i32 %12, %3
+  %14 = load i32, ptr @"Loc:type_id", align 4
+  %15 = icmp eq i32 %14, %4
+  %16 = and i1 %13, %15
+  br i1 %16, label %current_def3, label %next_def4
+
+exit2:                                            ; preds = %current_def3, %current_def
+  %17 = phi i32 [ %11, %current_def ], [ %19, %current_def3 ]
+  ret i32 %17
+
+current_def3:                                     ; preds = %next_def
+  %18 = load %Loc, ptr %loc1, align 4
+  %19 = call i32 @.2A.B.23.get.3C.Loc.3E..3A.Int32(ptr %2, %Loc %18)
+  br label %exit2
+
+next_def4:                                        ; preds = %next_def
+  unreachable
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.A.5E.Reference.3A..3A.new.3A.A() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%A, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%A, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %A, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"A:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: uwtable
+define internal ptr @.2A.B.5E.Reference.3A..3A.new.3A.B() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%B, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%B, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %B, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"B:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.A.23.get.3C.Loc.3E..3A.Int32(ptr %self, %Loc %loc) #0 {
+alloca:
+  %loc1 = alloca %Loc, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %Loc %loc, ptr %loc1, align 4
+  %0 = getelementptr inbounds %Loc, ptr %loc1, i32 0, i32 0
+  %1 = load i32, ptr %0, align 4
+  ret i32 %1
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.B.23.get.3C.Loc.3E..3A.Int32(ptr %self, %Loc %loc) #0 {
+alloca:
+  %loc1 = alloca %Loc, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %Loc %loc, ptr %loc1, align 4
+  %0 = getelementptr inbounds %Loc, ptr %loc1, i32 0, i32 0
+  %1 = load i32, ptr %0, align 4
+  %2 = add i32 %1, 1
+  ret i32 %2
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

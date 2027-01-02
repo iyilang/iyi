@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_dead_refuse_after_call.iyi:30:5
+
+ 30 | n.nope
+        ^---
+Error: undefined method 'nope' for Int32

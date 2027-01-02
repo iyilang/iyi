@@ -1,0 +1,17 @@
+Point.struct? => true
+Point.reference_like? => false
+Point.virtual_type => Point
+Holder.struct? => false
+Holder.reference_like? => true
+Holder.virtual_type => Holder
+Pair.splat_index => nil
+Pair.reference_like? => false
+Pair.virtual_type => Pair(A, B)
+Int32.struct? => true
+Int32.reference_like? => false
+Int32.virtual_type => Int32
+Int32.subclasses => []
+Int32.all_subclasses => []
+Int32.instance_type => Int32
+String.reference_like? => true
+String.struct? => false

@@ -1,0 +1,14 @@
+kept Plain
+plain (Cell(Bool) | Cell(Char) | Cell(Int32) | Leaf(Int32) | Plain)
+cell
+plain (Cell(Bool) | Cell(Char) | Cell(Int32) | Leaf(Int32) | Plain)
+cell
+plain (Cell(Bool) | Cell(Char) | Cell(Int32) | Leaf(Int32) | Plain)
+(Cell(Bool) | Cell(Char) | Cell(Int32) | Leaf(Int32) | Plain)
+cell
+Box(Cell(Bool) | Cell(Char) | Cell(Int32) | Leaf(Int32) | Plain)
+(Leaf(Int32) | Leaf(T) | Nil)
+shelf (Case(Int32) | Shelf(Int32))
+shelf (Case(Int32) | Shelf(Int32))
+plain (Cell(Bool) | Cell(Char) | Cell(Int32) | Leaf(Int32) | Plain)
+plain (Cell(Bool) | Cell(Char) | Cell(Int32) | Leaf(Bool) | Leaf(Int32) | Plain)

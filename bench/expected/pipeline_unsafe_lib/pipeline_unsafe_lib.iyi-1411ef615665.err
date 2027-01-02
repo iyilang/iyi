@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_lib.iyi:2:1
+
+ 2 | lib LibProbe
+     ^
+Error: `lib LibProbe` declares C functions the compiler does not check, and `bench/fixtures/pipeline_unsafe_lib.iyi` is not marked unsafe. If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

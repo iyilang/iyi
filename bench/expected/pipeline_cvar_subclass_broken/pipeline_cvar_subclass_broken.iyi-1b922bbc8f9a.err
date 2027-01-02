@@ -1,0 +1,13 @@
+Showing last frame. Use --error-trace for full trace.
+
+Error: can't infer the type of class variable '@@n' of B
+
+Did you mean '@@n'?
+
+Could you add a type annotation like this
+
+    class B
+      @@n : Type
+    end
+
+replacing `Type` with the expected type of `@@n`?

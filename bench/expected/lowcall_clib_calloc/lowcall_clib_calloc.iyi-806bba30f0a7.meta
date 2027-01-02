@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_clib_calloc.ll",
+   "lowcall_clib_calloc.iyi-806bba30f0a7.0"
+  ],
+  [
+   "@TMP0@/lowcall_clib_calloc.o",
+   "lowcall_clib_calloc.iyi-806bba30f0a7.1"
+  ]
+ ]
+}

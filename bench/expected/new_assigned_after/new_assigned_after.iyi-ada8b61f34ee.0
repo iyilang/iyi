@@ -1,0 +1,8 @@
+1
+Showing last frame. Use --error-trace for full trace.
+
+In new_const_array.iyi:36:25
+
+ 36 | g.spawn(unit: :new) { ITEMS.size }
+                            ^----
+Error: the block spawn(unit: :new) runs in a unit of its own, on another thread names the constant `ITEMS : Array(Int32)`, which is not Share: Array(Int32)'s field @size is assigned in `append` (SPEC.md III.4.5)

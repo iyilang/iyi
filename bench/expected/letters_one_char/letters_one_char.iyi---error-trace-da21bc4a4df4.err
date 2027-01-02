@@ -1,0 +1,10 @@
+In letters_one_char.iyi:6:13
+
+ 6 | "ığ"; çevir("ş")
+                 ^--
+Error: expected argument #1 to 'çevir' to be Char, not String
+
+Did you mean 'ş'? A one-character string is still a `String`; `çevir` takes a `Char`, written in single quotes
+
+Overloads are:
+ - çevir(harf : Char)

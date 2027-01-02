@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unyielded_block_by_broken.iyi:10:6
+
+ 10 | puts rank(1) { |a| a }
+           ^---
+Error: 'rank' is not expected to be invoked with a block, but a block was given
+
+`rank_by` is the block form: this library spells "the same question, answered per element" with `_by` rather than with an overload (SPEC.md III.1.7a)

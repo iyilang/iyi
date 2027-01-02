@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_struct_self.o -o @TMP0@/lowcall_struct_self  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

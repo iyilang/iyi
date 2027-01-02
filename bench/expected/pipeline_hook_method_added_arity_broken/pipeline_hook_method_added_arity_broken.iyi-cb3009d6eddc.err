@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_hook_method_added_arity_broken.iyi:4:9
+
+ 4 | macro method_added
+           ^-----------
+Error: wrong number of parameters for macro 'method_added' (given 0, expected 1)

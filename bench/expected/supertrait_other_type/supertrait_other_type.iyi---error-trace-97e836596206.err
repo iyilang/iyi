@@ -1,0 +1,5 @@
+In supertrait_other_type.iyi:13:6
+
+ 13 | impl Counted for Item
+           ^
+Error: impl Counted for Item needs an impl of Convert(Int32) for Item first: Counted requires its implementers to implement it — see SPEC.md II.6

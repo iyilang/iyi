@@ -1,0 +1,17 @@
+1:1 ClassDef Nil
+2:3 Expressions Nil
+2:3 Def Nil
+5:3 Def Nil
+9:3 Def Nil
+14:1 Assign BlockBox(Int32)
+14:1 Var BlockBox(Int32)
+14:7 Call BlockBox(Int32)
+14:7 Path BlockBox(T).class
+14:20 NumberLiteral Int32
+14:23 Block Int32
+14:26 Var Int32
+14:29 Var Int32
+15:1 Assign Int32
+15:1 Var Int32
+15:9 Call Int32
+15:9 Var BlockBox(Int32)

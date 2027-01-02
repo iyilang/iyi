@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/get_answer_box.iyi",
+   "lock_forwarded.iyi-f4f08997efaa.0"
+  ],
+  [
+   "@TMP0@/boundary/lock_const_array.hosted.txt",
+   "lock_forwarded.iyi-f4f08997efaa.1"
+  ],
+  [
+   "@TMP0@/boundary/lock_share_assign.hosted",
+   "lock_forwarded.iyi-f4f08997efaa.2"
+  ],
+  [
+   "@TMP0@/boundary/lock_share_assign.hosted.txt",
+   "lock_forwarded.iyi-f4f08997efaa.3"
+  ]
+ ]
+}

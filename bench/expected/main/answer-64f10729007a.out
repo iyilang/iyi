@@ -1,0 +1,9 @@
+"--a" nil
+nil "--b"
+"x" "y"
+none
+NamedTuple(b: String, a: Int32)
+nil
+{1, 2}
+{nil, 3}
+"text"

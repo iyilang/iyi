@@ -19,7 +19,7 @@
 #    target, and count as many expressions as grep finds lines that name one.
 # 4. For every aarch64 template, on darwin and on Linux, the assembler's bytes
 #    and relocations equal the oracle's. The oracle is the same template in a
-#    naked function, built by ./bin/iyi build --cross-compile for that triple.
+#    naked function, built by ./bench/lib/hosted build --cross-compile for that triple.
 #    Mach-O is read by C1's reader, ELF by the driver's own reader. The twelve
 #    templates with no adrp are compared on both triples (step 4b); the four
 #    adrp templates use a page relocation one format spells, so each is compared
@@ -63,7 +63,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/native_asm.XXXXXX")" || exit 1
 REPO_NATIVE="$(native_path "$root")" || exit 1
 WORK_NATIVE="$(native_path "$work")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
-iyi="$root/bin/iyi"
+iyi="$root/bench/lib/hosted"
 src_driver="$REPO_NATIVE/src/compiler/tools/native_asm.iyi"
 src_asm="$root/src/compiler/native/aarch64/asm.iyi"
 parse_src="$REPO_NATIVE/src/compiler/tools/parse.iyi"

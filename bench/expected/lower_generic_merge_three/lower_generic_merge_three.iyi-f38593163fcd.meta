@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_generic_merge_three.cross.x86_64-pc-windows-msvc.ll",
+   "lower_generic_merge_three.iyi-f38593163fcd.0"
+  ],
+  [
+   "@TMP0@/lower_generic_merge_three.cross.x86_64-pc-windows-msvc.o",
+   "lower_generic_merge_three.iyi-f38593163fcd.1"
+  ]
+ ]
+}

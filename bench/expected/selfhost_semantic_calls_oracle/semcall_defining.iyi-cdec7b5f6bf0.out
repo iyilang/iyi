@@ -1,0 +1,1 @@
+Child.make(1).inherited_m(1) => defining=Parent owner=Child

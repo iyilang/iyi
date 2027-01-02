@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowconst_bitops.cross.x86_64-pc-windows-msvc.ll",
+   "lowconst_bitops.iyi-8183e6150a0d.0"
+  ],
+  [
+   "@TMP0@/lowconst_bitops.cross.x86_64-pc-windows-msvc.o",
+   "lowconst_bitops.iyi-8183e6150a0d.1"
+  ]
+ ]
+}

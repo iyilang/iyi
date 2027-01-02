@@ -1,0 +1,21 @@
+a 1 NamedTuple()
+list 1
+list 2
+list 0
+a 1 NamedTuple(z: Int32)
+a 1 NamedTuple(z: Int32)
+a 1 NamedTuple()
+list 1
+list 2
+list 0
+a 1 NamedTuple(z: Int32)
+pair 1 1 NamedTuple()
+more 1 0
+more 1 1
+more 1 2
+pair 1 5 NamedTuple(z: Int32)
+a 1 NamedTuple()
+list 2
+a 1 NamedTuple(z: String)
+a 1 NamedTuple()
+list 1

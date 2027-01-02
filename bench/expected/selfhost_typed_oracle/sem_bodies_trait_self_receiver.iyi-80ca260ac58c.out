@@ -1,0 +1,39 @@
+4:1 ClassDef Nil
+5:3 Expressions Nil
+5:3 Def Nil
+8:3 Def Nil
+13:1 TraitDef Nil
+14:3 Expressions Nil
+14:3 AssocTypeDecl Nil
+16:3 Def Nil
+18:3 Def Nil
+22:3 Def Nil
+27:1 ClassDef Nil
+28:3 Def Nil
+32:1 ImplDef Nil
+33:3 Expressions Nil
+33:3 AssocTypeDecl Nil
+35:3 Def Nil
+40:1 Assign Wrapped(Ints, Int32)
+40:1 Var Wrapped(Ints, Int32)
+40:5 Call Wrapped(Ints, Int32)
+40:5 Call Ints
+40:5 Path Ints.class
+40:14 NumberLiteral Int32
+41:1 Assign Ints
+41:1 Var Ints
+41:5 Call Ints
+41:5 Var Wrapped(Ints, Int32)
+42:1 Assign Wrapped(Ints, String)
+42:1 Var Wrapped(Ints, String)
+42:5 Call Wrapped(Ints, String)
+42:5 Call Ints
+42:5 Path Ints.class
+42:14 NumberLiteral Int32
+42:24 Block NoReturn
+42:27 Var Int32
+42:30 StringLiteral String
+43:1 Assign Ints
+43:1 Var Ints
+43:5 Call Ints
+43:5 Var Wrapped(Ints, String)

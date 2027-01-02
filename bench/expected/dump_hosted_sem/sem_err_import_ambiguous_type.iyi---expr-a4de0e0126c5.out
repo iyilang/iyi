@@ -1,0 +1,1 @@
+ERROR: 'Shape' is ambiguous here: it is exported by both ImportClash::Left and ImportClash::Right. Qualify it, or narrow one of the imports' name lists.

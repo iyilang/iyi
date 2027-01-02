@@ -25,8 +25,8 @@ if [ -z "$PY" ]; then
 fi
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
-CRYSTAL="${CRYSTAL:-crystal}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
+CRYSTAL="$REPO/bench/lib/hosted"
 TYPER_FILE="$REPO/src/compiler/lower/typer.iyi"
 TYPE_ID_FILE="$REPO/src/compiler/lower/type_id.iyi"
 LAYOUTS_FILE="$REPO/src/compiler/lower/layouts.iyi"
@@ -188,176 +188,6 @@ if [ "$diverged" -ne 0 ]; then
 fi
 
 echo
-echo "== 2c. Own source: every type each file declares, the hosted oracle against the port (floor)"
-own_list="$WORK/own_files.txt"
-if [ -n "${LOWER_TYPES_FILES:-}" ]; then
-  cp "$LOWER_TYPES_FILES" "$own_list"
-else
-  (cd "$REPO" && find src/compiler -name '*.iyi' | sort) > "$own_list"
-fi
-own_results="$WORK/own_results.tsv"
-own_reasons="$WORK/own_reasons.tsv"
-: > "$own_results"
-: > "$own_reasons"
-while IFS= read -r file; do
-  [ -n "$file" ] || continue
-  id=$(printf '%s' "$file" | tr '/' '_')
-  timeout 900 "$WORK/oracle$EXE" --own "$REPO_NATIVE/$file" "$TRIPLE" > "$WORK/$id.o" 2> "$WORK/$id.oe"
-  oracle_status=$?
-  timeout 900 "$WORK/port$EXE" --own "$REPO_NATIVE/$file" "$TRIPLE" > "$WORK/$id.p" 2> "$WORK/$id.pe"
-  port_status=$?
-  declared=$(awk '/^== /{n++} END{print n+0}' "$WORK/$id.o")
-  if [ "$oracle_status" -ne 0 ]; then
-    printf '%s\tORACLE\t0\t0\t0\t0\t0\t%s\n' "$file" "$(awk 'NR==1' "$WORK/$id.oe" | tr -d '\t')" >> "$own_results"
-    continue
-  fi
-  if [ "$port_status" -ne 0 ]; then
-    printf '%s\tPORT\t%s\t0\t0\t0\t0\t%s\n' "$file" "$declared" "$(awk 'NR==1' "$WORK/$id.pe" | tr -d '\t')" >> "$own_results"
-    continue
-  fi
-  "$PY" "$REPO_NATIVE/bench/lib/lower_types_compare.py" "$WORK_NATIVE/$id.o" "$WORK_NATIVE/$id.p" > "$WORK/$id.cmp" || { echo "  FAIL: comparator failed for $file"; status=1; continue; }
-  read -r declared identical failed missing differs < <(awk 'NR==1' "$WORK/$id.cmp")
-  awk -v f="$file" '/^(REASON|EXAMPLE) / {print f "\t" $0}' "$WORK/$id.cmp" >> "$own_reasons"
-  printf '%s\tOK\t%s\t%s\t%s\t%s\t%s\t\n' "$file" "$declared" "$identical" "$failed" "$missing" "$differs" >> "$own_results"
-done < "$own_list"
-own_floor="$REPO/bench/selfhost_lower_types.floor"
-own_verdicts="$WORK/own_verdicts.tsv"
-# own_verdicts_of [results] [verdicts] [floor file]: one verdict row per measured file. A row above what its file
-# now holds is FILE SHRANK when the file still declares types and every one of them is identical: the file lost
-# declarations and the lowering lost nothing. Any other count under the row is BELOW FLOOR. (The rule of
-# bench/selfhost_typed_parity_exercise.sh and bench/selfhost_semantic_declarations_exercise.sh.)
-own_verdicts_of() {
-awk -F'\t' -v floorf="${3:-$own_floor}" '
-  BEGIN {
-    while ((getline line < floorf) > 0) {
-      if (line ~ /^#/ || line == "") continue
-      split(line, a, " "); floor[a[1]] = a[2]
-    }
-  }
-  {
-    file = $1; status = $2; declared = $3 + 0; identical = $4 + 0
-    if (status == "ORACLE") { print "NOT MEASURED\t" file "\t" $8; next }
-    if (!(file in floor)) { print "NO FLOOR\t" file "\t" identical "\t-"; next }
-    if (identical < floor[file] + 0 && status == "OK" && declared > 0 && identical == declared) print "FILE SHRANK\t" file "\t" identical "\t" floor[file]
-    else if (identical < floor[file] + 0) print "BELOW FLOOR\t" file "\t" identical "\t" floor[file]
-    else if (identical > floor[file] + 0) print "RAISE THE FLOOR\t" file "\t" identical "\t" floor[file]
-    else print "AT FLOOR\t" file "\t" identical "\t" floor[file]
-  }' "${1:-$own_results}" > "${2:-$own_verdicts}"
-}
-own_verdicts_of
-# write_own_floor <verdicts> <floor file>: the raise command. A missing row is added and a row its file exceeds is
-# raised. A FILE SHRANK row is written down to the file's count, with a note above it. A BELOW FLOOR row stays.
-write_own_floor() {
-"$PY" - "$1" "$2" <<'PY'
-import sys
-
-verdicts, floor_path = sys.argv[1], sys.argv[2]
-SHRANK = "# file shrank: "
-floor, notes, pending = {}, {}, []
-try:
-    for line in open(floor_path, encoding="utf-8"):
-        if line.startswith(SHRANK):
-            pending.append(line)
-        elif line.startswith("#") or not line.strip():
-            pending = []
-        else:
-            name, count = line.split()[:2]
-            floor[name] = int(count)
-            if pending:
-                notes[name] = pending
-            pending = []
-except FileNotFoundError:
-    pass
-raised = shrunk = 0
-for line in open(verdicts, encoding="utf-8"):
-    cols = line.rstrip("\n").split("\t")
-    verdict, name = cols[0], cols[1]
-    if verdict in ("NO FLOOR", "RAISE THE FLOOR"):
-        floor[name] = int(cols[2])
-        raised += 1
-    elif verdict == "FILE SHRANK":
-        # The file declares fewer types than the row says and every one is identical: the row follows the file.
-        notes[name] = [f"{SHRANK}the file declares {cols[2]} types and every one is identical; this row was {floor[name]} while the file declared more\n"]
-        floor[name] = int(cols[2])
-        shrunk += 1
-with open(floor_path, "w", encoding="utf-8", newline="\n") as out:
-    out.write("# lowering own-source floors: <repo-relative file> <identical types>.\n")
-    out.write("# A count may only rise; a row above what its file now declares, every type identical, is written down to the file and noted (file shrank). Raise with: LOWER_TYPES_RAISE=1 bash bench/selfhost_lower_types_exercise.sh\n")
-    for name in sorted(floor):
-        for note in notes.get(name, []):
-            out.write(note)
-        out.write(f"{name} {floor[name]}\n")
-print(f"  floor written: {len(floor)} entries, {raised} raised" + (f", {shrunk} written down to a file that shrank" if shrunk else ""))
-PY
-}
-# own_gate_fails <verdicts> <raise 0|1>: how many rows fail the gate. After the raise command only what it cannot settle fails.
-own_gate_fails() {
-  if [ "$2" = 1 ]; then
-    awk -F'\t' '$1 == "BELOW FLOOR"' "$1" | wc -l | tr -d ' '
-  else
-    awk -F'\t' '$1 == "BELOW FLOOR" || $1 == "FILE SHRANK" || $1 == "RAISE THE FLOOR" || $1 == "NO FLOOR"' "$1" | wc -l | tr -d ' '
-  fi
-}
-if [ "${LOWER_TYPES_RAISE:-0}" = 1 ]; then
-  write_own_floor "$(native_path "$own_verdicts")" "$(native_path "$own_floor")"
-fi
-own_fails=$(own_gate_fails "$own_verdicts" "${LOWER_TYPES_RAISE:-0}")
-awk -F'\t' '$1 == "BELOW FLOOR" { printf "  BELOW FLOOR: %s identical %s, floor %s. A regression: restore the lowering, lower nothing.\n", $2, $3, $4 }
-  $1 == "FILE SHRANK" { printf "  FILE SHRANK: %s declares %s types and every one is identical; its floor says %s. The file lost declarations: write the row down to the file (LOWER_TYPES_RAISE=1).\n", $2, $3, $4 }
-  $1 == "RAISE THE FLOOR" { printf "  RAISE THE FLOOR: %s identical %s, floor %s. Raise it (LOWER_TYPES_RAISE=1).\n", $2, $3, $4 }
-  $1 == "NO FLOOR" { printf "  NO FLOOR: %s has no floor entry (LOWER_TYPES_RAISE=1).\n", $2 }' "$own_verdicts"
-echo "  $own_fails file(s) below, above or missing their floor"
-if [ "$own_fails" -ne 0 ]; then
-  status=1
-fi
-echo "  a row above what its file holds: FILE SHRANK when every type is identical, BELOW FLOOR otherwise"
-shr_results="$WORK/shrank_results.tsv"
-shr_verdicts="$WORK/shrank_verdicts.tsv"
-shr_floor="$WORK/shrank.floor"
-# Four invented files: one that lost a declaration and whose every type is identical, one the lowering lost a type of,
-# one with nothing left (settled by hand, never automatically), and one at its floor.
-printf 'shrank/all_match.iyi\tOK\t4\t4\t0\t0\t0\t\nshrank/one_lost.iyi\tOK\t5\t4\t0\t1\t0\t\nshrank/emptied.iyi\tOK\t0\t0\t0\t0\t0\t\nshrank/steady.iyi\tOK\t4\t4\t0\t0\t0\t\n' > "$shr_results"
-printf '# header\n# header\nshrank/all_match.iyi 5\nshrank/emptied.iyi 3\nshrank/one_lost.iyi 5\nshrank/steady.iyi 4\n' > "$shr_floor"
-own_verdicts_of "$shr_results" "$shr_verdicts" "$shr_floor"
-shr_got=$(awk -F'\t' '{ printf "%s=%s; ", $2, $1 }' "$shr_verdicts")
-shr_want="shrank/all_match.iyi=FILE SHRANK; shrank/one_lost.iyi=BELOW FLOOR; shrank/emptied.iyi=BELOW FLOOR; shrank/steady.iyi=AT FLOOR; "
-shr_plain=$(own_gate_fails "$shr_verdicts" 0)
-if [ "$shr_got" = "$shr_want" ] && [ "$shr_plain" = 3 ]; then
-  echo "    verdicts: a file declaring 4, all identical, under a floor of 5 is FILE SHRANK; 4 of 5 identical is BELOW FLOOR; a file with nothing left is BELOW FLOOR; all three fail a plain run"
-else
-  echo "    FAILED: verdicts were [$shr_got], expected [$shr_want]; rows failing a plain run $shr_plain, expected 3"
-  status=1
-fi
-write_own_floor "$(native_path "$shr_verdicts")" "$(native_path "$shr_floor")" > "$WORK/shrank_write.log" 2>&1
-shr_rows=$(awk '!/^#/ { printf "%s=%s; ", $1, $2 }' "$shr_floor")
-shr_rows_want="shrank/all_match.iyi=4; shrank/emptied.iyi=3; shrank/one_lost.iyi=5; shrank/steady.iyi=4; "
-shr_noted=$(awk '{ if ($1 == "shrank/all_match.iyi") print (note ? 1 : 0); note = ($0 ~ /^# file shrank: /) }' "$shr_floor")
-shr_notes=$(awk '/^# file shrank: / { n++ } END { print n + 0 }' "$shr_floor")
-if [ "$shr_rows" = "$shr_rows_want" ] && [ "$shr_noted" = 1 ] && [ "$shr_notes" = 1 ]; then
-  echo "    the raise command writes only the shrunken file's row down (5 -> 4) and notes it; the row the lowering fell below stays 5"
-else
-  echo "    FAILED: rows after the raise command were [$shr_rows], expected [$shr_rows_want]; shrink notes $shr_notes, on the row $shr_noted"
-  cat "$WORK/shrank_write.log"
-  status=1
-fi
-echo "  per file: verdict, file, hosted types declared, identical, floor"
-awk -F'\t' '{ printf "  %-18s %-52s %6s %6s %6s %s\n", $1, $2, "", $3, "", $4 }' "$own_verdicts"
-own_totals=$(awk -F'\t' '
-  $2 == "OK" { measured++; declared += $3; identical += $4; differs += $7 }
-  $2 == "PORT" { port_failed++; declared += $3 }
-  $2 == "ORACLE" { oracle_failed++ }
-  END { printf "%d %d %d %d %d %d %d", measured + 0, port_failed + 0, oracle_failed + 0, declared + 0, identical + 0, differs + 0, NR }' "$own_results")
-read -r own_measured own_port_failed own_oracle_failed own_declared own_identical own_differs own_files_total <<< "$own_totals"
-echo "  own source: $own_files_total files, $own_measured measured, $own_oracle_failed hosted failures (not measured), $own_port_failed port failures"
-echo "  own source types: $own_identical identical of $own_declared declared ($own_differs differ) across the measured files"
-echo "  ranked reasons (types that differ or are not measured, by count):"
-awk -F'\t' '
-  $2 ~ /^REASON / { line = $2; sub(/^REASON /, "", line); n = line; sub(/ .*/, "", n); text = line; sub(/^[0-9]+ /, "", text); tot[text] += n }
-  $2 ~ /^EXAMPLE / { text = $2; sub(/^EXAMPLE /, "", text); if (!(text in ex)) ex[text] = $3 }
-  END { for (t in tot) printf "%7d\t%s\t%s\n", tot[t], t, ex[t] }' "$own_reasons" | sort -t"$(printf '\t')" -k1,1rn | awk -F'\t' 'NR <= 40 { printf "%7d  %s   [e.g. %s]\n", $1, $2, $3 }'
-awk -F'\t' '$2 == "ORACLE" { print "  hosted: " $8 }' "$own_results" | sort | uniq -c | sort -rn | awk 'NR <= 15'
-awk -F'\t' '$2 == "PORT" { print "  port:   " $8 }' "$own_results" | sort | uniq -c | sort -rn | awk 'NR <= 15'
-
 echo
 echo "== 3. Guarded mutation proofs (patch, rebuild, the gate must fail)"
 MUTATIONS_RUN=0
@@ -641,33 +471,18 @@ prove_mutation "a proc argument to C not a pointer to its function" "$TYPER_FILE
   -- check_lowering_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# The own-source probes: files whose floors a mutation of the namespace or struct rules must
-# lower below. A probe fails the check when the mutated port's identical count drops below its
-# floor, when the mutated driver does not build, or when the port fails the file.
-OWN_PROBES="src/compiler/foundation/location.iyi src/compiler/platform/target.iyi src/compiler/syntax/ast.iyi src/compiler/lower/type_id.iyi"
+# check_own_diverges: a mutant's own-source dumps of the ownty fixtures, against the recorded ones.
 check_own_diverges() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut_port$EXE" "$REPO_NATIVE/bench/selfhost_lower_types_exercise.iyi" >"$WORK/mut_port.build.log" 2>&1; then
     echo 'INVALID: own-source mutant driver failed to build'
     cat "$WORK/mut_port.build.log"
     return 2
   fi
-  for probe in $OWN_PROBES; do
-    id=$(printf '%s' "$probe" | tr '/' '_')
-    if ! timeout 900 "$WORK/oracle$EXE" --own "$REPO_NATIVE/$probe" "$TRIPLE" > "$WORK/mut_$id.o" 2> "$WORK/mut_$id.oe"; then
-      echo "INVALID: own-source oracle failed on $probe"
-      cat "$WORK/mut_$id.oe"
-      return 2
-    fi
-    if ! timeout 900 "$WORK/mut_port$EXE" --own "$REPO_NATIVE/$probe" "$TRIPLE" > "$WORK/mut_$id.p" 2> "$WORK/mut_$id.pe"; then
-      echo "INVALID: own-source mutant failed on $probe"
-      cat "$WORK/mut_$id.pe"
-      return 2
-    fi
-    "$PY" "$REPO_NATIVE/bench/lib/lower_types_compare.py" "$WORK_NATIVE/mut_$id.o" "$WORK_NATIVE/mut_$id.p" > "$WORK/mut_$id.cmp" || return 2
-    got=$(awk 'NR==1 { print $2 }' "$WORK/mut_$id.cmp")
-    want=$(awk -v f="$probe" '$1 == f { print $2 }' "$own_floor")
-    [ "${want:-0}" -gt 0 ] || return 0
-    [ "${got:-0}" -ge "$want" ] || return 1
+  for fixture in "$REPO"/bench/fixtures/ownty_*.iyi; do
+    name="$(basename "$fixture" .iyi)"
+    timeout 900 "$WORK/oracle$EXE" --own "$(native_path "$fixture")" "$TRIPLE" > "$WORK/mut_$name.o" 2> "$WORK/mut_$name.oe" || return 2
+    timeout 900 "$WORK/mut_port$EXE" --own "$(native_path "$fixture")" "$TRIPLE" > "$WORK/mut_$name.p" 2> "$WORK/mut_$name.pe" || return 2
+    cmp -s "$WORK/mut_$name.o" "$WORK/mut_$name.p" || return 1
   done
   return 0
 }

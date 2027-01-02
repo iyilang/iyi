@@ -1,0 +1,9 @@
+{"name" => "iyi", "port" => "8080", "mode" => "fast"}
+8081
+name, port, mode
+error: line 2: no '=' in "broken line"
+["a", "", "b"]
+["k", "v"]
+["one", "two"]
+"padded"
+true

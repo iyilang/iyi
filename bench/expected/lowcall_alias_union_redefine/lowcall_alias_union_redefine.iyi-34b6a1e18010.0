@@ -1,0 +1,131 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%AliasRedefA = type { i32 }
+%AliasRedefB = type { i32 }
+%AliasRedefC = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"AliasRedefA:type_id" = internal constant i32 6
+@"AliasRedefB:type_id" = internal constant i32 7
+@"AliasRedefC:type_id" = internal constant i32 8
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.alias_redef_pick.3C.Int32.3E..3A.AliasRedefTy.2B.(i32 7) #3
+  %1 = call ptr @.2A.alias_redef_pick.3C.Int32.3E..3A.AliasRedefTy.2B.(i32 4) #3
+  %2 = call ptr @.2A.alias_redef_pick.3C.Int32.3E..3A.AliasRedefTy.2B.(i32 1) #3
+  call void @exit(i32 111)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.alias_redef_pick.3C.Int32.3E..3A.AliasRedefTy.2B.(i32 %n) #0 {
+entry:
+  %0 = icmp sgt i32 %n, 5
+  br i1 %0, label %then, label %else
+
+then:                                             ; preds = %entry
+  %1 = call ptr @.2A.AliasRedefA.5E.Reference.3A..3A.new.3A.AliasRedefA()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %2 = icmp sgt i32 %n, 2
+  br i1 %2, label %then1, label %else2
+
+exit:                                             ; preds = %exit3, %then
+  %3 = phi ptr [ %1, %then ], [ %6, %exit3 ]
+  ret ptr %3
+
+then1:                                            ; preds = %else
+  %4 = call ptr @.2A.AliasRedefB.5E.Reference.3A..3A.new.3A.AliasRedefB()
+  br label %exit3
+
+else2:                                            ; preds = %else
+  %5 = call ptr @.2A.AliasRedefC.5E.Reference.3A..3A.new.3A.AliasRedefC()
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %6 = phi ptr [ %4, %then1 ], [ %5, %else2 ]
+  br label %exit
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.AliasRedefA.5E.Reference.3A..3A.new.3A.AliasRedefA() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%AliasRedefA, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%AliasRedefA, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %AliasRedefA, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"AliasRedefA:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.AliasRedefB.5E.Reference.3A..3A.new.3A.AliasRedefB() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%AliasRedefB, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%AliasRedefB, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %AliasRedefB, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"AliasRedefB:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.AliasRedefC.5E.Reference.3A..3A.new.3A.AliasRedefC() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%AliasRedefC, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%AliasRedefC, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %AliasRedefC, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"AliasRedefC:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

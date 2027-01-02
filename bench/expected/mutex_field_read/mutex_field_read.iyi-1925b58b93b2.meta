@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/list_adopts_in_impl.iyi",
+   "mutex_field_read.iyi-1925b58b93b2.0"
+  ],
+  [
+   "@TMP0@/boundary/new_early_constant.native-boundary-compiler",
+   "mutex_field_read.iyi-1925b58b93b2.1.gz"
+  ],
+  [
+   "@TMP0@/boundary/shared_proc_public_method.iyi",
+   "mutex_field_read.iyi-1925b58b93b2.2"
+  ],
+  [
+   "@TMP0@/boundary/unit_of_subclass.hosted",
+   "mutex_field_read.iyi-1925b58b93b2.3"
+  ],
+  [
+   "@TMP0@/boundary/unit_of_subclass.hosted.txt",
+   "mutex_field_read.iyi-1925b58b93b2.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/mutex_field_read.hosted"
+}

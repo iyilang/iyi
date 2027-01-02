@@ -1,0 +1,56 @@
+Expressions: Int32
+  Def: Nil
+    name: early
+  Assign: Int64
+    target:
+      Var: Int64
+        name: first
+    value:
+      Path: Int64
+        names: [LATER]
+  Assign: Nil
+    target:
+      Path: Int32
+        names: [LATE]
+    value:
+      NumberLiteral: Int32
+        value: 3
+  Assign: Nil
+    target:
+      Path: String
+        names: [NAME]
+    value:
+      StringLiteral: String
+        value: "n"
+  Assign: Nil
+    target:
+      Path: Int64
+        names: [LATER]
+    value:
+      NumberLiteral: Int64
+        value: 4_i64
+  Assign: Nil
+    target:
+      Path: nil
+        names: [UNREAD]
+    value:
+      NumberLiteral: nil
+        value: 5_u8
+  Assign: String
+    target:
+      Var: String
+        name: x
+    value:
+      Path: String
+        names: [NAME]
+  Assign: Int32
+    target:
+      Var: Int32
+        name: y
+    value:
+      Call: Int32
+        name: early
+        target_def: early: Int32
+        target_body:
+          Path: Int32
+            names: [LATE]

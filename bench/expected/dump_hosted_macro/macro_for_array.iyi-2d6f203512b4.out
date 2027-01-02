@@ -1,0 +1,2 @@
+site 0 MacroFor 0:0 text="\n    first = 0;\n  \n    second = 1;\n  \n    third = 2;\n  "
+output text="  \n    first = 0;\n  \n    second = 1;\n  \n    third = 2;\n  \n"

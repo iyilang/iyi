@@ -1,0 +1,1 @@
+ERROR: expected one of the type parameters introduced by `forall` (T); iyi has no specialised impls, so a concrete type here is not a narrower impl but an error

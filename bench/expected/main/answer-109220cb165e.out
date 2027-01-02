@@ -1,0 +1,42 @@
+(Int32 | String)
+1
+1
+s
+(Int32 | String)
+(String | Nil)
+(Char | Nil)
+Int32
+(Char | Int32 | Nil)
+(Char | String | Nil)
+(Char | Int32 | String | Nil)
+Nil
+Nil
+(Char | Int32 | String)
+(Char | String | Nil)
+(Char | Int32 | String | Nil)
+(Char | String | Nil)
+(Char | Int32 | String | Nil)
+Nil
+Nil
+(Char | Int64 | Nil)
+(Int64 | Nil)
+(Char | Int64 | Nil)
+(Char | Int64 | Nil)
+(Int64 | Nil)
+(Char | Int64 | Nil)
+(Char | Int64 | Nil)
+(Int64 | Nil)
+(Char | Int64 | Nil)
+(Char | Nil)
+Nil
+(Char | Nil)
+(Char | Nil)
+Nil
+(Char | Nil)
+(Char | Nil)
+Nil
+(Char | Nil)
+(Char | Int32 | Int64 | Nil)
+(Char | Int32 | Int64 | Nil)
+(String | Nil)
+(Int32 | String | Nil)

@@ -1,0 +1,11 @@
+1:1 Def Nil
+5:1 Def Nil
+9:1 Def Nil
+13:1 Def Nil
+17:1 Call Int32
+17:17 Block Int32
+17:19 NumberLiteral Int32
+18:1 Call Int32
+18:23 Block Int32
+18:26 Var Int32
+18:29 Var Int32

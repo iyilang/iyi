@@ -1,0 +1,97 @@
+String "1"
+Nil nil
+(String | Nil) "1"
+Nil nil
+Nil nil
+(Array(String) | Nil) ["1", "3"]
+(Array(String) | Nil) ["1", "3"]
+Nil nil ["a", "b", "a"]
+Nil nil ["1", "2", "3"]
+Nil nil ["a", "b", "a"]
+Bool false
+Array(String) ["1", "3"]
+Array(String) ["1", "3"]
+Bool true
+Bool true
+Std::Uri::Params p=1&q=
+Std::Uri::Params p=1&q=
+Int32 3
+String "a=1&b=2&a=3"
+Bool true
+Bool false
+Bool true
+Bool false
+(Std::Idna::IdnaError | String) "apple"
+(Std::Idna::IdnaError | String) "fig"
+(String | Nil) "u:p@h.com:80"
+(String | Nil) nil
+String "a b&c/é "
+String "a b&c/é "
+(String | Nil) "a b&c/é "
+(String | Nil) "a b&c/é "
+String "a b&c/é "
+String "a b&c/é "
+(String | Nil) "a b&c/é "
+(String | Nil) "a b&c/é "
+(Int32 | Nil) nil
+(Int32 | Nil) nil
+Std::Uri::URI http://u:p@h.com:80/a/../b?x=1&y=2#f
+Std::Uri::URI /rel
+String "a%20b&c/%C3%A9%2520"
+String "a+b&c/%C3%A9%2520"
+String "a%20b%26c/%C3%A9%2520"
+String "a%20b%26c/%C3%A9%2520"
+String "a%20b%26c%2F%C3%A9%2520"
+String "a%20b%26c%2F%C3%A9%2520"
+String "a%20b&c%2F%C3%A9%2520"
+String "a%20b&c%2F%C3%A9%2520"
+String "a%20b%26c%2F%C3%A9%2520"
+String "a+b%26c%2F%C3%A9%2520"
+Bool false
+Bool false
+(String | Nil) nil
+(String | Nil) "h.com"
+Nil nil
+Nil nil
+(String | Nil) "h.com"
+(String | Nil) nil
+Std::Uri::URI /rel
+Std::Uri::URI http://u:p@h.com/b?x=1&y=2#f
+Std::Uri::URI http://u:p@h.com/b?x=1&y=2#f
+Std::Uri::URI /rel
+Bool false
+Bool false
+Std::Uri::URI http://ex.com/a?b=1
+Std::Uri::URI http://ex.com/a?b=1
+(Std::Uri::URI | Nil) http://ex.com/a?b=1
+(Std::Uri::URI | Nil) http://ex.com/a?b=1
+(String | Nil) "p"
+(String | Nil) nil
+Nil nil
+Nil nil
+Std::Uri::Params 
+Std::Uri::Params x=1&y=2
+Nil nil
+Nil nil
+Bool true
+Bool false
+Bool false
+Bool false
+Std::Uri::URI http://u:p@h.com:80/rel
+Std::Uri::URI http://u:p@h.com:80/pear
+Bool false
+Bool false
+String "/rel"
+String "http://u:p@h.com:80/a/../b?x=1&y=2#f"
+Bool false
+Bool false
+String "apple"
+String "fig"
+(String | Nil) nil
+(String | Nil) "u"
+Nil nil
+Nil nil
+(String | Nil) "u:p"
+(String | Nil) nil
+Nil nil
+Nil nil

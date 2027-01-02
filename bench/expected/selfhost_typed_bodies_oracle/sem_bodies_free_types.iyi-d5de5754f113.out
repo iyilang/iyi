@@ -1,0 +1,6 @@
+3:1 identity_free(Int32)|4:3 Cast Int32
+3:1 identity_free(Int32)|4:3 Var Int32
+3:1 identity_free(Int32)|4:12 Path Int32
+3:1 identity_free(String)|4:3 Cast String
+3:1 identity_free(String)|4:3 Var String
+3:1 identity_free(String)|4:12 Path String

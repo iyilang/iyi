@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In rescue_suffix.iyi:6:18
+
+ 6 | kept = half(n) rescue 0
+                    ^
+Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`

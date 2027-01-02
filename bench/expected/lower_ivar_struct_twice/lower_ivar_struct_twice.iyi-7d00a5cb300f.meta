@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_ivar_struct_twice.cross.x86_64-pc-windows-msvc.ll",
+   "lower_ivar_struct_twice.iyi-7d00a5cb300f.0"
+  ],
+  [
+   "@TMP0@/lower_ivar_struct_twice.cross.x86_64-pc-windows-msvc.o",
+   "lower_ivar_struct_twice.iyi-7d00a5cb300f.1"
+  ]
+ ]
+}

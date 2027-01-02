@@ -1,0 +1,1 @@
+ERROR: can't implement C, it's a class. Only a trait can be implemented

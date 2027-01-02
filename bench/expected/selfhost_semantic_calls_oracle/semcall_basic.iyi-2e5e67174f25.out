@@ -1,0 +1,17 @@
+top(1) => main::top(Int32) -> Int32 [cover all]
+top("a") => main::top(String) -> String [cover all]
+top(true) => none
+top(1, 2) => none
+either(1) => main::either((Int32 | String)) -> Nil [cover all]
+either(true) => none
+amb(1) => main::amb(Int32) -> Int32 [cover all]
+amb("a") => main::amb((Int32 | String)) -> Nil [cover all]
+Foo.bar(1) => none
+Foo.make(1) => Foo.class::make(Int32) -> Foo [cover all]
+Foo.make("a") => none
+Foo.any(nil) => none
+Bar.make(1) => Bar.class::make(Int32) -> Foo [cover all]
+Bar.baz(true) => none
+Bar.baz(1) => none
+Bar.nope(1) => none
+Foo.bar(1, 2) => none

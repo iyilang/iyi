@@ -1,0 +1,31 @@
+Row(Int32) 2
+Row(String) 1
+Int32 2
+String 1
+Bag(Int32)
+String
+Int32
+count Tuple(Int32) 1
+count Tuple(Int32, Int32) 2
+other
+count Tuple(Int32 | String) 1
+count Tuple(Int32, Int32) 2
+count Tuple(Int32 | String, Int32 | String) 2
+other
+head Int32 Tuple(Int32)
+head (Int32 | String) Tuple(Int32)
+head Int32 Tuple(Int32)
+ints 2
+ints 1
+count Tuple(Int32) 1
+count Tuple(Int32, Int32) 2
+other
+count Tuple(Int32 | String) 1
+other
+count Tuple(Int32 | String, Int32 | String) 2
+other
+head Int32 Tuple(Int32)
+head (Int32 | String) Tuple(Int32)
+other
+other
+other

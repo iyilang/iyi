@@ -1,0 +1,1 @@
+cc @TMP0@/lowglob_cvar_guess_class_method.o -o @TMP0@/lowglob_cvar_guess_class_method  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

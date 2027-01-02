@@ -1,0 +1,1 @@
+error 2:4 message="`system` at @TMP0@/confine/layout/app/main.iyi:2 is not allowed in an .iyi macro: compile-time shell commands are forbidden"

@@ -1,0 +1,16 @@
+task 2 6
+numbers leaves 2
+nil
+one: numbers 2 6 7 one (Int32 | String) 2/2 1 texts ab kept-by-one-file "set" c (Char | Float64) 2.5
+6
+2 x
+turn 1: numbers 2 6 7 one (Int32 | String) 3/3 2 texts ab kept-by-one-file "set" c (Char | Float64) 3.5
+turn 2: numbers 2 6 7 one (Int32 | String) 4/4 3 texts ab kept-by-one-file "set" c (Char | Float64) 4.5
+turn 3: numbers 2 6 7 one (Int32 | String) 5/5 4 texts ab kept-by-one-file "set" c (Char | Float64) 5.5
+111
+String
+Int32
+12
+3
+last: numbers 2 6 7 one (Int32 | String) 6/6 5 texts ab kept-by-one-file "set" c (Char | Float64) 6.5
+main leaves 6

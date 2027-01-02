@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_narrowed_block_capture.o -o @TMP0@/lowcall_narrowed_block_capture  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

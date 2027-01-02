@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_include_argument_later_broken.iyi:10:21
+
+ 10 | include Gen(Array(Foo))
+                        ^--
+Error: undefined constant Foo

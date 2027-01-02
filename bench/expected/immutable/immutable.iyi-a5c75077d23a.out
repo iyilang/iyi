@@ -1,0 +1,1 @@
+cc @TMP0@/corpus/immutable.o -o @TMP0@/corpus/immutable  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

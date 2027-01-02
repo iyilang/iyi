@@ -1,0 +1,426 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Base = type { i32 }
+%Kid = type { i32 }
+%Grandkid = type { i32 }
+%Own = type { i32 }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Trace::digits" = internal global i32 0
+@"Base:type_id" = internal constant i32 9
+@"Kid:type_id" = internal constant i32 7
+@"Grandkid:type_id" = internal constant i32 6
+@"Own:type_id" = internal constant i32 8
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  ret void
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  %0 = call ptr @.2A.any_base.3C.Bool.2C..20.Bool.2C..20.Bool.3E..3A.Base.2B.(i1 true, i1 false, i1 false)
+  %1 = load i32, ptr %0, align 4
+  %2 = load i32, ptr @"Own:type_id", align 4
+  %3 = icmp eq i32 %2, %1
+  br i1 %3, label %current_def, label %next_def
+
+current_def:                                      ; preds = %entry
+  br label %exit
+
+next_def:                                         ; preds = %entry
+  %4 = load i32, ptr @"Grandkid:type_id", align 4
+  %5 = icmp eq i32 %4, %1
+  br i1 %5, label %current_def1, label %next_def2
+
+exit:                                             ; preds = %current_def5, %current_def3, %current_def1, %current_def
+  %6 = phi i32 [ 5, %current_def ], [ 2, %current_def1 ], [ 2, %current_def3 ], [ 1, %current_def5 ]
+  call void @.2A.Trace.3A..3A.mark.3C.Int32.3E..3A.Nil(i32 %6)
+  %7 = call ptr @.2A.any_base.3C.Bool.2C..20.Bool.2C..20.Bool.3E..3A.Base.2B.(i1 false, i1 true, i1 false)
+  %8 = load i32, ptr %7, align 4
+  %9 = load i32, ptr @"Own:type_id", align 4
+  %10 = icmp eq i32 %9, %8
+  br i1 %10, label %current_def7, label %next_def8
+
+current_def1:                                     ; preds = %next_def
+  br label %exit
+
+next_def2:                                        ; preds = %next_def
+  %11 = call i1 @"~match<Kid+>"(i32 %1)
+  br i1 %11, label %current_def3, label %next_def4
+
+current_def3:                                     ; preds = %next_def2
+  br label %exit
+
+next_def4:                                        ; preds = %next_def2
+  %12 = call i1 @"~match<Base+>"(i32 %1)
+  br i1 %12, label %current_def5, label %next_def6
+
+current_def5:                                     ; preds = %next_def4
+  br label %exit
+
+next_def6:                                        ; preds = %next_def4
+  unreachable
+
+current_def7:                                     ; preds = %exit
+  br label %exit9
+
+next_def8:                                        ; preds = %exit
+  %13 = load i32, ptr @"Grandkid:type_id", align 4
+  %14 = icmp eq i32 %13, %8
+  br i1 %14, label %current_def10, label %next_def11
+
+exit9:                                            ; preds = %current_def14, %current_def12, %current_def10, %current_def7
+  %15 = phi i32 [ 5, %current_def7 ], [ 2, %current_def10 ], [ 2, %current_def12 ], [ 1, %current_def14 ]
+  call void @.2A.Trace.3A..3A.mark.3C.Int32.3E..3A.Nil(i32 %15)
+  %16 = call ptr @.2A.any_base.3C.Bool.2C..20.Bool.2C..20.Bool.3E..3A.Base.2B.(i1 false, i1 false, i1 true)
+  %17 = load i32, ptr %16, align 4
+  %18 = load i32, ptr @"Own:type_id", align 4
+  %19 = icmp eq i32 %18, %17
+  br i1 %19, label %current_def16, label %next_def17
+
+current_def10:                                    ; preds = %next_def8
+  br label %exit9
+
+next_def11:                                       ; preds = %next_def8
+  %20 = call i1 @"~match<Kid+>"(i32 %8)
+  br i1 %20, label %current_def12, label %next_def13
+
+current_def12:                                    ; preds = %next_def11
+  br label %exit9
+
+next_def13:                                       ; preds = %next_def11
+  %21 = call i1 @"~match<Base+>"(i32 %8)
+  br i1 %21, label %current_def14, label %next_def15
+
+current_def14:                                    ; preds = %next_def13
+  br label %exit9
+
+next_def15:                                       ; preds = %next_def13
+  unreachable
+
+current_def16:                                    ; preds = %exit9
+  br label %exit18
+
+next_def17:                                       ; preds = %exit9
+  %22 = load i32, ptr @"Grandkid:type_id", align 4
+  %23 = icmp eq i32 %22, %17
+  br i1 %23, label %current_def19, label %next_def20
+
+exit18:                                           ; preds = %current_def23, %current_def21, %current_def19, %current_def16
+  %24 = phi i32 [ 3, %current_def16 ], [ 8, %current_def19 ], [ 3, %current_def21 ], [ 4, %current_def23 ]
+  call void @.2A.Trace.3A..3A.mark.3C.Int32.3E..3A.Nil(i32 %24)
+  %25 = call ptr @.2A.any_base.3C.Bool.2C..20.Bool.2C..20.Bool.3E..3A.Base.2B.(i1 false, i1 false, i1 false)
+  %26 = load i32, ptr %25, align 4
+  %27 = load i32, ptr @"Own:type_id", align 4
+  %28 = icmp eq i32 %27, %26
+  br i1 %28, label %current_def25, label %next_def26
+
+current_def19:                                    ; preds = %next_def17
+  br label %exit18
+
+next_def20:                                       ; preds = %next_def17
+  %29 = call i1 @"~match<Kid+>"(i32 %17)
+  br i1 %29, label %current_def21, label %next_def22
+
+current_def21:                                    ; preds = %next_def20
+  br label %exit18
+
+next_def22:                                       ; preds = %next_def20
+  %30 = call i1 @"~match<Base+>"(i32 %17)
+  br i1 %30, label %current_def23, label %next_def24
+
+current_def23:                                    ; preds = %next_def22
+  br label %exit18
+
+next_def24:                                       ; preds = %next_def22
+  unreachable
+
+current_def25:                                    ; preds = %exit18
+  br label %exit27
+
+next_def26:                                       ; preds = %exit18
+  %31 = load i32, ptr @"Grandkid:type_id", align 4
+  %32 = icmp eq i32 %31, %26
+  br i1 %32, label %current_def28, label %next_def29
+
+exit27:                                           ; preds = %current_def32, %current_def30, %current_def28, %current_def25
+  %33 = phi i32 [ 5, %current_def25 ], [ 2, %current_def28 ], [ 2, %current_def30 ], [ 1, %current_def32 ]
+  call void @.2A.Trace.3A..3A.mark.3C.Int32.3E..3A.Nil(i32 %33)
+  %34 = call ptr @.2A.kid_or_grandkid.3C.Bool.3E..3A.Kid.2B.(i1 true)
+  %35 = load i32, ptr %34, align 4
+  %36 = load i32, ptr @"Grandkid:type_id", align 4
+  %37 = icmp eq i32 %36, %35
+  br i1 %37, label %current_def34, label %next_def35
+
+current_def28:                                    ; preds = %next_def26
+  br label %exit27
+
+next_def29:                                       ; preds = %next_def26
+  %38 = call i1 @"~match<Kid+>"(i32 %26)
+  br i1 %38, label %current_def30, label %next_def31
+
+current_def30:                                    ; preds = %next_def29
+  br label %exit27
+
+next_def31:                                       ; preds = %next_def29
+  %39 = call i1 @"~match<Base+>"(i32 %26)
+  br i1 %39, label %current_def32, label %next_def33
+
+current_def32:                                    ; preds = %next_def31
+  br label %exit27
+
+next_def33:                                       ; preds = %next_def31
+  unreachable
+
+current_def34:                                    ; preds = %exit27
+  br label %exit36
+
+next_def35:                                       ; preds = %exit27
+  %40 = call i1 @"~match<Kid+>"(i32 %35)
+  br i1 %40, label %current_def37, label %next_def38
+
+exit36:                                           ; preds = %current_def37, %current_def34
+  %41 = phi i32 [ 2, %current_def34 ], [ 2, %current_def37 ]
+  call void @.2A.Trace.3A..3A.mark.3C.Int32.3E..3A.Nil(i32 %41)
+  %42 = call ptr @.2A.Kid.5E.Reference.3A..3A.new.3A.Kid()
+  call void @.2A.Trace.3A..3A.mark.3C.Int32.3E..3A.Nil(i32 3)
+  %43 = call ptr @.2A.any_base.3C.Bool.2C..20.Bool.2C..20.Bool.3E..3A.Base.2B.(i1 false, i1 false, i1 true)
+  %44 = load i32, ptr %43, align 4
+  %45 = call ptr @.2A.Base.5E.Reference.3A..3A.new.3A.Base()
+  %46 = load i32, ptr @"Base:type_id", align 4
+  %47 = load i32, ptr @"Own:type_id", align 4
+  %48 = icmp eq i32 %47, %44
+  %49 = load i32, ptr @"Base:type_id", align 4
+  %50 = icmp eq i32 %49, %46
+  %51 = and i1 %48, %50
+  br i1 %51, label %current_def39, label %next_def40
+
+current_def37:                                    ; preds = %next_def35
+  br label %exit36
+
+next_def38:                                       ; preds = %next_def35
+  unreachable
+
+current_def39:                                    ; preds = %exit36
+  br label %exit41
+
+next_def40:                                       ; preds = %exit36
+  %52 = load i32, ptr @"Grandkid:type_id", align 4
+  %53 = icmp eq i32 %52, %44
+  %54 = load i32, ptr @"Base:type_id", align 4
+  %55 = icmp eq i32 %54, %46
+  %56 = and i1 %53, %55
+  br i1 %56, label %current_def42, label %next_def43
+
+exit41:                                           ; preds = %current_def46, %current_def44, %current_def42, %current_def39
+  %57 = phi i32 [ 3, %current_def39 ], [ 8, %current_def42 ], [ 3, %current_def44 ], [ 4, %current_def46 ]
+  call void @.2A.Trace.3A..3A.mark.3C.Int32.3E..3A.Nil(i32 %57)
+  %58 = call i32 @.2A.Trace.3A..3A.digits.3A.Int32()
+  ret i32 %58
+
+current_def42:                                    ; preds = %next_def40
+  br label %exit41
+
+next_def43:                                       ; preds = %next_def40
+  %59 = load i32, ptr @"Kid:type_id", align 4
+  %60 = icmp eq i32 %59, %44
+  %61 = load i32, ptr @"Base:type_id", align 4
+  %62 = icmp eq i32 %61, %46
+  %63 = and i1 %60, %62
+  br i1 %63, label %current_def44, label %next_def45
+
+current_def44:                                    ; preds = %next_def43
+  br label %exit41
+
+next_def45:                                       ; preds = %next_def43
+  %64 = call i1 @"~match<Base+>"(i32 %44)
+  %65 = load i32, ptr @"Base:type_id", align 4
+  %66 = icmp eq i32 %65, %46
+  %67 = and i1 %64, %66
+  br i1 %67, label %current_def46, label %next_def47
+
+current_def46:                                    ; preds = %next_def45
+  br label %exit41
+
+next_def47:                                       ; preds = %next_def45
+  unreachable
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.any_base.3C.Bool.2C..20.Bool.2C..20.Bool.3E..3A.Base.2B.(i1 %first, i1 %second, i1 %third) #0 {
+entry:
+  br i1 %first, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @.2A.Base.5E.Reference.3A..3A.new.3A.Base()
+  br label %exit
+
+else:                                             ; preds = %entry
+  br i1 %second, label %then1, label %else2
+
+exit:                                             ; preds = %exit3, %then
+  %1 = phi ptr [ %0, %then ], [ %3, %exit3 ]
+  ret ptr %1
+
+then1:                                            ; preds = %else
+  %2 = call ptr @.2A.Kid.5E.Reference.3A..3A.new.3A.Kid()
+  br label %exit3
+
+else2:                                            ; preds = %else
+  br i1 %third, label %then4, label %else5
+
+exit3:                                            ; preds = %exit6, %then1
+  %3 = phi ptr [ %2, %then1 ], [ %6, %exit6 ]
+  br label %exit
+
+then4:                                            ; preds = %else2
+  %4 = call ptr @.2A.Grandkid.5E.Reference.3A..3A.new.3A.Grandkid()
+  br label %exit6
+
+else5:                                            ; preds = %else2
+  %5 = call ptr @.2A.Own.5E.Reference.3A..3A.new.3A.Own()
+  br label %exit6
+
+exit6:                                            ; preds = %else5, %then4
+  %6 = phi ptr [ %4, %then4 ], [ %5, %else5 ]
+  br label %exit3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Base.5E.Reference.3A..3A.new.3A.Base() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Base, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Base, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Base, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Base:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Kid.5E.Reference.3A..3A.new.3A.Kid() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Kid, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Kid, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Kid, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Kid:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Grandkid.5E.Reference.3A..3A.new.3A.Grandkid() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Grandkid, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Grandkid, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Grandkid, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Grandkid:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Own.5E.Reference.3A..3A.new.3A.Own() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Own, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Own, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Own, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Own:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+define internal i1 @"~match<Kid+>"(i32 %0) {
+entry:
+  %1 = icmp sge i32 %0, 6
+  %2 = icmp sle i32 %0, 7
+  %3 = and i1 %1, %2
+  ret i1 %3
+}
+
+define internal i1 @"~match<Base+>"(i32 %0) {
+entry:
+  %1 = icmp sge i32 %0, 6
+  %2 = icmp sle i32 %0, 9
+  %3 = and i1 %1, %2
+  ret i1 %3
+}
+
+; Function Attrs: uwtable
+define internal void @.2A.Trace.3A..3A.mark.3C.Int32.3E..3A.Nil(i32 %step) #0 {
+entry:
+  %0 = load i32, ptr @"Trace::digits", align 4
+  %1 = mul i32 %0, 10
+  %2 = add i32 %1, %step
+  store i32 %2, ptr @"Trace::digits", align 4
+  ret void
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.kid_or_grandkid.3C.Bool.3E..3A.Kid.2B.(i1 %first) #0 {
+entry:
+  br i1 %first, label %then, label %else
+
+then:                                             ; preds = %entry
+  %0 = call ptr @.2A.Kid.5E.Reference.3A..3A.new.3A.Kid()
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = call ptr @.2A.Grandkid.5E.Reference.3A..3A.new.3A.Grandkid()
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %2 = phi ptr [ %0, %then ], [ %1, %else ]
+  ret ptr %2
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Trace.3A..3A.digits.3A.Int32() #0 {
+entry:
+  %0 = load i32, ptr @"Trace::digits", align 4
+  ret i32 %0
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }

@@ -1,0 +1,38 @@
+Type: SeminlIvarInit (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: SeminlIvarInit#@kept
+    type: Int32
+  Ivar: SeminlIvarInit#@source
+    type: String
+  Ivar: SeminlIvarInit#@index
+    type: Hash(String, Int32)
+  Ivar: SeminlIvarInit#@slot
+    type: Int32
+  Ivar: SeminlIvarInit#@name
+    type: String
+  Ivar: SeminlIvarInit#@late
+    type: (Float64 | Nil)
+  IvarOrder: [@kept, @source, @index, @slot, @name, @late]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [source : String, kept : Int32]
+    return_type: nil
+  Def: kept
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32
+  Def: later
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [source : String, kept : Int32]
+    return_type: nil

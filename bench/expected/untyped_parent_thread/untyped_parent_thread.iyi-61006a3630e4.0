@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/boundary/new_dead_untyped_branch.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "new_dead_untyped_branch/new_dead_untyped_branch.iyi-16200c313f83" "$@"

@@ -1,0 +1,1 @@
+cc @TMP0@/lower_main_ret_noreturn.o -o @TMP0@/lower_main_ret_noreturn  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

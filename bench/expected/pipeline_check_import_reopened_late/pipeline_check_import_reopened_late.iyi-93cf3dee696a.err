@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_check_import_reopened_late.iyi:8:6
+
+ 8 | puts Late.new.a
+          ^---
+Error: undefined constant Late
+
+`Late` is exported by `pipeline_check_exports/reopen`, and this file has not brought it into scope. Import it by name, `import pipeline_check_exports/reopen::{Late}`, or write it as `PipelineCheckExports::Reopen::Late` (SPEC.md R-2b)

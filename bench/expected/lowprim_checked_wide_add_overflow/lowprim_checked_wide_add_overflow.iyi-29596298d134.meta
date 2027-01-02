@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_checked_wide_add_overflow.cross.x86_64-pc-windows-msvc.ll",
+   "lowprim_checked_wide_add_overflow.iyi-29596298d134.0"
+  ],
+  [
+   "@TMP0@/lowprim_checked_wide_add_overflow.cross.x86_64-pc-windows-msvc.o",
+   "lowprim_checked_wide_add_overflow.iyi-29596298d134.1"
+  ]
+ ]
+}

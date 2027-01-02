@@ -1,0 +1,123 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @"*compare<Float64, Float64>:Int32"(double 1.000000e+00, double 2.000000e+00) #3
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"*compare<Float64, Float64>:Int32"(double %a, double %b) #1 {
+alloca:
+  %__temp_5 = alloca i1, align 1
+  %__temp_4 = alloca i1, align 1
+  %__temp_3 = alloca i1, align 1
+  %__temp_2 = alloca i1, align 1
+  %__temp_1 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = fcmp oeq double %a, %a
+  store i1 %0, ptr %__temp_5, align 1
+  br i1 %0, label %then9, label %else10
+
+then:                                             ; preds = %exit14
+  br label %exit15
+
+else:                                             ; preds = %exit14
+  br label %exit15
+
+then1:                                            ; preds = %exit13
+  %1 = fcmp oge double %b, %a
+  br label %exit14
+
+else2:                                            ; preds = %exit13
+  %2 = load i1, ptr %__temp_1, align 1
+  br label %exit14
+
+then3:                                            ; preds = %exit12
+  %3 = fcmp ogt double %b, %a
+  br label %exit13
+
+else4:                                            ; preds = %exit12
+  %4 = load i1, ptr %__temp_2, align 1
+  br label %exit13
+
+then5:                                            ; preds = %exit11
+  %5 = fcmp ole double %a, %b
+  br label %exit12
+
+else6:                                            ; preds = %exit11
+  %6 = load i1, ptr %__temp_3, align 1
+  br label %exit12
+
+then7:                                            ; preds = %exit
+  %7 = fcmp olt double %a, %b
+  br label %exit11
+
+else8:                                            ; preds = %exit
+  %8 = load i1, ptr %__temp_4, align 1
+  br label %exit11
+
+then9:                                            ; preds = %entry
+  %9 = fcmp une double %a, %b
+  br label %exit
+
+else10:                                           ; preds = %entry
+  %10 = load i1, ptr %__temp_5, align 1
+  br label %exit
+
+exit:                                             ; preds = %else10, %then9
+  %11 = phi i1 [ %9, %then9 ], [ %10, %else10 ]
+  store i1 %11, ptr %__temp_4, align 1
+  br i1 %11, label %then7, label %else8
+
+exit11:                                           ; preds = %else8, %then7
+  %12 = phi i1 [ %7, %then7 ], [ %8, %else8 ]
+  store i1 %12, ptr %__temp_3, align 1
+  br i1 %12, label %then5, label %else6
+
+exit12:                                           ; preds = %else6, %then5
+  %13 = phi i1 [ %5, %then5 ], [ %6, %else6 ]
+  store i1 %13, ptr %__temp_2, align 1
+  br i1 %13, label %then3, label %else4
+
+exit13:                                           ; preds = %else4, %then3
+  %14 = phi i1 [ %3, %then3 ], [ %4, %else4 ]
+  store i1 %14, ptr %__temp_1, align 1
+  br i1 %14, label %then1, label %else2
+
+exit14:                                           ; preds = %else2, %then1
+  %15 = phi i1 [ %1, %then1 ], [ %2, %else2 ]
+  br i1 %15, label %then, label %else
+
+exit15:                                           ; preds = %else, %then
+  %16 = phi i32 [ 101, %then ], [ 0, %else ]
+  ret i32 %16
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

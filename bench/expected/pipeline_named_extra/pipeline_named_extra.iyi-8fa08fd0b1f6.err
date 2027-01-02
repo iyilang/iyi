@@ -1,0 +1,12 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_named_extra.iyi:5:6
+
+ 5 | puts f(1, c: 2)
+          ^
+Error: no parameter named 'c'
+
+Did you mean 'b'?
+
+Overloads are:
+ - f(a, b = 1)

@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/gc_idiom-6a07c701.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "gc_idiom/gc_idiom.iyi--o-e6e6bafc479d" "$@"

@@ -1,0 +1,1 @@
+cc @TMP0@/lower_folded_effects.o -o @TMP0@/lower_folded_effects  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

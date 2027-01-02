@@ -1,0 +1,424 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(Int32 | Nil)" = type { i32, [1 x i64] }
+%"(Bool | Int32)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Int32:type_id" = internal constant i32 12
+@"Bool:type_id" = internal constant i32 23
+@"Nil:type_id" = internal constant i32 0
+@"UnionSlot::value" = global %"(Int32 | Nil)" zeroinitializer
+
+define internal %"(Bool | Int32)" @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %flag = alloca i1, align 1
+  %typed = alloca %"(Bool | Int32)", align 8
+  %from_block = alloca %"(Bool | Int32)", align 8
+  %from_break = alloca %"(Bool | Int32)", align 8
+  %from_def = alloca %"(Bool | Int32)", align 8
+  %narrowed = alloca %"(Int32 | Nil)", align 8
+  %0 = alloca %"(Bool | Int32)", align 8
+  %1 = alloca %"(Bool | Int32)", align 8
+  %2 = alloca %"(Int32 | Nil)", align 8
+  %value = alloca %"(Bool | Int32)", align 8
+  %flag1 = alloca i1, align 1
+  %3 = alloca %"(Bool | Int32)", align 8
+  %4 = alloca %"(Bool | Int32)", align 8
+  %5 = alloca %"(Bool | Int32)", align 8
+  %6 = alloca %"(Bool | Int32)", align 8
+  %7 = alloca %"(Bool | Int32)", align 8
+  %8 = alloca %"(Bool | Int32)", align 8
+  %flag12 = alloca i1, align 1
+  %9 = alloca %"(Bool | Int32)", align 8
+  %10 = alloca %"(Bool | Int32)", align 8
+  %11 = alloca %"(Int32 | Nil)", align 8
+  %12 = alloca %"(Int32 | Nil)", align 8
+  %13 = alloca %"(Bool | Int32)", align 8
+  %14 = alloca %"(Bool | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  store i1 true, ptr %flag, align 1
+  %15 = load i1, ptr %flag, align 1
+  br i1 %15, label %then, label %else
+
+then:                                             ; preds = %entry
+  %16 = load i32, ptr @"Int32:type_id", align 4
+  %17 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 0
+  store i32 %16, ptr %17, align 4
+  %18 = getelementptr inbounds %"(Bool | Int32)", ptr %0, i32 0, i32 1
+  store i32 65, ptr %18, align 4
+  %19 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %19, align 4
+  %20 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %20, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %21 = load i32, ptr @"Bool:type_id", align 4
+  %22 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 0
+  store i32 %21, ptr %22, align 4
+  %23 = getelementptr inbounds %"(Bool | Int32)", ptr %1, i32 0, i32 1
+  store i64 0, ptr %23, align 8
+  %24 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %24, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %25 = phi ptr [ %0, %then ], [ %1, %else ]
+  %26 = load %"(Bool | Int32)", ptr %25, align 8
+  store %"(Bool | Int32)" %26, ptr %typed, align 8
+  %27 = getelementptr inbounds i8, ptr %typed, i64 4
+  store i32 0, ptr %27, align 4
+  %28 = load %"(Bool | Int32)", ptr %typed, align 8
+  call void @.2A.show.3C..28.Bool.20..7C..20.Int32.29..3E..3A.Nil(%"(Bool | Int32)" %28) #1
+  %29 = load i1, ptr %flag, align 1
+  call void @.2A.UnionSlot.3A..3A.put.3C.Bool.3E..3A.Nil(i1 %29) #1
+  %30 = call %"(Int32 | Nil)" @.2A.UnionSlot.3A..3A.get.3A..28.Int32.20..7C..20.Nil.29.() #1
+  store %"(Int32 | Nil)" %30, ptr %2, align 8
+  %31 = load %"(Int32 | Nil)", ptr %2, align 8
+  call void @.2A.show_slot.3C..28.Int32.20..7C..20.Nil.29..2C..20.Int32.3E..3A.Nil(%"(Int32 | Nil)" %31, i32 0) #1
+  %32 = load i1, ptr %flag, align 1
+  store i1 %32, ptr %flag1, align 1
+  %33 = load i1, ptr %flag1, align 1
+  br i1 %33, label %then2, label %else3
+
+then2:                                            ; preds = %exit
+  %34 = load i32, ptr @"Int32:type_id", align 4
+  %35 = getelementptr inbounds %"(Bool | Int32)", ptr %3, i32 0, i32 0
+  store i32 %34, ptr %35, align 4
+  %36 = getelementptr inbounds %"(Bool | Int32)", ptr %3, i32 0, i32 1
+  store i32 67, ptr %36, align 4
+  %37 = getelementptr inbounds i8, ptr %3, i64 4
+  store i32 0, ptr %37, align 4
+  %38 = getelementptr inbounds i8, ptr %3, i64 12
+  store i32 0, ptr %38, align 4
+  br label %exit4
+
+else3:                                            ; preds = %exit
+  %39 = load i32, ptr @"Bool:type_id", align 4
+  %40 = getelementptr inbounds %"(Bool | Int32)", ptr %4, i32 0, i32 0
+  store i32 %39, ptr %40, align 4
+  %41 = getelementptr inbounds %"(Bool | Int32)", ptr %4, i32 0, i32 1
+  store i64 0, ptr %41, align 8
+  %42 = getelementptr inbounds i8, ptr %4, i64 4
+  store i32 0, ptr %42, align 4
+  br label %exit4
+
+exit4:                                            ; preds = %else3, %then2
+  %43 = phi ptr [ %3, %then2 ], [ %4, %else3 ]
+  %44 = load %"(Bool | Int32)", ptr %43, align 8
+  store %"(Bool | Int32)" %44, ptr %value, align 8
+  %45 = getelementptr inbounds i8, ptr %value, i64 4
+  store i32 0, ptr %45, align 4
+  %46 = load %"(Bool | Int32)", ptr %value, align 8
+  call void @.2A.show.3C..28.Bool.20..7C..20.Int32.29..3E..3A.Nil(%"(Bool | Int32)" %46)
+  %47 = load i1, ptr %flag, align 1
+  br i1 %47, label %then5, label %else6
+
+then5:                                            ; preds = %exit4
+  %48 = load i32, ptr @"Int32:type_id", align 4
+  %49 = getelementptr inbounds %"(Bool | Int32)", ptr %5, i32 0, i32 0
+  store i32 %48, ptr %49, align 4
+  %50 = getelementptr inbounds %"(Bool | Int32)", ptr %5, i32 0, i32 1
+  store i32 68, ptr %50, align 4
+  %51 = getelementptr inbounds i8, ptr %5, i64 4
+  store i32 0, ptr %51, align 4
+  %52 = getelementptr inbounds i8, ptr %5, i64 12
+  store i32 0, ptr %52, align 4
+  br label %exit7
+
+else6:                                            ; preds = %exit4
+  %53 = load i32, ptr @"Bool:type_id", align 4
+  %54 = getelementptr inbounds %"(Bool | Int32)", ptr %6, i32 0, i32 0
+  store i32 %53, ptr %54, align 4
+  %55 = getelementptr inbounds %"(Bool | Int32)", ptr %6, i32 0, i32 1
+  store i64 0, ptr %55, align 8
+  %56 = getelementptr inbounds i8, ptr %6, i64 4
+  store i32 0, ptr %56, align 4
+  br label %exit7
+
+exit7:                                            ; preds = %else6, %then5
+  %57 = phi ptr [ %5, %then5 ], [ %6, %else6 ]
+  %58 = load %"(Bool | Int32)", ptr %57, align 8
+  store %"(Bool | Int32)" %58, ptr %from_block, align 8
+  %59 = getelementptr inbounds i8, ptr %from_block, i64 4
+  store i32 0, ptr %59, align 4
+  %60 = load %"(Bool | Int32)", ptr %from_block, align 8
+  call void @.2A.show.3C..28.Bool.20..7C..20.Int32.29..3E..3A.Nil(%"(Bool | Int32)" %60) #1
+  %61 = load i1, ptr %flag, align 1
+  br i1 %61, label %then8, label %else9
+
+then8:                                            ; preds = %exit7
+  %62 = load i32, ptr @"Int32:type_id", align 4
+  %63 = getelementptr inbounds %"(Bool | Int32)", ptr %7, i32 0, i32 0
+  store i32 %62, ptr %63, align 4
+  %64 = getelementptr inbounds %"(Bool | Int32)", ptr %7, i32 0, i32 1
+  store i32 69, ptr %64, align 4
+  %65 = getelementptr inbounds i8, ptr %7, i64 4
+  store i32 0, ptr %65, align 4
+  %66 = getelementptr inbounds i8, ptr %7, i64 12
+  store i32 0, ptr %66, align 4
+  br label %exit10
+
+else9:                                            ; preds = %exit7
+  %67 = load i32, ptr @"Bool:type_id", align 4
+  %68 = getelementptr inbounds %"(Bool | Int32)", ptr %8, i32 0, i32 0
+  store i32 %67, ptr %68, align 4
+  %69 = getelementptr inbounds %"(Bool | Int32)", ptr %8, i32 0, i32 1
+  store i64 0, ptr %69, align 8
+  %70 = getelementptr inbounds i8, ptr %8, i64 4
+  store i32 0, ptr %70, align 4
+  br label %exit10
+
+exit10:                                           ; preds = %else9, %then8
+  %71 = phi ptr [ %7, %then8 ], [ %8, %else9 ]
+  br label %exit11
+
+exit11:                                           ; preds = %exit10
+  %72 = phi ptr [ %71, %exit10 ]
+  %73 = load %"(Bool | Int32)", ptr %72, align 8
+  store %"(Bool | Int32)" %73, ptr %from_break, align 8
+  %74 = getelementptr inbounds i8, ptr %from_break, i64 4
+  store i32 0, ptr %74, align 4
+  %75 = load %"(Bool | Int32)", ptr %from_break, align 8
+  call void @.2A.show.3C..28.Bool.20..7C..20.Int32.29..3E..3A.Nil(%"(Bool | Int32)" %75) #1
+  %76 = load i1, ptr %flag, align 1
+  store i1 %76, ptr %flag12, align 1
+  %77 = load i1, ptr %flag12, align 1
+  br i1 %77, label %then13, label %else14
+
+then13:                                           ; preds = %exit11
+  %78 = load i32, ptr @"Int32:type_id", align 4
+  %79 = getelementptr inbounds %"(Bool | Int32)", ptr %9, i32 0, i32 0
+  store i32 %78, ptr %79, align 4
+  %80 = getelementptr inbounds %"(Bool | Int32)", ptr %9, i32 0, i32 1
+  store i32 70, ptr %80, align 4
+  %81 = getelementptr inbounds i8, ptr %9, i64 4
+  store i32 0, ptr %81, align 4
+  %82 = getelementptr inbounds i8, ptr %9, i64 12
+  store i32 0, ptr %82, align 4
+  br label %exit15
+
+else14:                                           ; preds = %exit11
+  %83 = load i32, ptr @"Bool:type_id", align 4
+  %84 = getelementptr inbounds %"(Bool | Int32)", ptr %10, i32 0, i32 0
+  store i32 %83, ptr %84, align 4
+  %85 = getelementptr inbounds %"(Bool | Int32)", ptr %10, i32 0, i32 1
+  store i64 0, ptr %85, align 8
+  %86 = getelementptr inbounds i8, ptr %10, i64 4
+  store i32 0, ptr %86, align 4
+  br label %exit15
+
+exit15:                                           ; preds = %else14, %then13
+  %87 = phi ptr [ %9, %then13 ], [ %10, %else14 ]
+  %88 = load %"(Bool | Int32)", ptr %87, align 8
+  store %"(Bool | Int32)" %88, ptr %from_def, align 8
+  %89 = getelementptr inbounds i8, ptr %from_def, i64 4
+  store i32 0, ptr %89, align 4
+  %90 = load %"(Bool | Int32)", ptr %from_def, align 8
+  call void @.2A.show.3C..28.Bool.20..7C..20.Int32.29..3E..3A.Nil(%"(Bool | Int32)" %90) #1
+  %91 = getelementptr inbounds %"(Bool | Int32)", ptr %typed, i32 0, i32 0
+  %92 = load i32, ptr %91, align 4
+  %93 = load i32, ptr @"Int32:type_id", align 4
+  %94 = icmp eq i32 %93, %92
+  br i1 %94, label %matches, label %doesnt_match
+
+matches:                                          ; preds = %exit15
+  %95 = getelementptr inbounds %"(Bool | Int32)", ptr %typed, i32 0, i32 1
+  %96 = load i32, ptr %95, align 4
+  %97 = load i32, ptr @"Int32:type_id", align 4
+  %98 = getelementptr inbounds %"(Int32 | Nil)", ptr %12, i32 0, i32 0
+  store i32 %97, ptr %98, align 4
+  %99 = getelementptr inbounds %"(Int32 | Nil)", ptr %12, i32 0, i32 1
+  store i32 %96, ptr %99, align 4
+  %100 = getelementptr inbounds i8, ptr %12, i64 4
+  store i32 0, ptr %100, align 4
+  %101 = getelementptr inbounds i8, ptr %12, i64 12
+  store i32 0, ptr %101, align 4
+  br label %exit16
+
+doesnt_match:                                     ; preds = %exit15
+  %102 = load i32, ptr @"Nil:type_id", align 4
+  %103 = getelementptr inbounds %"(Int32 | Nil)", ptr %11, i32 0, i32 0
+  store i32 %102, ptr %103, align 4
+  %104 = getelementptr inbounds %"(Int32 | Nil)", ptr %11, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %104, align 8
+  %105 = getelementptr inbounds i8, ptr %11, i64 4
+  store i32 0, ptr %105, align 4
+  br label %exit16
+
+exit16:                                           ; preds = %matches, %doesnt_match
+  %106 = phi ptr [ %11, %doesnt_match ], [ %12, %matches ]
+  %107 = load %"(Int32 | Nil)", ptr %106, align 8
+  store %"(Int32 | Nil)" %107, ptr %narrowed, align 8
+  %108 = getelementptr inbounds i8, ptr %narrowed, i64 4
+  store i32 0, ptr %108, align 4
+  %109 = load %"(Int32 | Nil)", ptr %narrowed, align 8
+  call void @.2A.show_slot.3C..28.Int32.20..7C..20.Nil.29..2C..20.Int32.3E..3A.Nil(%"(Int32 | Nil)" %109, i32 6) #1
+  %110 = load i1, ptr %flag, align 1
+  br i1 %110, label %then17, label %else18
+
+then17:                                           ; preds = %exit16
+  %111 = load i32, ptr @"Int32:type_id", align 4
+  %112 = getelementptr inbounds %"(Bool | Int32)", ptr %13, i32 0, i32 0
+  store i32 %111, ptr %112, align 4
+  %113 = getelementptr inbounds %"(Bool | Int32)", ptr %13, i32 0, i32 1
+  store i32 73, ptr %113, align 4
+  %114 = getelementptr inbounds i8, ptr %13, i64 4
+  store i32 0, ptr %114, align 4
+  %115 = getelementptr inbounds i8, ptr %13, i64 12
+  store i32 0, ptr %115, align 4
+  br label %exit19
+
+else18:                                           ; preds = %exit16
+  %116 = load i32, ptr @"Bool:type_id", align 4
+  %117 = getelementptr inbounds %"(Bool | Int32)", ptr %14, i32 0, i32 0
+  store i32 %116, ptr %117, align 4
+  %118 = getelementptr inbounds %"(Bool | Int32)", ptr %14, i32 0, i32 1
+  store i64 0, ptr %118, align 8
+  %119 = getelementptr inbounds i8, ptr %14, i64 4
+  store i32 0, ptr %119, align 4
+  br label %exit19
+
+exit19:                                           ; preds = %else18, %then17
+  %120 = phi ptr [ %13, %then17 ], [ %14, %else18 ]
+  %121 = load %"(Bool | Int32)", ptr %120, align 8
+  ret %"(Bool | Int32)" %121
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  %0 = call %"(Bool | Int32)" @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal void @.2A.show.3C..28.Bool.20..7C..20.Int32.29..3E..3A.Nil(%"(Bool | Int32)" %value) #0 {
+alloca:
+  %local = alloca %"(Bool | Int32)", align 8
+  %value1 = alloca %"(Bool | Int32)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"(Bool | Int32)" %value, ptr %value1, align 8
+  %0 = load %"(Bool | Int32)", ptr %value1, align 8
+  store %"(Bool | Int32)" %0, ptr %local, align 8
+  %1 = getelementptr inbounds i8, ptr %local, i64 4
+  store i32 0, ptr %1, align 4
+  %2 = getelementptr inbounds %"(Bool | Int32)", ptr %local, i32 0, i32 0
+  %3 = load i32, ptr %2, align 4
+  %4 = load i32, ptr @"Int32:type_id", align 4
+  %5 = icmp eq i32 %4, %3
+  br i1 %5, label %then, label %else
+
+then:                                             ; preds = %entry
+  %6 = getelementptr inbounds %"(Bool | Int32)", ptr %local, i32 0, i32 1
+  %7 = load i32, ptr %6, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %8 = phi i32 [ %7, %then ], [ 0, %else ]
+  %9 = call i32 @putchar(i32 %8)
+  ret void
+}
+
+declare i32 @putchar(i32)
+
+; Function Attrs: uwtable
+define internal void @.2A.UnionSlot.3A..3A.put.3C.Bool.3E..3A.Nil(i1 %flag) #0 {
+alloca:
+  %0 = alloca %"(Int32 | Nil)", align 8
+  %1 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = load i32, ptr @"Int32:type_id", align 4
+  %3 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 0
+  store i32 %2, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Int32 | Nil)", ptr %0, i32 0, i32 1
+  store i32 66, ptr %4, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %6, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %7 = load i32, ptr @"Nil:type_id", align 4
+  %8 = getelementptr inbounds %"(Int32 | Nil)", ptr %1, i32 0, i32 0
+  store i32 %7, ptr %8, align 4
+  %9 = getelementptr inbounds %"(Int32 | Nil)", ptr %1, i32 0, i32 1
+  store [1 x i64] zeroinitializer, ptr %9, align 8
+  %10 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %10, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %11 = phi ptr [ %0, %then ], [ %1, %else ]
+  %12 = load %"(Int32 | Nil)", ptr %11, align 8
+  store %"(Int32 | Nil)" %12, ptr @"UnionSlot::value", align 8
+  store i32 0, ptr getelementptr inbounds (i8, ptr @"UnionSlot::value", i64 4), align 4
+  ret void
+}
+
+; Function Attrs: uwtable
+define internal %"(Int32 | Nil)" @.2A.UnionSlot.3A..3A.get.3A..28.Int32.20..7C..20.Nil.29.() #0 {
+entry:
+  %0 = load %"(Int32 | Nil)", ptr @"UnionSlot::value", align 8
+  ret %"(Int32 | Nil)" %0
+}
+
+; Function Attrs: uwtable
+define internal void @.2A.show_slot.3C..28.Int32.20..7C..20.Nil.29..2C..20.Int32.3E..3A.Nil(%"(Int32 | Nil)" %value, i32 %bump) #0 {
+alloca:
+  %local = alloca %"(Int32 | Nil)", align 8
+  %value1 = alloca %"(Int32 | Nil)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store %"(Int32 | Nil)" %value, ptr %value1, align 8
+  %0 = load %"(Int32 | Nil)", ptr %value1, align 8
+  store %"(Int32 | Nil)" %0, ptr %local, align 8
+  %1 = getelementptr inbounds i8, ptr %local, i64 4
+  store i32 0, ptr %1, align 4
+  %2 = getelementptr inbounds %"(Int32 | Nil)", ptr %local, i32 0, i32 0
+  %3 = load i32, ptr %2, align 4
+  %4 = load i32, ptr @"Int32:type_id", align 4
+  %5 = icmp eq i32 %4, %3
+  br i1 %5, label %then, label %else
+
+then:                                             ; preds = %entry
+  %6 = getelementptr inbounds %"(Int32 | Nil)", ptr %local, i32 0, i32 1
+  %7 = load i32, ptr %6, align 4
+  %8 = add i32 %7, %bump
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %9 = phi i32 [ %8, %then ], [ 0, %else ]
+  %10 = call i32 @putchar(i32 %9)
+  ret void
+}
+
+attributes #0 = { uwtable }
+attributes #1 = { noinline }

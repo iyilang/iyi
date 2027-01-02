@@ -1,0 +1,29 @@
+2:3 new(Nil)|2:3 Expressions Fiber
+2:3 new(Nil)|2:3 Assign Fiber
+2:3 new(Nil)|2:3 Call Fiber
+2:3 new(Nil)|2:3 Call Nil
+2:3 new(Nil)|2:3 Var Nil
+2:3 new(Nil)|2:3 RespondsTo Bool
+2:3 new(Nil)|2:3 Path GC:Module
+2:3 initialize(Nil)|3:3 Assign Nil
+2:3 initialize(Nil)|2:18 InstanceVar (Fiber | Nil)
+2:3 initialize(Nil)|2:18 Var Nil
+2:3 new(Fiber)|2:3 Expressions Fiber
+2:3 new(Fiber)|2:3 Assign Fiber
+2:3 new(Fiber)|2:3 Call Fiber
+2:3 new(Fiber)|2:3 Call Fiber
+2:3 new(Fiber)|2:3 Var Fiber
+2:3 new(Fiber)|2:3 RespondsTo Bool
+2:3 new(Fiber)|2:3 Path GC:Module
+2:3 initialize(Fiber)|3:3 Assign Fiber
+2:3 initialize(Fiber)|2:18 InstanceVar (Fiber | Nil)
+2:3 initialize(Fiber)|2:18 Var Fiber
+5:3 next_run=(Nil)|6:5 Assign Nil
+5:3 next_run=(Nil)|6:5 InstanceVar (Fiber | Nil)
+5:3 next_run=(Nil)|6:17 Var Nil
+5:3 next_run=(Fiber)|6:5 Assign Fiber
+5:3 next_run=(Fiber)|6:5 InstanceVar (Fiber | Nil)
+5:3 next_run=(Fiber)|6:17 Var Fiber
+5:3 next_run=((Fiber | Nil))|6:5 Assign (Fiber | Nil)
+5:3 next_run=((Fiber | Nil))|6:5 InstanceVar (Fiber | Nil)
+5:3 next_run=((Fiber | Nil))|6:17 Var (Fiber | Nil)

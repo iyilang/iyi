@@ -1,0 +1,73 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %__temp_1 = alloca i1, align 1
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i128 @minimum()
+  %1 = icmp eq i128 %0, -170141183460469231731687303715884105728
+  store i1 %1, ptr %__temp_1, align 1
+  br i1 %1, label %then1, label %else2
+
+then:                                             ; preds = %exit
+  br label %exit3
+
+else:                                             ; preds = %exit
+  br label %exit3
+
+then1:                                            ; preds = %entry
+  %2 = call i128 @folded()
+  %3 = icmp eq i128 %2, -170141183460469231731687303715884105728
+  br label %exit
+
+else2:                                            ; preds = %entry
+  %4 = load i1, ptr %__temp_1, align 1
+  br label %exit
+
+exit:                                             ; preds = %else2, %then1
+  %5 = phi i1 [ %3, %then1 ], [ %4, %else2 ]
+  br i1 %5, label %then, label %else
+
+exit3:                                            ; preds = %else, %then
+  %6 = phi i32 [ 7, %then ], [ 1, %else ]
+  call void @exit(i32 %6)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define i128 @minimum() #1 {
+entry:
+  ret i128 -170141183460469231731687303715884105728
+}
+
+; Function Attrs: uwtable(sync)
+define i128 @folded() #1 {
+entry:
+  ret i128 -170141183460469231731687303715884105728
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }

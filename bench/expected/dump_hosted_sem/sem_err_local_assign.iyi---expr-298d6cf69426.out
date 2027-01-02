@@ -1,0 +1,1 @@
+ERROR: type must be Int32, not (Bool | Int32)

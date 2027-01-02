@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_ivarinit_struct_conditional.iyi:12:11
+
+ 12 | puts Pair.new(true).left
+                ^--
+Error: instance variable '@left' of Pair must be Int32, not Nil

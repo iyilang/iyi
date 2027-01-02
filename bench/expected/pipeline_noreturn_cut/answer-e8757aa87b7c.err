@@ -1,0 +1,2 @@
+iyi: panic: never
+  at @REPO@/bench/fixtures/pipeline_noreturn_cut.iyi:9

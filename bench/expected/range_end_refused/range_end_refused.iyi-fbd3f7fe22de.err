@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In range_end_refused.iyi:2:13
+
+ 2 | puts {{(1..(-> { 1 })).to_a.size}}
+                 ^
+Error: can't execute ProcLiteral in a macro

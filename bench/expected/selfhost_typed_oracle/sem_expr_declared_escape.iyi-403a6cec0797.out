@@ -1,0 +1,53 @@
+7:1 ClassDef Nil
+8:3 Def Nil
+12:1 Def Nil
+16:1 Def Nil
+22:1 Def Nil
+30:1 Def Nil
+35:1 Def Nil
+41:1 Def Nil
+46:1 Def Nil
+53:1 Assign Nil
+53:1 Var Nil
+53:5 NilLiteral Nil
+54:1 Call String
+54:6 Block Box(Int32 | String)
+54:10 Var Box(Int32 | String)
+55:3 Assign Box(Int32 | String)
+55:3 Var Box(Int32 | String)
+55:7 Call Box(Int32 | String)
+55:9 Var Box(Int32 | String)
+57:1 Assign Box(Int32 | String)
+57:1 Var Box(Int32 | String)
+57:5 Call Box(Int32 | String)
+57:7 BoolLiteral Bool
+58:1 Assign (Int32 | String)
+58:1 Var (Int32 | String)
+58:5 Call (Int32 | String)
+58:11 BoolLiteral Bool
+59:1 TypeDeclaration Int32
+59:1 Var (Int32 | String)
+59:5 Union (Int32 | String)
+59:5 Path Int32
+59:13 Path String
+59:22 NumberLiteral Int32
+60:1 Assign Int32
+60:1 Var Int32
+60:5 NumberLiteral Int32
+61:1 Call Int32
+61:7 Block Int32
+61:10 Var Int32
+61:13 Assign Int32
+61:13 Var Int32
+61:17 Var Int32
+62:1 Assign Box(Int32 | String)
+62:1 Var Box(Int32 | String)
+62:5 Call Box(Int32 | String)
+62:5 Path Box(T).class
+62:13 Var (Int32 | String)
+63:1 Assign Int32
+63:1 Var Int32
+63:5 Call Int32
+64:1 Assign String
+64:1 Var String
+64:5 StringLiteral String

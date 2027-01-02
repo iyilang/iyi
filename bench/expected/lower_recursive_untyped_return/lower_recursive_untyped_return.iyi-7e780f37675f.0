@@ -1,0 +1,255 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%Leaf = type { i32 }
+%A = type { i32 }
+%Nil = type {}
+%SplatN = type { i32, ptr }
+%SplatT = type { i32 }
+%UnionN = type { i32, ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Leaf:type_id" = internal constant i32 13
+@"A:type_id" = internal constant i32 6
+@"SelfN:type_id" = internal constant i32 10
+@"SplatN:type_id" = internal constant i32 11
+@"Err:type_id" = internal constant i32 9
+@"SplatT:type_id" = internal constant i32 7
+@"UnionN:type_id" = internal constant i32 12
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call ptr @.2A.Leaf.5E.Reference.3A..3A.new.3A.Leaf() #3
+  %1 = call ptr @.2A.A.5E.Reference.3A..3A.new.3A.A() #3
+  %2 = call ptr @.2A.R.3A..3A.bound.3C.Node.2B..2C..20..28.Ty.2B..20..7C..20.Nil.29..3E..3A..28.Err.20..7C..20.Ty.2B..29.(ptr %0, ptr %1) #3
+  call void @exit(i32 0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.Leaf.5E.Reference.3A..3A.new.3A.Leaf() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Leaf, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Leaf, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Leaf:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal ptr @.2A.A.5E.Reference.3A..3A.new.3A.A() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%A, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%A, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %A, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"A:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.R.3A..3A.bound.3C.Node.2B..2C..20..28.Ty.2B..20..7C..20.Nil.29..3E..3A..28.Err.20..7C..20.Ty.2B..29.(ptr %node, ptr %owner) #0 {
+alloca:
+  %self_type = alloca %Nil, align 8
+  %receiver = alloca %Nil, align 8
+  %inner = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr %node, align 4
+  %1 = load i32, ptr @"SelfN:type_id", align 4
+  %2 = icmp eq i32 %1, %0
+  br i1 %2, label %then, label %else
+
+then:                                             ; preds = %entry
+  %3 = load %Nil, ptr %self_type, align 1
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %4 = load i32, ptr %node, align 4
+  %5 = load i32, ptr @"SplatN:type_id", align 4
+  %6 = icmp eq i32 %5, %4
+  br i1 %6, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  %7 = getelementptr inbounds %SplatN, ptr %node, i32 0, i32 1
+  %8 = load ptr, ptr %7, align 8
+  %9 = load %Nil, ptr %self_type, align 1
+  %10 = call ptr @.2A.R.3A..3A.bound.3C.Node.2B..2C..20..28.Ty.2B..20..7C..20.Nil.29..2C..20.Nil.3E..3A..28.Err.20..7C..20.Ty.2B..29.(ptr %8, ptr %owner, %Nil zeroinitializer)
+  store ptr %10, ptr %inner, align 8
+  %11 = load ptr, ptr %inner, align 8
+  %12 = load i32, ptr %11, align 4
+  %13 = load i32, ptr @"Err:type_id", align 4
+  %14 = icmp eq i32 %13, %12
+  br i1 %14, label %then3, label %else4
+
+else2:                                            ; preds = %exit
+  %15 = load i32, ptr %node, align 4
+  %16 = load i32, ptr @"UnionN:type_id", align 4
+  %17 = icmp eq i32 %16, %15
+  br i1 %17, label %then5, label %else6
+
+then3:                                            ; preds = %then1
+  %18 = load ptr, ptr %inner, align 8
+  ret ptr %18
+
+else4:                                            ; preds = %then1
+  %19 = call ptr @.2A.SplatT.5E.Reference.3A..3A.new.3A.SplatT()
+  ret ptr %19
+
+then5:                                            ; preds = %else2
+  %20 = load %Nil, ptr %self_type, align 1
+  %21 = call ptr @.2A.R.3A..3A.union.3C.UnionN.2C..20..28.Ty.2B..20..7C..20.Nil.29..2C..20.Nil.3E..3A..28.A.20..7C..20.Err.29.(ptr %node, ptr %owner, %Nil zeroinitializer)
+  ret ptr %21
+
+else6:                                            ; preds = %else2
+  %22 = call ptr @.2A.A.5E.Reference.3A..3A.new.3A.A()
+  ret ptr %22
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.R.3A..3A.bound.3C.Node.2B..2C..20..28.Ty.2B..20..7C..20.Nil.29..2C..20.Nil.3E..3A..28.Err.20..7C..20.Ty.2B..29.(ptr %node, ptr %owner, %Nil %self_type) #0 {
+alloca:
+  %receiver = alloca %Nil, align 8
+  %inner = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr %node, align 4
+  %1 = load i32, ptr @"SelfN:type_id", align 4
+  %2 = icmp eq i32 %1, %0
+  br i1 %2, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %3 = load i32, ptr %node, align 4
+  %4 = load i32, ptr @"SplatN:type_id", align 4
+  %5 = icmp eq i32 %4, %3
+  br i1 %5, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  %6 = getelementptr inbounds %SplatN, ptr %node, i32 0, i32 1
+  %7 = load ptr, ptr %6, align 8
+  %8 = call ptr @.2A.R.3A..3A.bound.3C.Node.2B..2C..20..28.Ty.2B..20..7C..20.Nil.29..2C..20.Nil.3E..3A..28.Err.20..7C..20.Ty.2B..29.(ptr %7, ptr %owner, %Nil zeroinitializer)
+  store ptr %8, ptr %inner, align 8
+  %9 = load ptr, ptr %inner, align 8
+  %10 = load i32, ptr %9, align 4
+  %11 = load i32, ptr @"Err:type_id", align 4
+  %12 = icmp eq i32 %11, %10
+  br i1 %12, label %then3, label %else4
+
+else2:                                            ; preds = %exit
+  %13 = load i32, ptr %node, align 4
+  %14 = load i32, ptr @"UnionN:type_id", align 4
+  %15 = icmp eq i32 %14, %13
+  br i1 %15, label %then5, label %else6
+
+then3:                                            ; preds = %then1
+  %16 = load ptr, ptr %inner, align 8
+  ret ptr %16
+
+else4:                                            ; preds = %then1
+  %17 = call ptr @.2A.SplatT.5E.Reference.3A..3A.new.3A.SplatT()
+  ret ptr %17
+
+then5:                                            ; preds = %else2
+  %18 = call ptr @.2A.R.3A..3A.union.3C.UnionN.2C..20..28.Ty.2B..20..7C..20.Nil.29..2C..20.Nil.3E..3A..28.A.20..7C..20.Err.29.(ptr %node, ptr %owner, %Nil zeroinitializer)
+  ret ptr %18
+
+else6:                                            ; preds = %else2
+  %19 = call ptr @.2A.A.5E.Reference.3A..3A.new.3A.A()
+  ret ptr %19
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.SplatT.5E.Reference.3A..3A.new.3A.SplatT() #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%SplatT, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%SplatT, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %SplatT, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"SplatT:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  ret ptr %3
+}
+
+; Function Attrs: uwtable
+define internal ptr @.2A.R.3A..3A.union.3C.UnionN.2C..20..28.Ty.2B..20..7C..20.Nil.29..2C..20.Nil.3E..3A..28.A.20..7C..20.Err.29.(ptr %node, ptr %owner, %Nil %self_type) #0 {
+alloca:
+  %x = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = getelementptr inbounds %UnionN, ptr %node, i32 0, i32 1
+  %1 = load ptr, ptr %0, align 8
+  %2 = call ptr @.2A.R.3A..3A.bound.3C.Node.2B..2C..20..28.Ty.2B..20..7C..20.Nil.29..2C..20.Nil.3E..3A..28.Err.20..7C..20.Ty.2B..29.(ptr %1, ptr %owner, %Nil zeroinitializer)
+  store ptr %2, ptr %x, align 8
+  %3 = load ptr, ptr %x, align 8
+  %4 = load i32, ptr %3, align 4
+  %5 = load i32, ptr @"Err:type_id", align 4
+  %6 = icmp eq i32 %5, %4
+  br i1 %6, label %then, label %else
+
+then:                                             ; preds = %entry
+  %7 = load ptr, ptr %x, align 8
+  ret ptr %7
+
+else:                                             ; preds = %entry
+  %8 = call ptr @.2A.A.5E.Reference.3A..3A.new.3A.A()
+  ret ptr %8
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

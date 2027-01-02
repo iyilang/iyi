@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_link_framework.o -o @TMP0@/lowcall_link_framework  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi -framework Security

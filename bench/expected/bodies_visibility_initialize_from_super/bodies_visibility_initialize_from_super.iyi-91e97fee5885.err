@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_initialize_from_super.iyi:17:7
+
+ 17 | o.initialize(3)
+        ^---------
+Error: private method 'initialize' called for VisSuperNew

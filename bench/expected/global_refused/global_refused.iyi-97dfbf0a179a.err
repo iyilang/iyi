@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In global_refused.iyi:6:8
+
+ 6 | puts ::pick(1)
+            ^---
+Error: undefined method 'pick' for top-level
+
+`pick` is exported by `main/a`, and this file has not brought it into scope. Import it by name, `import main/a::{pick}`, or call it as `Main::A.pick` (SPEC.md R-2b)

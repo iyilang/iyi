@@ -1,0 +1,38 @@
+Expressions keyword=none
+  Def name="unreachable"
+    return_type:
+      Path names=Nil global=false
+    body:
+      Nop
+  Def name="never_reached"
+    return_type:
+      Path names=Nil global=false
+    body:
+      Nop
+  Def name="calculate"
+    args:
+      Arg name="x"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Path names=Int32 global=false
+    body:
+      If ternary=false
+        cond:
+          Call name=">"
+            obj:
+              Var name="x"
+            args:
+              NumberLiteral value="0" kind=i32
+        then:
+          Expressions keyword=none
+            Return
+              Var name="x"
+        else:
+          Expressions keyword=none
+            Return
+              Call name="-"
+                obj:
+                  NumberLiteral value="0" kind=i32
+                args:
+                  Var name="x"

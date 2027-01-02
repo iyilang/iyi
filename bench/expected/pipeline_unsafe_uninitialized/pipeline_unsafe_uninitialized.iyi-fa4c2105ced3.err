@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_unsafe_uninitialized.iyi:4:1
+
+ 4 | count = uninitialized Int32
+     ^
+Error: `uninitialized Int32` is a value nothing has written, and a reference read from it points anywhere, and `bench/fixtures/pipeline_unsafe_uninitialized.iyi` is not marked unsafe. Give it a value, or make it nilable, or, if this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

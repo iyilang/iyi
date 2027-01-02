@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_check_bang_no_error.iyi:7:11
+
+ 7 | first = read_port(path)!
+             ^
+Error: `!` has no error to propagate: no member of Int32 implements `Error`. `!` is for a union with an error member — see SPEC.md III.1

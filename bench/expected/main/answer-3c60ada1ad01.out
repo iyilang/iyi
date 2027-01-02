@@ -1,0 +1,43 @@
+3
+box
+1
+2
+NamedTuple(z: Int32)
+3
+small
+2
+3
+big
+6
+7
+6
+[2, 1]
+3
+1..5
+[1, 2]
+12
+12
+do
+  {% if true %}
+    1
+  {% end %}
+  {{ 3 }}
+  {%
+    x = 1
+    y = 2
+  %}
+  {% unless false %}5{% else %}6{% end %}
+end
+do
+  puts({ {1, 2} => 3 }, {
+    one: 1,
+
+    two: 2,
+  })
+
+  1
+
+
+  def f(x : Int32 = 1, @[Tag] to y : Int32 = 2) : Nil forall T
+  end
+end

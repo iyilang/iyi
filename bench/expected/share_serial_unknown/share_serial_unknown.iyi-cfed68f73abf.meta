@@ -1,0 +1,21 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/parallel_int.hosted",
+   "share_serial_unknown.iyi-cfed68f73abf.0"
+  ],
+  [
+   "@TMP0@/boundary/parallel_int.hosted.txt",
+   "share_serial_unknown.iyi-cfed68f73abf.1"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.hosted",
+   "share_serial_unknown.iyi-cfed68f73abf.2"
+  ],
+  [
+   "@TMP0@/boundary/plain_self_keyword.hosted.txt",
+   "share_serial_unknown.iyi-cfed68f73abf.3"
+  ]
+ ]
+}

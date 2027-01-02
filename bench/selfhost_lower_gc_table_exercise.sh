@@ -11,7 +11,7 @@ if [ -z "$PY" ]; then
 fi
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
-IYI="$REPO/bin/iyi"
+IYI="$REPO/bench/lib/hosted"
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 trap 'rm -rf "$WORK"' EXIT
@@ -23,7 +23,7 @@ if ! "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/hos
   exit 1
 fi
 triple="$(awk -F '"' '/^target triple/ { print $2; exit }' "$WORK/host.ll")"
-if ! CRYSTAL_PATH="$REPO_NATIVE/src" "${CRYSTAL:-crystal}" build -Di_know_what_im_doing -o "$WORK_NATIVE/oracle$EXE" "$REPO_NATIVE/bench/selfhost_lower_types_oracle.cr" > "$WORK/oracle-build.log" 2>&1; then
+if ! CRYSTAL_PATH="$REPO_NATIVE/src" "$REPO/bench/lib/hosted" build -Di_know_what_im_doing -o "$WORK_NATIVE/oracle$EXE" "$REPO_NATIVE/bench/selfhost_lower_types_oracle.cr" > "$WORK/oracle-build.log" 2>&1; then
   echo 'FAIL: hosted type oracle did not compile'
   cat "$WORK/oracle-build.log"
   exit 1

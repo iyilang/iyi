@@ -1,0 +1,10 @@
+3:1 ImportDecl Nil
+1:1 ModuleDef Nil
+1:1 Expressions S1hScope::Box::Box(S1hScope::Box::Item)
+1:1 Extend Nil
+3:1 UsingDecl Nil
+5:1 Assign S1hScope::Box::Box(S1hScope::Box::Item)
+5:1 Var S1hScope::Box::Box(S1hScope::Box::Item)
+5:9 Call S1hScope::Box::Box(S1hScope::Box::Item)
+5:9 Call S1hScope::BoxUser::BoxUser
+5:9 Path S1hScope::BoxUser::BoxUser.class

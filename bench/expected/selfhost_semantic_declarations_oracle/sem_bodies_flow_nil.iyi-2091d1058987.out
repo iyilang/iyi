@@ -1,0 +1,30 @@
+Def: check_nil
+  visibility: public
+  abstract: false
+  args: [x : Item | Nil]
+  return_type: nil
+Def: check_not
+  visibility: public
+  abstract: false
+  args: [x : Item | Nil]
+  return_type: nil
+Def: check_unless
+  visibility: public
+  abstract: false
+  args: [x : Item | Nil]
+  return_type: nil
+Def: maybe_item
+  visibility: public
+  abstract: false
+  args: [flag : Bool]
+  return_type: Item | Nil
+Type: Item (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: score
+    visibility: public
+    abstract: false
+    args: []
+    return_type: Int32

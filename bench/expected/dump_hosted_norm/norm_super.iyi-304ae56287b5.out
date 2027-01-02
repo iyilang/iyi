@@ -1,0 +1,41 @@
+Expressions keyword=none
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Base global=false
+    body:
+      Def name="run" splat=1
+        args:
+          Arg name="id"
+            restriction:
+              Path names=Int32 global=false
+          Arg name="args"
+        double_splat:
+          Arg name="opts"
+        return_type:
+          Path names=Nil global=false
+        body:
+          Nop
+  ClassDef struct=false abstract=false
+    name:
+      Path names=Derived global=false
+    superclass:
+      Path names=Base global=false
+    body:
+      Def name="run" splat=1
+        args:
+          Arg name="id"
+            restriction:
+              Path names=Int32 global=false
+          Arg name="args"
+        double_splat:
+          Arg name="opts"
+        return_type:
+          Path names=Nil global=false
+        body:
+          Call name="super"
+            args:
+              Var name="id"
+              Splat
+                Var name="args"
+              DoubleSplat
+                Var name="opts"

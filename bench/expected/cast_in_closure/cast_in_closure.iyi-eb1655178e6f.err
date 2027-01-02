@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In cast_in_closure.iyi:3:15
+
+ 3 | kept = -> { held.as(Int32) }
+                 ^
+Error: can't cast (Float64 | String) to Int32

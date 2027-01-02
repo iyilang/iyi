@@ -1,0 +1,1 @@
+cc @TMP0@/lowcall_dispatch_inherited_sibling.o -o @TMP0@/lowcall_dispatch_inherited_sibling  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

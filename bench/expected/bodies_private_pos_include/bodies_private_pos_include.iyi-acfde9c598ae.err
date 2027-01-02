@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_private_pos_include.iyi:13:11
+
+ 13 | include TcPos::Mod
+              ^---------
+Error: private constant TcPos::Mod referenced

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_err_unexported_path_macro.iyi:10:27
+
+ 10 | SemErrUnexportedPathMacro.twice(3)
+                                ^----
+Error: SemErrUnexportedPathMacro does not export 'twice', and a qualified name reaches only what a module exports, from inside it too: write `twice` here, or mark it `pub` — see SPEC.md R-2

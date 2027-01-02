@@ -1,0 +1,7 @@
+(Int32 | String)
+(Int32 | Nil)
+(Char | Float64)
+false
+false
+(Int32 | String)
+Int32

@@ -1,0 +1,59 @@
+{1, "s"}
+Tuple(Int32 | String, Int32 | String)
+Tuple(Int32 | Nil, Int32 | Nil)
+(Float64 | Int32 | Nil) 1
+(Float64 | Int32 | Nil) 
+Array(Float64 | Int32 | Nil) [2.5]
+(Char | Float64 | String)
+(Char | Float64 | String)
+1.5
+left with (Char | String)
+1
+s
+{ {1}, {"s"} }
+[1, "t"]
+Tuple(Int32 | String | Nil, Int32 | String | Nil)
+{nil, 1}
+(Int32 | String | Nil)
+(Array(Int32 | String) | Tuple(Int32 | String) | Nil)
+
+{1}
+["s"]
+(Array(Int32 | Nil) | String)
+[1]
+none
+(Array(Int32 | Nil) | Int32)
+[nil]
+[1]
+(Array(Int32) | Char | Float64 | Int32 | String | Nil)
+1
+(Array(Int32) | Char | Float64 | String | Nil)
+s
+Array(Int32 | String)
+Array(Int32 | String)
+Array(Int32 | String)
+Array(Int32 | String)
+Array(Int32 | String)
+Array(Int32 | String)
+Array(Int32 | String)
+Array(Int32 | String)
+Array(Int32 | String)
+Array(Int32 | String)
+(Array(Int32 | String) | Int32)
+(Array(Int32 | String) | Int32)
+(Array(Int32 | String) | Int32)
+(Array(Int32 | String) | Int32)
+(Int32 | String)
+(Int32 | String)
+(Tuple(Array(Int32 | Nil)) | Nil)
+{[0]}
+(Int32 | String | UInt32)
+4
+UInt32
+(Char | String | Tuple(Int32, Float64) | Nil)
+{1, 2.5}
+c
+s
+(String | UInt32 | Nil)
+true
+UInt32

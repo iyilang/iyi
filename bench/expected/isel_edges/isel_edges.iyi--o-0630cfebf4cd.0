@@ -1,0 +1,2 @@
+#!/bin/sh
+IYI_RECORD_REAL='@TMP0@/diff/exe/overflow_loop-dd9f4ce5.hosted.recorded-real' exec "/usr/bin/python3" "@REPO@/bench/lib/recorded.py" run "overflow_loop/overflow_loop.iyi--o-dc4499581957" "$@"

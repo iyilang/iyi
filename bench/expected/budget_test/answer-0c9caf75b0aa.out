@@ -1,0 +1,9 @@
+ok - three objects are three allocations
+ok - a built string is an allocation
+ok - a budget passes at the count and fails below it
+ok - the count is the same every time
+ok - nothing allocated is zero
+ok - a collection in the block changes no count
+ok - what tasks on other cores allocate is counted
+ok - a program that reads files is counted
+8 named tests: 8 passed, 0 failed

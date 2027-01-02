@@ -1,0 +1,5 @@
+In unsafe_lib.iyi:2:1
+
+ 2 | lib LibRandom
+     ^
+Error: `lib LibRandom` declares C functions the compiler does not check, and `unsafe_lib.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe("...")]` (SPEC.md III.13)

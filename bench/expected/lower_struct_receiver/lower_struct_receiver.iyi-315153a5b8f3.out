@@ -1,0 +1,1 @@
+cc @TMP0@/lower_struct_receiver.o -o @TMP0@/lower_struct_receiver  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,1 @@
+cc @TMP0@/block_union.o -o @TMP0@/block_union  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

@@ -1,0 +1,9 @@
+1:1 Def Nil
+5:1 Call Int32
+5:10 Block Int32
+5:13 Var Int32
+5:16 Var Int32
+6:1 Call Bool
+6:10 Block Bool
+6:13 Var Int32
+6:16 BoolLiteral Bool

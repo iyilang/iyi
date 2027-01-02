@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_visibility_unit/app/selftype.iyi:10:3
+
+ 10 | App::Selftype::Inner.new.v + 1
+      ^-------------------
+Error: App::Selftype does not export App::Selftype::Inner, and a qualified name reaches only what a module exports, from inside it too: write `Inner` here, or mark it `pub` — see SPEC.md R-2

@@ -1,0 +1,5 @@
+In bench/fixtures/compile_def_parens_refused.iyi:3:9
+
+ 3 | def x y
+           ^
+Error: unexpected token: "y" (parentheses are mandatory for def parameters)

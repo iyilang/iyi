@@ -1,0 +1,9 @@
+1:1 ClassDef Nil
+2:3 Def Nil
+7:1 Assign Int32
+7:1 Var Int32
+7:5 Call Int32
+7:5 Generic Box(Int32).class
+7:5 Path Box(T).class
+7:9 Path Int32
+7:21 NumberLiteral Int32

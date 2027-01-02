@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_hook_effect_class_broken.iyi:2:1
+
+ 2 | @[Effect(:file_read)]
+     ^
+Error: @[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)

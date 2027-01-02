@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/thread_local_guessed.hosted",
+   "union_lock.iyi-c42565e1560e.0"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_guessed.hosted.txt",
+   "union_lock.iyi-c42565e1560e.1"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_struct.hosted",
+   "union_lock.iyi-c42565e1560e.2"
+  ],
+  [
+   "@TMP0@/boundary/thread_local_struct.hosted.txt",
+   "union_lock.iyi-c42565e1560e.3"
+  ],
+  [
+   "@TMP0@/boundary/union_lock_second.iyi",
+   "union_lock.iyi-c42565e1560e.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/union_lock.hosted"
+}

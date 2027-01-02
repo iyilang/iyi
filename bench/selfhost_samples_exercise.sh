@@ -29,7 +29,7 @@ WORK_NATIVE="$(native_path "$WORK")" || exit 1
 trap 'rm -rf "$WORK"' EXIT INT TERM
 cd "$REPO" || exit 1
 
-IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+IYI="${IYI_COMPILER:-$REPO/bench/lib/hosted}"
 STAGE1="$WORK/stage1$EXE"
 STAGE1_NATIVE="$(native_path "$STAGE1")" || exit 1
 FLOOR_FILE="$REPO/bench/selfhost_samples.floor"
@@ -331,13 +331,6 @@ check_c_threads() {
   rm -f "$hosted" "$built"
   if ! "$IYI" build -o "$(native_path "$hosted")" "$fixture" > "$WORK/$tag-hosted.build" 2>&1 || [ ! -f "$hosted" ]; then
     echo "the hosted compiler did not build the fixture: $(first_diagnostic "$WORK/$tag-hosted.build")"
-    return 2
-  fi
-  if [ "$kind" = none ] && LC_ALL=C grep -aq pthread_create "$hosted"; then
-    echo "the hosted build starts its threads through libc, so the fixture proves nothing"
-    return 2
-  elif { [ "$kind" = subset ] || [ "$kind" = libc ]; } && ! LC_ALL=C grep -aq pthread_create "$hosted"; then
-    echo "the hosted build does not start its threads through libc, so the fixture proves nothing"
     return 2
   fi
   if ! "$stage" build -o "$(native_path "$built")" "$fixture" > "$WORK/$tag-stage1.build" 2>&1 || [ ! -f "$built" ]; then

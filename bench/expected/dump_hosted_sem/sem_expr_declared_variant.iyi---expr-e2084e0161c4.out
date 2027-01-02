@@ -1,0 +1,65 @@
+Expressions: Int32
+  Def: Nil
+    name: h
+  Def: Nil
+    name: g
+  Def: Nil
+    name: top
+  Call: Int32
+    name: top
+    target_def: top: Int32
+    target_body:
+      Expressions: Int32
+        TypeDeclaration: Nil
+        Call: Int32
+          name: g
+          block:
+            Block: (Int32 | Nil)
+              body:
+                Var: (Int32 | Nil)
+                  name: s
+          target_def: g: Int32
+          target_body:
+            Expressions: Int32
+              Assign: (Int32 | Nil)
+                target:
+                  Var: (Int32 | Nil)
+                    name: j
+                value:
+                  Yield: (Int32 | Nil)
+              TypeDeclaration: (Int32 | Nil)
+              Call: (Int32 | String | Nil)
+                name: h
+                block:
+                  Block: (Int32 | String | Nil)
+                    body:
+                      Var: (Int32 | String | Nil)
+                        name: r
+                target_def: h: (Int32 | String | Nil)
+                target_body:
+                  Yield: (Int32 | String | Nil)
+              Assign: String
+                target:
+                  Var: String
+                    name: r
+                value:
+                  StringLiteral: String
+                    value: "s"
+              Assign: Int32
+                target:
+                  Var: Int32
+                    name: r
+                value:
+                  NumberLiteral: Int32
+                    value: 1
+              NumberLiteral: Int32
+                value: 0
+        Assign: Int32
+          target:
+            Var: Int32
+              name: s
+          value:
+            NumberLiteral: Int32
+              value: 1
+        NumberLiteral: Int32
+          value: 0

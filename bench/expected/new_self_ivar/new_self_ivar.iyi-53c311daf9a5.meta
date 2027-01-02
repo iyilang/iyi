@@ -1,0 +1,17 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_assigned_in_proc.hosted.txt",
+   "new_self_ivar.iyi-53c311daf9a5.0"
+  ],
+  [
+   "@TMP0@/boundary/new_assigned_inside.hosted.txt",
+   "new_self_ivar.iyi-53c311daf9a5.1"
+  ],
+  [
+   "@TMP0@/boundary/new_in_loop.hosted.txt",
+   "new_self_ivar.iyi-53c311daf9a5.2"
+  ]
+ ]
+}

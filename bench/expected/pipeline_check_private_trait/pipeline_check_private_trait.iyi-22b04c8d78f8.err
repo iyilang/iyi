@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_check_private_trait.iyi:4:3
+
+ 4 | private trait Doubler
+     ^
+Error: can't apply visibility modifier

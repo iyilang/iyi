@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/gparent_undefined_proc.iyi:3:16
+
+ 3 | f = ->(x : U) { 1 }
+                ^
+Error: undefined constant U

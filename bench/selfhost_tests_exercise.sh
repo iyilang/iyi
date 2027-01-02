@@ -13,7 +13,7 @@ WORK="$(mktemp -d)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
-BOOTSTRAP="$REPO/bin/iyi"
+BOOTSTRAP="$REPO/bench/lib/hosted"
 STAGE1="$REPO/.build/iyi-stage1-tests$EXE"
 ENTRY="$REPO/src/compiler/stage1.iyi"
 ORIGINAL_PATH="$PATH"

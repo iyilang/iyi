@@ -1,0 +1,28 @@
+Expressions keyword=none
+  Call name="assert_true"
+    args:
+      MacroExpression output=true
+        Call name="=="
+          obj:
+            NumberLiteral value="1" kind=i32
+          args:
+            NumberLiteral value="1" kind=i32
+      StringLiteral value="x"
+  Call name="f"
+    args:
+      MacroExpression output=true
+        Call name="=="
+          obj:
+            NumberLiteral value="1" kind=i32
+          args:
+            NumberLiteral value="1" kind=i32
+  Call name="f"
+    args:
+      NumberLiteral value="6" kind=i32
+  Call name="f"
+    args:
+      StringLiteral value="@REPO@/bench/fixtures/syntax_call_arg_starts.iyi"
+  Call name="f"
+    args:
+      NumberLiteral value="1" kind=i32
+      NumberLiteral value="8" kind=i32

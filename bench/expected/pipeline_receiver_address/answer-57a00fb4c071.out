@@ -1,0 +1,12 @@
+paren 1 100
+if 3 11 200 1
+case 3 2
+and 3 12
+assign 4 3
+owners 100 1 1 6
+5
+copies 4 5 4
+cast 400 5
+macro 6
+yield 8 500
+declare 9 8

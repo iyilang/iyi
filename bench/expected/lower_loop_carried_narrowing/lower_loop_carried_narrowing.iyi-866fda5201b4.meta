@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lower_loop_carried_narrowing.cross.x86_64-pc-windows-msvc.ll",
+   "lower_loop_carried_narrowing.iyi-866fda5201b4.0"
+  ],
+  [
+   "@TMP0@/lower_loop_carried_narrowing.cross.x86_64-pc-windows-msvc.o",
+   "lower_loop_carried_narrowing.iyi-866fda5201b4.1"
+  ]
+ ]
+}

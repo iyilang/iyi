@@ -1,0 +1,29 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/in_box_local.iyi",
+   "owning_module_helper.iyi-e5becc5b313d.0"
+  ],
+  [
+   "@TMP0@/boundary/in_share_local.iyi",
+   "owning_module_helper.iyi-e5becc5b313d.1"
+  ],
+  [
+   "@TMP0@/boundary/module_function_name.iyi",
+   "owning_module_helper.iyi-e5becc5b313d.2"
+  ],
+  [
+   "@TMP0@/boundary/untyped_operand_block.hosted",
+   "owning_module_helper.iyi-e5becc5b313d.3"
+  ],
+  [
+   "@TMP0@/boundary/untyped_operand_block.hosted.txt",
+   "owning_module_helper.iyi-e5becc5b313d.4"
+  ],
+  [
+   "@TMP0@/boundary/untyped_operand_block.native-boundary-compiler",
+   "owning_module_helper.iyi-e5becc5b313d.5.gz"
+  ]
+ ],
+ "program": "@TMP0@/boundary/owning_module_helper.hosted"
+}

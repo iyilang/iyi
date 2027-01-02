@@ -1,0 +1,4 @@
+site 0 MacroExpression 3:11 text="\"my_func\""
+site 1 MacroExpression 4:16 text="100"
+site 2 MacroExpression 5:16 text="3"
+output text="  {\n    name: \"my_func\",\n    first_arg: 100,\n    arg_count: 3\n  }\n"

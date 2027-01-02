@@ -1,0 +1,19 @@
+In range_end_refused.iyi:2:6
+
+ 2 | puts {{(1..(-> { 1 })).to_a.size}}
+          ^
+Error: expanding macro
+
+
+In range_end_refused.iyi:2:24
+
+ 2 | puts {{(1..(-> { 1 })).to_a.size}}
+                            ^---
+Error: can't execute ProcLiteral in a macro
+
+
+In range_end_refused.iyi:2:13
+
+ 2 | puts {{(1..(-> { 1 })).to_a.size}}
+                 ^
+Error: can't execute ProcLiteral in a macro

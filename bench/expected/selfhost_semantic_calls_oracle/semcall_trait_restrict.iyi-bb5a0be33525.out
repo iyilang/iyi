@@ -1,0 +1,6 @@
+take(1) => none
+take("a") => main::take(String) -> Int32 [cover all]
+take(1, 2) => none
+Box.make().size(3) => none
+take(1) => error: expected argument #1 to 'take' to be Greet or String, not Int32
+take(true) => error: expected argument #1 to 'take' to be Greet or String, not Bool

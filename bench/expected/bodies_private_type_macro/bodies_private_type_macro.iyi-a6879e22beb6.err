@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_private_type_macro.iyi:19:6
+
+ 19 | puts TcMade::Inn.new.inner
+           ^----------
+Error: private constant TcMade::Inn referenced

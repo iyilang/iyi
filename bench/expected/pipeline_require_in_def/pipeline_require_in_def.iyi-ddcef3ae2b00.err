@@ -1,0 +1,16 @@
+There was a problem expanding macro 'macro_110905796840160'
+
+Code in bench/fixtures/pipeline_require_in_def.iyi:5:3
+
+ 5 | {% begin %}
+     ^
+Called macro defined in bench/fixtures/pipeline_require_in_def.iyi:5:3
+
+ 5 | {% begin %}
+
+Which expanded to:
+
+   1 | 
+ > 2 |     require "./pipeline_require_again/r"
+           ^
+Error: can't require inside def

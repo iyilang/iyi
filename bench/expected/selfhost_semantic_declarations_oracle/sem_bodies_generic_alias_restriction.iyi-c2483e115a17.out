@@ -1,0 +1,15 @@
+Def: alias_accept
+  visibility: public
+  abstract: false
+  args: [value : AliasBag(UInt8), values : Hash(String, AliasBytes)]
+  return_type: Int32
+Type: AliasBag (struct)
+  visibility: public
+  abstract: false
+  type_vars: [T]
+  superclass: Struct
+  parents: [Struct]
+Type: AliasBytes (alias)
+  visibility: public
+  abstract: false
+  aliased_type: AliasBag(UInt8)

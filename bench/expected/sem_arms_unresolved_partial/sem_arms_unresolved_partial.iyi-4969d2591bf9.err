@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/sem_arms_unresolved_partial.iyi:1:21
+
+ 1 | def consume(value : MissingType) : Int32
+                         ^----------
+Error: undefined constant MissingType

@@ -1,0 +1,25 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/sdef_block_reassigned.iyi",
+   "sdef_trusted_block.iyi-afccc9b4b1e7.0"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_int.native-boundary-compiler",
+   "sdef_trusted_block.iyi-afccc9b4b1e7.1.gz"
+  ],
+  [
+   "@TMP0@/boundary/sdef_elements_twin.hosted.txt",
+   "sdef_trusted_block.iyi-afccc9b4b1e7.2"
+  ],
+  [
+   "@TMP0@/boundary/sdef_forwarded.hosted.txt",
+   "sdef_trusted_block.iyi-afccc9b4b1e7.3"
+  ],
+  [
+   "@TMP0@/boundary/sdef_inner_box.iyi",
+   "sdef_trusted_block.iyi-afccc9b4b1e7.4"
+  ]
+ ],
+ "program": "@TMP0@/boundary/sdef_trusted_block.hosted"
+}

@@ -1,0 +1,1 @@
+cc @TMP0@/oracle-macho.o -o @TMP0@/oracle-macho  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

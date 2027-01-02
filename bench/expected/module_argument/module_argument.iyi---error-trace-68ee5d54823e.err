@@ -1,0 +1,8 @@
+In module_argument.iyi:7:13
+
+ 7 | puts double("2")
+                 ^
+Error: expected argument #1 to 'ModuleArgument.double' to be Int32, not String
+
+Overloads are:
+ - ModuleArgument#double(count : Int32)

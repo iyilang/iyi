@@ -1,0 +1,22 @@
+In instance_variable_near.iyi:5:3
+
+ 5 | def step : Int32
+     ^---
+Error: instantiating 'Counter#step()'
+
+
+In instance_variable_near.iyi:6:16
+
+ 6 | @current = @curent + 1
+                ^------
+Error: can't infer the type of instance variable '@curent' of Counter
+
+Did you mean '@current'?
+
+Could you add a type annotation like this
+
+    class Counter
+      @curent : Type
+    end
+
+replacing `Type` with the expected type of `@curent`?

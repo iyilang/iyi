@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_block_nil_upcast.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_block_nil_upcast.iyi-4a44466fffdd.0"
+  ],
+  [
+   "@TMP0@/lowcall_block_nil_upcast.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_block_nil_upcast.iyi-4a44466fffdd.1"
+  ]
+ ]
+}

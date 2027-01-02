@@ -1,0 +1,41 @@
+{
+ "rc": 1,
+ "files": [
+  [
+   "@TMP0@/boundary/new_assigned_after.hosted.txt",
+   "new_in_loop.iyi-5896e1789de0.0"
+  ],
+  [
+   "@TMP0@/boundary/new_assigned_in_proc.hosted.txt",
+   "new_in_loop.iyi-5896e1789de0.1"
+  ],
+  [
+   "@TMP0@/boundary/new_assigned_inside.hosted.txt",
+   "new_in_loop.iyi-5896e1789de0.2"
+  ],
+  [
+   "@TMP0@/boundary/new_in_loop.hosted.txt",
+   "new_in_loop.iyi-5896e1789de0.3"
+  ],
+  [
+   "@TMP0@/boundary/new_self_call.iyi",
+   "new_in_loop.iyi-5896e1789de0.4"
+  ],
+  [
+   "@TMP0@/boundary/new_self_ivar.hosted.txt",
+   "new_in_loop.iyi-5896e1789de0.5"
+  ],
+  [
+   "@TMP0@/boundary/new_self_ivar.iyi",
+   "new_in_loop.iyi-5896e1789de0.6"
+  ],
+  [
+   "@TMP0@/boundary/new_self_keyword.iyi",
+   "new_in_loop.iyi-5896e1789de0.7"
+  ],
+  [
+   "@TMP0@/boundary/new_self_share.iyi",
+   "new_in_loop.iyi-5896e1789de0.8"
+  ]
+ ]
+}

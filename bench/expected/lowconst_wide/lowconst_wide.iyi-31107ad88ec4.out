@@ -1,0 +1,1 @@
+cc @TMP0@/lowconst_wide.o -o @TMP0@/lowconst_wide  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

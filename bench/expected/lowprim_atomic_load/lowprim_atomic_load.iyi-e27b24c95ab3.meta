@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowprim_atomic_load.ll",
+   "lowprim_atomic_load.iyi-e27b24c95ab3.0"
+  ],
+  [
+   "@TMP0@/lowprim_atomic_load.o",
+   "lowprim_atomic_load.iyi-e27b24c95ab3.1"
+  ]
+ ]
+}

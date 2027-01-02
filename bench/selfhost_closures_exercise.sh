@@ -18,7 +18,7 @@ else
   PRELUDE_PATH="$REPO_NATIVE/bench/fixtures/semclos_prelude:$REPO_NATIVE/src"
 fi
 export CRYSTAL_PATH="$REPO_NATIVE/src" IYI_CONFIG_PATH="$REPO_NATIVE/src" IYI_PATH="$REPO_NATIVE/src"
-HOSTED_COMPILER="$REPO/bin/crystal"
+HOSTED_COMPILER="$REPO/bench/lib/hosted"
 HOST_LLVM_CONFIG="${LLVM_CONFIG:-$(command -v llvm-config || true)}"
 ORACLE="$WORK/oracle$EXE"
 PORT="$WORK/port$EXE"
@@ -31,7 +31,7 @@ if ! LLVM_CONFIG="$HOST_LLVM_CONFIG" "$HOSTED_COMPILER" build -Di_know_what_im_d
 fi
 build_port() {
   rm -f "$PORT"
-  "$REPO/bin/iyi" build -o "$WORK_NATIVE/port$EXE" "$REPO_NATIVE/bench/selfhost_closures_exercise.iyi" > "$WORK/port.log" 2>&1 && [ -x "$PORT" ] || { awk 'NR<=30' "$WORK/port.log"; return 1; }
+  "$REPO/bench/lib/hosted" build -o "$WORK_NATIVE/port$EXE" "$REPO_NATIVE/bench/selfhost_closures_exercise.iyi" > "$WORK/port.log" 2>&1 && [ -x "$PORT" ] || { awk 'NR<=30' "$WORK/port.log"; return 1; }
 }
 build_port || exit 1
 if ! "$PORT" > "$WORK/self-check.log" 2>&1; then

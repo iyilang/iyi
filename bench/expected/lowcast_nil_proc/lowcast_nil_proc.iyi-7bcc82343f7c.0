@@ -1,0 +1,175 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+target triple = "aarch64-apple-darwin"
+
+%"->" = type { ptr, ptr }
+%Box = type { i32, %"->" }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Box:type_id" = internal constant i32 6
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) #0 {
+alloca:
+  %callback = alloca %"->", align 8
+  %present = alloca %"->", align 8
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @"~procProc(Int32)^bench/fixtures/lowcast_nil_proc.iyi:25", ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  store %"->" %3, ptr %callback, align 8
+  %4 = load %"->", ptr %callback, align 8
+  %5 = call %"->" @"*maybe_proc<Bool, Proc(Int32)>:(Proc(Int32) | Nil)"(i1 false, %"->" %4) #4
+  %6 = extractvalue %"->" %5, 0
+  %7 = icmp ne ptr %6, null
+  br i1 %7, label %then, label %else
+
+then:                                             ; preds = %entry
+  call void @exit(i32 1)
+  unreachable
+
+else:                                             ; preds = %entry
+  %8 = load %"->", ptr %callback, align 8
+  %9 = call %"->" @"*maybe_proc<Bool, Proc(Int32)>:(Proc(Int32) | Nil)"(i1 true, %"->" %8) #4
+  store %"->" %9, ptr %present, align 8
+  %10 = extractvalue %"->" %9, 0
+  %11 = icmp ne ptr %10, null
+  br i1 %11, label %then1, label %else2
+
+then1:                                            ; preds = %else
+  %12 = load %"->", ptr %present, align 8
+  %13 = extractvalue %"->" %12, 0
+  %14 = extractvalue %"->" %12, 1
+  %15 = icmp eq ptr %14, null
+  br i1 %15, label %ctx_is_null, label %ctx_is_not_null
+
+else2:                                            ; preds = %else
+  call void @exit(i32 4)
+  unreachable
+
+then3:                                            ; preds = %exit
+  br label %exit5
+
+else4:                                            ; preds = %exit
+  call void @exit(i32 3)
+  unreachable
+
+ctx_is_null:                                      ; preds = %then1
+  %16 = call i32 %13()
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %then1
+  %17 = call i32 %13(ptr %14)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  %18 = phi i32 [ %16, %ctx_is_null ], [ %17, %ctx_is_not_null ]
+  %19 = icmp eq i32 %18, 37
+  br i1 %19, label %then3, label %else4
+
+exit5:                                            ; preds = %then3
+  br label %exit6
+
+exit6:                                            ; preds = %exit5
+  %20 = call ptr @"*Box::new:Box"() #4
+  call void @exit(i32 7)
+  unreachable
+}
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable(sync)
+define i32 @main(i32 %argc, ptr %argv) #1 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable(sync)
+define internal i32 @"~procProc(Int32)^bench/fixtures/lowcast_nil_proc.iyi:25"() #1 {
+entry:
+  ret i32 37
+}
+
+; Function Attrs: uwtable(sync)
+define internal %"->" @"*maybe_proc<Bool, Proc(Int32)>:(Proc(Int32) | Nil)"(i1 %enabled, %"->" %callback) #1 {
+alloca:
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %enabled, label %then, label %else
+
+then:                                             ; preds = %entry
+  br label %exit
+
+else:                                             ; preds = %entry
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr null, ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %4 = phi %"->" [ %callback, %then ], [ %3, %else ]
+  ret %"->" %4
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+; Function Attrs: uwtable(sync)
+define internal ptr @"*Box::new:Box"() #1 {
+alloca:
+  %_ = alloca ptr, align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = call ptr @malloc(i64 ptrtoint (ptr getelementptr (%Box, ptr null, i32 1) to i64))
+  call void @llvm.memset.p0.i64(ptr align 4 %0, i8 0, i64 ptrtoint (ptr getelementptr (%Box, ptr null, i32 1) to i64), i1 false)
+  %1 = getelementptr inbounds %Box, ptr %0, i32 0, i32 0
+  %2 = load i32, ptr @"Box:type_id", align 4
+  store i32 %2, ptr %1, align 4
+  store ptr %0, ptr %_, align 8
+  %3 = load ptr, ptr %_, align 8
+  call void @"*Box#initialize:Nil"(ptr %3)
+  %4 = load ptr, ptr %_, align 8
+  ret ptr %4
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #3
+
+; Function Attrs: uwtable(sync)
+define internal void @"*Box#initialize:Nil"(ptr %self) #1 {
+alloca:
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %1 = getelementptr inbounds %Box, ptr %self, i32 0, i32 1
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr null, ptr %2, align 8
+  %3 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %3, align 8
+  %4 = load %"->", ptr %0, align 8
+  store %"->" %4, ptr %1, align 8
+  ret void
+}
+
+attributes #0 = { "probe-stack"="inline-asm" }
+attributes #1 = { uwtable(sync) "frame-pointer"="all" "probe-stack"="inline-asm" }
+attributes #2 = { noreturn }
+attributes #3 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #4 = { noinline }

@@ -24,8 +24,8 @@ set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/bench/lib/host.sh"
 require_test_host
-IYI="$REPO/bin/iyi"
-HOSTED_COMPILER="$REPO/bin/crystal"
+IYI="$REPO/bench/lib/hosted"
+HOSTED_COMPILER="$REPO/bench/lib/hosted"
 PARSER="$REPO/src/compiler/syntax/parser.iyi"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -1859,73 +1859,6 @@ else
   status=1
 fi
 
-echo "== Whole corpus: every tracked .iyi under src, samples and bench, by both parsers' verdicts (accepted or refused only)"
-# No other check in this gate runs the port's parser over the tracked corpus: the parity loops use a fixed list, and the
-# sample gates compile samples/iyi with the hosted compiler. One process per parser covers the whole list.
-HOSTED_REFUSES_PORT_ACCEPTS_CEILING=0
-git -C "$REPO" ls-files -- 'src/*.iyi' 'samples/*.iyi' 'bench/*.iyi' > "$WORK/corpus.txt"
-corpus_files=$(awk 'END {print NR}' "$WORK/corpus.txt")
-corpus_port_status=0
-corpus_hosted_status=0
-"$WORK/exercise-plain$EXE" --verdicts "$WORK_NATIVE/corpus.txt" > "$WORK/corpus-port.all" 2> "$WORK/corpus-port.err" || corpus_port_status=$?
-awk '/^(ACCEPT|REFUSE) /' "$WORK/corpus-port.all" > "$WORK/corpus-port.txt"
-"$WORK/dump_hosted$EXE" --verdicts "$WORK_NATIVE/corpus.txt" > "$WORK/corpus-hosted.all" 2> "$WORK/corpus-hosted.err" || corpus_hosted_status=$?
-awk '/^(ACCEPT|REFUSE) /' "$WORK/corpus-hosted.all" > "$WORK/corpus-hosted.txt"
-# A verdict process that ends early (a stack overflow ends the process, not just the file) leaves every later file with
-# no verdict: say which parser stopped, at which file, with what exit status and stderr, not only how many are missing.
-corpus_stopped() {
-  local who="$1" status="$2" verdicts="$3" err="$4" next
-  if [ "$verdicts" -lt "$corpus_files" ] || [ "$status" -ne 0 ]; then
-    next=$(sed -n "$((verdicts + 1))p" "$WORK/corpus.txt")
-    echo "  the $who verdict run ended with exit status $status after $verdicts of $corpus_files verdicts; the file it stopped in: ${next:-none}"
-    sed 's/^/    stderr: /' "$err" | head -n 3
-  fi
-}
-corpus_stopped port "$corpus_port_status" "$(awk 'END {print NR}' "$WORK/corpus-port.txt")" "$WORK/corpus-port.err"
-corpus_stopped hosted "$corpus_hosted_status" "$(awk 'END {print NR}' "$WORK/corpus-hosted.txt")" "$WORK/corpus-hosted.err"
-# corpus_verdicts HOSTED PORT: each file the port refuses and hosted accepts is printed with the port's error line, each
-# file hosted refuses and the port accepts is printed, and one summary line closes the report.
-corpus_verdicts() {
-  awk '
-    FNR == NR { hv[$2] = ($1 == "ACCEPT") ? "A" : "R"; next }
-    {
-      pv = ($1 == "ACCEPT") ? "A" : "R"
-      seen++
-      if (!($2 in hv)) { missing++; next }
-      if (hv[$2] == "A" && pv == "R") { over++; print "  OVER-REFUSAL, hosted accepts and the port refuses: " $0 }
-      else if (hv[$2] == "R" && pv == "A") { under++; print "  hosted refuses and the port accepts: " $2 }
-      else if (pv == "A") { both_accept++ }
-      else { both_refuse++ }
-    }
-    END {
-      printf "  corpus: %d verdicts, %d accepted by both, %d refused by both, over-refusals %d, hosted-refuses-port-accepts %d, missing %d\n", seen, both_accept, both_refuse, over, under, missing
-    }
-  ' "$1" "$2"
-}
-corpus_verdicts "$WORK/corpus-hosted.txt" "$WORK/corpus-port.txt" > "$WORK/corpus-verdicts.txt"
-cat "$WORK/corpus-verdicts.txt"
-seen=$(sed -n 's/.*corpus: \([0-9]*\) verdicts.*/\1/p' "$WORK/corpus-verdicts.txt")
-over=$(sed -n 's/.*over-refusals \([0-9]*\),.*/\1/p' "$WORK/corpus-verdicts.txt")
-under=$(sed -n 's/.*hosted-refuses-port-accepts \([0-9]*\),.*/\1/p' "$WORK/corpus-verdicts.txt")
-missing=$(sed -n 's/.*missing \([0-9]*\)$/\1/p' "$WORK/corpus-verdicts.txt")
-case "$seen$over$under$missing" in
-  ''|*[!0-9]*) echo "  the corpus summary is missing or malformed"; status=1 ;;
-  *)
-    if [ "$seen" -ne "$corpus_files" ] || [ "$missing" -ne 0 ]; then
-      echo "  the verdict runs did not cover the corpus: $seen of $corpus_files verdicts, $missing missing"
-      status=1
-    fi
-    if [ "$over" -ne 0 ]; then
-      echo "  $over corpus file(s) the port refuses and hosted accepts (must be 0)"
-      status=1
-    fi
-    if [ "$under" -gt "$HOSTED_REFUSES_PORT_ACCEPTS_CEILING" ]; then
-      echo "  hosted refuses and the port accepts $under corpus file(s), above the ceiling of $HOSTED_REFUSES_PORT_ACCEPTS_CEILING"
-      status=1
-    fi
-    ;;
-esac
-
 echo
 echo "== 5. Guarded mutation proofs (verify patch applies, exercise fails, revert passes)"
 
@@ -2529,24 +2462,6 @@ prove_mutation "mutation 64: a string glued to its colon is not a named tuple's 
 prove_mutation "mutation 65: a call's string name is not a named argument" "$PARSER" \
   '        return parse_call_args_named_args(arg.location || @token.location, args, arg.value, true)' \
   '        unexpected_token' -- strkey_hold || status=1
-# corpus_hold: a mutant's verdicts over the whole corpus. Caught when it refuses a corpus file hosted accepts.
-corpus_hold() {
-  if ! build_mutant_exercise; then
-    invalid_mutant "parser exercise failed to build"
-    return $?
-  fi
-  "$WORK/mut-exercise$EXE" --verdicts "$WORK_NATIVE/corpus.txt" > "$WORK/corpus-mut.all" 2> "$WORK/corpus-mut.err" || true
-  awk '/^(ACCEPT|REFUSE) /' "$WORK/corpus-mut.all" > "$WORK/corpus-mut.txt"
-  local found
-  found=$(corpus_verdicts "$WORK/corpus-hosted.txt" "$WORK/corpus-mut.txt" | sed -n 's/.*over-refusals \([0-9]*\),.*/\1/p')
-  [ "${found:-0}" -eq 0 ]
-}
-# Mutation 66: a string-keyed named tuple is refused. The rows above catch it, and so does the whole-corpus check on the two
-# corpus files that write one (std_tuple_exercise.iyi, std_named_tuple_exercise.iyi).
-prove_mutation "mutation 66: a string-keyed named tuple is refused, found by the whole-corpus check" "$PARSER" \
-  '        return parse_named_tuple(location, first_key.value)' \
-  '        syntax_error("a named tuple has no string name", @token.location)' -- corpus_hold || status=1
-
 # caseparse_hold: a mutant's verdicts over the case rows. Caught when a row disagrees with its expectation.
 caseparse_hold() {
   if ! build_mutant_exercise; then

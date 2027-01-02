@@ -1,0 +1,119 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"(Int32 | Int64)" = type { i32, [1 x i64] }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Int32:type_id" = internal constant i32 11
+@"Int64:type_id" = internal constant i32 13
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.run.3C.Bool.3E..3A.Int32(i1 true) #2
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.run.3C.Bool.3E..3A.Int32(i1 %flag) #0 {
+alloca:
+  %value = alloca %"(Int32 | Int64)", align 8
+  %0 = alloca %"(Int32 | Int64)", align 8
+  %1 = alloca %"(Int32 | Int64)", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  br i1 %flag, label %then, label %else
+
+then:                                             ; preds = %entry
+  %2 = load i32, ptr @"Int32:type_id", align 4
+  %3 = getelementptr inbounds %"(Int32 | Int64)", ptr %0, i32 0, i32 0
+  store i32 %2, ptr %3, align 4
+  %4 = getelementptr inbounds %"(Int32 | Int64)", ptr %0, i32 0, i32 1
+  store i32 42, ptr %4, align 4
+  %5 = getelementptr inbounds i8, ptr %0, i64 4
+  store i32 0, ptr %5, align 4
+  %6 = getelementptr inbounds i8, ptr %0, i64 12
+  store i32 0, ptr %6, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  %7 = load i32, ptr @"Int64:type_id", align 4
+  %8 = getelementptr inbounds %"(Int32 | Int64)", ptr %1, i32 0, i32 0
+  store i32 %7, ptr %8, align 4
+  %9 = getelementptr inbounds %"(Int32 | Int64)", ptr %1, i32 0, i32 1
+  store i64 42, ptr %9, align 8
+  %10 = getelementptr inbounds i8, ptr %1, i64 4
+  store i32 0, ptr %10, align 4
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %11 = phi ptr [ %0, %then ], [ %1, %else ]
+  %12 = load %"(Int32 | Int64)", ptr %11, align 8
+  store %"(Int32 | Int64)" %12, ptr %value, align 8
+  %13 = getelementptr inbounds i8, ptr %value, i64 4
+  store i32 0, ptr %13, align 4
+  %14 = getelementptr inbounds %"(Int32 | Int64)", ptr %value, i32 0, i32 0
+  %15 = load i32, ptr %14, align 4
+  %16 = load i32, ptr @"Int32:type_id", align 4
+  %17 = load i32, ptr @"Int32:type_id", align 4
+  %18 = icmp eq i32 %17, %15
+  br i1 %18, label %current_def, label %next_def
+
+then1:                                            ; preds = %exit3
+  br label %exit6
+
+else2:                                            ; preds = %exit3
+  br label %exit6
+
+current_def:                                      ; preds = %exit
+  %19 = getelementptr inbounds %"(Int32 | Int64)", ptr %value, i32 0, i32 1
+  %20 = load i32, ptr %19, align 4
+  %21 = icmp eq i32 %20, 42
+  br label %exit3
+
+next_def:                                         ; preds = %exit
+  %22 = load i32, ptr @"Int64:type_id", align 4
+  %23 = icmp eq i32 %22, %15
+  br i1 %23, label %current_def4, label %next_def5
+
+exit3:                                            ; preds = %current_def4, %current_def
+  %24 = phi i1 [ %21, %current_def ], [ %27, %current_def4 ]
+  br i1 %24, label %then1, label %else2
+
+current_def4:                                     ; preds = %next_def
+  %25 = getelementptr inbounds %"(Int32 | Int64)", ptr %value, i32 0, i32 1
+  %26 = load i64, ptr %25, align 8
+  %27 = icmp eq i64 %26, 42
+  br label %exit3
+
+next_def5:                                        ; preds = %next_def
+  unreachable
+
+exit6:                                            ; preds = %else2, %then1
+  %28 = phi i32 [ 42, %then1 ], [ 0, %else2 ]
+  ret i32 %28
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

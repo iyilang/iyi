@@ -1,0 +1,2 @@
+error 4:13 message="can't execute ModuleDef in a macro"
+output text="  "

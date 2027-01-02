@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In refused.iyi:16:12
+
+ 16 | puts o.zap
+             ^--
+Error: undefined method 'zap' for Kid (compile-time type is (Box(T) | Kid))

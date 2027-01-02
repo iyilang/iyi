@@ -1,0 +1,5 @@
+Def: dead_tail
+  visibility: public
+  abstract: false
+  args: [location : String | ::Nil]
+  return_type: Int32

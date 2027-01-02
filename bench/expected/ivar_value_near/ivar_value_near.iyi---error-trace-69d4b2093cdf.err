@@ -1,0 +1,13 @@
+In ivar_value_near.iyi:3:3
+
+ 3 | @cell = [1].map { |x| x }
+     ^----
+Error: can't infer the type of instance variable '@cell' of Row
+
+Could you add a type annotation like this
+
+    class Row
+      @cell : Type
+    end
+
+replacing `Type` with the expected type of `@cell`?

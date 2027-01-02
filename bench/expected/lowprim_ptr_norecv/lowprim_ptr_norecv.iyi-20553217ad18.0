@@ -1,0 +1,113 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+@"Pointer(Int32).class:type_id" = internal constant i32 70
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+entry:
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %0 = call i32 @.2A.go.3A.Int32() #3
+  call void @exit(i32 %0)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.go.3A.Int32() #0 {
+alloca:
+  %p = alloca ptr, align 8
+  %q = alloca ptr, align 8
+  %r = alloca i32, align 4
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  %0 = load i32, ptr @"Pointer(Int32).class:type_id", align 4
+  %1 = call ptr @malloc(i64 mul (i64 ptrtoint (ptr getelementptr (i32, ptr null, i32 1) to i64), i64 2))
+  call void @llvm.memset.p0.i64(ptr align 4 %1, i8 0, i64 mul (i64 ptrtoint (ptr getelementptr (i32, ptr null, i32 1) to i64), i64 2), i1 false)
+  store ptr %1, ptr %p, align 8
+  %2 = load ptr, ptr %p, align 8
+  store i32 5, ptr %2, align 4
+  %3 = load ptr, ptr %p, align 8
+  %4 = getelementptr inbounds i32, ptr %3, i64 1
+  store ptr %4, ptr %q, align 8
+  store i32 0, ptr %r, align 4
+  %5 = load ptr, ptr %p, align 8
+  %6 = load ptr, ptr %p, align 8
+  %7 = call i1 @.2A.Pointer.28.Int32.29..5E.Pointer.28.T.29..23.same.3F..3C.Pointer.28.Int32.29..3E..3A.Bool(ptr %5, ptr %6)
+  br i1 %7, label %then, label %else
+
+then:                                             ; preds = %entry
+  %8 = load i32, ptr %r, align 4
+  %9 = add i32 %8, 1
+  store i32 %9, ptr %r, align 4
+  br label %exit
+
+else:                                             ; preds = %entry
+  br label %exit
+
+exit:                                             ; preds = %else, %then
+  %10 = load ptr, ptr %p, align 8
+  %11 = load ptr, ptr %q, align 8
+  %12 = call i1 @.2A.Pointer.28.Int32.29..5E.Pointer.28.T.29..23.same.3F..3C.Pointer.28.Int32.29..3E..3A.Bool(ptr %10, ptr %11)
+  br i1 %12, label %then1, label %else2
+
+then1:                                            ; preds = %exit
+  %13 = load i32, ptr %r, align 4
+  %14 = add i32 %13, 2
+  store i32 %14, ptr %r, align 4
+  br label %exit3
+
+else2:                                            ; preds = %exit
+  br label %exit3
+
+exit3:                                            ; preds = %else2, %then1
+  %15 = load i32, ptr %r, align 4
+  %16 = load ptr, ptr %p, align 8
+  %17 = call i32 @.2A.Pointer.28.Int32.29..5E.Pointer.28.T.29..23.first.3A.Int32(ptr %16)
+  %18 = add i32 %15, %17
+  ret i32 %18
+}
+
+declare ptr @malloc(i64)
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: write)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg) #1
+
+; Function Attrs: uwtable
+define internal i1 @.2A.Pointer.28.Int32.29..5E.Pointer.28.T.29..23.same.3F..3C.Pointer.28.Int32.29..3E..3A.Bool(ptr %self, ptr %other) #0 {
+entry:
+  %0 = ptrtoint ptr %self to i64
+  %1 = ptrtoint ptr %other to i64
+  %2 = icmp eq i64 %0, %1
+  ret i1 %2
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.Pointer.28.Int32.29..5E.Pointer.28.T.29..23.first.3A.Int32(ptr %self) #0 {
+entry:
+  %0 = load i32, ptr %self, align 4
+  ret i32 %0
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #2
+
+attributes #0 = { uwtable }
+attributes #1 = { nocallback nofree nounwind willreturn memory(argmem: write) }
+attributes #2 = { noreturn }
+attributes #3 = { noinline }

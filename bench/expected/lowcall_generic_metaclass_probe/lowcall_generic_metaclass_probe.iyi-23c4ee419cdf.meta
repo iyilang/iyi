@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_generic_metaclass_probe.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_generic_metaclass_probe.iyi-23c4ee419cdf.0"
+  ],
+  [
+   "@TMP0@/lowcall_generic_metaclass_probe.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_generic_metaclass_probe.iyi-23c4ee419cdf.1"
+  ]
+ ]
+}

@@ -1,0 +1,9 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/bodies_digest_leaf_bad.iyi:2:13
+
+ 2 | def bad : self
+               ^
+Error: method LeafItem#bad must return LeafItem but it is returning String
+
+String is not in the declared type

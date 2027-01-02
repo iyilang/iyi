@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In @TMP0@/marked/compile_module_self_refused.iyi:17:15
+
+ 17 | puts Left.new.same(Right.new)
+                    ^---
+Error: no overload matches 'Left#same' with type Right
+
+Overloads are:
+ - Same(T)#same(other : self)

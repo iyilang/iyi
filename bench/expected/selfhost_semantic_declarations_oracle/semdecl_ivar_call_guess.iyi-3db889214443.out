@@ -1,0 +1,56 @@
+Type: Cell (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: label
+    visibility: public
+    abstract: false
+    args: []
+    return_type: String
+  Def: named_size
+    visibility: public
+    abstract: false
+    args: [unit : Int32, scale : Int32 = 1]
+    return_type: Int32
+  Def: new
+    visibility: public
+    abstract: false
+    args: []
+    return_type: nil
+  Def: size_in
+    visibility: public
+    abstract: false
+    args: [unit : Int32]
+    return_type: Int32
+Type: Holder (class)
+  visibility: public
+  abstract: false
+  superclass: Reference
+  Ivar: Holder#@cell
+    type: Cell
+  Ivar: Holder#@text
+    type: String
+  Ivar: Holder#@sized
+    type: Int32
+  Ivar: Holder#@scaled
+    type: Int32
+  Ivar: Holder#@both
+    type: (Int32 | String)
+  IvarOrder: [@cell, @text, @sized, @scaled, @both]
+  parents: [Reference]
+  Def: initialize
+    visibility: public
+    abstract: false
+    args: [cell : Cell]
+    return_type: nil
+  Def: new
+    visibility: public
+    abstract: false
+    args: [cell : Cell]
+    return_type: nil

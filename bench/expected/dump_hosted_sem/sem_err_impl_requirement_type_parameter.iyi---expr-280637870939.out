@@ -1,0 +1,1 @@
+ERROR: impl Go for Box(T) does not answer Go#put(x : Int32): Box(T)#put(x : T) takes other parameters, so a call through Go has no method to run. Write the method with the requirement's parameters; where it says `self`, Box(T) will do

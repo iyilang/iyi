@@ -1,0 +1,34 @@
+Expressions keyword=none
+  Assign
+    target:
+      Var name="a"
+    value:
+      Call name="new"
+        obj:
+          Generic
+            name:
+              Path names=Array global=true
+            type_vars:
+              Path names=Int32 global=false
+  Assign
+    target:
+      Var name="c"
+    value:
+      Call name="new"
+        obj:
+          Generic
+            name:
+              Path names=Array global=true
+            type_vars:
+              Path names=String global=false
+  Assign
+    target:
+      Var name="d"
+    value:
+      Call name="new"
+        obj:
+          Generic
+            name:
+              Path names=Array global=true
+            type_vars:
+              Path names=Int32 global=false

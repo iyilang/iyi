@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In wrong.iyi:2:1
+
+ 2 | import lib/pkg/z::{zf}
+     ^
+Error: `lib/pkg/z` is imported, but lib/pkg/z.iyi declares `module pkg/z`: change that line to `module lib/pkg/z`, or move the file to `pkg/z.iyi` and import that path (SPEC.md R-1)

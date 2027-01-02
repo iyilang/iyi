@@ -1,0 +1,12 @@
+1:1 ImportDecl Nil
+1:1 UsingDecl Nil
+3:1 Def Nil
+7:1 Call Nil
+7:6 Call String
+7:6 Call Std::Path::Path
+7:6 Call Std::Path::Path
+7:6 Path Std::Path::Path.class
+7:15 StringLiteral String
+7:28 Call (Std::Path::Path | String)
+7:35 BoolLiteral Bool
+7:42 StringLiteral String

@@ -1,0 +1,288 @@
+"q"
+false
+"q"
+false
+nil
+false
+nil
+false
+9
+false
+9
+false
+nil
+false
+nil
+false
+"x"
+true
+"x"
+true
+nil
+true
+nil
+true
+1
+true
+1
+true
+nil
+true
+nil
+true
+"q"
+false
+"q"
+false
+nil
+false
+nil
+false
+8
+false
+8
+false
+nil
+false
+nil
+false
+"x"
+true
+"x"
+true
+nil
+true
+nil
+true
+1
+true
+1
+true
+nil
+true
+nil
+true
+"q"
+String
+"q"
+String
+nil
+String
+nil
+String
+9
+String
+9
+String
+nil
+String
+nil
+String
+"x"
+nil
+"x"
+nil
+nil
+nil
+nil
+nil
+1
+nil
+1
+nil
+nil
+nil
+nil
+nil
+"q"
+Array(Int32)
+"q"
+Array(Int32)
+nil
+Array(Int32)
+nil
+Array(Int32)
+8
+Array(Int32)
+8
+Array(Int32)
+nil
+Array(Int32)
+nil
+Array(Int32)
+"x"
+nil
+"x"
+nil
+nil
+nil
+nil
+nil
+1
+nil
+1
+nil
+nil
+nil
+nil
+nil
+5
+"q"
+5
+"q"
+5
+nil
+5
+nil
+5
+9
+5
+9
+5
+nil
+5
+nil
+9
+nil
+"x"
+nil
+"x"
+nil
+nil
+nil
+nil
+nil
+1
+nil
+1
+nil
+nil
+nil
+nil
+1
+Leaf
+"q"
+Leaf
+"q"
+Leaf
+nil
+Leaf
+nil
+Leaf
+9
+Leaf
+9
+Leaf
+nil
+Leaf
+nil
+9
+none
+"x"
+none
+"x"
+none
+nil
+none
+nil
+none
+1
+none
+1
+none
+nil
+none
+nil
+1
+Float64
+"q"
+Float64
+"q"
+Float64
+nil
+Float64
+nil
+Float64
+8
+Float64
+8
+Float64
+nil
+Float64
+nil
+8
+[Node]
+String "[Node]"
+[Node]
+String "[String]"
+Int32 1
+Leaf 4
+String "s"
+Int32 1
+Leaf 4
+String "s"
+Float64 2.5
+Nil nil
+Int32 1
+Int32 1
+Leaf 4
+String "s"
+Int32 1
+Leaf 4
+String "s"
+Float64 2.5
+Nil nil
+Int32 1
+Nil nil
+Leaf 4
+String "s"
+Nil nil
+Leaf 4
+String "s"
+Float64 2.5
+Nil nil
+Int32 3
+Nil nil
+Leaf 4
+String "s"
+Nil nil
+Leaf 4
+String "s"
+Float64 2.5
+Nil nil
+Int32 3
+5
+5
+2.5
+nil
+nil
+2.5
+"s"
+"s"
+2.5
+nil
+nil
+2.5
+false
+false
+false
+false
+nil
+true
+true
+true
+true
+nil
+nil
+5
+5
+nil
+"t"
+5
+5
+nil
+1
+nil
+nil
+"n"
+2

@@ -1,0 +1,5 @@
+site 0 MacroExpression 4:3 text="{Int32, Bool}"
+site 1 MacroExpression 4:9 text="Int32"
+site 2 MacroFor 0:0 text="01"
+site 3 MacroIf 4:58 text=""
+output text="  {Int32, Bool}|Int32|01|yes\n"

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_reference_storage_value_refused.iyi:7:25
+
+ 7 | storage = uninitialized ReferenceStorage(Int32)
+                             ^
+Error: Can't instantiate ReferenceStorage(T) with T = Int32 (T must be a reference type)

@@ -1,0 +1,65 @@
+18:3 wrapped()|19:5 Call Wrapped(Ints, Int32)
+18:3 wrapped()|19:5 Generic Wrapped(Ints, Int32).class
+18:3 wrapped()|19:5 Path Wrapped(I, T).class
+18:3 wrapped()|19:13 Self Ints
+18:3 wrapped()|19:19 Path Int32
+18:3 wrapped()|19:29 Var Ints
+18:3 wrapped()|19:35 Call Int32
+5:3 new(Ints,Int32)|5:3 Expressions Wrapped(Ints, Int32)
+5:3 new(Ints,Int32)|5:3 Assign Wrapped(Ints, Int32)
+5:3 new(Ints,Int32)|5:3 Call Wrapped(Ints, Int32)
+5:3 new(Ints,Int32)|5:3 Generic Wrapped(Ints, Int32).class
+5:3 new(Ints,Int32)|5:3 Path Ints
+5:3 new(Ints,Int32)|5:3 Path Int32
+5:3 new(Ints,Int32)|5:3 Call Int32
+5:3 new(Ints,Int32)|5:3 Var Ints
+5:3 new(Ints,Int32)|5:3 Var Int32
+5:3 new(Ints,Int32)|5:3 RespondsTo Bool
+5:3 new(Ints,Int32)|5:3 Path GC:Module
+5:3 initialize(Ints,Int32)|6:3 Expressions Int32
+5:3 initialize(Ints,Int32)|5:18 Assign Ints
+5:3 initialize(Ints,Int32)|5:18 InstanceVar Ints
+5:3 initialize(Ints,Int32)|5:18 Var Ints
+5:3 initialize(Ints,Int32)|5:30 Assign Int32
+5:3 initialize(Ints,Int32)|5:30 InstanceVar Int32
+5:3 initialize(Ints,Int32)|5:30 Var Int32
+35:3 first()|36:5 InstanceVar Int32
+28:3 new(Int32)|28:3 Expressions Ints
+28:3 new(Int32)|28:3 Assign Ints
+28:3 new(Int32)|28:3 Call Ints
+28:3 new(Int32)|28:3 Call Int32
+28:3 new(Int32)|28:3 Var Int32
+28:3 new(Int32)|28:3 RespondsTo Bool
+28:3 new(Int32)|28:3 Path GC:Module
+28:3 initialize(Int32)|29:3 Assign Int32
+28:3 initialize(Int32)|28:18 InstanceVar Int32
+28:3 initialize(Int32)|28:18 Var Int32
+8:3 inner()|9:5 InstanceVar Ints
+22:3 paired()|23:5 Call Wrapped(Ints, String)
+22:3 paired()|23:5 Generic Wrapped(Ints, String).class
+22:3 paired()|23:5 Path Wrapped(I, T).class
+22:3 paired()|23:13 Self Ints
+22:3 paired()|23:19 Path String
+22:3 paired()|23:26 Var Ints
+22:3 paired()|23:32 Call String
+22:3 paired()|23:32 Var Proc(Int32, String)
+22:3 paired()|23:42 Call Int32
+5:3 new(Ints,String)|5:3 Expressions Wrapped(Ints, String)
+5:3 new(Ints,String)|5:3 Assign Wrapped(Ints, String)
+5:3 new(Ints,String)|5:3 Call Wrapped(Ints, String)
+5:3 new(Ints,String)|5:3 Generic Wrapped(Ints, String).class
+5:3 new(Ints,String)|5:3 Path Ints
+5:3 new(Ints,String)|5:3 Path String
+5:3 new(Ints,String)|5:3 Call String
+5:3 new(Ints,String)|5:3 Var Ints
+5:3 new(Ints,String)|5:3 Var String
+5:3 new(Ints,String)|5:3 RespondsTo Bool
+5:3 new(Ints,String)|5:3 Path GC:Module
+5:3 initialize(Ints,String)|6:3 Expressions String
+5:3 initialize(Ints,String)|5:18 Assign Ints
+5:3 initialize(Ints,String)|5:18 InstanceVar Ints
+5:3 initialize(Ints,String)|5:18 Var Ints
+5:3 initialize(Ints,String)|5:30 Assign String
+5:3 initialize(Ints,String)|5:30 InstanceVar String
+5:3 initialize(Ints,String)|5:30 Var String
+8:3 inner()|9:5 InstanceVar Ints

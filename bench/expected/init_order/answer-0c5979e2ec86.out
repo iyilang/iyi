@@ -1,0 +1,5 @@
+1. boot/config
+2. boot/registry, above its own `import` line
+3. boot/registry, below it
+4. samples/init_order, above its own `import` lines
+5. Hello, iyi.

@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_closure_defer_broken.iyi:7:10
+
+ 7 | puts d.size
+            ^---
+Error: undefined method 'size' for Int32 (compile-time type is (Int32 | String))

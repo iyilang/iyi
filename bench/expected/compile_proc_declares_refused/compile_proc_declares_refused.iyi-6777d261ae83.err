@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/compile_proc_declares_refused.iyi:4:10
+
+ 4 | -> { @a : Int32 = 5 }.call
+          ^-
+Error: declaring the type of an instance variable must be done at the class level

@@ -1,0 +1,1 @@
+cc @TMP0@/lower_macro_site_skip_file.o -o @TMP0@/lower_macro_site_skip_file  -rdynamic -fuse-ld=lld -L@REPO@/.build/../lib/iyi

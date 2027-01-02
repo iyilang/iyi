@@ -1,0 +1,53 @@
+6:3 new(Int32,String)|6:3 Expressions Pair(Int32, String)
+6:3 new(Int32,String)|6:3 Assign Pair(Int32, String)
+6:3 new(Int32,String)|6:3 Call Pair(Int32, String)
+6:3 new(Int32,String)|6:3 Generic Pair(Int32, String).class
+6:3 new(Int32,String)|6:3 Path Int32
+6:3 new(Int32,String)|6:3 Path String
+6:3 new(Int32,String)|6:3 Call String
+6:3 new(Int32,String)|6:3 Var Int32
+6:3 new(Int32,String)|6:3 Var String
+6:3 new(Int32,String)|6:3 RespondsTo Bool
+6:3 new(Int32,String)|6:3 Path GC:Module
+6:3 initialize(Int32,String)|7:3 Expressions String
+6:3 initialize(Int32,String)|6:18 Assign Int32
+6:3 initialize(Int32,String)|6:18 InstanceVar Int32
+6:3 initialize(Int32,String)|6:18 Var Int32
+6:3 initialize(Int32,String)|6:30 Assign String
+6:3 initialize(Int32,String)|6:30 InstanceVar String
+6:3 initialize(Int32,String)|6:30 Var String
+19:3 show()|20:5 Call String
+19:3 show()|20:11 Call Int32
+23:3 label(Int32)|24:5 StringLiteral String
+9:3 first()|10:5 InstanceVar Int32
+31:3 swap()|32:5 Call Pair(String, Int32)
+31:3 swap()|32:5 Generic Pair(String, Int32).class
+31:3 swap()|32:5 Path Pair(A, B).class
+31:3 swap()|32:10 Path String
+31:3 swap()|32:13 Path Int32
+31:3 swap()|32:20 Call String
+31:3 swap()|32:28 Call Int32
+6:3 new(String,Int32)|6:3 Expressions Pair(String, Int32)
+6:3 new(String,Int32)|6:3 Assign Pair(String, Int32)
+6:3 new(String,Int32)|6:3 Call Pair(String, Int32)
+6:3 new(String,Int32)|6:3 Generic Pair(String, Int32).class
+6:3 new(String,Int32)|6:3 Path String
+6:3 new(String,Int32)|6:3 Path Int32
+6:3 new(String,Int32)|6:3 Call Int32
+6:3 new(String,Int32)|6:3 Var String
+6:3 new(String,Int32)|6:3 Var Int32
+6:3 new(String,Int32)|6:3 RespondsTo Bool
+6:3 new(String,Int32)|6:3 Path GC:Module
+6:3 initialize(String,Int32)|7:3 Expressions Int32
+6:3 initialize(String,Int32)|6:18 Assign String
+6:3 initialize(String,Int32)|6:18 InstanceVar String
+6:3 initialize(String,Int32)|6:18 Var String
+6:3 initialize(String,Int32)|6:30 Assign Int32
+6:3 initialize(String,Int32)|6:30 InstanceVar Int32
+6:3 initialize(String,Int32)|6:30 Var Int32
+13:3 second()|14:5 InstanceVar String
+27:3 label(Int32)|28:5 StringLiteral String
+35:3 both()|36:5 TupleLiteral Tuple(Int32, String)
+35:3 both()|36:6 Call Int32
+35:3 both()|36:13 Yield String
+35:3 both()|36:19 Call Int32

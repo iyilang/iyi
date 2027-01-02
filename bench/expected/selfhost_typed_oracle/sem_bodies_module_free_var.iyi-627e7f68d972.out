@@ -1,0 +1,34 @@
+1:1 ModuleDef Nil
+2:3 Def Nil
+8:1 ClassDef Nil
+9:3 Expressions Nil
+9:3 Include Nil
+11:3 Def Nil
+14:3 Def Nil
+19:1 ClassDef Nil
+20:3 Expressions Nil
+20:3 Include Nil
+22:3 Def Nil
+25:3 Def Nil
+30:1 Assign Tuple(Array(Int32), String)
+30:1 Var Tuple(Array(Int32), String)
+30:5 Call Tuple(Array(Int32), String)
+30:5 Call Holder(Int32)
+30:5 Generic Holder(Int32).class
+30:5 Path Holder(T).class
+30:12 Path Int32
+30:23 NumberLiteral Int32
+30:32 Block String
+30:35 Var Array(Int32)
+30:38 StringLiteral String
+31:1 Assign Tuple(Int32, String)
+31:1 Var Tuple(Int32, String)
+31:5 Call Tuple(Int32, String)
+31:5 Call Other(Int32)
+31:5 Generic Other(Int32).class
+31:5 Path Other(V).class
+31:11 Path Int32
+31:22 NumberLiteral Int32
+31:31 Block String
+31:34 Var Int32
+31:37 StringLiteral String

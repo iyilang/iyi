@@ -1,0 +1,6 @@
+def Box.new(v) vis public body [Assign,Call,If,Var] init(v)
+def Point.new(x, y) vis public body [Assign,Call,If,Var] init(x,y)
+init Box#initialize(v) vis protected
+init Point#initialize(x, y) vis protected
+call 11:5 Point.new(Int32, Int32) -> Point target new(x, y) targets 1
+call 12:5 Box.new(Int32) -> Box target new(v) targets 1

@@ -1,0 +1,72 @@
+; ModuleID = 'main_module'
+source_filename = "main_module"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-pc-windows-msvc"
+
+%"->" = type { ptr, ptr }
+
+@ARGC_UNSAFE = internal global i32 0
+@ARGV_UNSAFE = internal global ptr null
+
+define internal void @__crystal_main(i32 %argc, ptr %argv) personality ptr @__CxxFrameHandler3 {
+alloca:
+  %0 = alloca %"->", align 8
+  br label %entry
+
+entry:                                            ; preds = %alloca
+  store i32 %argc, ptr @ARGC_UNSAFE, align 4
+  store ptr %argv, ptr @ARGV_UNSAFE, align 8
+  %1 = getelementptr inbounds %"->", ptr %0, i32 0, i32 0
+  store ptr @.7E.procProc.28.Int32.2C..20.Int32.29..5E.bench.2F.fixtures.2F.lowprim_proc_call.2E.iyi.3A.9, ptr %1, align 8
+  %2 = getelementptr inbounds %"->", ptr %0, i32 0, i32 1
+  store ptr null, ptr %2, align 8
+  %3 = load %"->", ptr %0, align 8
+  %4 = call i32 @.2A.apply.3C.Proc.28.Int32.2C..20.Int32.29..2C..20.Int32.3E..3A.Int32(%"->" %3, i32 7) #2
+  call void @exit(i32 %4)
+  unreachable
+}
+
+declare i32 @__CxxFrameHandler3(...)
+
+declare i32 @printf(ptr, ...)
+
+; Function Attrs: uwtable
+define i32 @main(i32 %argc, ptr %argv) #0 {
+entry:
+  call void @__crystal_main(i32 %argc, ptr %argv)
+  ret i32 0
+}
+
+; Function Attrs: uwtable
+define internal i32 @.7E.procProc.28.Int32.2C..20.Int32.29..5E.bench.2F.fixtures.2F.lowprim_proc_call.2E.iyi.3A.9(i32 %v) #0 {
+entry:
+  ret i32 %v
+}
+
+; Function Attrs: uwtable
+define internal i32 @.2A.apply.3C.Proc.28.Int32.2C..20.Int32.29..2C..20.Int32.3E..3A.Int32(%"->" %f, i32 %x) #0 {
+entry:
+  %0 = extractvalue %"->" %f, 0
+  %1 = extractvalue %"->" %f, 1
+  %2 = icmp eq ptr %1, null
+  br i1 %2, label %ctx_is_null, label %ctx_is_not_null
+
+ctx_is_null:                                      ; preds = %entry
+  %3 = call i32 %0(i32 %x)
+  br label %exit
+
+ctx_is_not_null:                                  ; preds = %entry
+  %4 = call i32 %0(ptr %1, i32 %x)
+  br label %exit
+
+exit:                                             ; preds = %ctx_is_not_null, %ctx_is_null
+  %5 = phi i32 [ %3, %ctx_is_null ], [ %4, %ctx_is_not_null ]
+  ret i32 %5
+}
+
+; Function Attrs: noreturn
+declare void @exit(i32) #1
+
+attributes #0 = { uwtable }
+attributes #1 = { noreturn }
+attributes #2 = { noinline }

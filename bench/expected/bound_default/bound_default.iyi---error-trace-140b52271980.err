@@ -1,0 +1,5 @@
+In bound_default.iyi:10:1
+
+ 10 | keep do |x|
+      ^---
+Error: Int32 does not implement Showable, required by `B` in `keep`

@@ -1,0 +1,23 @@
+module app/greeter
+
+extend self
+
+pub def polite(name : String) : String
+end
+
+# Also exported, and deliberately named the same as something in
+# `app/formal` — see how `modules.iyi` has to deal with that.
+pub def title : String
+end
+
+# R-2: not exported, so this is the module's own business. `modules.iyi` can
+# neither `import app/greeter::{greeting}` nor reach it by any other route —
+# `.iyimod` carries a module's exports and nothing else, so a name left
+# unmarked has to be unreachable or that metadata would not be enough to
+# compile against (SPEC.md IV.2).
+private def greeting : String
+end
+
+pub trait Greet
+  abstract def greet : String
+end

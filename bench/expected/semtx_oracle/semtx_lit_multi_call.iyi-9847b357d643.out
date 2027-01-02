@@ -1,0 +1,56 @@
+Expressions keyword=none
+  Def name="parse_pair"
+    args:
+      Arg name="x"
+        restriction:
+          Path names=Int32 global=false
+    return_type:
+      Generic
+        name:
+          Path names=Tuple global=false
+        type_vars:
+          Path names=Int32 global=false
+          Path names=String global=false
+    body:
+      TupleLiteral
+        Var name="x"
+        StringLiteral value="a"
+  Assign
+    target:
+      Var name="pair"
+    value:
+      Call name="parse_pair"
+        args:
+          NumberLiteral value="1" kind=i32
+  MultiAssign
+    targets:
+      Var name="number"
+      Var name="text"
+    values:
+      Call name="parse_pair"
+        args:
+          NumberLiteral value="2" kind=i32
+  MultiAssign
+    targets:
+      Var name="number"
+      Underscore
+    values:
+      Var name="pair"
+  MultiAssign
+    targets:
+      Var name="_first"
+      Var name="second"
+      Var name="third"
+    values:
+      TupleLiteral
+        NumberLiteral value="1" kind=i32
+        NumberLiteral value="2" kind=i32
+        NumberLiteral value="3" kind=i32
+  MultiAssign
+    targets:
+      Underscore
+      Var name="text_again"
+    values:
+      Call name="parse_pair"
+        args:
+          NumberLiteral value="3" kind=i32

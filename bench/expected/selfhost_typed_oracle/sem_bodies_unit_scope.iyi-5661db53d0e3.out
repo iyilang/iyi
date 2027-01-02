@@ -1,0 +1,14 @@
+3:1 ImportDecl Nil
+1:1 ModuleDef Nil
+1:1 Expressions Int32
+1:1 Extend Nil
+3:1 UsingDecl Nil
+5:1 Def Nil
+9:1 Def Nil
+13:1 ClassDef Nil
+14:3 Def Nil
+19:1 Call Int32
+19:1 Call SemBodiesUnitScope::Writer
+19:1 Path SemBodiesUnitScope::Writer.class
+20:1 Call Int32
+20:16 NumberLiteral Int32

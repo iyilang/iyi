@@ -1,0 +1,5 @@
+Def: recursive_named_default
+  visibility: public
+  abstract: false
+  args: [flag : Bool, value : Bool = false]
+  return_type: Tuple(Bool, Bool)

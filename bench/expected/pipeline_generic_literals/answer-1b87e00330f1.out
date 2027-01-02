@@ -1,0 +1,20 @@
+2
+Set(Int32 | String | Nil)
+[1, 2.5]
+Array(Float64 | Int32)
+{"a" => 1, "b" => nil}
+Hash(String, Int32 | Nil)
+["a", :b]
+[1, 2.5]
+Bag(String | Symbol, Float64 | Int32)
+6
+2
+2
+pair 1
+pair 5
+{1, "p1", 9, 5, "p5"}
+{0, 1, nil, "b", "end"}
+5
+Tuple(Int32, Int32, Nil, String, String)
+{1, 2, "x", {3, 4}}
+4

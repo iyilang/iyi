@@ -1,0 +1,7 @@
+Showing last frame. Use --error-trace for full trace.
+
+In bench/fixtures/pipeline_typeof_declaration_broken.iyi:2:12
+
+ 2 | y : typeof(nope) = 1
+                ^---
+Error: undefined local variable or method 'nope' for top-level

@@ -1,0 +1,2 @@
+site 0 MacroExpression 2:8 text="2, 4 + 0"
+output text="  puts(2, 4 + 0)\n"

@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_symbol_const_used.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_symbol_const_used.iyi-baf02d10e302.0"
+  ],
+  [
+   "@TMP0@/lowcall_symbol_const_used.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_symbol_const_used.iyi-baf02d10e302.1"
+  ]
+ ]
+}

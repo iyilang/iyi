@@ -1,0 +1,12 @@
+{
+ "files": [
+  [
+   "@TMP0@/lowcall_nested.cross.x86_64-pc-windows-msvc.ll",
+   "lowcall_nested.iyi-51e2a9b7754d.0"
+  ],
+  [
+   "@TMP0@/lowcall_nested.cross.x86_64-pc-windows-msvc.o",
+   "lowcall_nested.iyi-51e2a9b7754d.1"
+  ]
+ ]
+}

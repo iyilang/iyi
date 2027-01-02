@@ -1,0 +1,29 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/in_answer_array.hosted.txt",
+   "in_answer_int.iyi-45290956f62c.0"
+  ],
+  [
+   "@TMP0@/boundary/in_forwarded_proc.hosted.txt",
+   "in_answer_int.iyi-45290956f62c.1"
+  ],
+  [
+   "@TMP0@/boundary/in_share_local.hosted",
+   "in_answer_int.iyi-45290956f62c.2"
+  ],
+  [
+   "@TMP0@/boundary/in_share_local.hosted.txt",
+   "in_answer_int.iyi-45290956f62c.3"
+  ],
+  [
+   "@TMP0@/boundary/in_share_local.native-boundary-compiler",
+   "in_answer_int.iyi-45290956f62c.4.gz"
+  ],
+  [
+   "@TMP0@/boundary/unit_new_box.iyi",
+   "in_answer_int.iyi-45290956f62c.5"
+  ]
+ ],
+ "program": "@TMP0@/boundary/in_answer_int.hosted"
+}

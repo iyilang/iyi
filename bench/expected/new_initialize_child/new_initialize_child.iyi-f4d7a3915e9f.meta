@@ -1,0 +1,37 @@
+{
+ "files": [
+  [
+   "@TMP0@/boundary/array_size_assigned.hosted",
+   "new_initialize_child.iyi-f4d7a3915e9f.0"
+  ],
+  [
+   "@TMP0@/boundary/array_size_assigned.hosted.txt",
+   "new_initialize_child.iyi-f4d7a3915e9f.1"
+  ],
+  [
+   "@TMP0@/boundary/list_adopts_in_impl.hosted",
+   "new_initialize_child.iyi-f4d7a3915e9f.2"
+  ],
+  [
+   "@TMP0@/boundary/list_adopts_in_impl.hosted.txt",
+   "new_initialize_child.iyi-f4d7a3915e9f.3"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_child_handed_on.iyi",
+   "new_initialize_child.iyi-f4d7a3915e9f.4"
+  ],
+  [
+   "@TMP0@/boundary/new_initialize_shared_proc.iyi",
+   "new_initialize_child.iyi-f4d7a3915e9f.5"
+  ],
+  [
+   "@TMP0@/boundary/shared_proc_public_method.hosted",
+   "new_initialize_child.iyi-f4d7a3915e9f.6"
+  ],
+  [
+   "@TMP0@/boundary/shared_proc_public_method.hosted.txt",
+   "new_initialize_child.iyi-f4d7a3915e9f.7"
+  ]
+ ],
+ "program": "@TMP0@/boundary/new_initialize_child.hosted"
+}

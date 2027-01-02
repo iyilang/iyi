@@ -1,0 +1,19 @@
+Proc(Int32, Int32)
+Nil
+Proc(String, Nil)
+other
+other
+listed Array(Proc(Int32, Int32))
+listed Array(Nil)
+other
+paired Tuple(Proc(Int32, Int32), Int32)
+paired Tuple(Nil, Int32)
+other
+NamedTuple(a: Proc(Int32, Array(Int32)), b: Nil)
+n
+other Proc(Int32, Int32)
+s
+[4]
+3
+Tuple(Proc(Int32, String), Proc(Int32), Hash(String, Proc(String)))
+3

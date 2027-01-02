@@ -202,6 +202,10 @@ repaired (see Fixed).
   (@jwaldrip), a product with a factor of one limb is one pass over the other,
   and a subtraction takes its borrow from the difference's top bit with no
   compare a limb.
+- **A regex of fixed-width alternatives scans with no bounds check a byte**
+  (@jwaldrip): `/agggtaaa|tttaccct/` and its like read their 256 masks through a
+  pointer, a byte being under 256 already, and take one branch a byte back to
+  the top of the loop where they took two or more.
 - **Reversing and translating ASCII text is faster** (#485, @jwaldrip): `String#reverse` copies an
   ASCII byte without looking back for the character it ends, and `tr` with two
   ASCII sets reads each byte through a table of bytes.

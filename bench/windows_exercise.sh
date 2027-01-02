@@ -449,6 +449,110 @@ EOF
         "{ if (\$0 ~ /$BOUND/ && ++seen == 2) sub(/return if .*/, \"return if word < first\"); print }"
     fi
 
+    # 2a'+'. What the arena directory costs. It is a byte for each 16 MiB
+    # of the address space, 16 MiB in all, and it was committed whole:
+    # most of what `puts 1` was charged (iyilang/iyi#466). It is reserved
+    # now, and committed from its start to the highest slot given a byte
+    # (`IyiHeap.dir_reach`), which is the bound the mark reads under.
+    #
+    # The program hands the mark and the write barrier a word for each of
+    # the directory's 4,096 pages, keeps a large object through the
+    # collections, asks `VirtualQuery` what of the directory is committed,
+    # and counts a mapping whose slots lie on two pages past that.
+    #
+    # Two copies of the prelude have to fail it: the directory committed
+    # whole again, over the bar, and the mark's bound back at the
+    # directory's whole length, a memory fault.
+    echo
+    echo "== The arena directory is committed as far as it is used =="
+    cat > "$WORK/directory.iyi" <<'EOF'
+@[Unsafe("reads the collector's directory through VirtualQuery, and hands the mark words that are no object's")]
+module directory
+import std/gc::{GC}
+
+PAGES = 4096
+LARGE = 41943040
+
+buffer = Pointer(UInt8).malloc(LARGE.to_u64)
+buffer[0] = 7_u8
+buffer[LARGE - 1] = 9_u8
+words = Pointer(UInt64).malloc(PAGES.to_u64)
+k = 0
+while k < PAGES
+  words[k] = (k.to_u64 * IyiHeap::PAGE + 7_u64).unsafe_shl(24_u64) | 0x128_u64
+  k += 1
+end
+3.times { GC.collect }
+IyiMark.barrier(words.address, PAGES.to_u64)
+raise "directory: the large object lost its bytes" unless buffer[0] == 7_u8 && buffer[LARGE - 1] == 9_u8
+
+info = Pointer(UInt64).malloc(6_u64)
+total = 0_u64
+address = IyiHeap.arena_dir
+stop = address + IyiHeap::DIR_SLOTS
+while address < stop
+  LibC.VirtualQuery(Pointer(Void).new(address), info.as(Void*), 48_u64)
+  past = info[0] + info[3]
+  past = stop if past > stop
+  total = total + (past - address) if info[4] & 0xFFFFFFFF_u64 == 0x1000_u64
+  address = past
+end
+raise "directory: #{total // 1024_u64} KB committed, over the 1,024 KB bar" if total > 1048576_u64
+puts "directory: #{total // 1024_u64} KB of its 16,384 committed"
+
+def byte(slot : UInt64) : UInt8
+  Pointer(UInt8).new(IyiHeap.arena_dir + slot).value
+end
+
+# Three slots past the committed end, the first the last of its page.
+first = IyiHeap.dir_end + IyiHeap::PAGE - 1_u64
+IyiHeap.lock
+IyiHeap.count_large(first.unsafe_shl(24_u64), 3_u64 * IyiHeap::MAP, true)
+up = byte(first) + byte(first + 1_u64) + byte(first + 2_u64)
+IyiHeap.count_large(first.unsafe_shl(24_u64), 3_u64 * IyiHeap::MAP, false)
+down = byte(first) + byte(first + 1_u64) + byte(first + 2_u64)
+IyiHeap.unlock
+raise "directory: three slots counted #{up}, then #{down}" unless up == 3_u8 && down == 0_u8
+puts "directory and done"
+EOF
+    # directory_probe DIR SEARCH-PATH: the program built and run there.
+    directory_probe() {
+      mkdir -p "$WORK/$1"
+      IYI_PATH="$2" "$IYI" build --release -o "$WORK/$1/directory.exe" "$WORK/directory.iyi" > "$WORK/$1/out" 2>&1 || return 2
+      "$WORK/$1/directory.exe" > "$WORK/$1/out" 2>&1
+    }
+    # directory_broken LABEL DIR WANTED AWK: a copy of the prelude the awk
+    # script changed has to fail, with WANTED in what it says.
+    directory_broken() {
+      mkdir -p "$WORK/$2/iyi"
+      cp -R "$REPO/src/iyi/." "$WORK/$2/iyi/"
+      awk "$4" "$REPO/src/iyi/prelude.iyi" > "$WORK/$2/iyi/prelude.iyi"
+      if cmp -s "$REPO/src/iyi/prelude.iyi" "$WORK/$2/iyi/prelude.iyi"; then
+        echo "  $1: the patch changed nothing"
+        status=1
+      elif directory_probe "$2" "$WORK/$2${PSEP}$REPO/src"; then
+        echo "  $1: the probe still passed, so it does not test this"
+        status=1
+      elif ! grep -q "$3" "$WORK/$2/out"; then
+        echo "  $1: the probe failed some other way:"
+        sed -n '1,4p' "$WORK/$2/out"
+        status=1
+      else
+        echo "  failure proof: $1"
+      fi
+    }
+    if ! directory_probe directory "$REPO/src" || ! grep -q "directory and done" "$WORK/directory/out"; then
+      echo "  the directory probe failed:"
+      sed -n '1,4p' "$WORK/directory/out"
+      status=1
+    else
+      sed -n 's/^directory: /  &/p' "$WORK/directory/out" | tr -d '\r'
+      directory_broken "a directory committed whole is over the bar" directory-whole "over the 1,024 KB bar" \
+        '{ if ($0 ~ /^ +past = \(slot \+ PAGE\) /) sub(/\(slot .*/, "DIR_SLOTS"); print }'
+      directory_broken "a mark without its bound reads past the committed end" directory-unbound "memory fault" \
+        '{ sub(/slot >= @@dir_end\{% else %\}/, "slot >= DIR_SLOTS{% else %}"); print }'
+    fi
+
     # 2a'-. Two threads map an arena at once. Windows has no aligned
     # reservation: `map_aligned` reserves twice the size, frees it and
     # reserves the middle, and two threads a step apart took each other's

@@ -933,7 +933,11 @@ IYI
   # c8, the arena directory's bounds (directory mode, `dir` in heap_drain.iyi).
   # The mutant answers every slot below DIR_SLOTS as inside, and the program asks
   # the predicate directly for slot 0, so the verdict is the predicate's answer.
-  DIR_BOUND='/^  def self\.dir_outside\?\(slot : UInt64\) : Bool$/ { in_dir = 1; dirs++ } in_dir && /^    slot < @@dir_low \|\| slot > @@dir_high$/ { sites++; print "    slot >= DIR_SLOTS"; next } in_dir && /^  end$/ { in_dir = 0 } { print } END { if (dirs != 1 || sites != 1) exit 3 }'
+  # On Windows only the slots under `@@dir_end` are committed, and a mark that
+  # read one past it would end the copy before the program asks.
+  DIR_ALL=DIR_SLOTS
+  case "$(uname -s)" in MINGW* | MSYS* | CYGWIN* | Windows_NT) DIR_ALL=@@dir_end ;; esac
+  DIR_BOUND='/^  def self\.dir_outside\?\(slot : UInt64\) : Bool$/ { in_dir = 1; dirs++ } in_dir && /^    slot < @@dir_low \|\| slot > @@dir_high$/ { sites++; print "    slot >= '"$DIR_ALL"'"; next } in_dir && /^  end$/ { in_dir = 0 } { print } END { if (dirs != 1 || sites != 1) exit 3 }'
   EXPECT_FIXED="FAIL: dir: a slot outside every arena's bounds is answered as inside" copy "the directory unread outside the bounds" c8 1 "$DIR_BOUND" "-Dheap_partitions --release" dir
   # The hook-only control runs the same scan with the predicate left unchanged.
   DIR_SITE='/^  def self\.dir_outside\?\(slot : UInt64\) : Bool$/ { in_dir = 1; dirs++ } in_dir && /^    slot < @@dir_low \|\| slot > @@dir_high$/ { sites++ } in_dir && /^  end$/ { in_dir = 0 } { print } END { if (dirs != 1 || sites != 1) exit 3 }'

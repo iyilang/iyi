@@ -765,6 +765,8 @@ class IyiHeap
   def self.dir_widen(low : UInt64, high : UInt64) : Nil
     return if low >= DIR_SLOTS
     high = DIR_SLOTS - 1_u64 if high >= DIR_SLOTS
+    # Before the bounds: a reader inside them reads the directory.
+    dir_reach(high)
     @@dir_low = low if low < @@dir_low
     @@dir_high = high if high > @@dir_high
   end

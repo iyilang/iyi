@@ -4920,6 +4920,25 @@
   @deAYS, whose program that draws with Direct2D crashed in 2 of 400 runs
   and in 0 of 1,000 with it. `bench/windows_exercise.sh` refuses each stop
   103 times, and its copy that answers 0 again dies.
+- **Windows: the arena directory is committed as far as it is used, not whole
+  (#466, @Tuntii).** The directory has a byte for each 16 MiB slot of the
+  address space, 16 MiB of it, and Windows charges a committed page whether
+  it is touched or not: every program paid 16 MiB before its first
+  allocation. It is reserved whole now and committed from its start to the
+  highest slot an arena or a large block was mapped in
+  (`IyiHeap.dir_reach`), and the mark's two readers compare a slot with that
+  end where they compared it with `DIR_SLOTS`, so a mark makes no check it
+  did not make. Measured on three Windows Server 2025 runners, release, a
+  program with nothing to do: private bytes 17.1 MB to 1.2.
+  `bench/parallel_mark.iyi` and the `JsonGenerate` benchmark read the same
+  before and after, inside the spread between runs. Windows hands out
+  addresses from the low end, 92 to 148 KB of directory in the runs seen;
+  one mapped at the top of the user space would commit 8 MiB.
+  `bench/windows_exercise.sh` reads what stands committed by `VirtualQuery`,
+  with a bar of 1,024 KB, and two copies of the prelude fail it: the
+  directory committed whole, and a mark that does not stop at its end. Linux
+  and macOS charge nothing for an untouched page and compile the code they
+  did.
 - **Windows: an arena's tables are committed with its slabs, not whole
   (#390, #393, @Tuntii).** An arena committed four bytes for every chunk its 16 MiB could
   hold when it was mapped - 4 MiB for the 16-byte class - because the mark
@@ -35095,7 +35114,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,328-line library and nothing else. Every other
+  written against iyi's own 38,372-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

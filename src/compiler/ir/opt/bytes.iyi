@@ -57,7 +57,9 @@ class Bytes
       k = block.insts.size - 1
       while k >= 0
         inst = block.insts[k]
-        if inst.op == Op::Or && inst.type.int? && (inst.type.bits == 32 || inst.type.bits == 64) && !@inner.has_key?(inst)
+        if inst.op == Op::Or && inst.type.int? && (inst.type.bits == 32 || inst.type.bits == 64) && @uses.use_count(inst) == 0
+          keep_inner(inst) # bytes-unread
+        elsif inst.op == Op::Or && inst.type.int? && (inst.type.bits == 32 || inst.type.bits == 64) && !@inner.has_key?(inst)
           @made.clear
           word = turned(inst) || read_whole(inst, block, k)
           if word

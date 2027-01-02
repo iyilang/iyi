@@ -56,12 +56,15 @@ def to_next : Int64
   at(fn, 1)
 end
 
+# A loop whose test stands after its body: the body is what it turns to, and the test is the loop's header.
 def loop_head : Bool
-  fn = function(3)
+  fn = function(4)
   add(fn, 0, XOp::MovImm)
+  add(fn, 0, XOp::Jmp, 2)
   add(fn, 1, XOp::MovImm)
-  add(fn, 1, XOp::Jcc, 1)
-  add(fn, 2, XOp::Ret)
+  add(fn, 1, XOp::Jmp, 2)
+  add(fn, 2, XOp::Jcc, 1)
+  add(fn, 3, XOp::Ret)
   at(fn, 1) % 16_i64 == 0_i64
 end
 

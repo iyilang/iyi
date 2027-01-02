@@ -2609,10 +2609,8 @@ prove_mutation "x86-64 layout: a branch over a jump to the next block is kept" \
   '      if false # branch-over-jump'
 prove_mutation "x86-64 layout: every block a later one jumps back to is aligned" \
   src/compiler/native/amd64/encode_fn.iyi check_x86_layout \
-  '  block_loop_nest(ways).header # loop-head-natural' \
-  '  heads = fn.blocks.map { |_| false }
-  ways.each_with_index { |way, at| way.each { |to| heads[to] = true if to <= at } }
-  heads # loop-head-natural'
+  'inst.target <= at && same_loop?(nest, inst.target, at) # loop-head-natural' \
+  'inst.target <= at # loop-head-natural'
 prove_mutation "x86-64 layout: slots keep the order they were made in" \
   src/compiler/native/frame.iyi check_x86_layout \
   '    order = sort_by_key(order, named)' \

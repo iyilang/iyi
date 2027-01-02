@@ -948,6 +948,10 @@ jobs:
           echo "TMPDIR=$stale/tmp" >> "$GITHUB_ENV"
           echo "IYI_CACHE_DIR=$stale/iyi-cache" >> "$GITHUB_ENV"
           echo "CRYSTAL_CACHE_DIR=$stale/crystal-cache" >> "$GITHUB_ENV"
+          # The compiler's thread count, by default the Mac's core count, is
+          # in a receipt's behavior key, and the project's Macs have 10 and
+          # 12 cores: stale-darwin-fresh names the same one.
+          echo "CRYSTAL_WORKERS=8" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
@@ -1178,6 +1182,8 @@ jobs:
           echo "TMPDIR=$stale/tmp" >> "$GITHUB_ENV"
           echo "IYI_CACHE_DIR=$stale/iyi-cache" >> "$GITHUB_ENV"
           echo "CRYSTAL_CACHE_DIR=$stale/crystal-cache" >> "$GITHUB_ENV"
+          # stale-darwin's thread count (its setup step says why).
+          echo "CRYSTAL_WORKERS=8" >> "$GITHUB_ENV"
           for v in LDFLAGS CPPFLAGS CFLAGS CXXFLAGS LIBRARY_PATH CPATH; do echo "$v=" >> "$GITHUB_ENV"; done
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
